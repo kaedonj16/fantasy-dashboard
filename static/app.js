@@ -42438,8 +42438,10 @@ window.brClip = (function () {
    ~7% sky fill, Catmull-Rom smoothed curve through the true points
    (control points clamped to each segment's box, so the curve can
    never invent a high or low the plays did not produce).
-   Only key plays (>=5% swing, cap 8) carry diamond markers; every other
-   point is reachable by scrubbing. All detail lives in the popover. */
+   Only key plays (>=5% swing, cap 8) carry navy-dot markers (a larger
+   version of the scrub dot, rendered in the same frame as the line --
+   no fade or stagger); every other point is reachable by scrubbing.
+   All detail lives in the popover. */
 window.brWinGraph = (function () {
   'use strict';
   var SEEN_KEY = 'br-wpg-opened';
@@ -42625,14 +42627,22 @@ window.brWinGraph = (function () {
       + 'Z" fill="' + SKY + '" fill-opacity="0.07" stroke="none"/>');
     parts.push('<path class="m-wpg-line" d="' + line + '" fill="none" stroke="' + SKY
       + '" stroke-width="2.4" stroke-linecap="round"/>');
+    // Line-only hover hit path: a transparent wider stroke that
+    // follows the line exactly. It carries no handler of its own --
+    // the chart hover handler gates on the pointer's distance to the
+    // line (see wireScrub), so hovering empty chart space shows no
+    // popover (Kaedon 2026-12-18).
+    parts.push('<path class="m-wpg-linehit" d="' + line + '" fill="none" '
+      + 'stroke="transparent" stroke-width="16" pointer-events="stroke"/>');
     pts.forEach(function (p, i) {
       if (!p.src.key) return;
-      var d = '0,-6.5 5,0 0,6.5 -5,0';
-      parts.push('<g class="m-wpg-keymark" data-wpg-key="' + i + '" style="animation-delay:'
-        + (0.25 + i * 0.05) + 's">'
-        + '<polygon points="' + d + '" transform="translate(' + p.x + ',' + p.y + ') scale(1.45)" fill="#ffffff"/>'
-        + '<polygon points="' + d + '" transform="translate(' + p.x + ',' + p.y + ')" fill="' + SKY
-        + '" stroke="' + NAVY + '" stroke-width="1.2"/></g>');
+      // Option 1 (Kaedon 2026-12-18): a solid navy dot with a white
+      // ring, sitting on the line -- the scrub dot, only bigger. No
+      // animation or delay: markers paint in the same frame as the
+      // line (the old sky diamond popped in late on a stagger).
+      parts.push('<g class="m-wpg-keymark" data-wpg-key="' + i + '">'
+        + '<circle cx="' + p.x + '" cy="' + p.y + '" r="7" fill="' + NAVY
+        + '" stroke="#ffffff" stroke-width="2.2"/></g>');
     });
     parts.push('<line class="m-wpg-scrubline" x1="0" x2="0" y1="' + PADT + '" y2="' + base
       + '" stroke="' + NAVY + '" stroke-opacity="0.45" stroke-width="1" visibility="hidden"/>');
@@ -42698,13 +42708,37 @@ window.brWinGraph = (function () {
     var rp = 100 - lp;
     var rows = '';
     var key = p.key || null;
+    // Key-play delta (Kaedon 2026-12-18): the ONLY addition to this
+    // popover. For the team the key play benefited, plain green text
+    // a little smaller than the percentage, just LEFT of that team's
+    // current percentage and centered with it. Key plays clear a 5%
+    // swing, so the delta is always positive for that team; the other
+    // team gets nothing, and nothing shows on the graph itself.
+    var deltaHtml = '';
+    if (key) {
+      var pixIdx = st.pix ? st.pix.indexOf(pixPoint) : -1;
+      var prevSrc = pixIdx > 0 ? st.pix[pixIdx - 1].src : null;
+      if (prevSrc) {
+        var dProb = key.side === 'left'
+          ? (p.left_prob - prevSrc.left_prob)
+          : (prevSrc.left_prob - p.left_prob);
+        deltaHtml = '<span class="m-wpg-pop-delta">+'
+          + (Math.round(Math.abs(dProb * 100) * 10) / 10) + '%</span>';
+      }
+    }
+    function pctCell(side, val) {
+      if (key && key.side === side && deltaHtml) {
+        return '<span class="m-wpg-pop-pctwrap">' + deltaHtml
+          + '<span class="m-wpg-pop-pct is-boost">' + val + '%</span></span>';
+      }
+      return '<span class="m-wpg-pop-pct'
+        + (key && key.side === side ? ' is-boost' : '') + '">' + val + '%</span>';
+    }
     rows += '<div class="m-wpg-pop-time">' + esc(fmtTime(p.ts)) + '</div>';
     rows += '<div class="m-wpg-pop-row"><span>' + esc(teams.left.name) + '</span>'
-      + '<span class="m-wpg-pop-pct' + (key && key.side === 'left' ? ' is-boost' : '')
-      + '">' + lp + '%</span></div>';
+      + pctCell('left', lp) + '</div>';
     rows += '<div class="m-wpg-pop-row"><span>' + esc(teams.right.name) + '</span>'
-      + '<span class="m-wpg-pop-pct' + (key && key.side === 'right' ? ' is-boost' : '')
-      + '">' + rp + '%</span></div>';
+      + pctCell('right', rp) + '</div>';
     rows += '<div class="m-wpg-pop-score">' + Number(p.left_pts).toFixed(2)
       + ' · ' + Number(p.right_pts).toFixed(2) + '</div>';
     if (key) {
@@ -42717,7 +42751,11 @@ window.brWinGraph = (function () {
             + 'onerror="this.parentNode.style.display=\'none\'"></div>'
           : '')
         + '<div class="m-wpg-pop-play"><div class="m-wpg-pop-name">' + esc(key.name)
-        + '</div><div class="m-wpg-pop-text">' + esc(text + suffix) + '</div></div></div>';
+        + '</div><div class="m-wpg-pop-text">' + esc(text + suffix) + '</div>'
+        + (key.sub_text
+          ? '<div class="m-wpg-pop-text">' + esc(key.sub_text) + '</div>'
+          : '')
+        + '</div></div>';
     }
     pop.innerHTML = rows;
     pop.className = 'm-wpg-pop' + (key ? ' m-wpg-pop--key' : '');
@@ -42815,6 +42853,11 @@ window.brWinGraph = (function () {
     // the popover tracked the pointer anywhere in the plot box and a
     // click-pinned popover lingered after the pointer had left the
     // graph entirely. Touch keeps the drag scrub on the hit rect.
+    // Line-only hover (Kaedon 2026-12-18): even inside the SVG, the
+    // popover shows only while the pointer is actually over the line
+    // (within the line-hit path's half-width of the nearest point) or
+    // over a key marker sitting on it; hovering empty chart space
+    // shows nothing and hides a hover popover.
     var chart = el.querySelector('.m-wpg-chart');
     if (chart && !chart.dataset.wpgHoverWired) {
       chart.dataset.wpgHoverWired = '1';
@@ -42822,7 +42865,16 @@ window.brWinGraph = (function () {
         if (ev.pointerType === 'touch' || ev.buttons || scrubbing) return;
         if (!st.svg || !st.svg.contains(ev.target)) return;
         var hp = nearestPix(st, ev.clientX);
-        if (hp) showPop(el, st, hp);
+        if (!hp) return;
+        var onMark = ev.target && ev.target.closest
+          && ev.target.closest('.m-wpg-keymark');
+        if (!onMark) {
+          var rect = st.svg.getBoundingClientRect();
+          if (!rect.height) return;
+          var y = (ev.clientY - rect.top) / rect.height * (st.H || H);
+          if (Math.abs(y - hp.y) > 11) { hidePop(el, st); return; }
+        }
+        showPop(el, st, hp);
       });
       chart.addEventListener('pointerleave', function (ev) {
         if (ev.pointerType === 'touch') return;
