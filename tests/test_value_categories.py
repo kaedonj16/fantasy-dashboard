@@ -164,10 +164,62 @@ def test_category_counts_match_the_settled_snapshot(classified):
     #   reads unknown here; Young and Mayer stay On the Rise
     #   (in production their prior per-game level was low, which
     #   is the right-reason read the synthetic pins cover).
+    # Holes-v2 follow-up (Kaedon, Dec 2026), six movers, all
+    # to Reliable Depth, all out of Locked-In Starter:
+    # - The tier now reads ONE starter band per position (QB
+    #   12, RB 30, WR 42, TE 12 -- the 12-team starter counts,
+    #   flex-inclusive at RB/WR) on BOTH legs: positional value
+    #   rank inside the band AND positional PPG rank inside
+    #   it, the PPG cap mandatory. The top-90 best-of value
+    #   rank that stood as an alternative was a price door,
+    #   and on the live snapshot it carried a QB ranked 44th
+    #   at his position in PPG (Mayfield) on his Superflex
+    #   price alone -- "being top 90 doesn't make you a locked
+    #   in starter", and a locked-in QB is a QB1 in value AND
+    #   in points. The only substitution is the healthy-sample
+    #   PPG rank on an injury-shortened sample (missed >= 3),
+    #   the same read Blue Chip's production leg makes.
+    # - Out on the mandatory PPG cap: Mayfield (value rank
+    #   22, PPG rank 31, healthy rank 23, best-of rank 86 --
+    #   the door was his only way in, and every band read
+    #   fails) and Herbert (PPG rank 32, missed 1, healthy
+    #   rank 30: no substitution available).
+    # - Out on the tightened value band (the old arms admitted
+    #   a positional 24/30 at QB/TE, a QB2/TE2 price): Goff
+    #   (value rank 14), Hockenson (13), Strange (15, and PPG
+    #   rank 14 past the TE band besides) and Freiermuth (25).
+    # - Lamar STAYS on the healthy-sample read: raw PPG rank
+    #   17 is past the QB band, his healthy rank is 8, with 8
+    #   missed -- the substitution exists for exactly him.
+    #   Achane stays the same way (raw 46, healthy 28 inside
+    #   the RB band of 30, 10 missed).
+    # - Fading Asset's steep-decline ceiling aligns with Fading
+    #   Star's (ins < 72): the +2 relaxation was fitted to the
+    #   fixture's Harrison Jr. print (59.2) and could never reach
+    #   his live insulation (67.2). NO fixture mover: the
+    #   widened window holds only Hurts (Fading Star first),
+    #   Harrison (already caught) and Hampton (insulation 66.1),
+    #   and Hampton is spared by the steep path's relaxed-window
+    #   producer read (PPG rank 34 is current production), not
+    #   by the ceiling. The pedigree bust line's injury-sample
+    #   protection also has no fixture mover: the prototype rows
+    #   carry no games field, so the void never fires here.
+    # - Centerpiece's production floor for proven players (1+
+    #   prior starter seasons): the price bands and youth leg
+    #   now require a near-the-top production print in the
+    #   current raw rank, the current healthy rank, or the
+    #   prior season's level. NO fixture mover: every proven
+    #   Centerpiece member passes on at least one read (the
+    #   closest is Garrett Wilson, raw rank 23 against the WR
+    #   band of 24; Loveland passes on his healthy rank 12
+    #   against the TE band of 12). The floor's bite is pinned
+    #   synthetically; its production effect lands on priced-on-
+    #   reputation veterans the fixture's verified set does not
+    #   contain.
     assert counts == {
         "Blue Chip": 13, "Centerpiece": 33, "On the Rise": 13,
-        "Next Wave": 9, "Locked-In Starter": 18, "Final Window": 9,
-        "Fading Star": 7, "Fading Asset": 31, "Reliable Depth": 41,
+        "Next Wave": 9, "Locked-In Starter": 12, "Final Window": 9,
+        "Fading Star": 7, "Fading Asset": 31, "Reliable Depth": 47,
         "Next Man Up": 16, "Stash": 28, "Roster Fringe": 46,
     }
     assert set(counts) == set(vc.CATEGORY_ORDER)
@@ -338,40 +390,223 @@ def test_centerpiece_pedigree_leg_reaches_a_tiny_sample_top_pick():
     assert got["Target"] == "Centerpiece"
     # Stored capital, when the row carries it, must be premium:
     # the same shape with a known mid-round pick (150) makes no
-    # pedigree claim and falls to the Locked-In Starter price
-    # door instead.
+    # pedigree claim. He falls to Reliable Depth now: the
+    # Locked-In Starter price door he used to land on is gone
+    # (the mandatory PPG cap, holes-v2), and a 63rd-ranked PPG
+    # was never starter-tier production.
     got = _classify(_fillers(50) + [_row(draft_pick=150, **base)])
-    assert got["Target"] == "Locked-In Starter"
+    assert got["Target"] == "Reliable Depth"
     # A known top-10 pick keeps the claim.
     got = _classify(_fillers(50) + [_row(draft_pick=7, **base)])
     assert got["Target"] == "Centerpiece"
     # But a real-sample bust line voids the claim: 8 games at a
-    # 63rd-ranked PPG is shown production, not potential.
+    # 63rd-ranked PPG, none of them missed to injury, is shown
+    # production, not potential.
     got = _classify(_fillers(50) + [_row(ppg_games=8, **base)])
-    assert got["Target"] == "Locked-In Starter"
+    assert got["Target"] == "Reliable Depth"
 
 
-def test_locked_in_starter_price_door_reads_a_first_season_price():
-    # The Love shape: an elite price (best-of rank 11 in this
-    # pool) with sub-starter production (RB41) and NO prior
-    # starter season. The definition audit's season bar on the
-    # price door demoted him to Stash; Kaedon's correction
-    # removed it -- an elite young price is a market verdict,
-    # not a technicality. Here his insulation (57.5 in this
-    # synthetic pool) sits just under Centerpiece's pedigree
-    # bar, so the LIS price door is what claims him; on the
-    # verified fixture (insulation 64.5) the pedigree leg
-    # claims him for Centerpiece first. Never Stash.
+def test_centerpiece_pedigree_bust_line_spares_an_injury_sample():
+    # The Tyson shape at production resolution (holes-v2): a
+    # top-10 pick (pick 8 on record), rookie, priced top-55
+    # overall -- but 7 games missed to IR against 6 played, at
+    # a 63rd-ranked PPG. The bust line voided the claim on the
+    # live snapshot and he landed in Locked-In Starter. A
+    # sample in which he missed at least as many games as he
+    # played is an injury sample, not a full audition: the
+    # claim stands.
+    base = dict(position="WR", age=22.3, value=332.0, value_rank=24,
+                ppg=7.7, ppg_rank=63, starter_seasons_prior=0,
+                draft_pick=8)
+    t = _row(ppg_games=6,
+             inj_detail={"2026": {"missed": [1, 2, 3, 4, 5, 6, 7]}},
+             **base)
+    got = _classify(_fillers(50) + [t])
+    assert got["Target"] == "Centerpiece"
+    # The same line over a sample he actually played through
+    # still voids the claim: 6 played against 2 missed is shown
+    # production, and 9 played against 4 missed is too.
+    t = _row(ppg_games=6,
+             inj_detail={"2026": {"missed": [1, 2]}}, **base)
+    got = _classify(_fillers(50) + [t])
+    assert got["Target"] == "Reliable Depth"
+    t = _row(ppg_games=9,
+             inj_detail={"2026": {"missed": [1, 2, 3, 4]}}, **base)
+    got = _classify(_fillers(50) + [t])
+    assert got["Target"] == "Reliable Depth"
+
+
+def test_centerpiece_production_floor_for_proven_players():
+    # Kaedon (holes-v2): "Production floor for proven players,
+    # pedigree rookies still get in on capital." A player with
+    # a track record (1+ prior starter seasons) enters
+    # Centerpiece's price bands only with a near-the-top
+    # production print in SOME read -- current PPG rank inside
+    # the starter-pool band (WR 24), the healthy-sample rank
+    # inside it, or a prior season already at a top level
+    # (_pri_pct at the 75 line). The Tate geometry below sits
+    # in the tight price band in every variant; only the
+    # production reads change.
+    base = dict(position="WR", age=23.0, value=482.0, value_rank=13,
+                ppg=12.0, chg90=12.0, starter_seasons_prior=3,
+                roleq_pct=90.0)
+    # Current rank inside the band: Centerpiece.
+    got = _classify(_fillers(10) + [_row(ppg_rank=19, **base)])
+    assert got["Target"] == "Centerpiece"
+    # Current rank 40, no healthy read, no prior data: the
+    # floor fails and he falls through to what his profile
+    # earns -- a rising, producing player reads On the Rise.
+    got = _classify(_fillers(10) + [_row(ppg_rank=40, **base)])
+    assert got["Target"] == "On the Rise"
+    # A prior season already at the top of the position (his
+    # 19.0 prior healthy PPG leads the ballast) is the
+    # consistency the label claims: Centerpiece on the prior
+    # read, current dip notwithstanding.
+    pri = [_row(id=f"p{i}", name=f"P{i}", age=28.0, value=10.0,
+                value_sf=10.0, value_rank=90, ppg=20.0, ppg_rank=90,
+                ppg_pri_h=v)
+           for i, v in enumerate([10.0, 11.0, 12.0, 13.0])]
+    got = _classify(_fillers(10) + pri
+                    + [_row(ppg_rank=40, ppg_pri_h=19.0, **base)])
+    assert got["Target"] == "Centerpiece"
+    # A first-season player is exempt from the floor entirely:
+    # the same price with the same rank-40 print is a rookie
+    # whose price is the credential (the pedigree ruling).
+    got = _classify(_fillers(10)
+                    + [_row(ppg_rank=40,
+                            **{**base, "starter_seasons_prior": 0})])
+    assert got["Target"] == "Centerpiece"
+    # The Loveland geometry: a proven TE at raw rank 16 --
+    # outside the TE band (12) -- whose healthy-sample rank is
+    # exactly 12. The healthy read is a real production print:
+    # Centerpiece. With the healthy rank at 20 instead, every
+    # read misses and he falls through: Locked-In Starter's TE
+    # band (12) rejects the same production, Reliable Depth's
+    # price ceiling rejects his top-6 overall price, so the
+    # fall-through lands in Stash.
+    te_hi = [_row(id=f"t{i}", name=f"T{i}", position="TE",
+                  age=27.0, value=10.0, value_sf=10.0, value_rank=90,
+                  ppg=6.0, ppg_rank=90, ppg26_h=10.0)
+             for i in range(11)]
+    te_lo = [_row(id=f"u{i}", name=f"U{i}", position="TE",
+                  age=27.0, value=10.0, value_sf=10.0, value_rank=90,
+                  ppg=6.0, ppg_rank=90, ppg26_h=5.0)
+             for i in range(8)]
+    lv = dict(position="TE", age=23.0, value=400.0, value_rank=3,
+              ppg=8.6, ppg_rank=16, ppg26_h=8.6,
+              starter_seasons_prior=1)
+    got = _classify(_fillers(5) + te_hi + te_lo + [_row(**lv)])
+    assert got["Target"] == "Centerpiece"
+    te_all_hi = [_row(id=f"t{i}", name=f"T{i}", position="TE",
+                      age=27.0, value=10.0, value_sf=10.0,
+                      value_rank=90, ppg=6.0, ppg_rank=90,
+                      ppg26_h=10.0) for i in range(19)]
+    got = _classify(_fillers(5) + te_all_hi + [_row(**lv)])
+    assert got["Target"] == "Stash"
+
+
+def test_locked_in_starter_price_alone_no_longer_locks_in():
+    # The Love shape through the old price door: an elite price
+    # (best-of rank 11 in this pool) with sub-starter production
+    # (RB41). The door is gone (Kaedon, holes-v2: "being top 90
+    # doesn't make you a locked in starter") -- the positional
+    # PPG band is mandatory now, and RB41 is outside the RB band
+    # of 30 with no healthy-sample read to stand in. In this
+    # synthetic pool his insulation (57.5) sits under
+    # Centerpiece's pedigree bar, so he lands in Stash; on the
+    # verified fixture (insulation 64.5) the pedigree leg claims
+    # him for Centerpiece first, as before.
     t = _row(position="RB", age=21.5, value=582.0, value_rank=6,
              ppg=8.9, ppg_rank=41, starter_seasons_prior=0)
     got = _classify(_fillers(10) + [t])
-    assert got["Target"] == "Locked-In Starter"
-    # With a prior starter season the same profile is, as
-    # before, a Locked-In Starter through the same door.
+    assert got["Target"] == "Stash"
+    # A prior starter season changes nothing: the band reads
+    # production, not tenure or price.
     t = _row(position="RB", age=22.5, value=582.0, value_rank=6,
              ppg=8.9, ppg_rank=41, starter_seasons_prior=1)
     got = _classify(_fillers(10) + [t])
+    assert got["Target"] == "Stash"
+    # The same elite price WITH starter-band production is a
+    # Locked-In Starter: the value legs remain the entry, the
+    # production band is the gate (RB band 30, his rank 30 is
+    # the last spot inside it).
+    t = _row(position="RB", age=22.5, value=582.0, value_rank=6,
+             ppg=14.0, ppg_rank=30, starter_seasons_prior=1)
+    got = _classify(_fillers(10) + [t])
     assert got["Target"] == "Locked-In Starter"
+
+
+def test_locked_in_starter_cap_is_mandatory_for_a_priced_qb():
+    # The Mayfield shape (Kaedon ruling, holes-v2): a QB ranked
+    # 44th at his position in PPG whose best-of overall rank
+    # (51 in this pool) sat inside the old top-90 price door.
+    # Both band reads fail: his positional value rank (22) is
+    # outside the QB1 band of 12 -- barely a QB2 in value --
+    # and his PPG rank (44) with a healthy-sample rank of 21
+    # is outside the band on production too, so the injury
+    # substitution cannot save him. He is Reliable Depth, not
+    # a locked-in starter.
+    qb_ballast = [_row(id=f"q{i}", name=f"Q{i}", position="QB",
+                       age=28.0, value=10.0, value_sf=10.0,
+                       value_rank=90, ppg=18.0, ppg_rank=90,
+                       ppg26_h=16.0 + i * 0.4) for i in range(20)]
+    t = _row(position="QB", age=31.6, value=250.0, value_sf=700.0,
+             value_rank=22, ppg=11.4, ppg_rank=44, ppg26_h=14.7,
+             roleq_pct=40.0, starter_seasons_prior=5,
+             inj_detail={"2026": {"missed": [4, 5, 6]}})
+    got = _classify(_fillers() + qb_ballast + [t])
+    assert got["Target"] == "Reliable Depth"
+
+
+def test_locked_in_starter_reads_the_healthy_sample_on_injury():
+    # The Achane shape: raw PPG rank 46 is outside the RB band
+    # (30), but he missed 10 games and his healthy-sample rank
+    # (26th of this ballast) is inside it -- the same
+    # substitution Blue Chip's production leg makes. Locked in.
+    rb_hi = [_row(id=f"h{i}", name=f"H{i}", position="RB", age=28.0,
+                  value=1000.0 + i, value_sf=1000.0 + i,
+                  value_rank=90, ppg=20.0, ppg_rank=90, ppg26_h=18.0)
+             for i in range(25)]
+    rb_lo = [_row(id=f"l{i}", name=f"L{i}", position="RB", age=28.0,
+                  value=900.0 + i, value_sf=900.0 + i, value_rank=90,
+                  ppg=4.0, ppg_rank=90, ppg26_h=5.0)
+             for i in range(20)]
+    base = dict(position="RB", age=25.0, value=300.0, value_sf=300.0,
+                value_rank=10, ppg=11.0, ppg_rank=46, ppg26_h=12.0,
+                starter_seasons_prior=2, ppg_games=7)
+    t = _row(inj_detail={"2026": {"missed": list(range(1, 11))}},
+             **base)
+    got = _classify(rb_hi + rb_lo + [t])
+    assert got["Target"] == "Locked-In Starter"
+    # The same player with a nearly full season (1 missed): no
+    # substitution, the raw rank is the read, and he is depth.
+    t = _row(inj_detail={"2026": {"missed": [3]}}, **base)
+    got = _classify(rb_hi + rb_lo + [t])
+    assert got["Target"] == "Reliable Depth"
+    # The Lamar production shape: raw rank 25 outside the QB
+    # band (12), 8 missed, healthy rank 11 inside it, and the
+    # primary decline read (ppg_decay_h -5) flat. Locked-In
+    # Starter.
+    qb_mix = ([_row(id=f"a{i}", name=f"A{i}", position="QB",
+                    age=28.0, value=10.0, value_sf=10.0,
+                    value_rank=90, ppg=18.0, ppg_rank=90, ppg26_h=22.0)
+               for i in range(10)]
+              + [_row(id=f"b{i}", name=f"B{i}", position="QB",
+                      age=28.0, value=10.0, value_sf=10.0,
+                      value_rank=90, ppg=18.0, ppg_rank=90,
+                      ppg26_h=12.0) for i in range(10)])
+    lam = dict(position="QB", age=29.9, value=280.0, value_sf=700.0,
+               value_rank=9, ppg=15.8, ppg_rank=25, ppg26_h=20.4,
+               roleq_pct=40.0, starter_seasons_prior=5,
+               ppg_decay_h=-5.0)
+    t = _row(inj_detail={"2026": {"missed": [5, 6, 7, 9, 10, 11, 12, 14]}},
+             **lam)
+    got = _classify(_fillers() + qb_mix + [t])
+    assert got["Target"] == "Locked-In Starter"
+    # With only 2 missed the substitution never engages.
+    t = _row(inj_detail={"2026": {"missed": [5, 6]}}, **lam)
+    got = _classify(_fillers() + qb_mix + [t])
+    assert got["Target"] == "Reliable Depth"
 
 
 def test_reliable_depth_usability_ceiling():
@@ -427,8 +662,8 @@ def test_fading_asset_steep_decline_relaxes_the_insulation_bar():
     # 59.5 -- a point and a half above Fading Asset's 58 bar --
     # with the price in freefall (chg90 -48) and per-game
     # production declining. A price falling that hard IS decline
-    # evidence, so the steep-decline path relaxes the ceiling to
-    # 60 and the label lands. (The WR ballast sets his pool
+    # evidence, so the steep-decline path relaxes the ceiling
+    # and the label lands. (The WR ballast sets his pool
     # percentiles; his age keeps him out of Fading Star, whose
     # 25.5 floor he is under, exactly as on the verified fixture.)
     others = []
@@ -449,12 +684,45 @@ def test_fading_asset_steep_decline_relaxes_the_insulation_bar():
     # steepness, not granted to every dip.
     got = _classify(_fillers() + others + [_row(chg90=-20.0, **base)])
     assert got["Target"] == "Reliable Depth"
-    # And the relaxation is capped: insulation 63.5 in the same
-    # freefall is a held price, not a fading asset.
+    # The ceiling is Fading Star's (ins < 72), not the original
+    # +2 window: insulation 63.5 in the same freefall IS a
+    # fading asset (the +2 window was fitted to this fixture
+    # print and could never reach the live Harrison shape,
+    # insulation 67.2 -- holes-v2).
     got = _classify(_fillers() + others
                     + [_row(**{**base, "chg90": -48.0,
                                "roleq_pct": 70.0})])
+    assert got["Target"] == "Fading Asset"
+    # Above 72 the ceiling still vetoes: insulation 74 in the
+    # same freefall is a held asset, not a fading one.
+    got = _classify(_fillers() + others
+                    + [_row(**{**base, "chg90": -48.0,
+                               "roleq_pct": 70.0, "off_peak": -10.0})])
     assert got["Target"] == "Reliable Depth"
+
+
+def test_fading_asset_steep_path_reaches_the_live_harrison_shape():
+    # The production-resolution Harrison shape (holes-v2): the
+    # live snapshot read his insulation at 67.2 -- far above the
+    # old +2 window's 60 ceiling, so the steep path never fired
+    # and he landed in Reliable Depth against Kaedon's ruling.
+    # At the aligned ceiling (72) the path fires on the full
+    # production row: primary decline read (ppg_decay_h -20),
+    # real games (9, so the producer guard reads them and his
+    # rank 71 is no production defense), price in freefall.
+    others = []
+    for i, (ppg, h) in enumerate([(20.0, 15.0), (20.0, 15.0),
+                                  (5.0, 15.0), (5.0, 15.0)]):
+        others.append(_row(id=f"w{i}", name=f"W{i}", age=28.0,
+                           value=10.0, value_sf=10.0, value_rank=90,
+                           ppg=ppg, ppg_rank=90, ppg26_h=h))
+    t = _row(position="WR", age=24.3, value=204.0, value_rank=40,
+             ppg=7.0, ppg_rank=71, ppg26_h=5.4, roleq_pct=85.0,
+             chg90=-48.0, chg180=-53.6, off_peak=-53.8,
+             fam_decay_n=2, starter_seasons_prior=2,
+             ppg_decay_h=-20.0, ppg_games=9)
+    got = _classify(_fillers() + others + [t])
+    assert got["Target"] == "Fading Asset"
 
 
 def test_fading_asset_steep_path_spares_a_flashing_producer():

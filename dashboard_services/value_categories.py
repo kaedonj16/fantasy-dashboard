@@ -109,21 +109,32 @@ _FA_VR_CAP = {"QB": 40, "TE": 50, "RB": 65, "WR": 80}
 _CHG90_MIN_BASE = 25.0
 # Fading Asset's steep-decline path (Kaedon ruling, Dec 2026): a
 # price in freefall (chg90 at or beyond this) is itself decline
-# evidence, so the insulation ceiling relaxes by a couple of
-# points on that path -- insulation is a blend whose age and
-# stability legs can hold a genuinely fading player a point or
-# two above the standard bar while his price falls out from
-# under him (the Harrison Jr. shape: insulation 59 against the
-# 58 bar, chg90 -48, per-game production declining). Simulated
-# over the verified fixture before adoption: the relaxed window
-# (insulation 58-60, chg90 <= -40, every other Fading Asset leg
-# unchanged, the performance-decline test included) catches
-# Harrison Jr. and no one else -- Lamar Jackson sits in the
-# window on price but his per-game production holds, so the
-# decline test keeps him out, and Hampton's insulation (66) is
-# far above the relaxed ceiling.
+# evidence, so the insulation ceiling relaxes on that path --
+# insulation is a blend whose age and stability legs can hold a
+# genuinely fading player above the standard bar while his price
+# falls out from under him. The first calibration relaxed the
+# ceiling by 2 (58 -> 60), fitted to the fixture's Harrison Jr.
+# print (insulation 59.2, chg90 -48): on the live snapshot his
+# insulation reads 67.2, and a still-expensive decliner's blend
+# can sit anywhere under the Fading Star ceiling, so a +2 window
+# was a ceiling the shape it exists for could never reach. The
+# steep ceiling now aligns with Fading Star's (ins < 72): the
+# steepness is the signal, and the performance-decline test --
+# never missed games, never price alone -- remains the guard
+# (Lamar Jackson's price sits in the window but his per-game
+# production holds, so the decline test keeps him out).
+# Simulated over the verified fixture before adoption: the
+# widened window (insulation 58-72, chg90 <= -40, every other
+# Fading Asset leg unchanged) contains exactly three names --
+# Hurts (Fading Star claims him first), Harrison Jr. (already
+# caught) and Hampton (insulation 66.1, chg90 -40.6) -- and
+# Hampton is spared by the steep path's producer read in
+# _assign_category, not by the ceiling: a top-55 PPG rank is
+# current production, and a producing player's price dip is a
+# market / injury discount, not a fade (Kaedon: trust the
+# flashes).
 _FA_STEEP_CHG90 = -40.0
-_FA_STEEP_INS_RELAX = 2.0
+_FA_STEEP_INS_CAP = 72.0
 # On the Rise's prior-level bar (Kaedon ruling, Dec 2026): a
 # riser whose PRIOR season already produced at this percentile
 # of his position (healthy-sample PPG, within position) is not
@@ -133,13 +144,45 @@ _FA_STEEP_INS_RELAX = 2.0
 # what On the Rise means (the Young / Mayer shape: three prior
 # starter seasons each, all at a low per-game level).
 _RISE_PRIOR_PCT = 75.0
+# Centerpiece's production floor for proven players (Kaedon,
+# Dec 2026): the starter-pool PPG line at each position (the
+# 12-team QB1 / TE1 line, the RB1/RB2 and WR1/WR2 line). A
+# player WITH a track record (1+ prior starter seasons) must
+# show production inside this band in at least one read --
+# current PPG rank, current healthy-sample PPG rank, or the
+# prior season's PPG level at the _RISE_PRIOR_PCT line -- for
+# the price / insulation bands or the youth leg to make him a
+# Centerpiece: the label means "expected to finish near the
+# top of his position consistently", and a proven player whose
+# production sits outside the starter pool in every read is
+# priced on reputation, not production. First-season players
+# are exempt: the pedigree leg (and the bands, for a rookie
+# whose price IS the credential) still read value and capital
+# alone, per the pedigree ruling.
+_CP_PR_CAP = {"QB": 12, "RB": 24, "WR": 24, "TE": 12}
 # Fading Star's positional value-rank ceiling, scaled like Fading
 # Asset's: a flat 30 was reachable only at QB/TE.
 _FS_VR_CAP = {"QB": 30, "TE": 30, "RB": 45, "WR": 45}
-# Locked-In Starter's production bound: a starter-tier PPG rank
-# for the position (roughly the 12-team starter pool, flex-deep
-# at RB/WR), or a top-90 best-of overall value rank.
-_LIS_PR_CAP = {"QB": 18, "RB": 36, "WR": 54, "TE": 18}
+# Locked-In Starter's starter band (Kaedon definition, Dec
+# 2026): the position's 12-team starter count -- QB1 and TE1
+# run 12 deep, the RB band runs through the flex (~30), the
+# WR band likewise (~42). BOTH legs read this band: the
+# positional VALUE rank must sit inside it (a locked-in QB is
+# a QB1 in value, not "barely a QB2") and the positional PPG
+# rank must sit inside it (a locked-in QB is a QB1 in points,
+# not a QB2 either). Top-90 overall value is not a credential
+# at all: the bound once admitted it as an alternative to the
+# PPG cap, and the price door carried a QB ranked 44th at his
+# position in PPG on his Superflex price alone (the Mayfield
+# shape). The PPG cap is MANDATORY, with one substitution: the
+# healthy-sample PPG rank on an injury-shortened sample -- the
+# same read Blue Chip's production leg makes (missed >= 3 and
+# the healthy-sample rank inside the band). The band also
+# tightens the value arms where they exceeded it: the arms'
+# 24/30 positional caps now bind only inside the band at QB
+# and TE (a TE13-QB14 value rank is a QB2/TE2 price, and the
+# old arms admitted it at vr <= 24 / vr <= 30).
+_LIS_STARTER_BAND = {"QB": 12, "RB": 30, "WR": 42, "TE": 12}
 
 
 def _flash(r):
@@ -289,7 +332,19 @@ def _assign_category(r, season_key):
     # record (the Levis shape) is a Hollow Pop, not a core asset.
     # And a real-sample bust line (PPG rank beyond 60 over 6+
     # games) voids the claim: that is shown production, not
-    # potential.
+    # potential. The bust line assumes a full audition, so it
+    # does not fire on an injury-dominated sample -- a season in
+    # which the player missed at least as many games as he
+    # played (the Tyson shape on the live snapshot: 7 missed to
+    # IR, a short return at a ramped role, PPG rank 63 across
+    # the line by a game or two, and the claim voided on what
+    # was mostly an injury sample). The classifier does not
+    # judge injury samples at face value anywhere else (Blue
+    # Chip's healthy-sample substitution, the decline test's
+    # rescue), and a top-10 pick's pedigree is not spent by a
+    # return-from-IR ramp; the void still fires on any sample
+    # he actually played through (games > missed), however many
+    # games he missed.
     draft_pick = r.get("draft_pick")
     pedigree = (
         seasons == 0 and age < 25 and r["_bovr"] <= 55 and vr <= 25
@@ -297,14 +352,28 @@ def _assign_category(r, season_key):
         and ((draft_pick is not None and draft_pick <= 10)
              or (draft_pick is None and pr_known))
         and not (games is not None and games >= 6
-                 and pr_known and pr > 60))
+                 and pr_known and pr > 60
+                 and not (missed >= 3 and games <= missed)))
+    # The production floor (see _CP_PR_CAP): proven players
+    # (1+ prior starter seasons) enter through the price /
+    # insulation bands or the youth leg only with a near-the-top
+    # production print in at least one read; the pedigree leg is
+    # exempt by design (first-season players, capital as the
+    # credential). A proven player who fails the floor falls
+    # through to whatever tier his full profile earns below.
+    cp_floor = seasons == 0 or (
+        (pr_known and (pr <= _CP_PR_CAP[pos]
+                       or (r.get("_hppg_rank") is not None
+                           and r["_hppg_rank"] <= _CP_PR_CAP[pos])))
+        or (r.get("_pri_pct") or 0) >= _RISE_PRIOR_PCT)
     if age <= _CP_AGE[pos] and (
-            (ins >= 80 and r["_bovr"] <= 45)
-            or (ins >= 75 and r["_bovr"] <= 35)
-            or (ins >= 72 and r["_bovr"] <= 25)
-            or (age < 25 and r["_bovr"] <= 50 and pr_known
-                and (pr <= 15 or (r.get("_hppg_rank") is not None
-                                  and r["_hppg_rank"] <= 12)))
+            (((ins >= 80 and r["_bovr"] <= 45)
+              or (ins >= 75 and r["_bovr"] <= 35)
+              or (ins >= 72 and r["_bovr"] <= 25)
+              or (age < 25 and r["_bovr"] <= 50 and pr_known
+                  and (pr <= 15 or (r.get("_hppg_rank") is not None
+                                    and r["_hppg_rank"] <= 12))))
+             and cp_floor)
             or pedigree):
         # The youth leg's production bar is PPG rank <= 15, or a
         # top-12 HEALTHY-sample PPG rank: the raw rank alone was a
@@ -339,11 +408,26 @@ def _assign_category(r, season_key):
     # depth, not a fading asset, whatever his price did: the Fading
     # Asset legs below are for players whose production faded too.
     producer = games is not None and games >= 6 and pr_known and pr <= 55
-    fa_ins_cap = 58 + (_FA_STEEP_INS_RELAX
-                       if chg90 <= _FA_STEEP_CHG90 else 0)
+    steep = chg90 <= _FA_STEEP_CHG90
+    fa_ins_cap = _FA_STEEP_INS_CAP if steep else 58
+    # Inside the steep path's RELAXED window (insulation at or
+    # above the standard 58 bar, admitted only by the steep
+    # ceiling), a top-55 PPG rank is itself a veto when the row
+    # carries no games evidence: the relaxation's theory is that
+    # a collapsing price is decline evidence, and current
+    # starter-level production contradicts it -- his dip reads
+    # as a market / injury discount, not a fade (the Hampton
+    # shape: rank 34, chg90 -41 off an injury season, insulation
+    # 66). The standard path (insulation under 58) is untouched:
+    # there the games-based guard above remains the only
+    # producer read, exactly as the verified fixture has it.
+    # Production rows always carry games, where the full guard
+    # applies and this rank read never fires.
+    relaxed_producer = (steep and ins >= 58 and games is None
+                        and pr_known and pr <= 55)
     if (pr_known and chg90 < -8 and ins < fa_ins_cap
             and vr <= _FA_VR_CAP[pos]
-            and not producer and declining
+            and not producer and not relaxed_producer and declining
             and not r.get("_nmu_behind_elite")):
         return "Fading Asset"
     rise_cap = 29 if pos == "QB" else 27
@@ -394,25 +478,34 @@ def _assign_category(r, season_key):
     if (age <= 24.5 and vr <= 38 and seasons <= 2 and pr > 15
             and not nw_blocked and _flash(r)):
         return "Next Wave"
-    # Locked-In Starter additionally requires real production
-    # (Dec 2026 audit): a starter-tier PPG rank for the position
-    # or a top-90 best-of value rank, a minimum-games sanity
-    # (a 3-game sample locks in nothing), and no performance
-    # decline -- a player passing the decline test is never
-    # "locked in", however his price ranks. The best-of-rank
-    # alternative is a PRICE door and carries no prior-season
-    # requirement (Kaedon correction, Dec 2026, reversing the
-    # definition audit's season bar): an elite price on a young
-    # player is the market pricing premium pedigree and
-    # predicted potential, and gating it on seasons demoted a
-    # top-3 pick priced top-15 overall (the Love shape) all the
-    # way to Stash, which misread the price entirely. (On the
-    # verified fixture the restored Centerpiece pedigree path
-    # claims Love first; this door is where his shape lands
-    # when the pedigree insulation bar is not met.)
-    lis_prod = pr_known and (pr <= _LIS_PR_CAP[pos]
-                             or r["_bovr"] <= 90)
+    # Locked-In Starter means good value AND producing, at
+    # true starter level for the position (Kaedon definition,
+    # Dec 2026): the positional value rank inside the starter
+    # band (the value aspect) and the positional PPG rank
+    # inside the same band (the PPG aspect). The PPG cap is
+    # mandatory -- the top-90 best-of value rank that once
+    # stood as an alternative was a price door, and it admitted
+    # a QB ranked 44th at his position in PPG on his Superflex
+    # price alone (the Mayfield shape: barely a QB2 in value,
+    # for sure not a QB2 in PPG -- a locked-in QB is a QB1).
+    # The one substitution is the healthy-sample read Blue
+    # Chip's production leg already makes: on an
+    # injury-shortened sample (missed >= 3) the healthy-sample
+    # PPG rank may stand in for the raw rank, so a star whose
+    # raw rank is depressed by the games he missed is judged on
+    # the level he produces at when he plays (the Lamar shape:
+    # raw rank 17, healthy rank 8, inside the QB band of 12;
+    # the Achane shape: raw 46, healthy 28, inside the RB band
+    # of 30). Also required: a minimum-games sanity (a 3-game
+    # sample locks in nothing) and no performance decline -- a
+    # player passing the decline test is never "locked in",
+    # however his price ranks.
+    lis_prod = pr_known and (
+        pr <= _LIS_STARTER_BAND[pos]
+        or (missed >= 3 and r.get("_hppg_rank") is not None
+            and r["_hppg_rank"] <= _LIS_STARTER_BAND[pos]))
     if ((vr <= 24 and ins >= 45) or (vr <= 30 and ins >= 70)) \
+            and vr <= _LIS_STARTER_BAND[pos] \
             and lis_prod and not declining \
             and (games is None or games >= 4):
         return "Locked-In Starter"
