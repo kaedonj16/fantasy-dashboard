@@ -302,9 +302,12 @@ def build_players_shell() -> str:
         display: none !important;
       }
       .pr-grid-row.pr-adp-mode { column-gap: 0; }
+      /* Tighter rows (Kaedon, 2026-12-18): 56px -> 53px desktop so
+         more players fit on screen at once; phones keep a 55px floor
+         in the 640px block below so rows stay tappable. */
       .pr-player-row {
         padding: 0 12px;
-        min-height: 56px;
+        min-height: 53px;
         align-items: stretch;
         cursor: pointer;
         transition: background 0.12s ease;
@@ -321,10 +324,10 @@ def build_players_shell() -> str:
         align-self: stretch;
         display: flex;
         align-items: flex-end;
-        width: 62px;
+        width: 46px;
       }
       .pr-hs {
-        width: 62px;
+        width: 46px;
         height: 100%;
         display: block;
         object-fit: cover;
@@ -1042,7 +1045,7 @@ def build_players_shell() -> str:
         display: flex;
         align-items: center;
         gap: 8px;
-        padding: 5px 0 3px;
+        padding: 3px 0 1px;
         pointer-events: none;
       }
       .pr-tier-divider-line {
@@ -1184,9 +1187,9 @@ def build_players_shell() -> str:
         /* The Total Points cell hides too: on phones its sort flips the
            Value column (total on top, VAL sublabel), it is not a column. */
         .pr-total { display: none !important; }
-        .pr-player-row { padding: 0 10px; min-height: 52px; }
-        .pr-photo { width: 50px; }
-        .pr-hs { width: 50px; }
+        .pr-player-row { padding: 0 10px; min-height: 55px; }
+        .pr-photo { width: 40px; }
+        .pr-hs { width: 40px; }
         .pr-name { gap: 7px; }
         .pr-name-main { font-size: 13px; }
         .pr-sched { display: none; }
