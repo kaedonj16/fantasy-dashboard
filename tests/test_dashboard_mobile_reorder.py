@@ -1,13 +1,13 @@
 """Mobile dashboard stack order (approved mock: mobile-dashboard-layout).
 
 Phone-only (<=768px): the flattened .os-layout stack runs hero, ScoreZone
-banner, Matchup, Next Steps, Injury Watch, Usage Risers, Usage Fallers,
-Front Office, Standings, League Activity, League Awards. The order lives
-in the CSS `order` values of the mobile reorg block; the Fallers card is
-rendered by the page builder directly after the Risers card and hidden
-outside the phone breakpoint so the desktop three-column layout is
-unchanged. These guards assert the contract statically, like the other
-dashboard placement tests.
+banner, Matchup, Next Steps, Injury Watch, Usage Movers, Front Office,
+Standings, League Activity, League Awards. The order lives in the CSS
+`order` values of the mobile reorg block. Usage Movers is ONE merged card
+(Risers section + Fallers section inside it, approved 2026-12-18) that
+renders the same on desktop and mobile: there is no separate Fallers
+card and no rule hiding it outside the phone breakpoint. These guards
+assert the contract statically, like the other dashboard placement tests.
 """
 from __future__ import annotations
 
@@ -42,22 +42,24 @@ def _order(block: str, selector: str) -> int:
     return int(m.group(1))
 
 
-def test_fallers_render_directly_after_risers_in_main_column():
+def test_merged_usage_movers_card_renders_once_in_main_column():
     src = _page()
-    assert src.count("{usage_fallers_html}") == 1
+    # No separate fallers render anywhere: the merged card is the only
+    # usage-movers surface, and it sits in the main column.
+    assert "usage_fallers_html" not in src
+    assert src.count("{usage_movers_html}") == 1
     main = src[src.index('class="os-main-col"'):src.index('class="os-right-col')]
-    assert "{usage_fallers_html}" in main
-    assert main.index("{usage_movers_html}") < main.index("{usage_fallers_html}")
+    assert "{usage_movers_html}" in main
 
 
-def test_fallers_card_hidden_outside_phone_breakpoint():
+def test_no_fallers_card_is_hidden_on_desktop():
     css = _css()
-    m = re.search(r"\.os-layout \.usage-fallers-card\s*\{\s*display:\s*none\s*;", css)
-    assert m, "base rule must hide the Fallers card (desktop unchanged)"
-    block = _mobile_reorg_block(css)
-    assert re.search(
-        r"\.os-layout \.usage-fallers-card\s*\{\s*display:\s*block\s*;", block
-    ), "mobile reorg block must reveal the Fallers card on phones"
+    # The old mobile-only Fallers card (and its display:none base rule)
+    # is gone: the merged card shows on desktop and mobile alike.
+    assert "usage-fallers-card" not in css
+    assert not re.search(
+        r"\.usage-movers-card\s*\{\s*display:\s*none", css
+    ), "merged Usage movers card must not be hidden at any width"
 
 
 def test_left_rail_restored_in_phone_stack():
@@ -83,8 +85,7 @@ def test_mobile_stack_order():
         "os-matchup-preview",  # 1. Your Matchup
         "os-action-queue",     # 2. Next Steps
         "cc-inj-card",         # 3. Injury Watch
-        "usage-movers-card",   # 4. Usage Risers
-        "usage-fallers-card",  # 5. Usage Fallers
+        "usage-movers-card",   # 4. Usage Movers (Risers + Fallers, one card)
         "cc-fo-card",          # 6. Front Office
         "cc-st-card",          # 7. Standings
         "cc-act-card",         # 8. League Activity
