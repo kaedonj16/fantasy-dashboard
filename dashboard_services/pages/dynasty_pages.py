@@ -1252,13 +1252,40 @@ def build_rankings_hub_body(
 # the page: full PPR scoring, 12-team 1QB replacement level for the overall
 # order. Position pages order by the ROS factor model within the position.
 
+_WEEK_COUNT_WORDS = {
+    1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six",
+    7: "seven", 8: "eight", 9: "nine", 10: "ten", 11: "eleven",
+    12: "twelve", 13: "thirteen", 14: "fourteen", 15: "fifteen",
+    16: "sixteen", 17: "seventeen", 18: "eighteen",
+}
+
+
+def _ros_window_span(start_week, end_week) -> str:
+    """Explainer span for the ROS window the header names: "the next
+    three weeks" for a Weeks 15-17 window, "the rest of the season"
+    when the payload carries no start week. Derived from the same
+    window dict the subtitle prints, so the copy can never drift from
+    the board again (it read "four weeks" into a three-week window
+    once the season reached Week 15)."""
+    try:
+        start = int(start_week)
+        end = int(end_week)
+    except (TypeError, ValueError):
+        return "the rest of the season"
+    n = end - start + 1
+    if n < 1:
+        return "the rest of the season"
+    word = _WEEK_COUNT_WORDS.get(n, str(n))
+    return f"the next {word} week" + ("" if n == 1 else "s")
+
+
 _ROS_ANALYSIS = {
     None: (
         "How ROS rankings work",
         "<p>Rest-of-season rankings answer a different question than dynasty "
         "values or weekly start/sit calls: who helps your lineup most from "
         "now through Week 17? The board is ordered by each player's "
-        "projected points per game over the next four weeks. Recent form, "
+        "projected points per game over {span}. Recent form, "
         "role trend, the remaining schedule, consistency, and his offense "
         "feed that projection. Expected games is information only: it is "
         "shown on the board and never moves the order, so a better per-game "
@@ -1341,13 +1368,15 @@ _ROS_ANALYSIS = {
 }
 
 
-def _ros_analysis_html(pos_filter: str | None) -> str:
+def _ros_analysis_html(pos_filter: str | None,
+                       span: str = "the rest of the season") -> str:
     # Collapsed by default behind a native <details> dropdown (Kaedon,
     # 2026-11-20): the explainer no longer pushes the board below the fold.
     # The prose stays in the HTML (inside the closed details) for SEO, and
     # no "optional read" style label is rendered anywhere.
     entry = _ROS_ANALYSIS.get(pos_filter) or _ROS_ANALYSIS.get(None)
     heading, prose = entry
+    prose = prose.replace("{span}", span)
     return (
         '<details class="rnk-analysis rnk-analysis-details">'
         '<summary class="rnk-analysis-summary">'
@@ -1359,7 +1388,7 @@ def _ros_analysis_html(pos_filter: str | None) -> str:
     )
 
 
-def _ros_how_to_use_html() -> str:
+def _ros_how_to_use_html(span: str = "the rest of the season") -> str:
     """Below-the-table ROS explainer + FAQ (AdSense content depth, 2026-12-10).
 
     Server-rendered in the initial HTML and placed UNDER the table on
@@ -1367,17 +1396,18 @@ def _ros_how_to_use_html() -> str:
     2026-11-20), and the guidance lives where a reader lands after
     scanning the ranks. Copy states the one standing ROS truth, the
     same sentence the header explainer uses: the order is each player's
-    projected points per game over the next four weeks, games left and
+    projected points per game over the window span the header names
+    (``span``, from _ros_window_span), games left and
     the bye are information only and never an ordering input, and no
     per-game number or value is displayed, so rank gaps are not point
     gaps and close ranks are one tier.
     """
-    return """
+    return f"""
   <div class="static-section" style="max-width:860px;margin:28px auto 0;text-align:left;">
     <h2 class="static-section-title">How to use these ROS rankings</h2>
     <p>
       These rankings are ordered by each player's projected points
-      <strong>per game</strong> over the next four weeks, and that projection
+      <strong>per game</strong> over {span}, and that projection
       leads the order. A player is not dropped below a lesser per-game player
       because his bye is still ahead of him or because he has fewer games
       left: expected games and the bye are information shown on the board,
@@ -1567,6 +1597,7 @@ def build_ros_rankings_body(ros_payload: dict, value_table: list[dict],
 
     window_txt = (f"Weeks {start_week} to {end_week}" if start_week
                   else "the rest of the season")
+    window_span = _ros_window_span(start_week, end_week)
     if pos_filter:
         title = f"ROS {pos_filter} Rankings {year}"
         subtitle = f"{window_txt} · Full PPR · Updated {updated}"
@@ -1716,7 +1747,7 @@ def build_ros_rankings_body(ros_payload: dict, value_table: list[dict],
 
   {empty_state_html}
 
-  {_ros_analysis_html(pos_filter)}
+  {_ros_analysis_html(pos_filter, window_span)}
 
   <div class="rnk-table-wrap">
     <table class="rnk-table rnk-table-ros" data-sortable>
@@ -1733,7 +1764,7 @@ def build_ros_rankings_body(ros_payload: dict, value_table: list[dict],
       </tbody>
     </table>
   </div>
-  {_ros_how_to_use_html()}
+  {_ros_how_to_use_html(window_span)}
   <div class="static-section" style="max-width:860px;margin:24px auto 0;text-align:center;">
     <p style="font-size:14px;color:var(--text-muted);">These are the same rankings as the Rest of Season mode on the live board, with Stretch and Playoff windows:</p>
     <a href="/players" style="display:inline-block;padding:12px 28px;border-radius:8px;background:var(--accent);color:#fff;font-size:15px;font-weight:700;text-decoration:none;">Open the live Player Rankings</a>
