@@ -549,9 +549,18 @@ _TOP_MOVERS_SWAP_SCRIPT = """
 """
 
 
+# Rows shown per side on the Top Movers board. The route fetches a much
+# deeper candidate pool than this (see top_movers_page) and the board
+# takes its rows only AFTER the _should_skip_mover eligibility filter
+# runs, so rows the board never shows (draft picks, K/DEF, unresolved
+# names) can never crowd eligible players out of the board.
+_TOP_MOVERS_BOARD_LIMIT = 20
+
+
 def build_risers_fallers_body(movers: dict, as_of_date: str | None = None,
                               signed_in: bool = False, days: int = 7,
-                              scoring_format: str = "dynasty") -> str:
+                              scoring_format: str = "dynasty",
+                              board_limit: int = _TOP_MOVERS_BOARD_LIMIT) -> str:
     """Weekly risers and fallers page.
 
     signed_in: when True, player names render as clickable spans that open the
@@ -569,6 +578,10 @@ def build_risers_fallers_body(movers: dict, as_of_date: str | None = None,
     toggle link preserves both ?days= and ?format= so the two toggles
     compose. Redraft history only began accruing in late October 2026, so
     the longer windows are legitimately sparse until it builds.
+
+    board_limit: rows rendered per side, applied after the eligibility
+    filter so callers may pass a deeper candidate pool than the board
+    shows (the route does exactly that).
     """
     from dashboard_services.pages.player_page import slugify
 
@@ -580,8 +593,12 @@ def build_risers_fallers_body(movers: dict, as_of_date: str | None = None,
     date_str    = as_of_date or datetime.now().strftime("%B %d, %Y")
     latest_date = movers.get("latest_date", "")
     comp_date   = movers.get("comparison_date", "")
-    risers      = [p for p in (movers.get("risers")  or []) if not _should_skip_mover(p)]
-    fallers     = [p for p in (movers.get("fallers") or []) if not _should_skip_mover(p)]
+    # Eligibility first, board size second: slicing before the skip
+    # filter lets hidden rows (e.g. draft picks, whose values can swing
+    # far harder than any player's) occupy every slot on a side and
+    # starve it to the empty state even while eligible players moved.
+    risers      = [p for p in (movers.get("risers")  or []) if not _should_skip_mover(p)][:board_limit]
+    fallers     = [p for p in (movers.get("fallers") or []) if not _should_skip_mover(p)][:board_limit]
 
     def _player_row(p: dict, direction: str) -> str:
         name   = p.get("name") or "Unknown"

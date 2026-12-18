@@ -196,7 +196,18 @@ def top_movers_page():
     scoring_format = "redraft" if str(
         request.args.get("format", "dynasty")).strip().lower() == "redraft" else "dynasty"
     try:
-        movers = get_top_movers(days=days, limit=20, min_baseline_value=5,
+        # Fetch a deep candidate pool, not just the 20 rows the board
+        # shows: get_top_movers slices to `limit` with draft picks (and
+        # K/DEF) still in the list, and the board's eligibility filter
+        # only runs afterwards. When pick values swing hard (Dec 2026:
+        # repriced ~3x in a week) the top 20 riser slots were ALL picks,
+        # the filter dropped every one, and the dynasty risers board
+        # rendered empty while fallers populated. The board builder
+        # applies its filter first and only then takes its 20 rows.
+        # get_top_movers runs the same single query whatever the limit
+        # (it slices in Python) and is cached per snapshot date, so the
+        # deeper fetch costs no extra DB work.
+        movers = get_top_movers(days=days, limit=1000, min_baseline_value=5,
                                 min_current_value=20.0, scoring_type=scoring_format,
                                 current_values=_displayed_value_map(
                                     "1qb", scoring_type=scoring_format))
