@@ -190,24 +190,27 @@ def test_overview_avail_below_in_league_in_rail():
 def test_team_pair_structure_and_usage_card():
     assert "pm-team-pair" in JS and "pm-pair-room" in JS
     assert "pm-pair-usage" in JS
-    # The usage metric is position-dependent (RB touches, QB pass attempts,
-    # WR/TE targets), so the header and last-3 label render the picked noun.
-    assert "Usage by week · ${_metric.low}" in JS
+    # Card titles stand alone in the rework (no subtitle under a title);
+    # the usage metric is position-dependent (RB touches, QB pass
+    # attempts, WR/TE targets), so the last-3 label renders the noun.
+    assert "Usage by Week" in JS
     assert "data.focus_weekly" in JS
-    # Pair rows from the mock: last-3 per-game and season high stay; the
-    # dotted snap list became the per-week grid inside the usage card.
+    # Pair rows from the mock: last-3 per-game and season high stay, in
+    # one divided two-cell summary row; the per-week detail is its own
+    # Week by Week card in the second paired row.
     assert "<span>Snap share by week</span>" not in JS
-    assert "pm-wk-grid" in JS
+    assert "pm-usage-summaries" in JS and "pm-usage-sumcell" in JS
     assert "${_metric.noun}, last " in JS
     assert "Season high" in JS
-    # The pair no longer stretches to equal height (that left a large
-    # blank box under the usage card): the right side is a stack of cards.
+    assert "pm-pair-wbw" in JS and "pm-team-pair2" in JS
+    # Both paired rows stretch to equal height; each card's content
+    # distributes to fill (room rows grow, the chart area grows, week
+    # rows spread), so neither card holds a blank area.
     assert ".pm-team-pair { display: grid; grid-template-columns: 1fr 1fr;" in CSS
     pair_rule = CSS[CSS.find(".pm-team-pair { display: grid;"):]
     pair_rule = pair_rule[:pair_rule.find("}")]
-    assert "align-items: start" in pair_rule
-    assert "pm-team-stack" in JS and ".pm-team-stack {" in CSS
-    # No stack content at all -> room card goes solo full width.
+    assert "align-items: stretch" in pair_rule
+    # A lone card in a pair goes full width.
     assert "pm-team-pair-solo" in JS and "pm-team-pair-solo" in CSS
     # Phone stacks the pair.
     pair_css = CSS[CSS.find(".pm-team-pair { display: grid;"):]

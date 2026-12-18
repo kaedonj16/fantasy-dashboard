@@ -59,10 +59,13 @@ def test_recent_form_best_game_is_green():
 
 
 def test_team_share_bar_palette():
-    # Focus player takes his position color; teammates use the blue family.
-    assert "{ WR: '#f97316', TE: '#8b5cf6' }" in JS
-    assert "'#3b82f6', '#7aa5e8', '#a8c3ef'" in JS
-    # The old neutral gray ramp is gone from the share bar.
+    # Rework (Kaedon, 2026-12-18): the share bar reads in the team's own
+    # colors from BR_TEAM_COLORS (focus in the team primary, teammates in
+    # palette steps). The old position colors / blue family are gone.
+    assert "{ WR: '#f97316', TE: '#8b5cf6' }" not in JS
+    assert "'#3b82f6', '#7aa5e8', '#a8c3ef'" not in JS
+    assert "_pmTeamPalette(data.team)" in JS
+    assert "BR_TEAM_COLORS" in JS
     share_fn = JS[JS.find("function _pmTeamShareBar"):]
     share_fn = share_fn[:share_fn.find("\n}\n")]
     assert "color-mix(in srgb, var(--text-subtle)" not in share_fn

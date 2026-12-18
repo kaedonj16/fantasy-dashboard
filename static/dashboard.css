@@ -56645,27 +56645,56 @@ a, button, [role="button"], [role="tab"], summary, label,
     padding: 0;
 }
 
-/* hero -- logo-branded, on a light surface */
+/* hero -- navy Stadium surface in both themes (the --hero-* tokens),
+   with a large faded team abbreviation watermark filling the right side */
 .pm-team-header {
     position: relative;
     display: block;
     padding: 15px 18px;
-    background: var(--card-soft);
-    border-bottom: 1px solid var(--border);
+    background: var(--hero-surface);
+    border-bottom: 1px solid var(--hero-border);
     overflow: hidden;
 }
 .pm-team-header > * { position: relative; z-index: 1; }
 .pm-team-header > .pm-team-wm {
     position: absolute;
-    right: -18px;
+    right: 6px;
     top: 50%;
     transform: translateY(-50%);
-    width: 150px;
-    height: 150px;
-    object-fit: contain;
+    font-size: 118px;
+    font-weight: 800;
+    line-height: 1;
+    letter-spacing: 0.02em;
+    color: #ffffff;
     opacity: 0.06;
     z-index: 0;
+    pointer-events: none;
 }
+.pm-team-headright {
+    margin-left: auto;
+    flex: 0 0 auto;
+    align-self: flex-start;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 8px;
+}
+.pm-team-header .pm-team-name { color: #ffffff; }
+.pm-team-header .pm-team-meta { color: rgba(255, 255, 255, 0.65); }
+.pm-team-header .pm-team-next { color: #ffffff; }
+.pm-team-header .pm-team-dvp { color: rgba(255, 255, 255, 0.65); }
+.pm-team-header .pm-team-dvp b { color: #ffffff; }
+.pm-team-header .pm-team-context-warning { color: rgba(255, 255, 255, 0.72); }
+.pm-team-header .pm-teams-page-link { color: #38bdf8; }
+.pm-team-header .pm-team-season { color: #ffffff; background: rgba(56, 189, 248, 0.16); border-color: rgba(255, 255, 255, 0.25); }
+.pm-team-header .pm-team-season-pill { background: rgba(255, 255, 255, 0.08); color: rgba(255, 255, 255, 0.78); border-color: rgba(255, 255, 255, 0.25); }
+.pm-team-header .pm-team-season-pill:hover { color: #ffffff; border-color: #38bdf8; }
+.pm-team-header .pm-team-season-pill.active { color: #ffffff; background: rgba(56, 189, 248, 0.18); border-color: #38bdf8; }
+.pm-team-header .pm-team-herostats .pm-hero-stat { background: rgba(255, 255, 255, 0.06); border-color: rgba(255, 255, 255, 0.16); }
+.pm-team-header .pm-team-herostats .pm-hero-label { color: rgba(255, 255, 255, 0.6); }
+.pm-team-header .pm-team-herostats .pm-hero-val { color: #ffffff; }
+.pm-team-header .pm-team-herostats .pm-hero-val sup { color: rgba(255, 255, 255, 0.55); }
+.pm-team-header .pm-hero-splitlbl { color: rgba(255, 255, 255, 0.65); }
 .pm-team-season {
     flex: 0 0 auto;
     align-self: flex-start;
@@ -56713,9 +56742,8 @@ a, button, [role="button"], [role="tab"], summary, label,
     background: var(--accent-soft);
     border-color: var(--accent);
 }
-.pm-team-headtop { display: flex; align-items: center; gap: 13px; }
+.pm-team-headtop { display: flex; align-items: flex-start; gap: 13px; }
 .pm-team-headtop .pm-team-header-text { flex: 1 1 auto; min-width: 0; }
-.pm-teams-page-linkrow { margin-top: 8px; }
 .pm-teams-page-link { color: var(--accent); font-size: 13px; font-weight: 600; text-decoration: none; }
 .pm-teams-page-link:hover { text-decoration: underline; }
 .pm-team-name { overflow-wrap: anywhere; }
@@ -56775,21 +56803,13 @@ a, button, [role="button"], [role="tab"], summary, label,
 .pm-team-note { font-size: 11px; color: var(--text-muted); margin-top: 9px; font-style: italic; line-height: 1.5; }
 .pm-team-note b { font-style: normal; font-weight: 700; }
 
-/* offense profile -- one shared-scale dot plot */
-.pm-tp-axis { display: grid; grid-template-columns: 124px 1fr 96px; align-items: center; margin-bottom: 9px; }
-.pm-tp-ends { position: relative; height: 12px; }
-.pm-tp-ends span { position: absolute; top: 0; font-size: 11px; font-weight: 700; color: var(--text-muted); letter-spacing: 0.03em; }
-.pm-tp-ends .l { left: 0; }
-.pm-tp-ends .m { left: 50%; transform: translateX(-50%); }
-.pm-tp-ends .r { right: 0; }
+/* offense profile + O-line -- one shared rank-bar row: label, a bar
+   filled to the rank proportion (full bar = 1st of 32), ordinal + value */
 .pm-tp-row { display: grid; grid-template-columns: 124px 1fr 96px; align-items: center; padding: 7px 0; }
 .pm-tp-row + .pm-tp-row { border-top: 1px solid var(--grid); }
 .pm-tp-label { font-size: 11px; font-weight: 600; color: var(--text); }
-.pm-tp-track { position: relative; height: 16px; }
-.pm-tp-base { position: absolute; top: 50%; left: 0; right: 0; height: 3px; transform: translateY(-50%); background: var(--grid); border-radius: var(--radius-sm); }
-.pm-tp-mid { position: absolute; top: 2px; bottom: 2px; left: 50%; width: 1px; background: var(--border); transform: translateX(-50%); }
-.pm-tp-fill { position: absolute; top: 50%; left: 0; height: 3px; transform: translateY(-50%); border-radius: var(--radius-sm); opacity: 0.28; }
-.pm-tp-dot { position: absolute; top: 50%; width: 13px; height: 13px; border-radius: 50%; transform: translate(-50%, -50%); border: 2px solid var(--card); }
+.pm-rb-track { position: relative; height: 8px; background: var(--grid); border-radius: var(--radius-sm); overflow: hidden; }
+.pm-rb-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: var(--radius-sm); }
 .pm-tp-end { text-align: right; font-variant-numeric: tabular-nums; }
 .pm-tp-ord { font-weight: 800; font-size: 15px; }
 .pm-tp-ord sup { font-size: 11px; }
@@ -56866,20 +56886,45 @@ a, button, [role="button"], [role="tab"], summary, label,
 .pm-troom-num.mut { color: var(--text-muted); font-weight: 600; }
 .pm-rb-mobile-details { display:none; }
 
-/* Room / Usage-by-week card pair: the room card (the role section's content)
-   and the usage card side by side at equal height; stacks on phone. */
-/* align-items: start, not stretch: the right side is a stack of cards
-   (usage, situational, week-by-week), and stretching the old single usage
-   card to the room card's height left a large blank box under it. */
-.pm-team-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; padding: 14px 18px; border-top: 1px solid var(--border); }
-.pm-team-stack { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+/* Paired card rows (Room / Usage by Week, then Week by Week / the
+   position card): both cards stretch to the same height, and each
+   card's content distributes to fill it (room rows grow evenly, the
+   usage chart area grows, week rows spread), so neither card holds a
+   blank area. Stacks on phone. */
+.pm-team-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: stretch; padding: 14px 18px; border-top: 1px solid var(--border); }
+.pm-team-pair2 { border-top: none; padding-top: 0; }
+.pm-team-fullrow { padding: 0 18px 14px; }
 .pm-team-pair-card[hidden] { display: none; }
 .pm-team-pair-solo { grid-template-columns: 1fr; }
-.pm-team-pair-card { background: var(--bg-alt); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; min-width: 0; }
+.pm-team-pair-card { background: var(--bg-alt); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; min-width: 0; display: flex; flex-direction: column; }
 .pm-team-pair-card .pm-section-header { margin-bottom: 12px; display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
-.pm-pair-room .pm-team-usage { border: none; border-radius: 0; }
+.pm-pair-room .pm-team-usage { border: none; border-radius: 0; flex: 1; }
+.pm-pair-room .pm-troom-row { flex: 1; }
+.pm-pair-room .pm-troom-head { flex: 0 0 auto; }
+.pm-pair-room .pm-room-more { display: contents; }
+.pm-pair-room .pm-room-more[hidden] { display: none; }
+.pm-pair-room .pm-room-toggle { flex: 0 0 auto; }
 .pm-usage-wk-bars { margin-bottom: 4px; }
+.pm-pair-usage .pm-recent-bars { flex: 1; align-items: stretch; }
+.pm-pair-usage .pm-recent-track { flex: 1; height: auto; min-height: 104px; }
 .pm-recent-bar.pm-bar-low { background: #46586f; }
+/* usage summaries: one divided two-cell row, label over value */
+.pm-usage-summaries { display: flex; border-top: 1px solid var(--grid); margin-top: 10px; padding-top: 9px; }
+.pm-usage-sumcell { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.pm-usage-sumcell + .pm-usage-sumcell { border-left: 1px solid var(--grid); padding-left: 12px; margin-left: 12px; }
+.pm-usage-sumcell span { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); }
+.pm-usage-sumcell b { font-size: 14px; font-weight: 800; color: var(--text); font-variant-numeric: tabular-nums; }
+/* week by week rows spread evenly to fill the paired card */
+.pm-wbw-rows { display: flex; flex-direction: column; flex: 1; }
+.pm-wbw-row { display: flex; align-items: center; gap: 10px; flex: 1; padding: 6px 0; font-size: 12.5px; }
+.pm-wbw-row + .pm-wbw-row { border-top: 1px solid var(--grid); }
+.pm-wbw-wk { flex: 0 0 auto; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); white-space: nowrap; }
+.pm-wbw-row b { font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
+/* second-row right cards: share bar centers, situational bars compact */
+.pm-pair-share { justify-content: center; }
+.pm-pair-share .pm-tshare-bar { margin-bottom: 0; }
+.pm-pair-situational .pm-usage-bars-wrap { margin: 0; }
+.pm-pair-situational .pm-tshare-bar { height: 20px; }
 /* Half-width room: tighten the room table tracks so nothing clips. The RB
    room (7 tracks full-width) uses its compact column set, the same one the
    phone layout uses: shares move to the per-row details line. */
@@ -56890,12 +56935,6 @@ a, button, [role="button"], [role="tab"], summary, label,
 .pm-team-pair:not(.pm-team-pair-solo) .pm-pair-room .pm-room-rb .pm-troom-row { grid-template-columns: 20px minmax(100px,1fr) 92px 54px 54px; }
 .pm-team-pair:not(.pm-team-pair-solo) .pm-pair-room .pm-room-rb .pm-rb-mobile-details { display: block; grid-column: 2 / -1; color: var(--text-muted); font-size: 11px; line-height: 1.35; }
 .pm-team-pair:not(.pm-team-pair-solo) .pm-pair-room .pm-room-rb .pm-troom-head .pm-rb-mobile-details { display: none; }
-/* merged per-week grid inside the usage card (the old Week by week card) */
-.pm-wk-grid { margin-top: 10px; border-top: 1px solid var(--grid); padding-top: 8px; display: grid; row-gap: 4px; font-size: 11px; font-variant-numeric: tabular-nums; }
-.pm-wk-grid .h { font-weight: 800; color: var(--text-muted); text-align: right; letter-spacing: .03em; }
-.pm-wk-grid .lab { font-weight: 700; color: var(--text-muted); }
-.pm-wk-grid .v { text-align: right; font-weight: 600; color: var(--text); }
-.pm-wk-grid .v.dim { color: var(--text-muted); font-weight: 600; }
 /* situational bars: a light segment's number renders dark to stay visible */
 .pm-usage-bar i span.dark { color: #231303; }
 /* one disclosure style in the lower sections: label left, hint pushed
@@ -57344,9 +57383,14 @@ a, button, [role="button"], [role="tab"], summary, label,
 @media (max-width: 640px) {
     .pm-team-header { padding: 14px 14px; }
     .pm-team-name { font-size: 18px; }
+    /* hero stacks: identity full width, pills + teams-page link in a
+       full-width row under it, nothing clipped */
+    .pm-team-headtop { flex-wrap: wrap; }
+    .pm-team-headright { margin-left: 0; flex: 1 1 100%; flex-direction: row; align-items: center; justify-content: space-between; }
     .pm-team-sec { padding: 14px 14px; }
     .pm-team-adv-body { padding: 0 14px 14px; }
-    .pm-tp-axis, .pm-tp-row { grid-template-columns: 74px 1fr 62px; }
+    .pm-tp-row { grid-template-columns: 74px 1fr 62px; }
+    .pm-team-fullrow { padding: 0 14px 14px; }
     .pm-team-season-pills { max-width: 42%; gap: 3px; }
     .pm-team-season-pill { font-size: 11px; padding: 3px 7px; }
     /* room table: hide the snap bar and tighten columns/gaps for name room */
