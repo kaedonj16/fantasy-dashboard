@@ -1,7 +1,9 @@
 """Guest trust and conversion fixes (2026-12-14 audit, PR B).
 
 - ROS copy: one truth everywhere on the page. Ordered by projected
-  points per game over the next four weeks; expected games is
+  points per game over the window span the header names (the span is
+  derived from the payload window, never a frozen week count);
+  expected games is
   information only and never an ordering input; no PPG or value is
   displayed. The old header claimed a weighted model and an order by
   value over replacement while the footer said the opposite.
@@ -67,13 +69,42 @@ def test_ros_copy_states_the_one_ordering_truth(pos):
 
 
 def test_ros_overall_copy_names_the_order_and_games_rule():
-    from dashboard_services.pages.dynasty_pages import build_ros_rankings_body
+    from dashboard_services.pages.dynasty_pages import (
+        _ros_window_span, build_ros_rankings_body)
 
     payload, table = _ros_payload()
     body = build_ros_rankings_body(payload, table)
-    assert "projected points per game over the next four weeks" in body
+    # The span in the copy is whatever the payload window spans
+    # (fixture: Weeks 14-17), in both explainer blocks.
+    span = _ros_window_span(payload["window"]["start_week"],
+                            payload["window"]["end_week"])
+    assert f"Weeks {payload['window']['start_week']} to " \
+           f"{payload['window']['end_week']}" in body
+    assert body.count(f"over {span}") >= 2
     assert "never moves the order" in body or "never an ordering input" in body
     assert "no per-game number and no value is displayed" in body
+
+
+@pytest.mark.parametrize("start,end,phrase", [
+    (14, 17, "the next four weeks"),
+    (15, 17, "the next three weeks"),
+    (16, 17, "the next two weeks"),
+    (17, 17, "the next one week"),
+])
+def test_ros_copy_span_tracks_the_window(start, end, phrase):
+    from dashboard_services.pages.dynasty_pages import build_ros_rankings_body
+
+    payload, table = _ros_payload()
+    payload["window"] = {"start_week": start, "end_week": end}
+    body = build_ros_rankings_body(payload, table)
+    assert f"Weeks {start} to {end}" in body
+    assert f"projected points per game over {phrase}" in body
+    assert f"<strong>per game</strong> over {phrase}" in body
+    # No stale count survives anywhere on the page.
+    for other in ("the next four weeks", "the next three weeks",
+                  "the next two weeks", "the next one week"):
+        if other != phrase:
+            assert other not in body
 
 
 # ── 2. Positional ROS empty state ────────────────────────────────────────
