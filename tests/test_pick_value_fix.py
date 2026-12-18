@@ -164,6 +164,143 @@ def test_write_pick_values_first_run_unclamped(monkeypatch, tmp_path):
     assert written["sf"]["2027_1_mid"] == 1000.0
 
 
+# ── (d) Write-layer band vs external prior (2026-12-18 recurrence) ─────────
+#
+# The Dec 8-18 recurrence: the daily cron ran the pre-fix build until
+# Dec 17, and even on current code the uniform-scale exemption let the
+# pick file ratchet ~+19%/day (2028 1st Mid 230.8 -> 940.5) because the
+# solve's band runs BEFORE the anchor normalization / SF re-anchor,
+# whose uniform factors multiply the pick slice past the band. The
+# write layer is the last boundary before values persist and feed back
+# as the next run's file, so _write_pick_values now re-bands every
+# real-prior pick to [MIN_LIFT, MAX_LIFT] x its external prior after
+# the clamp/exemption math.
+
+_KEYS5 = ["2027_1_early", "2027_1_mid", "2027_1_late",
+          "2027_2_early", "2027_2_mid"]
+
+
+def _seed_prev_file(tmp_path, value=100.0, keys=_KEYS5):
+    (tmp_path / "pick_values_wls_latest.json").write_text(json.dumps({
+        "date": "2026-12-17",
+        "1qb": {k: value for k in keys},
+        "sf": {k: value for k in keys},
+    }), encoding="utf-8")
+
+
+def _read_written(tmp_path):
+    return json.loads(
+        (tmp_path / "pick_values_wls_latest.json").read_text(encoding="utf-8"))
+
+
+def _priors_at(value, keys=_KEYS5):
+    return {k: {"1qb": value, "sf": value} for k in keys}
+
+
+def test_band_to_external_prior_helper():
+    from data_building.trade_intel.trade_value_model import (
+        _band_to_external_prior,
+    )
+
+    assert _band_to_external_prior(1000.0, 300.0) == 375.0   # capped +25%
+    assert _band_to_external_prior(10.0, 300.0) == 225.0     # floored -25%
+    assert _band_to_external_prior(300.0, 300.0) == 300.0    # inside: free
+    assert _band_to_external_prior(1000.0, None) == 1000.0   # no prior: free
+    assert _band_to_external_prior(1000.0, 0.0) == 1000.0    # unusable: free
+
+
+def test_exempt_uniform_rescale_is_still_banded_to_prior(monkeypatch, tmp_path):
+    import data_building.trade_intel.trade_value_model as tvm
+
+    _seed_prev_file(tmp_path, 100.0)
+    monkeypatch.setattr(tvm, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(tvm, "DAILY_MOVE_CAP", 0.10)
+
+    new = {k: 130.0 for k in _KEYS5}  # uniform +30%: exempt from the clamp
+    tvm._write_pick_values(new, dict(new), pick_priors=_priors_at(100.0))
+
+    written = _read_written(tmp_path)
+    # Not 130 (the exemption no longer escapes the band) and not 110
+    # (the ±10% ladder): the band ceiling 1.25 x prior lands in one write.
+    assert all(written["1qb"][k] == 125.0 for k in _KEYS5)
+    assert all(written["sf"][k] == 125.0 for k in _KEYS5)
+
+
+def test_uniform_drift_compounding_stops_at_the_band(monkeypatch, tmp_path):
+    """The Dec 8-18 signature, replayed: every day the solve emits the
+    previous file x 1.19 uniformly (the anchor-scale feedback), priors
+    anchored externally at 230. Without the write band the file reaches
+    ~940 in 11 days; with it, writes pin at 1.25 x prior and stay."""
+    import data_building.trade_intel.trade_value_model as tvm
+
+    _seed_prev_file(tmp_path, 230.0)
+    monkeypatch.setattr(tvm, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(tvm, "DAILY_MOVE_CAP", 0.10)
+    priors = _priors_at(230.0)
+
+    written = None
+    for _day in range(11):
+        prev = _read_written(tmp_path)
+        inflated = {k: round(prev["1qb"][k] * 1.19, 2) for k in _KEYS5}
+        tvm._write_pick_values(inflated, dict(inflated), pick_priors=priors)
+        written = _read_written(tmp_path)
+        assert all(written["1qb"][k] <= 287.5 for k in _KEYS5)
+        assert all(written["sf"][k] <= 287.5 for k in _KEYS5)
+    # Pinned exactly at the band ceiling, not still climbing.
+    assert all(written["1qb"][k] == 287.5 for k in _KEYS5)
+
+
+def test_legit_rescale_moves_with_prior_and_lands_in_one_write(
+        monkeypatch, tmp_path):
+    """#3738's case, preserved: an anchor/scale correction moves the
+    external priors WITH the board (here 100 -> 300). The uniform +200%
+    write is exempt from the ladder AND inside the moved band, so it
+    lands whole in a single write."""
+    import data_building.trade_intel.trade_value_model as tvm
+
+    _seed_prev_file(tmp_path, 100.0)
+    monkeypatch.setattr(tvm, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(tvm, "DAILY_MOVE_CAP", 0.10)
+
+    new = {k: 300.0 for k in _KEYS5}
+    tvm._write_pick_values(new, dict(new), pick_priors=_priors_at(300.0))
+
+    written = _read_written(tmp_path)
+    assert all(written["1qb"][k] == 300.0 for k in _KEYS5)
+    assert all(written["sf"][k] == 300.0 for k in _KEYS5)
+
+
+def test_keys_without_a_prior_keep_the_old_exemption(monkeypatch, tmp_path):
+    import data_building.trade_intel.trade_value_model as tvm
+
+    _seed_prev_file(tmp_path, 100.0)
+    monkeypatch.setattr(tvm, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(tvm, "DAILY_MOVE_CAP", 0.10)
+
+    new = {k: 130.0 for k in _KEYS5}
+    # Priors supplied for an unrelated key only: the five real keys are
+    # floor-only, so the scale-change exemption behaves exactly as before.
+    tvm._write_pick_values(new, dict(new),
+                           pick_priors={"2029_3_mid": {"1qb": 50.0,
+                                                       "sf": 50.0}})
+    written = _read_written(tmp_path)
+    assert all(written["1qb"][k] == 130.0 for k in _KEYS5)
+
+
+def test_uniform_crash_is_floored_at_the_band(monkeypatch, tmp_path):
+    import data_building.trade_intel.trade_value_model as tvm
+
+    _seed_prev_file(tmp_path, 100.0)
+    monkeypatch.setattr(tvm, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(tvm, "DAILY_MOVE_CAP", 0.10)
+
+    new = {k: 40.0 for k in _KEYS5}  # uniform -60%: exempt, but banded
+    tvm._write_pick_values(new, dict(new), pick_priors=_priors_at(100.0))
+
+    written = _read_written(tmp_path)
+    assert all(written["1qb"][k] == 75.0 for k in _KEYS5)
+
+
 # ── (c) use_wls_overlay=False is honored ────────────────────────────────────
 
 def _wls_only_dir(tmp_path):
