@@ -30,6 +30,56 @@ from typing import Any, Callable, Dict, List, Optional
 MODE_WEEKLY = "weekly"
 MODE_OFFSEASON = "offseason"
 
+# ── Breakout call week cutoff (Kaedon, 2026-12-18) ──────────────────────────
+# A late-season "breakout" call is not a prediction any more, it just
+# re-sells production that already happened. New players may only be
+# called through Week 11; Weeks 12-14 may only continue players who
+# already had a surfaced call; from Week 15 on no new weekly snapshot
+# is generated at all. Grading of earlier calls is unaffected: it runs
+# off the persisted snapshots in weekly_grading, not off this gate.
+LAST_NEW_CALL_WEEK = 11
+LAST_MONITOR_WEEK = 14
+
+PHASE_NEW_CALLS = "new_calls"
+PHASE_MONITOR_ONLY = "monitor_only"
+PHASE_STOPPED = "stopped"
+
+
+def breakout_week_phase(week) -> str:
+    """Cutoff phase for the week a snapshot is being generated FOR.
+
+    Keyed on the call/as_of week being generated, never on today's
+    date, so historical and backfill runs follow the same rule as the
+    live run that originally produced that week."""
+    try:
+        week = int(week)
+    except (TypeError, ValueError):
+        return PHASE_STOPPED
+    if week <= LAST_NEW_CALL_WEEK:
+        return PHASE_NEW_CALLS
+    if week <= LAST_MONITOR_WEEK:
+        return PHASE_MONITOR_ONLY
+    return PHASE_STOPPED
+
+
+def filter_results_for_week_cutoff(results, cutoff_week, prior_call_player_ids):
+    """Apply the week cutoff to scored results before publication.
+
+    Returns (kept, dropped). Weeks <= LAST_NEW_CALL_WEEK keep every
+    result unchanged; monitor-only weeks keep only players in
+    ``prior_call_player_ids`` (players with a surfaced call in an
+    earlier week); stopped weeks keep nothing."""
+    phase = breakout_week_phase(cutoff_week)
+    results = list(results or [])
+    if phase == PHASE_NEW_CALLS:
+        return results, []
+    if phase == PHASE_STOPPED:
+        return [], results
+    prior = {str(pid) for pid in (prior_call_player_ids or set())}
+    kept = [r for r in results if str(r.get("player_id") or "") in prior]
+    dropped = [r for r in results if str(r.get("player_id") or "") not in prior]
+    return kept, dropped
+
 # Regular-season game dates in a week's schedule file look like "20250904".
 _SCHEDULE_DIR = os.path.join("cache", "schedule")
 
@@ -416,6 +466,9 @@ def run_weekly_breakout(
     summary: Dict[str, Any] = {
         "season": season, "mode": context.mode, "cutoff_week": cutoff,
         "scoring_version": SCORING_VERSION, "as_of_date": context.as_of_date.isoformat(),
+        "cutoff_phase": breakout_week_phase(cutoff),
+        "last_new_call_week": LAST_NEW_CALL_WEEK,
+        "last_monitor_week": LAST_MONITOR_WEEK,
     }
     for _key, _value in (run_detail_extra or {}).items():
         summary.setdefault(_key, _value)
@@ -445,6 +498,28 @@ def run_weekly_breakout(
             summary["reason"] = f"refresh failed: {exc}"
             return summary
 
+    # ── week cutoff: stopped weeks generate no snapshot at all ──────────────
+    # Checked AFTER the refresh above so the weekly metrics the grading
+    # hook (calculate_breakouts main, which runs grading regardless of
+    # this summary's status) reads for matured earlier calls stay fresh.
+    if breakout_week_phase(cutoff) == PHASE_STOPPED:
+        reason = (
+            f"week {cutoff} is past the breakout cutoff: new calls end at "
+            f"week {LAST_NEW_CALL_WEEK}, monitor-only ends at week "
+            f"{LAST_MONITOR_WEEK}; no weekly breakout snapshot generated"
+        )
+        print(f"[weekly_breakout] {reason}")
+        weekly_store.record_run(
+            season, cutoff, mode=context.mode, status="skipped",
+            weeks_covered=weeks_covered,
+            detail={**summary, "reason": reason},
+            as_of_date=context.as_of_date,
+        )
+        summary["status"] = "skipped"
+        summary["reason"] = reason
+        summary["records_saved"] = 0
+        return summary
+
     # ── candidate universe: skill players on active rosters ──────────────────
     if players_index_override is not None:
         players_index = players_index_override
@@ -455,6 +530,15 @@ def run_weekly_breakout(
         previous_scores = weekly_store.load_previous_week_scores(season, cutoff)
     except Exception:
         previous_scores = {}
+    # Monitor-only weeks (12-14): the set of players who already had a
+    # surfaced call in an earlier week. Only they may be published.
+    prior_call_player_ids = set()
+    if breakout_week_phase(cutoff) == PHASE_MONITOR_ONLY:
+        try:
+            prior_call_player_ids = weekly_store.load_prior_call_player_ids(
+                season, cutoff)
+        except Exception:
+            prior_call_player_ids = set()
 
     if full_players_override is not None:
         full_players: Dict[str, Any] = full_players_override
@@ -657,6 +741,27 @@ def run_weekly_breakout(
             }
         results.append(res)
 
+    # ── week cutoff: monitor-only weeks drop brand-new players ──────────────
+    # Scoring above is unchanged; the gate sits at the surfacing /
+    # persistence layer, where the prior-call set is queryable, so a
+    # Week 12-14 snapshot can only continue existing calls.
+    results, cutoff_dropped = filter_results_for_week_cutoff(
+        results, cutoff, prior_call_player_ids)
+    cutoff_detail = {
+        "phase": breakout_week_phase(cutoff),
+        "last_new_call_week": LAST_NEW_CALL_WEEK,
+        "last_monitor_week": LAST_MONITOR_WEEK,
+        "prior_call_players": len(prior_call_player_ids),
+        "excluded_new_players": len(cutoff_dropped),
+    }
+    if cutoff_dropped:
+        print(
+            f"[weekly_breakout] week cutoff ({cutoff_detail['phase']}, "
+            f"week {cutoff}): excluded {len(cutoff_dropped)} player(s) "
+            "with no prior surfaced call"
+        )
+    telemetry["cutoff_excluded_new_players"] = len(cutoff_dropped)
+
     # ── coverage: how many scored candidates had each signal ─────────────────
     n = len(results) or 1
     with_snap = sum(1 for r in results if r["signals"].get("snap_share", {}).get("available"))
@@ -718,7 +823,7 @@ def run_weekly_breakout(
             season, cutoff, mode=context.mode, status="stale",
             candidates_scored=scanned, records_saved=0, weeks_covered=weeks_covered,
             detail={**summary, "baseline_coverage": coverage_detail,
-                    "score_distribution": distribution,
+                    "score_distribution": distribution, "week_cutoff": cutoff_detail,
                     "note": "no candidates scored; previous snapshot preserved"},
             as_of_date=context.as_of_date,
         )
@@ -731,6 +836,7 @@ def run_weekly_breakout(
                       "baseline_coverage": coverage_detail,
                       "score_distribution": distribution,
                       "classifications": _class_counts(results),
+                      "week_cutoff": cutoff_detail,
                       "pipeline_telemetry": telemetry}
     try:
         saved = weekly_store.publish_weekly_snapshot(
@@ -752,7 +858,7 @@ def run_weekly_breakout(
     telemetry["inserted_rows"] = saved
     summary.update(status="completed", candidates_scanned=scanned, records_saved=saved,
                    coverage=coverage, baseline_coverage=coverage_detail,
-                   score_distribution=distribution,
+                   score_distribution=distribution, week_cutoff=cutoff_detail,
                    classifications=_class_counts(results), pipeline_telemetry=telemetry)
     # Warm the board + track-record payload caches (in-process here, shared
     # across web workers via Redis) while the publishing process is already
