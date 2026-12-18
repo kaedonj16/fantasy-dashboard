@@ -321,6 +321,7 @@ def board_client(monkeypatch):
     import dashboard_services.subscriptions as subs
     import routes.user_pages_bp as bp_mod
     import utils.cross_league_actions as cla
+    import utils.projections as projections
     import utils.utils as uu
     from dashboard_services import portfolio_board as pb
 
@@ -349,6 +350,14 @@ def board_client(monkeypatch):
     monkeypatch.setattr(subs, "has_premium_for_viewer", lambda *a, **k: True)
     monkeypatch.setattr(ds_api, "get_nfl_players", lambda *a, **k: dict(_PLAYERS))
     monkeypatch.setattr(uu, "load_week_schedule", lambda season, week: [])
+    # The scan's start-score bundle path otherwise calls the LIVE Sleeper
+    # projections fetch (utils.projections.fetch_week_projections, via
+    # data_cache) for every week on a cold disk cache: seconds of network
+    # per week, which intermittently blew _completed_board's 8s poll and
+    # flaked test_waiver_pairing_facts_and_drop_pairing on CI. {} is the
+    # fetch's own failure fallback, which the scan already tolerates.
+    monkeypatch.setattr(projections, "fetch_week_projections",
+                        lambda *a, **k: {})
     monkeypatch.setattr(injury_return, "weeks_out_for_player",
                         lambda pid: None)
     monkeypatch.setattr(cla, "select_waiver_add",
