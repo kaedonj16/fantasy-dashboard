@@ -48463,7 +48463,7 @@ a.rz-demo-link:hover {
     transform: none;
     display: inline-flex;
 }
-@media (max-width: 560px) {
+@media (max-width: 640px) {
     /* Phone: the drive text shrinks slightly and keeps a right reserve
        so the out-of-flow pill never overlaps it; the block stays
        exactly two rows. */
@@ -48475,7 +48475,7 @@ a.rz-demo-link:hover {
     .rz-fb-drive-wrap .rz-boxscore-btn { font-size: 0; padding: 5px 9px; min-height: 28px; }
     .rz-fb-drive-wrap .rz-boxscore-btn .rz-boxscore-ico { font-size: 16px; }
 }
-@media (max-width: 400px) {
+@media (max-width: 375px) {
     /* Narrow phones: one more step down so the summary row still fits
        beside the icon pill on a single line. */
     .rz-fb-drive-wrap .rz-fb-drive { font-size: 9.5px; padding-right: 40px; }
@@ -66428,7 +66428,7 @@ button.mb-fld-link {
 /* Rail credit: hidden except at <=400px, where it takes the column
    credit's place under TOTAL (see the phone blocks below). */
 .rz-clip-rail-src { display: none; }
-@media (max-width: 560px) {
+@media (max-width: 640px) {
     /* Phone (Kaedon's approved mock fix, 2026-12-17): Watch never
        gets its own row. The body grid pairs the compact Watch pill
        with the stat/contributor block -- its bottom sits on the XP
@@ -66462,7 +66462,7 @@ button.mb-fld-link {
         white-space: nowrap;
     }
 }
-@media (max-width: 400px) {
+@media (max-width: 375px) {
     /* At 360 the contributor line is one nowrap unit wider than the
        paired column, so it overflowed under the pill. Let it wrap
        inside its own cell instead (and shrink the pill one step):
