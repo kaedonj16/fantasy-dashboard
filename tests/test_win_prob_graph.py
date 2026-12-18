@@ -1048,3 +1048,102 @@ process.exit(0);
             fh.write(harness)
         res = subprocess.run(["node", fp], capture_output=True, text=True, timeout=25)
     assert res.returncode == 0, res.stderr or res.stdout
+
+
+# ── scrub readouts: popover only, top chip removed (Kaedon 2026-12-18)
+# On scrub, THREE places used to update to the hovered point: the top
+# ride chip, the popover, and the bottom corner percentages. Rulings:
+# only the popover shows the hovered point, the corners are the "now"
+# readout and stay on the latest point for the whole scrub, and the
+# top chip is not necessary at all -- it is removed entirely (the
+# current percentages live in the corners and the card header).
+
+def test_scrub_updates_popover_only_chip_removed_corners_stay_current():
+    wpg = _wpg_js()
+    show = wpg[wpg.index("function showPop(el, st, pixPoint)"):]
+    show = show[:show.index("function nearestPix")]
+    # The hovered point still drives the popover itself (its time,
+    # team rows and score line are built from p inside showPop).
+    assert "m-wpg-pop-time" in show
+    assert "m-wpg-pop-score" in show
+    # showPop must never write the bottom corner legend: no
+    # updateLegend call in the hover path at all. renderChart,
+    # refreshNumbers and hidePop own the corners and always feed
+    # them the latest point.
+    assert "updateLegend" not in show
+    # The top ride chip is GONE: no element, no writes to it anywhere
+    # in the client module, and no CSS rule for it.
+    assert "m-wpg-ride" not in wpg
+    css = (_ROOT / "static" / "dashboard.css").read_text(encoding="utf-8")
+    assert ".m-wpg-ride" not in css
+    # hidePop still pins the corners back to the last point.
+    hide = wpg[wpg.index("function hidePop(el, st)"):]
+    hide = hide[:hide.index("function showPop")]
+    assert "updateLegend(el, st, st.pix[st.pix.length - 1].src)" in hide
+    # A numbers refresh updates the corners even mid-hover (they are
+    # the now readout; the old !st.pinned guard existed only because
+    # showPop used to drive them to the hovered point).
+    assert "if (!st.pinned) updateLegend" not in wpg
+    assert "updateLegend(el, st, body.points[body.points.length - 1]);" in wpg
+
+
+def test_showpop_node_behavior_popover_only():
+    """Behavioral (node): the real showPop, run against a fake DOM,
+    writes the HOVERED point into the popover, creates NO top chip
+    element (it was removed entirely), and never touches the corner
+    legend elements at all."""
+    import os
+    import shutil
+    import subprocess
+    import tempfile
+
+    if shutil.which("node") is None:
+        pytest.skip("Node.js not available")
+    if os.environ.get("SKIP_NODE") == "1":
+        pytest.skip("node skipped")
+    wpg = _wpg_js()
+    body = wpg[wpg.index("function esc(s)"):]
+    body = body[:body.index("function nearestPix")]
+    harness = (
+        "var W = 640, H = 400;\n"
+        "var window = {};\n"
+        "var document = { createElement: function () { return "
+        "{ className: '', textContent: '', style: {} }; } };\n"
+        + body + r"""
+var pop = { innerHTML: '', className: '', hidden: true, offsetWidth: 180, offsetHeight: 90,
+  style: { setProperty: function () {} }, classList: { toggle: function () {} } };
+var stage = { clientWidth: 640, clientHeight: 400, _added: 0,
+  querySelector: function () { return null; },
+  appendChild: function (n) { this._added += 1; } };
+var legL = { textContent: 'NOWL' }, legR = { textContent: 'NOWR' };
+var el = { querySelector: function (sel) {
+  if (sel === '.m-wpg-pop') return pop;
+  if (sel === '.m-wpg-stage') return stage;
+  if (sel === '[data-wpg-leg-l]') return legL;
+  if (sel === '[data-wpg-leg-r]') return legR;
+  return null; } };
+var lastSrc = { left_prob: 0.30, ts: 1760000000, left_pts: 40, right_pts: 55 };
+var st = { el: el, svg: null, H: 400, pinned: null,
+  data: { teams: { left: { name: 'Lefties' }, right: { name: 'Righties' } } },
+  pix: [{ src: { left_prob: 0.5, ts: 1759900000, left_pts: 0, right_pts: 0 } }, { src: lastSrc }] };
+var hovered = { x: 100, y: 200, src: { left_prob: 0.08, ts: 1760000000, left_pts: 10.4, right_pts: 21.84, key: null } };
+showPop(el, st, hovered);
+// Popover shows the HOVERED point: 8% / 92% and its score line.
+if (pop.hidden !== false) process.exit(2);
+if (pop.innerHTML.indexOf('8%') === -1) process.exit(3);
+if (pop.innerHTML.indexOf('92%') === -1) process.exit(4);
+if (pop.innerHTML.indexOf('10.40') === -1) process.exit(5);
+// No top chip is created or appended during the hover any more.
+if (stage._added !== 0) process.exit(6);
+// Bottom corners were never written by the hover path.
+if (legL.textContent !== 'NOWL') process.exit(8);
+if (legR.textContent !== 'NOWR') process.exit(9);
+process.exit(0);
+"""
+    )
+    with tempfile.TemporaryDirectory() as td:
+        fp = os.path.join(td, "pop_only_check.js")
+        with open(fp, "w", encoding="utf-8") as fh:
+            fh.write(harness)
+        res = subprocess.run(["node", fp], capture_output=True, text=True, timeout=25)
+    assert res.returncode == 0, res.stderr or res.stdout
