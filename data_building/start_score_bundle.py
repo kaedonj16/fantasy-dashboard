@@ -458,6 +458,14 @@ def derive_start_sit_inputs(season: int, scoring_settings: dict) -> Dict[str, di
     from the lead's absence, so no ``lead_pid`` / ``*_lead`` values
     are derived for the pair and both players score on raw inputs.
 
+    The projection cap's evidence window carries one further
+    exclusion of its own (the ramp-up exemption, Kaedon, 2026-12-17):
+    a first game back after 1+ missed team games -- identified the
+    same way the first-game-back absence count identifies a layoff --
+    is not workload evidence, so it drops out of the cap's last-4
+    window (which extends back to stay at 4 games) while remaining in
+    every form window.
+
     This is the single derivation the bundle build and the Start/Sit page's
     live fallback share, so both paths feed ``compute_start_score`` identical
     inputs. Cached per (season, scoring signature, newest stat-file mtime).
@@ -633,6 +641,33 @@ def derive_start_sit_inputs(season: int, scoring_settings: dict) -> Dict[str, di
                 return list(range(len(_weeks)))
             return [i for i, w in enumerate(_weeks) if w not in _exits]
 
+        # First-game-back weeks (the return discount's layoff, read
+        # backwards over the played list): a played week that follows
+        # 1+ missed team games since the player's previous played
+        # week is a return game -- the same identification the
+        # first-game-back absence count below makes for the layoff
+        # before the newest week (consecutive non-bye team games
+        # missed), read here against the team game calendar the
+        # injury-exit gate uses, so bye weeks sit on nobody's
+        # calendar and never count as missed. A player's first played
+        # week in the data is never a return: a debut is not a
+        # return, the same line the absence derivation draws. Only
+        # the projection cap's evidence window reads this set (see
+        # the ramp-up exemption there); the form windows keep the
+        # return game -- it is real form evidence, it is just not
+        # workload evidence of the role he returned to.
+        return_weeks: Dict[str, set] = {}
+        for _pid, _weeks in played_weeks.items():
+            _cal = team_weeks.get(teams.get(_pid) or "") or []
+            if not _cal or len(_weeks) < 2:
+                continue
+            _rets = set()
+            for _prev, _w in zip(_weeks, _weeks[1:]):
+                if any(_prev < tw < _w for tw in _cal):
+                    _rets.add(_w)
+            if _rets:
+                return_weeks[_pid] = _rets
+
         out = {}
         for pid, pts in played_points.items():
             _keep = _kept(pid)
@@ -645,7 +680,10 @@ def derive_start_sit_inputs(season: int, scoring_settings: dict) -> Dict[str, di
         # expected-points model, read from the weekly advanced-metrics
         # table the daily nflverse sync fills (see
         # _load_weekly_expected_map). The window is the same played
-        # weeks the rating's other inputs use: a played week with no
+        # weeks the rating's other inputs use, minus any first game
+        # back after an absence (the ramp-up exemption, 2026-12-17:
+        # return games are not workload evidence for the cap, and the
+        # window extends back to stay at 4 games): a played week with no
         # expected row counts 0.0 (he was on the field with no
         # opportunity), and a player whose window carries no expected
         # row at all gets no value -- no evidence, no cap. Under a
@@ -666,9 +704,27 @@ def derive_start_sit_inputs(season: int, scoring_settings: dict) -> Dict[str, di
                     if not _weeks:
                         continue
                     # The cap reads the same cleansed last-4 played
-                    # list as the form windows (injury exits out).
+                    # list as the form windows (injury exits out),
+                    # with one more exclusion of its own: the ramp-up
+                    # exemption (Kaedon, 2026-12-17). A first game
+                    # back after an absence (see ``return_weeks``) is
+                    # not workload evidence -- a snap-limited return
+                    # says nothing about the role the projection
+                    # prices -- so it drops out of the cap's window
+                    # and the window extends back over earlier played
+                    # weeks to stay at 4 games. Without it the window
+                    # for a player one game removed from a layoff is
+                    # half injury/ramp games and the same thin window
+                    # the form blend already charges gets charged a
+                    # second time by the cap (Tee Higgins, Week 15:
+                    # the group's highest projection capped on a
+                    # window of W9/W10/W11/W14, half of it the
+                    # injury-shortened W11 and the W14 return).
                     _keep = _kept(_pid)
-                    _win = [_weeks[i] for i in _keep][-4:]
+                    _rets = return_weeks.get(_pid) or ()
+                    _win_idx = [i for i in _keep
+                                if _weeks[i] not in _rets][-4:]
+                    _win = [_weeks[i] for i in _win_idx]
                     if not _win:
                         continue
                     _rows = _exp_map.get(_pid) or {}
@@ -679,8 +735,8 @@ def derive_start_sit_inputs(season: int, scoring_settings: dict) -> Dict[str, di
                     if (_tep_bonus
                             and (played_pos.get(_pid) or "").upper() == "TE"):
                         _all_recs = played_recs.get(_pid) or []
-                        _recs = [_all_recs[i] for i in _keep
-                                 if i < len(_all_recs)][-len(_win):]
+                        _recs = [_all_recs[i] for i in _win_idx
+                                 if i < len(_all_recs)]
                         if _recs:
                             _exp += _tep_bonus * (sum(_recs) / len(_recs))
                     _entry["exp_last4_ppg"] = _exp
