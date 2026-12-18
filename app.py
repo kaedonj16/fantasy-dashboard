@@ -40738,6 +40738,8 @@ def api_player_game_logs(player_id: str):
                     _adv = {
                         int(r["week"]): r for r in _aconn.execute(
                             "SELECT week, avg_depth_of_target, ybc_per_carry, "
+                            "passing_epa, cpoe, sack_rate, "
+                            "ngs_avg_intended_air_yards, "
                             f"{_xfp_col} AS xfp, broken_tackles, wopr "
                             "FROM player_weekly_advanced_metrics "
                             "WHERE player_id = %s AND season = %s",
@@ -40767,6 +40769,10 @@ def api_player_game_logs(player_id: str):
                             "xfp": _fnum(_a.get("xfp")),
                             "btk": _fnum(_a.get("broken_tackles")),
                             "wopr": _fnum(_a.get("wopr")),
+                            "pass_epa": _fnum(_a.get("passing_epa")),
+                            "cpoe": _fnum(_a.get("cpoe")),
+                            "sack_rate": _fnum(_a.get("sack_rate")),
+                            "iay": _fnum(_a.get("ngs_avg_intended_air_yards")),
                         }
         except Exception:
             logger.debug("[game_logs] advanced metrics join failed", exc_info=True)
@@ -41017,6 +41023,8 @@ def api_player_recent_form(player_id: str):
                     _adv = {
                         int(r["week"]): r for r in _aconn.execute(
                             "SELECT week, avg_depth_of_target, ybc_per_carry, "
+                            "passing_epa, cpoe, sack_rate, "
+                            "ngs_avg_intended_air_yards, "
                             f"{_xfp_col} AS xfp, broken_tackles, wopr "
                             "FROM player_weekly_advanced_metrics "
                             "WHERE player_id = %s AND season = %s",
@@ -41046,6 +41054,10 @@ def api_player_recent_form(player_id: str):
                             "xfp": _fnum(_a.get("xfp")),
                             "btk": _fnum(_a.get("broken_tackles")),
                             "wopr": _fnum(_a.get("wopr")),
+                            "pass_epa": _fnum(_a.get("passing_epa")),
+                            "cpoe": _fnum(_a.get("cpoe")),
+                            "sack_rate": _fnum(_a.get("sack_rate")),
+                            "iay": _fnum(_a.get("ngs_avg_intended_air_yards")),
                         }
         except Exception:
             logger.debug("[recent_form] advanced metrics join failed", exc_info=True)

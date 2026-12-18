@@ -6342,10 +6342,25 @@ function _buildStatsHTML(game_logs_by_year, skipHeader, positionHint, seasonTeam
   const _PASS = [
     _C('patt', 'Att', _sGet('pass_att'), _r0, 'att', 'sum'),
     _C('pcmp', 'Cmp', _sGet('pass_cmp'), _r0, '', 'sum'),
+    // Cmp% is the Passing group's deep column: derived from the same
+    // box-score stats as Y/A (no new feed), revealed by Detailed. Without
+    // a deep column anywhere in a QB's groups the Detailed toggle had
+    // nothing to reveal for QBs.
+    _C('pcmpct', 'Cmp%', _rateGet('pass_cmp', 'pass_att'), (v) => String(Math.round(v * 100)), '', 'rate', 'stat', true),
     _C('pyd', 'Yd', _sGet('pass_yd'), _r0, 'ydPass', 'sum'),
     _C('pypa', 'Y/A', _rateGet('pass_yd', 'pass_att'), _r1, 'ypaPass', 'rate'),
     _C('ptd', 'TD', _sGet('pass_td'), (v) => String(v), 'td', 'sum'),
     _C('pint', 'INT', _sGet('pass_int'), (v) => String(v), 'int', 'sum'),
+    // Detailed passing (Kaedon 2026-12-18: detailed stats for a QB mean
+    // PASSING depth, not rushing): the weekly advanced table's QB line -
+    // passing EPA (nflverse pbp), CPOE, intended air yards (NGS) and
+    // sack rate - joined onto the payload as adv by the game-logs API.
+    // src 'adv', so seasons/games without those rows hide them via _vis
+    // instead of rendering dashes.
+    _C('pepa', 'EPA', _aGet('pass_epa'), _r1, '', 'sum', 'adv', true),
+    _C('cpoe', 'CPOE', _aGet('cpoe'), (v) => (v > 0 ? '+' : '') + v.toFixed(1), '', 'avg', 'adv', true),
+    _C('iay', 'IAY', _aGet('iay'), _r1, '', 'avg', 'adv', true),
+    _C('sackpct', 'Sack%', _aGet('sack_rate'), _r1, '', 'avg', 'adv', true),
   ];
   const _RUSH = [
     _C('car', 'Car', _sGet('rush_att'), _r0, 'car', 'sum'),
@@ -6440,7 +6455,7 @@ function _buildStatsHTML(game_logs_by_year, skipHeader, positionHint, seasonTeam
     _C('dsfty', 'Sfty', _sGet('safe'), _r0, '', 'sum'),
   ];
   const _RUSH_COMPACT = ['car', 'ryd', 'rypa', 'rtd'];
-  const _RATE_BASE = { rypa: ['rush_yd', 'rush_att'], ypt: ['rec_yd', 'rec_tgt'], pypa: ['pass_yd', 'pass_att'] };
+  const _RATE_BASE = { rypa: ['rush_yd', 'rush_att'], ypt: ['rec_yd', 'rec_tgt'], pypa: ['pass_yd', 'pass_att'], pcmpct: ['pass_cmp', 'pass_att'] };
 
   // Column weights for the fixed-layout colgroup: the same per-column
   // pixel widths the glc-<key> CSS rules carried under auto layout, now
@@ -6450,7 +6465,8 @@ function _buildStatsHTML(game_logs_by_year, skipHeader, positionHint, seasonTeam
   // the table fills its wrap exactly in both states and the columns
   // stay proportional to these weights relative to each other.
   const _GL_COL_W = { pts: 52, rank: 42, snppct: 46, xfp: 42,
-    patt: 40, pcmp: 40, pyd: 46, pypa: 46, ptd: 34, pint: 38,
+    patt: 40, pcmp: 40, pcmpct: 50, pyd: 46, pypa: 46, ptd: 34, pint: 38,
+    pepa: 46, cpoe: 50, iay: 42, sackpct: 54,
     car: 38, ryd: 46, rypa: 50, carpct: 46, rtd: 34, btk: 40, rzcar: 54, ybc: 46,
     tar: 38, rec: 38, recyd: 46, rectd: 34, ypt: 50, tspct: 46, adot: 50, rztar: 54,
     wopr: 58,
@@ -6808,6 +6824,14 @@ function _buildStatsHTML(game_logs_by_year, skipHeader, positionHint, seasonTeam
       const agg = _seasonAgg(realGames);
       const d = _seasonDerived(agg);
       const team = seasonTeams[year] || seasonTeams[String(year)] || '';
+      // Season header team mark: the site's two-tone brTeamBadge (team
+      // primary field, secondary stripe) instead of plain text; the old
+      // text chip stays as the fallback when the badge helper is absent
+      // or doesn't know the team code.
+      const teamBadge = team
+        ? ((typeof window.brTeamBadge === 'function' && window.brTeamBadge(team, 'xs'))
+          || `<span class="season-team">${team}</span>`)
+        : '';
       const projPpg = projGames > 0 ? projTotalPts / projGames : 0;
 
       // Closed-row mini strip. Each value carries its average and total so the
@@ -6948,7 +6972,7 @@ function _buildStatsHTML(game_logs_by_year, skipHeader, positionHint, seasonTeam
             <div class="season-left">
               ${_chevron}
               <span class="game-log-year-title">${year} Season</span>
-              ${team ? `<span class="season-team">${team}</span>` : ''}
+              ${teamBadge}
               ${isProjection ? '<span class="game-log-proj-badge">Projected</span>' : ''}
             </div>
             ${_summaryOnly ? `<div class="mini-stats">${_stripHTML(stripItems, stripN)}</div>` : ''}

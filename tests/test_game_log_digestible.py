@@ -229,7 +229,9 @@ QB_GAMES = [
      "rank": 8,
      "stats": _zero_stats(pass_att=38, pass_cmp=27, pass_yd=290, pass_td=2,
                           pass_int=1, rush_att=3, rush_yd=12),
-     "adv": {"snap_pct": 100, "xfp": 22.7}},
+     "adv": {"snap_pct": 100, "xfp": 22.7, "carry_share": 33,
+             "rz_carries": 1, "btk": 1, "ybc": 4.0,
+             "pass_epa": 12.4, "cpoe": 5.2, "sack_rate": 6.3, "iay": 8.1}},
 ]
 
 
@@ -250,6 +252,16 @@ window._glDetailed = true;
 out.rbOn = _buildStatsHTML(RB, false, 'RB', {}, {});
 window._glDetailed = false;
 out.qb = _buildStatsHTML(QB, false, 'QB', {}, {});
+out.qbOff = out.qb;
+window._glDetailed = true;
+out.qbOn = _buildStatsHTML(QB, false, 'QB', {}, {});
+window._glDetailed = false;
+global.brTeamBadge = function (team, size) {
+  return '<span class="team-badge team-badge-' + size + '">' + team + '</span>';
+};
+out.qbBadge = _buildStatsHTML(QB, false, 'QB', { "2026": "SF" }, {});
+global.brTeamBadge = undefined;
+out.qbBadgeFallback = _buildStatsHTML(QB, false, 'QB', { "2026": "SF" }, {});
 process.stdout.write(JSON.stringify(out));
 """ % (json.dumps(RB_GAMES), json.dumps(QB_GAMES))
     res = subprocess.run(["node", "-e", driver], capture_output=True,
@@ -355,7 +367,8 @@ def test_qb_verdict_and_passing_columns():
     html = _render()["qb"]
     assert _col_headers(html) == [
         "Date", "Opp", "Pts", "Rank", "SNP%", "xFP",
-        "Att", "Cmp", "Yd", "Y/A", "TD", "INT",
+        "Att", "Cmp", "Cmp%", "Yd", "Y/A", "TD", "INT",
+        "EPA", "CPOE", "IAY", "Sack%",
         "Car", "Yd", "Yd/A", "TD",
     ]
     row = _body_rows(html)[0]
@@ -364,14 +377,57 @@ def test_qb_verdict_and_passing_columns():
     assert _wash(row[5][0]) == 1 and row[5][1] == "22.7"   # xFP
     assert _wash(row[6][0]) == 2 and row[6][1] == "38"     # Att
     assert _wash(row[7][0]) == 2 and row[7][1] == "27"     # Cmp
-    assert _wash(row[8][0]) == 2 and row[8][1] == "290"    # Pass Yd
-    assert _wash(row[9][0]) == 0                           # Y/A mid: plain
-    assert _wash(row[11][0]) == 0 and row[11][1] == "1"    # INT 1: plain
+    assert _wash(row[8][0]) == 0 and row[8][1] == "71"     # Cmp% 27/38: deep, unwash
+    assert _wash(row[9][0]) == 2 and row[9][1] == "290"    # Pass Yd
+    assert _wash(row[10][0]) == 0                          # Y/A mid: plain
+    assert _wash(row[12][0]) == 0 and row[12][1] == "1"    # INT 1: plain
+    assert row[13][1] == "12.4"                            # Passing EPA
+    assert row[14][1] == "+5.2"                            # CPOE, signed
+    assert row[15][1] == "8.1"                             # IAY
+    assert row[16][1] == "6.3"                             # Sack%
     # Rank has no season total.
     tfoot = re.search(r"<tfoot>(.*?)</tfoot>", html, re.S).group(1)
     tcells = [re.sub(r"<[^>]+>", "", t).strip()
               for t in re.findall(r"<td[^>]*>(.*?)</td>", tfoot, re.S)]
     assert tcells[3] == "-"
+    assert tcells[8] == "71"    # Cmp% total recomputes from season Cmp/Att
+    assert tcells[13] == "12.4"  # EPA total sums the weekly EPA
+
+
+@pytestmark_node
+def test_qb_detailed_toggle_states():
+    # Regression (Kaedon 2026-12-18): a QB's groups held no deep columns
+    # at all, so Detailed flipped nothing - and the depth he wants is
+    # PASSING depth, not rushing. The Passing deep set (Cmp%, EPA, CPOE,
+    # IAY, Sack%) must carry gl-deep and respond to the toggle, while
+    # QB rushing stays on the compact cut (no Car%/BTK/RZ Car/YBC even
+    # though the fixture carries adv rushing data).
+    out = _render()
+    off, on = out["qbOff"], out["qbOn"]
+    assert '<table class="game-log-table gl-adv" style="--glmin-on:' in off
+    assert '<table class="game-log-table gl-adv gl-show-detail" ' \
+           'style="--glmin-on:' in on
+    assert [g[0] for g in _grp_headers(off)] == [2, 4, 11, 4]
+    assert [g[0] for g in _grp_headers(on)] == [2, 4, 11, 4]
+    row = _body_rows(off)[0]
+    assert "gl-deep" in row[8][0]    # Cmp%
+    assert "gl-deep" in row[13][0]   # EPA
+    assert "gl-deep" in row[16][0]   # Sack%
+    assert "Car%" not in _col_headers(off)
+
+
+@pytestmark_node
+def test_season_header_team_badge():
+    # Kaedon 2026-12-18: the season header showed the team as plain
+    # text ("SF"); it must render the two-tone brTeamBadge instead,
+    # with the text chip only as fallback when the helper is absent.
+    out = _render()
+    badge = out["qbBadge"]
+    assert '<span class="team-badge team-badge-xs">SF</span>' in badge
+    assert "season-team" not in badge
+    fallback = out["qbBadgeFallback"]
+    assert '<span class="season-team">SF</span>' in fallback
+    assert "brTeamBadge(team, 'xs')" in PM_SRC
 
 
 # ── Column-width hardening (Kaedon's 2026-11-14 phone report) ──────────
@@ -384,7 +440,8 @@ def test_column_width_css_contracts():
     assert base and "text-size-adjust: 100%" in base.group(1), \
         "iOS font boosting must be off for the game-log table"
     # Every stat column key the renderer can emit has an explicit width.
-    for key in ("pts", "rank", "snppct", "xfp", "patt", "pcmp", "pyd",
+    for key in ("pts", "rank", "snppct", "xfp", "patt", "pcmp", "pcmpct",
+                "pepa", "cpoe", "iay", "sackpct", "pyd",
                 "pypa", "ptd", "pint", "car", "ryd", "rypa", "carpct",
                 "rtd", "btk", "rzcar", "ybc", "tar", "rec", "recyd",
                 "rectd", "ypt", "tspct", "adot", "rztar", "wopr"):
