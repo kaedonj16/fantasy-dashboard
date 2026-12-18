@@ -18652,7 +18652,7 @@ a.signed-home-league:hover {
     width: 100%;
     height: auto;
     touch-action: none;
-    cursor: crosshair;
+    cursor: default;
 }
 
 .m-wpg-ride {
@@ -18674,7 +18674,7 @@ a.signed-home-league:hover {
     justify-content: space-between;
     align-items: flex-start;
     gap: 12px;
-    padding: 2px 12px 0;
+    padding: 2px 12px 10px;
 }
 
 .m-wpg-leg {
@@ -18703,9 +18703,18 @@ a.signed-home-league:hover {
     color: var(--text-muted);
 }
 
+/* Window labels now sit above the legend row (Kaedon 2026-12-17), so
+   the bottom padding moved to .m-wpg-legend. */
 .m-wpg-windows {
     display: flex;
-    padding: 4px 12px 10px;
+    padding: 4px 12px 0;
+}
+
+/* A window that has not begun yet carries no label (live graphs only;
+   JS toggles this from the series' elapsed_windows). The slot stays so
+   elapsed labels keep their axis positions. */
+.m-wpg-windows span.m-wpg-win-off {
+    visibility: hidden;
 }
 
 .m-wpg-windows span {

@@ -267,6 +267,8 @@ def build_series(
     scoring_settings: Optional[dict],
     plays: List[dict],
     win_prob_fn: Optional[Callable] = None,
+    now_ts: Optional[float] = None,
+    is_final: bool = False,
 ) -> Optional[dict]:
     """Rebuild the win-probability series for one matchup.
 
@@ -277,7 +279,16 @@ def build_series(
     {points, left, right} where each point carries x (0..6 axis units),
     window, ts, left_prob, both banked totals, and, for key plays, a
     ``key`` dict {pid, name, side, pts, text}.
+
+    Live clipping (Kaedon 2026-12-17): when ``now_ts`` is given and the
+    matchup is not final, the series covers elapsed time only. Plays
+    observed after ``now_ts`` are dropped, no terminal point is carried
+    flat across future windows, and the result carries ``live: True``
+    plus ``elapsed_windows`` (Pregame + windows that have begun) so the
+    client ends the line at the last elapsed point and labels only those
+    windows. A final matchup (``is_final``) always renders the full week.
     """
+    live_clip = now_ts is not None and not is_final
     from dashboard_services import matchups as _m
 
     if win_prob_fn is None:
@@ -352,6 +363,10 @@ def build_series(
     for slot in unique:
         w = game_window.get(slot["game_id"])
         if w is None:
+            continue
+        if live_clip and float(slot["ts"] or 0) > float(now_ts):
+            # Not played yet at "now": a future window's plays (or a
+            # future play inside the current window) must not draw.
             continue
         slot["window"] = w
         placed.append(slot)
@@ -495,21 +510,39 @@ def build_series(
 
     if len(points) < 2:
         return None
-    # Terminal flat point: the line holds to the right edge at the final
-    # probability (the official final, since plays are the corrected set).
     last = points[-1]
-    points.append({
-        "x": 6.0, "window": last["window"], "ts": last["ts"],
-        "left_prob": last["left_prob"], "left_pts": last["left_pts"],
-        "right_pts": last["right_pts"], "swing": 0.0,
-        "seq_no": last["seq_no"], "key": None, "_key_info": None,
-    })
+    if not live_clip:
+        # Terminal flat point: the line holds to the right edge at the
+        # final probability (the official final, since plays are the
+        # corrected set). Live matchups get NO such point: carrying the
+        # current probability flat across windows that have not happened
+        # yet reads as a result for those windows (Kaedon 2026-12-17).
+        points.append({
+            "x": 6.0, "window": last["window"], "ts": last["ts"],
+            "left_prob": last["left_prob"], "left_pts": last["left_pts"],
+            "right_pts": last["right_pts"], "swing": 0.0,
+            "seq_no": last["seq_no"], "key": None, "_key_info": None,
+        })
     select_key_points(points)
     for p in points:
         p.pop("_key_info", None)
         p["left_prob"] = round(float(p["left_prob"]), 4)
         p["swing"] = round(float(p.get("swing") or 0.0), 4)
-    return {"points": points}
+    if live_clip:
+        elapsed = {0}
+        elapsed.update(int(p["window"]) for p in points)
+        cur_window = window_for_ts(now_ts)
+        if cur_window is not None:
+            elapsed.add(int(cur_window))
+        elapsed_windows = sorted(elapsed)
+    else:
+        elapsed_windows = list(range(len(WINDOWS)))
+    return {
+        "points": points,
+        "live": bool(live_clip),
+        "elapsed_windows": elapsed_windows,
+        "current_x": round(float(points[-1]["x"]), 4),
+    }
 
 
 def _seq_num(v: Any) -> float:
@@ -528,6 +561,8 @@ def build_matchup_graph(
     proj_map: Dict[str, float],
     scoring_settings: Optional[dict],
     plays_fetcher: Optional[Callable] = None,
+    now_ts: Optional[float] = None,
+    is_final: bool = False,
 ) -> Optional[dict]:
     """Store-backed series: pull the starters' plays for the week and
     rebuild. None when nothing was captured."""
@@ -548,4 +583,5 @@ def build_matchup_graph(
     return build_series(
         left_starters=left_starters, right_starters=right_starters,
         proj_map=proj_map, scoring_settings=scoring_settings, plays=plays,
+        now_ts=now_ts, is_final=is_final,
     )

@@ -204,6 +204,58 @@ def test_series_ignores_no_play_rows():
     assert out["points"][-1]["left_pts"] == pytest.approx(22.08)
 
 
+# ── live clipping: no future windows (Kaedon 2026-12-17) ───────────────────
+
+def _thu_sun_plays():
+    thu_game = "20260924_KC@BUF"  # Thursday 2026-09-24
+    plays = []
+    for base in _comeback_plays():
+        plays.append(base)
+    thu = _play("t1", 1, _ts(24, 20, 20), "1", "10:00", "LQB", "Left QB",
+                "KC", {"pass_yds": 12, "pass_cmp": 1, "pass_att": 1},
+                "complete 12")
+    thu["game_id"] = thu_game
+    thu2 = _play("t1", 1, _ts(24, 20, 20), "1", "10:00", "LWR", "Left WR",
+                 "KC", {"rec": 1, "rec_yds": 12}, "complete 12")
+    thu2["game_id"] = thu_game
+    return [thu, thu2] + plays
+
+
+def test_series_live_clip_drops_future_windows():
+    # "Now" is Thursday night: only the Thu plays have happened. The
+    # Sunday plays exist in the store fixture but are in the future, so
+    # they (and their windows) must not appear, and no flat terminal
+    # point may carry the current probability to the right edge.
+    now = _ts(24, 21, 0)
+    out = _series(_thu_sun_plays(), now_ts=now, is_final=False)
+    assert out is not None
+    assert out["live"] is True
+    assert out["elapsed_windows"] == [0, 1]
+    pts = out["points"]
+    assert all(p["window"] in (0, 1) for p in pts)
+    assert all(p["ts"] is None or p["ts"] <= now for p in pts)
+    assert pts[-1]["x"] < 2.0
+    assert all(p["x"] != 6.0 for p in pts)
+    # The large end percentages are the CURRENT ones: the last point is
+    # the last elapsed (Thursday) point, not a Sunday result.
+    assert pts[-1]["left_pts"] == pytest.approx(2.68)
+
+
+def test_series_final_with_now_keeps_full_graph():
+    out = _series(_comeback_plays(), now_ts=_ts(29, 12, 0), is_final=True)
+    assert out is not None
+    assert out["live"] is False
+    assert out["elapsed_windows"] == [0, 1, 2, 3, 4, 5]
+    assert out["points"][-1]["x"] == 6.0
+    assert out["points"][-1]["left_prob"] == pytest.approx(1.0)
+
+
+def test_series_no_now_keeps_full_graph_legacy():
+    out = _series(_comeback_plays())
+    assert out["live"] is False
+    assert out["points"][-1]["x"] == 6.0
+
+
 # ── key-play selection ──────────────────────────────────────────────────────
 
 def test_key_play_is_top_scorer_on_the_play():
@@ -422,6 +474,12 @@ def test_endpoint_returns_series_with_key_play(monkeypatch):
     assert body["available"] is True
     assert body["teams"]["left"]["name"] == "Left Team"
     assert body["windows"] == wpg.WINDOWS
+    # Live contract: elapsed windows + current x travel with the series
+    # (the fake statuses are empty, so the matchup is treated as live;
+    # every fixture play is in the past, so nothing is clipped away).
+    assert "elapsed_windows" in body and 0 in body["elapsed_windows"]
+    assert 2 in body["elapsed_windows"]
+    assert body["current_x"] is not None
     points = body["points"]
     assert points[0]["left_prob"] == pytest.approx(0.5, abs=0.02)
     assert points[-1]["left_prob"] == pytest.approx(1.0)
@@ -495,6 +553,52 @@ def test_popover_overflows_panel_once_expand_settles():
     # clips the bottom of a key popover taller than the chart stage.
     rule = _css_rule(css, ".m-wpg--settled .m-wpg-panel-in")
     assert "overflow: visible" in rule
+
+
+# ── client fixes: labels, cursor, hover, collapse (Kaedon 2026-12-17) ──────
+
+def test_window_labels_sit_above_percentage_row():
+    from dashboard_services.matchups import _wpg_panel_html
+
+    html = _wpg_panel_html()
+    assert html.index("m-wpg-windows") < html.index("m-wpg-legend")
+
+
+def test_graph_cursor_is_default_not_crosshair():
+    css = (_ROOT / "static" / "dashboard.css").read_text(encoding="utf-8")
+    rule = _css_rule(css, ".m-wpg-chart svg")
+    assert "cursor: default" in rule
+    assert "crosshair" not in css[css.index("/* Win % graph"):css.index(".m-wpg-pop {")]
+
+
+def test_popover_shows_on_hover_not_drag():
+    js = (_ROOT / "static" / "app.js").read_text(encoding="utf-8")
+    wpg = js[js.index("window.brWinGraph"):]
+    wpg = wpg[:wpg.index("window.brRzm")]
+    # Hover branch: pointermove with no buttons pressed and a non-touch
+    # pointer shows the popover; leaving the chart hides it.
+    assert "ev.pointerType !== 'touch' && !ev.buttons" in wpg
+    assert "pointerleave" in wpg
+
+
+def test_open_state_survives_dom_swap_rerender():
+    js = (_ROOT / "static" / "app.js").read_text(encoding="utf-8")
+    wpg = js[js.index("window.brWinGraph"):]
+    wpg = wpg[:wpg.index("window.brRzm")]
+    # Open state is kept in module memory keyed by matchup (not only on
+    # the DOM node a refresh can replace), and init restores it.
+    assert "_openKeys" in wpg
+    assert "_openKeys[compKey(el)] = true" in wpg
+    assert "delete _openKeys[compKey(el)]" in wpg
+    assert "st.restoreOpen = true" in wpg
+
+
+def test_client_clips_fill_and_labels_to_elapsed_windows():
+    js = (_ROOT / "static" / "app.js").read_text(encoding="utf-8")
+    assert "elapsed_windows" in js
+    assert "m-wpg-win-off" in js
+    css = (_ROOT / "static" / "dashboard.css").read_text(encoding="utf-8")
+    assert ".m-wpg-windows span.m-wpg-win-off" in css
 
 
 def test_key_popover_grows_with_content():
