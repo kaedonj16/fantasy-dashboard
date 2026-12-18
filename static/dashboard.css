@@ -25782,6 +25782,11 @@ td.t-g, td.t-o, td.t-r { font-weight: 700; }
 .gl-adv td.glc-xfp, .gl-adv th.glc-xfp { width: 42px; }
 .gl-adv td.glc-patt, .gl-adv th.glc-patt { width: 40px; }
 .gl-adv td.glc-pcmp, .gl-adv th.glc-pcmp { width: 40px; }
+.gl-adv td.glc-pcmpct, .gl-adv th.glc-pcmpct { width: 50px; }
+.gl-adv td.glc-pepa, .gl-adv th.glc-pepa { width: 46px; }
+.gl-adv td.glc-cpoe, .gl-adv th.glc-cpoe { width: 50px; }
+.gl-adv td.glc-iay, .gl-adv th.glc-iay { width: 42px; }
+.gl-adv td.glc-sackpct, .gl-adv th.glc-sackpct { width: 54px; }
 .gl-adv td.glc-pyd, .gl-adv th.glc-pyd { width: 46px; }
 .gl-adv td.glc-pypa, .gl-adv th.glc-pypa { width: 46px; }
 .gl-adv td.glc-ptd, .gl-adv th.glc-ptd { width: 34px; }

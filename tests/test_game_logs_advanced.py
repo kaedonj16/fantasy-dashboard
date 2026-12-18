@@ -154,6 +154,26 @@ def test_gamelog_js_has_toggle_and_grouped_table():
         assert col in js
 
 
+def test_qb_detailed_passing_feed_contract():
+    # QB Detailed is passing depth (Kaedon 2026-12-18): the game-logs API
+    # must join the weekly advanced table's QB passing line onto adv, and
+    # those columns must exist in the weekly schema the sync writes.
+    from data_building.advanced_metrics import WEEKLY_ADV_METRIC_COLS
+    for col in ("passing_epa", "cpoe", "sack_rate",
+                "ngs_avg_intended_air_yards"):
+        assert col in WEEKLY_ADV_METRIC_COLS, col
+    app_src = (ROOT / "app.py").read_text()
+    # Both adv joins (game logs + recent form) carry the QB passing keys.
+    assert app_src.count('"pass_epa": _fnum(_a.get("passing_epa"))') == 2
+    assert app_src.count('"cpoe": _fnum(_a.get("cpoe"))') == 2
+    assert app_src.count('"sack_rate": _fnum(_a.get("sack_rate"))') == 2
+    assert app_src.count(
+        '"iay": _fnum(_a.get("ngs_avg_intended_air_yards"))') == 2
+    js = _new_gamelog_js()
+    for col in ("'pepa'", "'cpoe'", "'iay'", "'sackpct'", "'pcmpct'"):
+        assert col in js, col
+
+
 def test_gamelog_js_excludes_rr_and_position_ranks():
     js = _new_gamelog_js()
     assert "'rr'" not in js and '"rr"' not in js
