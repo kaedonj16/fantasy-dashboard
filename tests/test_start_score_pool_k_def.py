@@ -25,10 +25,15 @@ opponent-total leg can nudge a defense past a near-tied projection.
 
 These tests pin all of that: K/DEF appear in by_pid / by_pos with
 score-kind values, the trimmed values are exactly projection x the
-one kept leg with the dropped legs provably ignored, the
-QB/RB/WR/TE values are byte-identical to the pre-widening pool, and
-the printed league index stays gated to the original four positions
-(no K/DEF index is printed anywhere today).
+one kept leg with the dropped legs provably ignored, and the
+QB/RB/WR/TE values are byte-identical to the pre-widening pool.
+
+The league index originally stayed gated to the four skill positions
+(no K/DEF index was printed anywhere). The 2026-12-18 alignment sweep
+(item 8) deliberately unified it: every row's %/index derives from
+the same value that seated the row, one formula for all positions,
+so K/DEF rows now carry an index computed from their trimmed pool
+values like everyone else.
 """
 import pytest
 
@@ -183,16 +188,22 @@ def test_pool_skill_values_unchanged_by_widening(monkeypatch):
         assert pool["by_pid"][f"rb{i}"] == 30.0 - 0.5 * i
 
 
-def test_league_index_stays_gated_to_skill_positions(monkeypatch):
-    _build_pool(monkeypatch)
-    # No K/DEF league index exists today and the widened pool must not
-    # invent one: the gate in start_score_league_index is unchanged.
+def test_league_index_covers_k_def_from_trimmed_pool(monkeypatch):
+    pool = _build_pool(monkeypatch)
+    # Alignment sweep (item 8): the index gate widened from the four
+    # skill positions to every pool position, so K/DEF rows resolve an
+    # index from their trimmed pool values against their own pool
+    # anchors, on the same compressed scale as skill positions.
+    def_anchor = appmod.start_score_pool_anchor(pool["by_pos"]["DEF"])
     assert appmod.start_score_league_index(
         2026, 15, {"rec": 1.0}, "DEF", 5.0, 5.0,
-        player_id="dst_sea") is None
+        player_id="dst_sea") == appmod.start_score_pct_index(
+            5.0, def_anchor)
+    k_anchor = appmod.start_score_pool_anchor(pool["by_pos"]["K"])
     assert appmod.start_score_league_index(
         2026, 15, {"rec": 1.0}, "K", 9.0, 9.0,
-        player_id="k_gano") is None
+        player_id="k_gano") == appmod.start_score_pct_index(
+            9.0, k_anchor) == 100
     # Skill positions still resolve an index from the same pool.
     assert appmod.start_score_league_index(
         2026, 15, {"rec": 1.0}, "RB", 30.0, 30.0,

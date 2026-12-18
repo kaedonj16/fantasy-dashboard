@@ -209,6 +209,11 @@ def load_week_projection(*args, **kwargs):
     return _fn(*args, **kwargs)
 
 
+def start_score_pool_scores(*args, **kwargs):
+    from app import start_score_pool_scores as _fn
+    return _fn(*args, **kwargs)
+
+
 def load_week_sched(*args, **kwargs):
     from utils.utils import load_week_sched as _fn
     return _fn(*args, **kwargs)
@@ -968,11 +973,96 @@ def _roster_start_sit(bundle, entities, pack, tools, entry_for, raw_proj):
         pack["available"] = False
         pack["missing"] = "no projections are available for your roster this week"
         return []
+    # Start-score overlay: the solver must run on the same scores the
+    # candidates in this pack are ranked by, not raw projections (the
+    # proj solver's pick used to override the start-score ranking in
+    # the same answer). Pool first when the app is already loaded in
+    # this process and holds a warm pool for the week (a cold pool
+    # build does DB work this fail-open path must not trigger); the
+    # per-player compute_start_score values the named path uses are
+    # the fallback score source.
+    score_map: dict[str, float] = {}
+    try:
+        import sys as _sys
+        _app = _sys.modules.get("app")
+        _season = bundle.get("season") or ctx.get("season")
+        _week = bundle.get("week") or ctx.get("current_week")
+        _cache = getattr(_app, "_SS_POOL_CACHE", {}) if _app is not None else {}
+        _warm = any(
+            isinstance(_k, tuple) and len(_k) >= 2
+            and str(_k[0]) == str(_season) and str(_k[1]) == str(_week)
+            for _k in _cache)
+        if _app is not None and _warm and _season and _week:
+            _pool = start_score_pool_scores(
+                _season, _week,
+                ctx.get("raw_scoring_settings")
+                or ctx.get("scoring_settings")) or {}
+            if _pool.get("kind") == "score":
+                score_map = {
+                    str(k): float(v)
+                    for k, v in (_pool.get("by_pid") or {}).items()
+                    if v is not None}
+    except Exception:
+        score_map = {}
+    if not score_map:
+        for pid in eligible:
+            if pid not in proj_map:
+                continue
+            try:
+                _e = entry_for(pid)
+            except Exception:
+                continue
+            if _e and _e.get("start_score") is not None:
+                try:
+                    score_map[pid] = float(_e["start_score"])
+                except (TypeError, ValueError):
+                    pass
+    # Exclusions the other advice surfaces apply: a seriously hurt
+    # bench player is never promoted, and a player whose game has
+    # kicked off can be neither side of a decision.
+    _serious = {"OUT", "IR", "PUP", "NFI", "SUSPENDED"}
+    excluded_bench = {
+        pid for pid in eligible
+        if pid not in set(starters)
+        and str(_player_info(pid, index).get("injury_status") or "")
+        .strip().upper() in _serious}
+    locked_pids: set = set()
+    try:
+        from utils.game_status import game_has_started as _ghs_a
+        # The module's own schedule shim (the same source the entry
+        # builder reads opponents and byes from).
+        _games = load_week_sched(
+            int(bundle.get("season") or ctx.get("season") or 0),
+            int(bundle.get("week") or ctx.get("current_week") or 0)) or []
+        _started_teams = set()
+        for _g in _games:
+            if isinstance(_g, dict) and _ghs_a(_g):
+                for _side in ("home", "away"):
+                    _t = str(_g.get(_side) or "").upper()
+                    if _t:
+                        _started_teams.add(_t)
+        if _started_teams:
+            for pid in eligible:
+                _tm = str(_player_info(pid, index).get("team") or "").upper()
+                if _tm in _started_teams:
+                    locked_pids.add(pid)
+    except Exception:
+        locked_pids = set()
+    solver_map = {
+        pid: score_map.get(pid, float(proj))
+        for pid, proj in proj_map.items()
+        if pid not in excluded_bench and pid not in locked_pids}
+    # Locked and excluded starters stay in the solver map: they are
+    # pinned to their slots by prefer_starters and filtered out of the
+    # decisions below, never benched by the solver's say-so.
+    for pid in starters:
+        if pid in proj_map and pid not in solver_map:
+            solver_map[pid] = score_map.get(pid, float(proj_map[pid]))
     try:
         from utils.lineup_slots import canonicalize_slot, slot_eligible_positions
         from utils.lineups import assign_fixed_lineup, assign_optimal_lineup
-        optimal = assign_optimal_lineup(proj_map, pos_map, roster_positions,
-                                        list(proj_map), prefer_starters=starters)
+        optimal = assign_optimal_lineup(solver_map, pos_map, roster_positions,
+                                        list(solver_map), prefer_starters=starters)
         actual = assign_fixed_lineup(starters, pos_map, roster_positions) or []
         tools.append("utils.lineups.assign_optimal_lineup")
     except Exception:
@@ -990,17 +1080,63 @@ def _roster_start_sit(bundle, entities, pack, tools, entry_for, raw_proj):
     def _at(assign, i):
         return assign[i] if 0 <= i < len(assign) else None
 
-    # Per-slot decisions: the optimal lineup benches a current starter
-    # for a bench player at that slot.
+    # Decisions from the SET difference between the optimal and actual
+    # lineups: a bench player the solver starts, paired with a current
+    # starter it benches. (Per-index diffing misreads the solver when
+    # it rearranges starters within a position group — the promoted
+    # player can land in a same-position slot while a retained starter
+    # slides to the flex.) Gains are priced on the same scale that
+    # seated them: when both sides carry a start score the gain is the
+    # score gap and the 0.5 coin-flip floor applies; a pair that is
+    # not both-scored falls back to the projection comparison for that
+    # pair only. Locked players appear on neither side.
+    _opt_set = {p for p in opt_assign if p}
+    _opt_slot = {p: slots[i] for i, p in enumerate(opt_assign) if p}
+    _act_slot = {p: slots[i] for i, p in enumerate(actual) if p}
+    _ins = [p for p in opt_assign
+            if p and p not in starter_set and p not in locked_pids]
+    _outs = [p for p in actual
+             if p and p not in _opt_set and p not in locked_pids]
     decisions = []
-    for i, slot in enumerate(slots):
-        inc = _at(opt_assign, i)
-        out = _at(actual, i)
-        if inc and inc not in starter_set:
+    _remaining_outs = list(_outs)
+    for inc in _ins:
+        out = None
+        slot_label = _opt_slot.get(inc)
+        if _remaining_outs:
+            def _out_rank(cand_out):
+                a_slot = _act_slot.get(cand_out)
+                if a_slot and a_slot == _opt_slot.get(inc):
+                    return 0
+                if a_slot and pos_map.get(inc) in (
+                        slot_eligible_positions(a_slot) or set()):
+                    return 1
+                return 2
+
+            out = min(_remaining_outs, key=_out_rank)
+            _remaining_outs.remove(out)
+            _a_slot = _act_slot.get(out)
+            if _a_slot and pos_map.get(inc) in (
+                    slot_eligible_positions(_a_slot) or set()):
+                slot_label = _a_slot
+        if inc in score_map and (out is None or out in score_map):
+            gain = score_map.get(inc, 0.0) - (
+                score_map.get(out, 0.0) if out else 0.0)
+            if gain < 0.5:
+                continue
             decisions.append({
-                "slot": slot, "in_player_id": inc, "out_player_id": out,
-                "gain": round(proj_map.get(inc, 0.0)
-                              - (proj_map.get(out, 0.0) if out else 0.0), 1),
+                "slot": slot_label, "in_player_id": inc,
+                "out_player_id": out,
+                "gain": round(gain, 1), "gain_basis": "start_score",
+            })
+        else:
+            gain = proj_map.get(inc, 0.0) - (
+                proj_map.get(out, 0.0) if out else 0.0)
+            if gain <= 0:
+                continue
+            decisions.append({
+                "slot": slot_label, "in_player_id": inc,
+                "out_player_id": out,
+                "gain": round(gain, 1), "gain_basis": "projection",
             })
     decisions.sort(key=lambda d: -d["gain"])
 

@@ -907,7 +907,10 @@ def build_scout_body(ctx: dict) -> str:
             tval = _pivot_value(target["pid"], target["proj"])
             scored = bpid in score_by_pid and target["pid"] in score_by_pid
             gain = bval - tval
-            floor = 0.5 if scored else 0.0
+            # One floor on both paths: a sub-0.5 edge is a coin flip,
+            # not a move, whether it was priced on start score or (when
+            # either side is unscored) on projection.
+            floor = 0.5
             if gain > floor and (best_pivot is None or gain > best_pivot[0]):
                 best_pivot = (gain, bname, bval, target, tval, scored)
         if best_pivot is not None:

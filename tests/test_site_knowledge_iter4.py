@@ -142,7 +142,11 @@ def test_watch_fill_in_is_bench_never_a_starter():
 
     ns = _load(
         "dashboard_services/ai/front_office_report.py",
-        ("_inj_canonical", "_is_serious_designation", "_watch_text"),
+        # _fill_pick/_fo_score_map ride along: the alignment sweep made
+        # _watch_text pick its fill-in through the shared score-first
+        # helper instead of its own max-by-value.
+        ("_inj_canonical", "_is_serious_designation", "_watch_text",
+         "_fill_pick", "_fo_score_map"),
         {"safe_float": lambda v: float(v or 0), "html": _html,
          "_SERIOUS_DESIGNATIONS": (
              "IR", "PUP", "NFI", "SUSP", "SUS", "OUT", "DOUBTFUL", "NA")})

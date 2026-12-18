@@ -837,6 +837,7 @@ def pick_waiver_push_candidate_for_roster(
     is_sf: bool = False,
     calendar_need: dict | None = None,
     roster_values_by_pid: dict | None = None,
+    score_by_pid: dict | None = None,
 ) -> dict | None:
     """Personalized waiver push pick for ONE roster (2026-12-08).
 
@@ -845,12 +846,19 @@ def pick_waiver_push_candidate_for_roster(
     teaser; the Waivers page does the full lineup math): a candidate
     survives only if his position is a real need for this roster — a
     calendar/room starter hole, a room deficit, or he clears the
-    room's weakest starter value by x1.05 (the selector's own stash
-    bar). QB follows the shared coverage rule: a covered room gets no
-    QB push, period. Hole fills rank ahead of value; the rest rank by
-    value. Returns the candidate dict with ``fills_hole`` set to the
-    hole position it fills (or None), or None when nothing fits —
-    no push is better than a wrong push.
+    room's weakest starter bar. QB follows the shared coverage rule:
+    a covered room gets no QB push, period. Hole fills rank ahead of
+    the rest; the rest rank by the gate metric.
+
+    Gate metric (alignment sweep): when ``score_by_pid`` carries this
+    week's start scores, the bar is the weakest starter's START SCORE
+    and the candidate must beat it on that scale — the old gate used
+    model (dynasty) value x1.05 while the copy claimed the add "fills
+    your hole this week", a this-week claim a value gate cannot make.
+    Value remains the fallback gate (and the tiebreak) for candidates
+    or rooms the pool did not score. Returns the candidate dict with
+    ``fills_hole`` set to the hole position it fills (or None), or
+    None when nothing fits — no push is better than a wrong push.
     """
     roster_pids = [str(p) for p in (roster_pids or [])]
     if not roster_pids or not pool:
@@ -879,6 +887,24 @@ def pick_waiver_push_candidate_for_roster(
                 values_by_pid=roster_values_by_pid)
         return rooms[pos]
 
+    scores = {}
+    if score_by_pid:
+        for _k, _v in score_by_pid.items():
+            try:
+                if _v is not None:
+                    scores[str(_k)] = float(_v)
+            except (TypeError, ValueError):
+                continue
+    score_rooms: dict = {}
+
+    def _score_room(pos):
+        if pos not in score_rooms:
+            score_rooms[pos] = position_room_detail(
+                roster_pids, positions_by_pid, injured_by_pid,
+                roster_positions or [], position=pos,
+                values_by_pid=scores)
+        return score_rooms[pos]
+
     survivors = []
     for cand in pool:
         pos = str(cand.get("position") or "").upper()
@@ -893,7 +919,16 @@ def pick_waiver_push_candidate_for_roster(
                 _cval = float(cand.get("value") or 0)
             except (TypeError, ValueError):
                 _cval = 0.0
-            if room.get("deficit"):
+            _cpid = str(cand.get("player_id") or cand.get("id") or "")
+            _cscore = scores.get(_cpid)
+            _sweak = None
+            if scores and _cscore is not None:
+                _sweak = _score_room(pos).get("weakest_starter_value")
+            if _cscore is not None and _sweak is not None:
+                # Score gate: the candidate must out-score the room's
+                # weakest starter this week (the starts-now bar).
+                ok = _cscore > float(_sweak)
+            elif room.get("deficit"):
                 # A deficit alone is weak evidence (the flex slot is
                 # counted against every eligible position), so the
                 # candidate must also beat the room's weakest starter;
@@ -906,8 +941,12 @@ def pick_waiver_push_candidate_for_roster(
             survivors.append((0 if hole else 1, cand, pos if hole else None))
     if not survivors:
         return None
-    survivors.sort(key=lambda t: (t[0], -float(t[1].get("value") or 0),
-                                  str(t[1].get("player_id") or "")))
+    survivors.sort(key=lambda t: (
+        t[0],
+        -scores.get(str(t[1].get("player_id") or t[1].get("id") or ""), -1.0)
+        if scores else -float(t[1].get("value") or 0),
+        -float(t[1].get("value") or 0),
+        str(t[1].get("player_id") or "")))
     _tier, pick, hole_pos = survivors[0]
     out = dict(pick)
     out["fills_hole"] = hole_pos
@@ -2385,7 +2424,9 @@ def rank_team_waiver_suggestions(candidates, *, owned_ids=None, roster_pids=None
                                  budget_remaining=None, competing_holes=None,
                                  limit=None, require_team=False,
                                  hard_exclude_serious=False,
-                                 starting_role_by_pid=None) -> list:
+                                 starting_role_by_pid=None,
+                                 score_map=None,
+                                 locked_starter_pids=None) -> list:
     """The shared team-waiver selector (item 6). See module note above for
     the gate order. ``quality_bar_fn`` is the caller's format bar
     (digest/FO own the tables); when it is absent a value floor plus
@@ -2669,7 +2710,9 @@ def rank_team_waiver_suggestions(candidates, *, owned_ids=None, roster_pids=None
                     pid, pos, roster_pids, weekly,
                     {**positions_by_pid, pid: pos}, list(roster_positions),
                     droppable_pids=list(roster_pids),
-                    speculative_upside=spec)
+                    locked_starter_pids=locked_starter_pids,
+                    speculative_upside=spec,
+                    week0_score_map=score_map)
                 outcome = ev.outcome
                 ev_starts = bool(getattr(ev, "starts_now", False))
                 if outcome == "hold":
@@ -3483,6 +3526,7 @@ def evaluate_pickup(candidate_pid: str,
                     droppable_pids: Optional[Iterable] = None,
                     locked_starter_pids: Optional[Iterable] = None,
                     speculative_upside: float = 0.0,
+                    week0_score_map: Optional[Dict[str, float]] = None,
                     ) -> PickupEvaluation:
     """Evaluate a pickup across one or more weeks and classify the outcome.
 
@@ -3493,6 +3537,15 @@ def evaluate_pickup(candidate_pid: str,
     ``covered=False`` marks a week with no usable projections; it is reported as
     missing coverage rather than silently scored as zero (item 2). Week 0 drives
     the this-week decision; the covered weeks are summed for the horizon gain.
+
+    ``week0_score_map`` (optional) carries this week's blended start
+    scores for the candidate and roster. When the candidate AND the
+    starter he would displace are both scored, the this-week verdict
+    (starts_now, week_gain, outcome) is decided on the score scale
+    with the same 0.5 floor, so a pickup the Start/Sit board fades is
+    not sold as a starter here; the horizon legs stay on projections
+    (multi-week PPG is a different question). When either side is
+    unscored the week-0 projection path decides, unchanged.
 
     ``speculative_upside`` (0..1) lets a promising player surface as a ``stash``
     even with no current lineup gain, without ever claiming an improvement it
@@ -3552,6 +3605,36 @@ def evaluate_pickup(candidate_pid: str,
     week_gain = float(wk0_res["best_after"]) - float(wk0_res["before"])
 
     starts_now = bool(wk0_res["starts_now"])
+    week0_basis = "projection"
+    if week0_score_map:
+        _scores = {}
+        for _k, _v in week0_score_map.items():
+            try:
+                if _v is not None:
+                    _scores[str(_k)] = float(_v)
+            except (TypeError, ValueError):
+                continue
+        _cand = str(candidate_pid)
+        if _cand in _scores:
+            _wk0_pm = wk0.get("pts_map") or {}
+            _score_pm = {
+                pid: _scores.get(pid, float(_wk0_pm.get(pid) or 0.0))
+                for pid in set(_wk0_pm) | {_cand}}
+            _score_res = evaluate_pickup_week(
+                candidate_pid, candidate_pos, roster_pids, _score_pm,
+                positions, roster_positions,
+                droppable_pids=[drop_pid] if drop_pid else droppable_pids,
+                locked_starter_pids=locked_starter_pids)
+            _replaces = _score_res.get("replaces_pid")
+            if (_score_res["best_after"] is not None
+                    and (_replaces is None or str(_replaces) in _scores)):
+                # Both sides of the this-week decision are scored:
+                # the score scale decides it.
+                wk0_res = _score_res
+                week_gain = (float(_score_res["best_after"])
+                             - float(_score_res["before"]))
+                starts_now = bool(_score_res["starts_now"])
+                week0_basis = "start_score"
     outcome = _classify_outcome(week_gain, horizon_gain, starts_now,
                                 wk0_res["roster_full"], drop_pid,
                                 speculative_upside, wk0_res["drop_points"])
@@ -3571,8 +3654,57 @@ def evaluate_pickup(candidate_pid: str,
             "after_add": wk0_res["after_add"],
             "best_after": wk0_res["best_after"],
             "roster_full": wk0_res["roster_full"],
+            "week0_basis": week0_basis,
         },
     )
+
+
+def game_locked_starter_pids(season, week, starter_pids, teams_by_pid) -> list:
+    """Starters whose NFL game has already kicked off this week.
+
+    These are the pids ``evaluate_pickup`` must pin (a locked starter
+    can be neither dropped nor benched by the solver). Fail-open: any
+    schedule problem returns an empty list.
+    """
+    try:
+        from utils.lineups import locked_teams_for_week
+        locked = locked_teams_for_week(int(season), int(week))
+    except Exception:
+        return []
+    if not locked:
+        return []
+    teams = {str(k): str(v or "").upper() for k, v in (teams_by_pid or {}).items()}
+    return [str(p) for p in (starter_pids or [])
+            if teams.get(str(p)) in locked]
+
+
+def pool_score_map(season, week, scoring_settings) -> dict:
+    """This week's start-score map from the app pool, or {}.
+
+    App-process only: when the app module is already loaded, its pool
+    is the same one Start/Sit reads (cached, TTL'd); a slim caller
+    without the app loaded gets no map and the projection path decides,
+    rather than importing the monolith from a utility module.
+    """
+    import sys as _sys
+    _app = _sys.modules.get("app")
+    if _app is None or not season or not week:
+        return {}
+    try:
+        _pool = _app.start_score_pool_scores(
+            int(season), int(week), scoring_settings) or {}
+    except Exception:
+        return {}
+    if _pool.get("kind") != "score":
+        return {}
+    out = {}
+    for _k, _v in (_pool.get("by_pid") or {}).items():
+        try:
+            if _v is not None:
+                out[str(_k)] = float(_v)
+        except (TypeError, ValueError):
+            continue
+    return out
 
 
 def _classify_outcome(week_gain: float, horizon_gain: float, starts_now: bool,
@@ -4262,6 +4394,33 @@ _STREAM_SCORE_CAP = 155.0
 _STREAM_SCORE_NODATA = 75.0
 
 
+def _trimmed_stream_value(position, proj, *, implied_total=None,
+                          opp_implied_total=None, weather_kind=None):
+    """Trimmed start score for a streaming K/DEF (the #3784 trim).
+
+    DEF keeps only the inverted opponent-total Vegas leg, K keeps
+    only the weather leg, every other input neutralized, exactly as
+    the pool and the Start/Sit page score them. ``proj`` is the
+    player's week projection; when the feed has none, a 1.0 base
+    prices the leg alone so the ranking still follows the leg rather
+    than a raw implied total. Returns None when the scorer is
+    unavailable (slim test doubles), leaving the caller on its
+    previous implied-total order.
+    """
+    try:
+        from utils.start_sit import compute_start_score
+        score, _factors, _demotion = compute_start_score(
+            float(proj) if proj else 1.0,
+            implied_total=implied_total if position == "DEF" else None,
+            opp_implied_total=opp_implied_total if position == "DEF" else None,
+            weather_kind=weather_kind if position == "K" else None,
+            position=position,
+        )
+        return float(score)
+    except Exception:
+        return None
+
+
 def stream_score(implied, *, lower_is_better: bool) -> float:
     """Map a Vegas implied total onto the waiver composite scale.
 
@@ -4394,6 +4553,31 @@ def _streaming_targets(ctx, season, current_week, players_index, limit):
         except (TypeError, ValueError):
             return None
 
+    def _weather_kind(team):
+        tag = (conditions.get(team) or {}).get("weather")
+        if isinstance(tag, dict):
+            return tag.get("kind")
+        return tag
+
+    # Week projections for the trimmed scores (pid-keyed; DEF pids are
+    # team abbreviations). Fail-open to leg-only pricing.
+    _stream_wk_map: dict = {}
+    _stream_scoring = ctx.get("raw_scoring_settings") or {}
+    try:
+        from utils.data_cache import load_week_projection as _lwp_stream
+        _stream_wk_map = _lwp_stream(season, target_week) or {}
+    except Exception:
+        _stream_wk_map = {}
+
+    def _proj_for(pid, pos):
+        if not _stream_wk_map:
+            return None
+        try:
+            from utils.projections import weekly_projection_points as _wpp_s
+            return _wpp_s(_stream_wk_map, pid, _stream_scoring, pos)
+        except Exception:
+            return None
+
     def _matchup(team):
         opp = opponent_map.get(team)
         if not opp:
@@ -4422,10 +4606,20 @@ def _streaming_targets(ctx, season, current_week, players_index, limit):
                 "player_id": t, "name": f"{t} D/ST", "position": "DEF", "team": t,
                 "opponent": opp, "matchup": label, "opp_implied": opp_imp,
                 "stream_score": stream_score(opp_imp, lower_is_better=True),
+                "start_score": _trimmed_stream_value(
+                    "DEF", _proj_for(t, "DEF"),
+                    opp_implied_total=opp_imp),
                 "target_week": target_week, "early_grab": early_grab,
             })
-        rows.sort(key=lambda d: (d["opp_implied"] is None,
-                                 d["opp_implied"] if d["opp_implied"] is not None else 99.0))
+        if any(d["start_score"] is not None for d in rows):
+            # Trimmed start score (projection x inverted opponent-total
+            # leg) is the ranking; the implied total breaks ties.
+            rows.sort(key=lambda d: (
+                -(d["start_score"] if d["start_score"] is not None else -1.0),
+                d["opp_implied"] if d["opp_implied"] is not None else 99.0))
+        else:
+            rows.sort(key=lambda d: (d["opp_implied"] is None,
+                                     d["opp_implied"] if d["opp_implied"] is not None else 99.0))
         defense = rows[:limit]
 
     # ── Kickers: free-agent Ks on teams playing this week, ranked by their own
@@ -4441,9 +4635,25 @@ def _streaming_targets(ctx, season, current_week, players_index, limit):
             if not t or t not in teams or pid in rostered:
                 continue
             cand.append((pid, (meta or {}).get("name") or f"Player {pid}", t, _implied(t)))
-        cand.sort(key=lambda x: (x[3] is None, -(x[3] if x[3] is not None else 0.0)))
-        seen_team = set()
+        # Rank by the trimmed start score (projection x weather leg
+        # only): a kicker in a wind game drops below a lower-implied
+        # kicker in calm weather, exactly as Start/Sit scores him. The
+        # implied total is only the tiebreak (and the whole order when
+        # the scorer is unavailable).
+        _k_scored = []
         for pid, name, t, imp in cand:
+            _k_scored.append((
+                pid, name, t, imp,
+                _trimmed_stream_value("K", _proj_for(pid, "K"),
+                                      weather_kind=_weather_kind(t))))
+        if any(c[4] is not None for c in _k_scored):
+            _k_scored.sort(key=lambda x: (
+                -(x[4] if x[4] is not None else -1.0),
+                -(x[3] if x[3] is not None else 0.0)))
+        else:
+            _k_scored.sort(key=lambda x: (x[3] is None, -(x[3] if x[3] is not None else 0.0)))
+        seen_team = set()
+        for pid, name, t, imp, kscore in _k_scored:
             if t in seen_team:
                 continue
             seen_team.add(t)
@@ -4452,6 +4662,7 @@ def _streaming_targets(ctx, season, current_week, players_index, limit):
                 "player_id": pid, "name": name, "position": "K", "team": t,
                 "opponent": opp, "matchup": label, "own_implied": imp,
                 "stream_score": stream_score(imp, lower_is_better=False),
+                "start_score": kscore,
                 "target_week": target_week, "early_grab": early_grab,
             })
             if len(kicker) >= limit:
