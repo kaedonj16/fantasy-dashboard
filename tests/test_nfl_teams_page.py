@@ -443,6 +443,14 @@ def test_page_tabs_use_canonical_tab_strip_and_solid_legend():
     for wash in ("#22c55e18", "#84cc1618", "#f59e0b18", "#ef444418"):
         assert wash not in legend
     assert "width:28px;height:14px" in PAGE_SRC
+    # Legend/key sits on the same row as the view tabs, not on its own
+    # row below them: one flex row wraps both, legend flush right.
+    assert 'class="nt-tabrow"' in html
+    row = html.split('class="nt-tabrow"', 1)[1].split('id="ntListWrap"', 1)[0]
+    assert 'id="ntTabs"' in row and 'class="nt-legend"' in row
+    assert row.index('id="ntTabs"') < row.index('class="nt-legend"')
+    assert ".nt-tabrow{{display:flex;align-items:center" in PAGE_SRC
+    assert ".nt-legend{{display:flex;align-items:center;justify-content:flex-end;gap:6px;margin:0" in PAGE_SRC
 
 
 def test_page_source_adv_metrics_table_markup():
