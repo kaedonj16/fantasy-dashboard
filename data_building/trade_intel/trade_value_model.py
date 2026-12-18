@@ -1166,7 +1166,21 @@ def _pick_scale_change(values: dict, prev: dict) -> bool:
     return near / len(ratios) >= 0.8
 
 
-def _write_pick_values(pick_values_1qb: dict[str, float], pick_values_sf: dict[str, float]) -> None:
+def _band_to_external_prior(value: float, prior) -> float:
+    """Bound a written pick value to [MIN_LIFT, MAX_LIFT] x its real
+    external prior — the same ±25% band the solve applies via
+    _band_pick_values. Returns the value unchanged when there is no
+    usable prior (floor-only keys keep the existing clamp behavior)."""
+    if prior is None:
+        return value
+    prior = float(prior)
+    if prior <= 0:
+        return value
+    return min(max(float(value), prior * MIN_LIFT), prior * MAX_LIFT)
+
+
+def _write_pick_values(pick_values_1qb: dict[str, float], pick_values_sf: dict[str, float],
+                       pick_priors: dict | None = None) -> None:
     """
     Write WLS-derived pick values to a JSON file consumed by load_pick_value_table().
     Keys are in load_pick_value_table() format: '{year}_{rd}_{bucket}'.
@@ -1183,6 +1197,26 @@ def _write_pick_values(pick_values_1qb: dict[str, float], pick_values_sf: dict[s
     both are scaled by the same factor, so the clamp cannot flip a pick
     between 1QB and SF), and a uniform table-wide scale change is exempt
     (see _pick_scale_change) instead of laddering at the cap for days.
+
+    Final guard (2026-12-18): whatever the clamp/exemption decided, a
+    value with a REAL external prior is re-banded to
+    [MIN_LIFT, MAX_LIFT] x that prior before it is written. The solve's
+    own band (_band_pick_values) runs BEFORE the anchor normalization
+    and the SF re-anchor, and those uniform factors multiply the pick
+    slice too — so banded solve outputs could still land ~1.2x over the
+    band, and with the scale-change exemption waiving the ±10% clamp the
+    file ratcheted ~+19%/day from Dec 8-18 (2028 1st Mid: 230.8 ->
+    940.5) while every served surface priced the same pick at 218.5.
+    The exemption's legitimate case survives: a genuine rescale moves
+    the external priors with the board (DP priors are normalized off
+    the board tops; pick-stats are trade-derived), so the corrected
+    level sits inside the band and lands in one write, unladdered. What
+    the band refuses is a uniform drift AWAY from the external anchor —
+    which is exactly the compounding signature, and it is refused every
+    day, so the drift cannot accumulate. Keys with no real prior
+    (floor-only) are untouched by this pass. pick_priors maps
+    '{year}_{rd}_{bucket}' -> {"1qb": float|None, "sf": float|None},
+    resolved exactly as the solve resolves them (_pick_prior_lookup).
     """
     prev_1qb, prev_sf = _read_prev_pick_values()
     exempt_1qb = _pick_scale_change(pick_values_1qb, prev_1qb)
@@ -1203,6 +1237,17 @@ def _write_pick_values(pick_values_1qb: dict[str, float], pick_values_sf: dict[s
                 clamped_1qb[k] = v1 if exempt_1qb else _clamp_to_prev(v1, prev_1qb.get(k))
             if vsf is not None:
                 clamped_sf[k] = vsf if exempt_sf else _clamp_to_prev(vsf, prev_sf.get(k))
+
+    if pick_priors:
+        for key, priors in pick_priors.items():
+            if not isinstance(priors, dict):
+                continue
+            if key in clamped_1qb:
+                clamped_1qb[key] = round(_band_to_external_prior(
+                    clamped_1qb[key], priors.get("1qb")), 2)
+            if key in clamped_sf:
+                clamped_sf[key] = round(_band_to_external_prior(
+                    clamped_sf[key], priors.get("sf")), 2)
 
     today = date.today().isoformat()
     payload = {"date": today, "1qb": clamped_1qb, "sf": clamped_sf}
@@ -1782,7 +1827,17 @@ def run_trade_value_model(
             logger.info("  %-25s  %.2f  (prior: %.2f)", k,
                         pick_vals_1qb[k], ext_pick_values.get(k, 0))
 
-        _write_pick_values(pick_vals_1qb, pick_vals_sf)
+        # The write layer re-bands every real-prior pick to its external
+        # prior (see _write_pick_values): pass the same prior resolution
+        # the solve banded against, keyed by the file's lookup format.
+        write_priors = {}
+        for key in pick_keys:
+            p1 = _pick_prior_lookup(key, "1qb")
+            psf = _pick_prior_lookup(key, "sf")
+            if p1 is not None or psf is not None:
+                write_priors[key[len("pick_"):]] = {"1qb": p1, "sf": psf}
+        _write_pick_values(pick_vals_1qb, pick_vals_sf,
+                           pick_priors=write_priors)
         logger.info("[trade_value_model] Done - %d players + %d pick buckets updated.", n, len(pick_keys))
         return {
             "written":      n,
