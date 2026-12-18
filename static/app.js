@@ -38165,7 +38165,7 @@ function setupFunAwardsGrid() {
         : (p.team || '–') + _availMetaSuffix(p);
       return `
           <div class="nav-search-result" data-idx="${i}" data-ns-kind="player" data-ns-pid="${p.id}" data-ns-name="${p.name.replace(/"/g, '&quot;')}">
-            <img class="nav-search-avatar" src="${_hiResHeadshot(p.headshot, 80)}" data-raw="${p.headshot}" alt="" loading="lazy"
+            <img class="nav-search-avatar" src="${_hiResHeadshot(p.headshot, 110)}" data-raw="${p.headshot}" alt="" loading="lazy"
                  onerror="this.style.visibility='hidden'" />
             <div class="nav-search-info">
               <div class="nav-search-name">${p.name}</div>
@@ -38249,7 +38249,7 @@ function setupFunAwardsGrid() {
       if (matches.length) {
         playerHtml = matches.map((p, i) => `
           <div class="nav-search-result" data-idx="${i}" data-ns-kind="player" data-ns-pid="${p.id}" data-ns-name="${p.name.replace(/"/g, '&quot;')}">
-            <img class="nav-search-avatar" src="${_hiResHeadshot(p.headshot, 80)}" data-raw="${p.headshot}" alt="" loading="lazy"
+            <img class="nav-search-avatar" src="${_hiResHeadshot(p.headshot, 110)}" data-raw="${p.headshot}" alt="" loading="lazy"
                  onerror="this.style.visibility='hidden'" />
             <div class="nav-search-info">
               <div class="nav-search-name">${p.name}</div>
