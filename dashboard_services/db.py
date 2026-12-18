@@ -45,6 +45,7 @@ except Exception:  # pragma: no cover - dependency missing
 
 _pool = None
 _pool_pid = None
+_pool_url = None
 _pool_lock = threading.Lock()
 
 
@@ -153,23 +154,36 @@ def _check_pooled_conn(conn: psycopg.Connection) -> None:
 def _get_pool():
     """Lazily build a process-local connection pool, fork-safe under gunicorn
     ``--preload``: a pool created in the master before fork must never be shared
-    across worker processes, so we rebuild when the pid changes."""
-    global _pool, _pool_pid
+    across worker processes, so we rebuild when the pid changes.
+
+    The cached pool is also keyed on the DATABASE_URL it was built from.
+    A pool built while the URL pointed somewhere else (in the test suite:
+    a test that setenv's a dummy DATABASE_URL and happens to trigger the
+    first build, possibly via a background thread racing that window)
+    must not serve the rest of the process: every checkout against a
+    dead URL burns the full pool timeout x get_conn's retries (~93s),
+    and fail-soft callers pay it on every call, which is what wedged
+    the integration suite at the 30-minute job timeout on 2026-12-17.
+    When the URL is unset, get_database_url() raises exactly as it does
+    on a first build, so no stale pool is ever served."""
+    global _pool, _pool_pid, _pool_url
     pid = os.getpid()
-    if _pool is not None and _pool_pid == pid:
+    url = get_database_url()
+    if _pool is not None and _pool_pid == pid and _pool_url == url:
         return _pool
     with _pool_lock:
-        if _pool is not None and _pool_pid == pid:
+        if _pool is not None and _pool_pid == pid and _pool_url == url:
             return _pool
-        # New process: build a fresh pool bound to this pid. Abandon (do NOT
-        # close) any inherited pool -- closing would disturb the parent's sockets.
+        # New process or new URL: build a fresh pool bound to this pid and
+        # URL. Abandon (do NOT close) any inherited pool -- closing would
+        # disturb the parent's sockets.
         # Sized for WEB_THREADS request threads per gunicorn worker, plus
         # headroom for background threads (notification cron, portfolio
         # refresh). The pool is per worker process: 2 workers x 8 = 16 max
         # connections total, well within the Postgres plan limit.
         max_size = int(os.getenv("DB_POOL_MAX", str(int(os.getenv("WEB_THREADS", "4")) + 4)))
         _pool = ConnectionPool(
-            get_database_url(),
+            url,
             min_size=1,
             max_size=max(2, max_size),
             kwargs={"row_factory": dict_row},
@@ -181,6 +195,7 @@ def _get_pool():
             open=True,
         )
         _pool_pid = pid
+        _pool_url = url
         return _pool
 
 
