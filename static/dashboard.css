@@ -18285,14 +18285,6 @@ a.signed-home-league:hover {
     padding: 0 12px 10px;
 }
 
-/* Playoff "what you need" line: the live sweat under the win bar. */
-.m-need-line {
-    padding: 0 12px 10px;
-    font-size: 13px;
-    font-weight: 700;
-    color: var(--text);
-}
-
 /* Sunday drama: lead-change moment banner (live weeks) and archived turning
    points (completed weeks), rendered between the win bar and the body. */
 .m-drama-flip {

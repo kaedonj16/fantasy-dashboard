@@ -3184,44 +3184,6 @@ def _matchup_games_in_progress(m: dict, status_by_pid: dict) -> bool:
     return False
 
 
-def playoff_need_line(viewer_pts, opp_pts, viewer_left_names,
-                      opp_left_names) -> str:
-    """The live playoff sweat, in one plain line, or "" when there is
-    no live sweat to state.
-
-    ``viewer_left_names`` / ``opp_left_names`` are the not-yet-started
-    starters on each side. The needed number is the current deficit
-    plus 0.1: displayed scores carry one decimal, so deficit + 0.1 is
-    the smallest displayed total that passes the other side. Trailing
-    with nobody left, leading with the opponent out of players, and a
-    tie all read as no line (the matchup is decided or level, and the
-    win bar already says so).
-    """
-    try:
-        mine = float(viewer_pts)
-        theirs = float(opp_pts)
-    except (TypeError, ValueError):
-        return ""
-    viewer_left = [str(n) for n in (viewer_left_names or []) if n]
-    opp_left = [str(n) for n in (opp_left_names or []) if n]
-    if mine < theirs:
-        if not viewer_left:
-            return ""
-        need = round(theirs - mine + 0.1, 1)
-        if len(viewer_left) == 1:
-            return f"Need {need:.1f} from {viewer_left[0]}"
-        return f"Need {need:.1f} from your {len(viewer_left)} remaining players"
-    if mine > theirs:
-        if not opp_left:
-            return ""
-        need = round(mine - theirs + 0.1, 1)
-        if len(opp_left) == 1:
-            return f"Opponent needs {need:.1f} from {opp_left[0]} to pass you"
-        return (f"Opponent needs {need:.1f} from their {len(opp_left)} "
-                "remaining players to pass you")
-    return ""
-
-
 # ── Win % graph (expanding win bar) ─────────────────────────────────────
 # The win bar grows in place into a one-line win-probability graph rebuilt
 # from saved ScoreZone plays (dashboard_services.win_prob_graph, served by
@@ -3314,7 +3276,6 @@ def render_matchup_slide(
         live_week_stats: Optional[dict] = None,
         win_prob_out: Optional[dict] = None,
         schedule_lookup: Optional[dict] = None,
-        playoff_need: bool = False,
         platform: Optional[str] = None,
 ) -> str:
     """One slide with rows like:
@@ -4470,72 +4431,6 @@ def render_matchup_slide(
                         "sunday drama flip check failed", exc_info=True,
                     )
 
-    # Playoff "what you need" line: playoff weeks only (the caller
-    # gates it), the viewer's own matchup only, and only while the
-    # matchup is actually live — at least one starter in progress, or
-    # finals banked with starters still to play. Pre-kickoff (nothing
-    # started) and decided matchups (the trailing side out of players,
-    # or every starter final) get no line. Scores are the displayed
-    # actual totals (provider pts_total when present, else the summed
-    # starter actuals team_live_totals computes).
-    need_html = ""
-    if playoff_need and viewer_roster_id and proj:
-        try:
-            _vid = str(viewer_roster_id)
-            _l_rid = str(m["left"].get("roster_id") or "")
-            _r_rid = str(m["right"].get("roster_id") or "")
-            if _vid in (_l_rid, _r_rid):
-                _v_team = m["left"] if _vid == _l_rid else m["right"]
-                _o_team = m["right"] if _vid == _l_rid else m["left"]
-
-                def _status_of(_p):
-                    _pid = _p.get("pid")
-                    _st = _status_by_pid.get(_pid)
-                    if _st is None and _pid is not None:
-                        _st = _status_by_pid.get(str(_pid))
-                    return _st or STATUS_NOT_STARTED
-
-                def _left_names(_team):
-                    return [
-                        str(_p.get("name") or "")
-                        for _p in (_team.get("starters") or [])
-                        if _p and _status_of(_p) == STATUS_NOT_STARTED
-                    ]
-
-                def _actual_of(_team):
-                    _tot = _team.get("pts_total")
-                    if isinstance(_tot, (int, float)) and not isinstance(_tot, bool):
-                        return float(_tot)
-                    return team_live_totals(
-                        _team, _status_by_pid, week_proj_map,
-                        proj_lookup=_pid_proj, frac_lookup=_frac_lookup,
-                    )[0]
-
-                _all_statuses = [
-                    _status_of(_p)
-                    for _team in (m["left"], m["right"])
-                    for _p in (_team.get("starters") or []) if _p
-                ]
-                _live = (
-                    STATUS_IN_PROGRESS in _all_statuses
-                    or (STATUS_FINAL in _all_statuses
-                        and STATUS_NOT_STARTED in _all_statuses)
-                )
-                if _live:
-                    _line_txt = playoff_need_line(
-                        _actual_of(_v_team), _actual_of(_o_team),
-                        _left_names(_v_team), _left_names(_o_team),
-                    )
-                    if _line_txt:
-                        need_html = (
-                            "<div class='m-need-line'>"
-                            f"{html.escape(_line_txt)}</div>"
-                        )
-        except Exception:
-            logging.getLogger(__name__).debug(
-                "playoff need line failed", exc_info=True)
-            need_html = ""
-
     # Completed week: the win % graph replaces the old Turning Points
     # list (the graph's key-play markers are the turning points now). The
     # head gets the graph component in its final form: a collapsed win bar
@@ -4721,7 +4616,6 @@ def render_matchup_slide(
           {_espn_avatar(m['right'])}
         </div>
         {win_bar_html}
-        {need_html}
         <div class="m-espn-teams">
           {_espn_team_info(m['left'], 'left')}
           {line_html}
