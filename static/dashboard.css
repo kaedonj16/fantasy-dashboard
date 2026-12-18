@@ -45247,7 +45247,7 @@ button:disabled {
 
 /* Feed list inside main card */
 .rz-main-card #rz-feed-list {
-    padding: 4px 10px 10px;
+    padding: 2px 10px 8px;
     display: flex;
     flex-direction: column;
     gap: 5px;
@@ -46223,7 +46223,7 @@ button:disabled {
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding: 8px var(--rz-content-gutter) 6px;
+    padding: 4px var(--rz-content-gutter) 5px;
     min-height: 0;
     font-size: 11px;
     font-weight: 700;
@@ -46255,7 +46255,7 @@ button:disabled {
     display: flex;
     align-items: center;
     gap: 11px;
-    padding: 9px 12px 9px 10px;
+    padding: 6px 12px 6px 10px;
     background: var(--rz-card);
     border: 1px solid var(--rz-border);
     border-radius: var(--radius);
@@ -67311,10 +67311,12 @@ html.theme-transition *, html.theme-transition *::before, html.theme-transition 
 /* Change 7: Moments film rail. Compact and quiet, subordinate to the board.
    The wrap takes the board card's 12px side inset inside the main card
    (the label, rail and clip panel all land on the board/feed gutter);
-   vertical margins keep the page's 10px section rhythm. */
-.rz-moments-rail-wrap { margin: 10px 12px 4px; }
-.rz-moments-rail-label { font-size: 11px; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; color: var(--rz-muted, var(--text-muted)); margin-bottom: 6px; }
-.rz-moments-rail { display: flex; gap: 8px; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 4px; }
+   vertical rhythm is tight (Kaedon, 2026-12-18): the game strip above
+   and the feed header below carry their own small padding, so the wrap
+   adds almost none of its own. */
+.rz-moments-rail-wrap { margin: 2px 12px 0; }
+.rz-moments-rail-label { font-size: 11px; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; color: var(--rz-muted, var(--text-muted)); margin-bottom: 4px; }
+.rz-moments-rail { display: flex; gap: 8px; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 2px; }
 /* Grown state: snapping stops so it cannot fight the grow; the rail
    still scrolls, which is how the slid-away siblings are reached. */
 .rz-moments-rail.has-grown { scroll-snap-type: none; }

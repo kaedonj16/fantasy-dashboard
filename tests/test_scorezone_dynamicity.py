@@ -84,7 +84,7 @@ def test_moments_and_boxscore_share_board_gutter():
     # Moments wrap (label + rail + clip panel) takes the same inset
     # instead of running edge to edge.
     wrap = CSS.rsplit(".rz-moments-rail-wrap {", 1)[1].split("}", 1)[0]
-    assert "margin: 10px 12px 4px" in wrap
+    assert "margin: 2px 12px 0" in wrap
     # Shared-renderer path: the Box score button is the board's next
     # sibling and takes the board's inset too (the base rule keeps
     # width: 100% for the fallback renderer's nested button).
