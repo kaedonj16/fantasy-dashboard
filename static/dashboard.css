@@ -3458,13 +3458,18 @@ html[data-theme="dark"] img[src*="discord-brands-solid.png"] {
     background: var(--accent-soft);
 }
 
+/* Same treatment as the player modal headshot, scaled to the row:
+   rectangular cover crop anchored to the top, no circular crop and no
+   background fill behind the cutout, square bottom corners. */
 .nav-search-avatar {
-    width: 34px;
-    height: 34px;
-    border-radius: 50%;
+    width: 47px;
+    height: 40px;
+    border-radius: var(--radius-sm) var(--radius-sm) 0 0;
     object-fit: cover;
+    object-position: top;
     flex-shrink: 0;
-    background: var(--grid);
+    background: transparent;
+    display: block;
 }
 
 .nav-search-info {
@@ -24874,8 +24879,11 @@ ins.adsbygoogle[data-ad-status="unfilled"] {
     width: 160px;
     height: 135px;
     object-fit: cover;
+    object-position: top;
     background: var(--surface);
-    border-radius: var(--radius);
+    /* Square bottom corners: the headshot sits flush on the tab bar, so
+       only its top corners are rounded. */
+    border-radius: var(--radius) var(--radius) 0 0;
     display: none;
 }
 
