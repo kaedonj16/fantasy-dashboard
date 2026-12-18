@@ -278,9 +278,16 @@ def test_probe_client_falls_back_when_no_build_in_flight():
     src = APP_JS
     assert "probe.building === false" in src
     assert "_probeDropped = true" in src
-    # Auto path routes around the probe entirely when the expire
-    # itself reported the dropped kick.
-    assert "expireRes && expireRes.building === false" in src
+    # The auto path no longer expires at all (2026-12-18 section
+    # revalidate), so the dropped-kick routing is gone from it: it
+    # section-revalidates and waits on the bounded section probe,
+    # settling success with the cached paint when the wait times out.
+    auto = src[src.index("async function autoRevalidate()"):]
+    auto = auto[: auto.index("window.brMaybeAutoRevalidate")]
+    assert "expireRes" not in auto
+    assert "await revalidateLeague(" in auto
+    assert "waitForSectionFreshTs(beforeTs" in auto
+    assert "var SECTION_PROBE_MAX_POLLS = 15;" in src
     assert "AUTO_REFRESH_WATCHDOG_MS = 150 * 1000" in src
 
 

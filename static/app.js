@@ -6184,6 +6184,38 @@ function showLoginGate(target, opts) {
     });
   }
 
+  // Section-only revalidation for the AUTO (on-open) pass: POSTs
+  // /api/revalidate-league, which kicks only the due sections in the
+  // background and never force-expires the league, so the cached
+  // context keeps serving instead of a full rebuild blocking the open.
+  // Resolves the parsed body ({ok, due, cache_ts, sections, has_ctx}),
+  // or null on an unparseable body. Manual Refresh Data does NOT use
+  // this -- it keeps expireLeague's full forced rebuild.
+  function revalidateLeague(signal) {
+    var parts = window.location.pathname.split('/').filter(Boolean);
+    if (parts.length < 3) return Promise.resolve(null);
+    var body = JSON.stringify({
+      platform: parts[0],
+      season: parseInt(parts[1], 10),
+      league_id: parts[2]
+    });
+    var req = {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: body,
+      signal: signal
+    };
+    var p = (typeof window.brFetchWithTimeout === 'function')
+      ? window.brFetchWithTimeout('/api/revalidate-league', req, 20000)
+      : fetch('/api/revalidate-league', req);
+    return p.then(function (res) {
+      if (!res.ok) throw new Error('revalidate-league ' + res.status);
+      if (typeof res.json !== 'function') return null;
+      return res.json().catch(function () { return null; });
+    });
+  }
+
   function canSwapInPlace() {
     if (typeof window.brSwapPageRoot !== 'function') return false;
     var root = document.getElementById('page-root');
@@ -6331,6 +6363,39 @@ function showLoginGate(target, opts) {
         if (polls >= HOOK_PROBE_MAX_POLLS) return null;
         if (Date.now() - startedAt >= HOOK_PROBE_BUDGET_MS) return null;
         return refreshAbortableWait(HOOK_PROBE_INTERVAL_MS, signal).then(poll, function () { return null; });
+      }, function () { return null; });
+    }
+    return poll();
+  }
+
+  // Section-refresh wait (auto-revalidate only): after a section-only
+  // revalidate reports due sections, poll the cheap freshness probe
+  // every 2s for up to 30s (<=15 polls) until the cache timestamp the
+  // section refresh bumps passes beforeTs. Resolves with that ts, or
+  // null when the budget runs out, the probe errors, or the run is
+  // aborted -- callers settle success with the cached paint either
+  // way (the background section refresh continues regardless), never
+  // a failure card for a timed-out section wait. The probe's
+  // "building" flag is ignored: a section refresh is not a full build
+  // and never sets it.
+  var SECTION_PROBE_INTERVAL_MS = 2000;
+  var SECTION_PROBE_BUDGET_MS = 30000;
+  var SECTION_PROBE_MAX_POLLS = 15;
+  function waitForSectionFreshTs(beforeTs, signal) {
+    var parts = window.location.pathname.split('/').filter(Boolean);
+    if (parts.length < 3) return Promise.resolve(null);
+    var startedAt = Date.now();
+    var polls = 0;
+    function poll() {
+      if (signal && signal.aborted) return Promise.resolve(null);
+      if (polls >= SECTION_PROBE_MAX_POLLS) return Promise.resolve(null);
+      if (polls > 0 && Date.now() - startedAt >= SECTION_PROBE_BUDGET_MS) return Promise.resolve(null);
+      polls++;
+      return probeLeagueFreshness(signal, location.href).then(function (probe) {
+        if (probe.ts && probe.ts > beforeTs) return probe.ts;
+        if (polls >= SECTION_PROBE_MAX_POLLS) return null;
+        if (Date.now() - startedAt >= SECTION_PROBE_BUDGET_MS) return null;
+        return refreshAbortableWait(SECTION_PROBE_INTERVAL_MS, signal).then(poll, function () { return null; });
       }, function () { return null; });
     }
     return poll();
@@ -6861,7 +6926,7 @@ function showLoginGate(target, opts) {
   // Cost is bounded: it only fires when the served snapshot is older than
   // AWAY_REFRESH_MS, it reuses the same per-league context cache key (so
   // hopping between pages of one league rebuilds at most once per window), and
-  // the server rate-limits /api/refresh-league. When a pass actually runs
+  // the server rate-limits /api/revalidate-league. When a pass actually runs
   // it is NOT silent (Kaedon, 2026-11-29): it shows the refresh modal
   // until it settles, so loading into the app on stale data reads as a
   // refresh in progress, not a frozen old page. On failure the cached
@@ -6908,8 +6973,8 @@ function showLoginGate(target, opts) {
   // into in-memory filter/page state, so a swap landing after the trades
   // painted throws them back to skeletons and refetches (and drops any
   // filters the user set) -- the page reads as if it refreshed itself.
-  // The background pass still expires and warms the league cache for these
-  // pages; only the in-place swap is skipped, so the next load is fresh.
+  // The background pass still revalidates the league's due sections for
+  // these pages; only the in-place swap is skipped, so the next load is fresh.
   function autoSwapBlocked() {
     return !!document.getElementById('amCmdBar') || !!document.getElementById('tdbList');
   }
@@ -6928,8 +6993,8 @@ function showLoginGate(target, opts) {
     // likely to tap straight into another page. If they do, the document
     // fetched below belongs to the page they left (usually the dashboard)
     // and must never be swapped into the page they are reading now: that
-    // swap is the "app sent me back to the dashboard" bounce. The expire
-    // still warms the league cache, so the pass is not wasted.
+    // swap is the "app sent me back to the dashboard" bounce. The
+    // revalidate still kicks the due sections, so the pass is not wasted.
     var startHref = location.href;
     // This pass actually running is a real refresh of stale data, so it
     // shows the loading modal from the start and keeps it up until the
@@ -6939,7 +7004,7 @@ function showLoginGate(target, opts) {
     // already gated on _busy, so no second run can be in flight, and a
     // user press during the run re-shows the same overlay idempotently.
     // animateIn: on open the modal eases in instead of snapping open;
-    // the expire/fetch work below starts immediately either way.
+    // the revalidate/fetch work below starts immediately either way.
     showRefreshOverlay(true, { skipEscape: true, animateIn: true });
     // ...but not escape-less forever: arm the delayed escape so a run
     // still going at the ~22s hard threshold surfaces Cancel / Try
@@ -6951,69 +7016,89 @@ function showLoginGate(target, opts) {
     // closes the modal instead of claiming a success it did not earn.
     var tapOutcome = null;
     try {
-      var expireRes = await expireLeague(controller ? controller.signal : undefined);
+      // Section-only revalidate, NOT the expire call: the auto pass must
+      // not force a full rebuild on open. The server kicks only the
+      // due sections in the background and the cached ctx keeps
+      // serving; manual Refresh Data still expires + fully rebuilds.
+      // Only a hard failure of this call settles 'fail' below.
+      var revalidateRes = await revalidateLeague(controller ? controller.signal : undefined);
       if (runId !== doRefresh._run) return;
       if (location.href !== startHref) return;
       // Cheap tier first, like doRefresh: a page that registers its own
       // targeted loader (brPageRefresh) already owns a verified
-      // in-place load for exactly its data, and the expire above is the
-      // actual data refresh -- so run only that loader plus the cheap
-      // freshness-probe stamp (no document fetch and no full
-      // rebuild-and-render wait on the first load) and settle. If the targeted
-      // load fails, fall through to the document path below rather
-      // than failing the run (the same fall-through doRefresh uses).
+      // in-place load for exactly its data, and the revalidate above
+      // kicked the due sections -- so run only that loader plus the
+      // cheap freshness-probe stamp (no document fetch and no full
+      // rebuild-and-render wait on the first load) and settle. Unlike
+      // the manual path, a hook success settles success EVEN IF no
+      // newer ts arrives: there is no full build coming whose ts could
+      // advance, so the document path's stale-ts gate can never pass.
+      // If the targeted load itself fails, fall through to the wait
+      // path below rather than failing the run.
       var autoPageHook = window.brPageRefresh;
       if (typeof autoPageHook === 'function') {
         try {
           await autoPageHook();
           if (runId !== doRefresh._run) return;
           if (location.href !== startHref) return;
-          // Same freshness-pill honesty as doRefresh's hook path: the
-          // hook swapped nothing, so stamp the probe-proven build ts
-          // onto the page root before settling -- and if no newer ts
-          // arrives, fall through to the document path below instead
-          // of settling success over the old timestamp. (Eligibility
-          // already gated this pass to league routes, so the probe is
-          // always available here.)
           var autoHookFreshTs = await waitForHookFreshTs(beforeTs, controller ? controller.signal : undefined);
           if (runId !== doRefresh._run) return;
           if (location.href !== startHref) return;
-          if (!autoHookFreshTs) throw new Error('targeted refresh did not advance the freshness timestamp');
-          stampFreshTs(autoHookFreshTs);
+          if (autoHookFreshTs) stampFreshTs(autoHookFreshTs);
           updateLabels();
           tapOutcome = 'success';
           return;
         } catch (hookErr) {
           if (runId !== doRefresh._run) return;
-          // Targeted load failed: fall through to the global path.
+          // Targeted load failed: fall through to the wait path.
         }
       }
-      // If the expire's warm kick was dropped (the server now says
-      // so honestly with building=false), no build is coming: skip
-      // the probe and take the plain document path, whose fetches
-      // can win the build locks and rebuild synchronously.
-      var fresh = (expireRes && expireRes.building === false)
-        ? await fetchFreshDocument(beforeTs, controller ? controller.signal : undefined, startHref)
-        : await fetchFreshDocumentWithProbe(beforeTs, controller ? controller.signal : undefined, startHref);
-      if (runId !== doRefresh._run) return;
-      if (location.href !== startHref) return;
-      // Swap in place when the page allows it; otherwise leave the cache warmed
-      // so the next load is fresh. A background pass must never yank the page out
-      // from under the reader with a full reload the way an explicit Refresh may.
-      // Section tier before the full-root swap, again like doRefresh:
-      // swap only the sections whose markup changed when the page is
-      // section-swappable. Swap-blocked pages (Advanced Metrics, Trade
-      // Database) skip both tiers and just keep the warmed cache.
-      if (!autoSwapBlocked()) {
-        var autoSectionRes = null;
-        try {
-          autoSectionRes = typeof window.brSwapChangedSections === 'function'
-            ? window.brSwapChangedSections(fresh.html) : null;
-        } catch (sectionErr) { autoSectionRes = null; }
-        if (autoSectionRes && !autoSectionRes.skippedChanged) {
-          updateLabels();
-        } else if (!autoSwapBlocked() && canSwapInPlace() && window.brSwapPageRoot(fresh.html)) {
-          updateLabels();
+      // Wait path: nothing due (or no cached ctx with anything due)
+      // means the cached paint is already current -- settle success
+      // immediately, no document fetch. When sections are due, wait
+      // for the background section refresh to bump the cache ts, then
+      // fetch the document exactly once and run the swap tiers. A
+      // timed-out / errored wait settles success with the cached
+      // paint: the section refresh keeps running in the background
+      // and the next load is fresh, so this is never a failure card.
+      var autoDue = (revalidateRes && Array.isArray(revalidateRes.due)) ? revalidateRes.due : [];
+      if (autoDue.length) {
+        var sectionFreshTs = await waitForSectionFreshTs(beforeTs, controller ? controller.signal : undefined);
+        if (runId !== doRefresh._run) return;
+        if (location.href !== startHref) return;
+        if (sectionFreshTs) {
+          try {
+            var fresh = await fetchFreshDocument(beforeTs, controller ? controller.signal : undefined, startHref);
+            if (runId !== doRefresh._run) return;
+            if (location.href !== startHref) return;
+            // Swap in place when the page allows it; otherwise leave
+            // the cache refreshed so the next load is fresh. A
+            // background pass must never yank the page out from under
+            // the reader with a full reload the way an explicit
+            // Refresh may. Section tier before the full-root swap,
+            // again like doRefresh: swap only the sections whose
+            // markup changed when the page is section-swappable.
+            // Swap-blocked pages (Advanced Metrics, Trade Database)
+            // skip both tiers and just keep the refreshed cache.
+            if (!autoSwapBlocked()) {
+              var autoSectionRes = null;
+              try {
+                autoSectionRes = typeof window.brSwapChangedSections === 'function'
+                  ? window.brSwapChangedSections(fresh.html) : null;
+              } catch (sectionErr) { autoSectionRes = null; }
+              if (autoSectionRes && !autoSectionRes.skippedChanged) {
+                updateLabels();
+              } else if (!autoSwapBlocked() && canSwapInPlace() && window.brSwapPageRoot(fresh.html)) {
+                updateLabels();
+              }
+            }
+          } catch (docErr) {
+            // The section refresh landed but the document fetch did
+            // not prove fresh (stale race / transport): settle with
+            // the cached paint instead of a failure card.
+            if (runId !== doRefresh._run) return;
+            if (location.href !== startHref) return;
+          }
         }
       }
       tapOutcome = 'success';

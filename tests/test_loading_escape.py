@@ -188,7 +188,7 @@ window.brSwapPageRoot = function(html){
 };
 function response(ok, body){ return { ok: ok, status: ok ? 200 : 500, text: function(){ return Promise.resolve(body || ''); } }; }
 window.brFetchWithTimeout = function(url, opts){
-  if (url === '/api/refresh-league') return Promise.resolve(response(true));
+  if (url === '/api/revalidate-league') return Promise.resolve({ ok: true, status: 200, json: function(){ return Promise.resolve({ ok: true, due: [], cache_ts: Date.now(), sections: {}, has_ctx: true }); } });
   return Promise.resolve(response(true, '<main id="page-root" data-cache-ts="' + Date.now() + '"></main>'));
 };
 """ + src + r"""
