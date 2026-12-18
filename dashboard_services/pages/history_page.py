@@ -1995,6 +1995,436 @@ def _wrapped_one_that_got_away(history_ctx: dict):
         return None
 
 
+# ── What Coulda Been (Personal Wrapped, 2026-12) ─────────────────────
+# Consequential what-if finders for the Personal decks. Every finder
+# gates hard: one move only, the outcome must actually change, the
+# player had to be gettable (rostered on the user's bench, the very
+# next draft pick, a real drop, a real completed trade), and only the
+# single worst case is returned. No candidate clearing the gate means
+# no slide, never a default. Thresholds are the materiality bars from
+# the approved mock, named here so the gates read in one place.
+_COULDA_PICK_MIN_DELTA = 40.0   # season points, next pick over yours
+_COULDA_DROP_MIN_PTS = 60.0     # starter points for other rosters after the drop
+_COULDA_DROP_MIN_PPG = 8.0      # per start after the drop
+_COULDA_DROP_MAX_POS_RANK = 12  # must finish startable at his position
+_COULDA_TRADE_MIN_GAP = 50.0    # post-trade points lost on the deal
+
+
+def _coulda_pos_rank(totals: dict, pmap: dict, pid: str) -> int:
+    """Rank of pid among players at his position in a {pid: points} map
+    (1 = best). 0 when the player or his position is unknown."""
+    pm = pmap.get(str(pid)) or {}
+    pos = str(pm.get("pos") or pm.get("position") or "").upper()
+    mine = totals.get(str(pid))
+    if not pos or mine is None:
+        return 0
+    better = 0
+    for _pid, _pts in totals.items():
+        _pm = pmap.get(str(_pid)) or {}
+        if str(_pm.get("pos") or _pm.get("position") or "").upper() == pos \
+                and _pts > mine:
+            better += 1
+    return better + 1
+
+
+def _coulda_next_pick(history_ctx: dict, rid):
+    """Pick Right After Yours: among the user's own draft picks, the one
+    whose very next pick (pick_no + 1, whoever made it) outscored it by
+    the most over the season. Returns {mine, next, delta} with each side
+    {pid, name, pos, pick_no, round, pts, pos_rank}, or None when no
+    pair clears the materiality bar (or the draft map is unavailable,
+    e.g. auction/keeper leagues: the slide gates off, never guesses)."""
+    draft = _wrapped_draft_map(history_ctx)
+    series = _wrapped_player_series(history_ctx)
+    if not draft or not series:
+        return None
+    pmap = history_ctx.get("players_map") or history_ctx.get("players_index") or {}
+    n_teams = max(1, len(history_ctx.get("roster_map") or {}) or 1)
+    by_pick = {}
+    for _pid, _d in draft.items():
+        if _d.get("pick_no"):
+            by_pick[int(_d["pick_no"])] = _pid
+    totals = {str(_pid): _safe_float(_e.get("total"))
+              for _pid, _e in series.items()}
+
+    def _entry(_pid):
+        _d = draft[_pid]
+        _pm = pmap.get(str(_pid)) or {}
+        _rnd = _d.get("round") or (
+            (int(_d["pick_no"]) - 1) // n_teams + 1 if _d.get("pick_no") else 0)
+        return {"pid": str(_pid),
+                "name": str(_pm.get("name") or _pm.get("full_name") or ""),
+                "pos": str(_pm.get("pos") or _pm.get("position") or "").upper(),
+                "pick_no": int(_d.get("pick_no") or 0), "round": int(_rnd or 0),
+                "pts": round(totals.get(str(_pid), 0.0), 1),
+                "pos_rank": _coulda_pos_rank(totals, pmap, str(_pid))}
+
+    best = None
+    for _pid, _d in draft.items():
+        if str(_d.get("rid")) != str(rid):
+            continue
+        _pn = int(_d.get("pick_no") or 0)
+        _next_pid = by_pick.get(_pn + 1)
+        if not _next_pid or str(_pid) not in totals \
+                or str(_next_pid) not in totals:
+            continue
+        _delta = round(totals[str(_next_pid)] - totals[str(_pid)], 1)
+        if _delta < _COULDA_PICK_MIN_DELTA:
+            continue
+        _mine, _next = _entry(str(_pid)), _entry(str(_next_pid))
+        if not _mine["name"] or not _next["name"]:
+            continue
+        if best is None or _delta > best["delta"]:
+            best = {"mine": _mine, "next": _next, "delta": _delta}
+    return best
+
+
+def _coulda_drop(history_ctx: dict, team: str, rid):
+    """The Drop That Beat You: the worst player THIS team dropped, scored
+    by the starter points he produced for OTHER rosters after the drop.
+    Gates: at least 3 starts and 60 points after the drop, at least
+    8.0 points per start, and a top-12 finish at his position over the
+    post-drop window. Also reports the claim that followed (earliest
+    add by another roster) and whether he later started against this
+    team in a game that team won. Providers whose activity data carries
+    no drops (the Sleeper activity builder emits adds only) return None:
+    the slide stays off rather than invent a drop."""
+    try:
+        if history_ctx.get("activity_df") is None and "activity_df" in history_ctx:
+            from app import ensure_activity_bits
+            ensure_activity_bits(history_ctx)
+        adf = history_ctx.get("activity_df")
+        if adf is None or getattr(adf, "empty", True) \
+                or "kind" not in getattr(adf, "columns", []):
+            return None
+        rwp = _wrapped_roster_week_points(history_ctx)
+        if not rwp:
+            return None
+        pmap = history_ctx.get("players_map") or history_ctx.get("players_index") or {}
+        rmap = history_ctx.get("roster_map") or {}
+        games = _wrapped_all_games(history_ctx.get("df_weekly", pd.DataFrame()))
+        best = None
+        for _, row in adf.iterrows():
+            if row.get("kind") != "waiver":
+                continue
+            data = row.get("data") or {}
+            if str(data.get("rid") or "") != str(rid) \
+                    and str(data.get("name") or "") != team:
+                continue
+            wk = _safe_int(row.get("week"), 0)
+            if not wk:
+                continue
+            for drop in (data.get("drops") or []):
+                if not isinstance(drop, dict):
+                    continue
+                pid = str(drop.get("pid") or drop.get("player_id") or "")
+                if not pid:
+                    continue
+                pts = 0.0
+                starts = 0
+                for (_r, _w), _pm2 in rwp.items():
+                    if _w > wk and str(_r) != str(rid) and pid in _pm2:
+                        pts += float(_pm2[pid] or 0)
+                        starts += 1
+                if starts < 3 or pts < _COULDA_DROP_MIN_PTS:
+                    continue
+                ppg = pts / starts
+                if ppg < _COULDA_DROP_MIN_PPG:
+                    continue
+                window: dict = {}
+                for (_r, _w), _pm2 in rwp.items():
+                    if _w > wk:
+                        for _p2, _v2 in _pm2.items():
+                            window[str(_p2)] = window.get(str(_p2), 0.0) \
+                                + float(_v2 or 0)
+                rank = _coulda_pos_rank(window, pmap, pid)
+                if not rank or rank > _COULDA_DROP_MAX_POS_RANK:
+                    continue
+                pm = pmap.get(pid) or {}
+                cand = {
+                    "pid": pid,
+                    "name": str(drop.get("name") or pm.get("name")
+                                or pm.get("full_name") or ""),
+                    "pos": str(drop.get("pos") or pm.get("pos")
+                               or pm.get("position") or "").upper(),
+                    "week": wk, "pts": round(pts, 1), "starts": starts,
+                    "ppg": round(ppg, 1), "pos_rank": rank,
+                    "claimed": None, "beat": None,
+                }
+                if not cand["name"]:
+                    continue
+                # The claim that followed: earliest add of this player
+                # by another roster after the drop week.
+                for _, _r2 in adf.iterrows():
+                    if _r2.get("kind") != "waiver":
+                        continue
+                    _d2 = _r2.get("data") or {}
+                    _w2 = _safe_int(_r2.get("week"), 0)
+                    if not _w2 or _w2 <= wk \
+                            or str(_d2.get("rid") or "") == str(rid):
+                        continue
+                    if any(str(_a.get("pid") or _a.get("player_id") or "") == pid
+                           for _a in (_d2.get("adds") or [])
+                           if isinstance(_a, dict)):
+                        _c_team = str(_d2.get("name") or "")
+                        if not _c_team:
+                            _nm = rmap.get(str(_d2.get("rid") or ""))
+                            _c_team = str(_nm or "")
+                        if cand["claimed"] is None \
+                                or _w2 < cand["claimed"]["week"]:
+                            cand["claimed"] = {
+                                "week": _w2, "team": _c_team,
+                                "rid": str(_d2.get("rid") or "")}
+                # Did he start against this team later, for the winner?
+                if cand["claimed"]:
+                    _cr = cand["claimed"]["rid"]
+                    for _g in games:
+                        if _g["week"] <= wk:
+                            continue
+                        if cand["claimed"]["team"] not in (
+                                _g["winner"], _g["loser"]) \
+                                or team not in (_g["winner"], _g["loser"]):
+                            continue
+                        _wk_pts = (rwp.get((_cr, int(_g["week"]))) or {}).get(pid)
+                        if _wk_pts:
+                            cand["beat"] = {
+                                "week": int(_g["week"]),
+                                "pts": round(float(_wk_pts), 1),
+                                "opp": cand["claimed"]["team"],
+                                "won": _g["winner"] == cand["claimed"]["team"],
+                            }
+                            break
+                if best is None or cand["pts"] > best["pts"]:
+                    best = cand
+        return best
+    except Exception:
+        return None
+
+
+def _coulda_trade_undo(history_ctx: dict, team: str, rid):
+    """Trade You'd Undo: this team's worst completed trade, packages
+    only (at least 3 players in the deal and at least one side sending
+    or receiving 2 or more), scored by every player's starter points
+    after the trade week, league-wide, via _wrapped_all_trades. Each
+    player entry gains his post-trade PPG (points per week he started
+    anywhere after the deal). None when no multi-player deal lost at
+    least the materiality bar."""
+    by_player = _wrapped_starter_points_by_player(history_ctx)
+    best = None
+    for cand in _wrapped_all_trades(history_ctx):
+        if cand.get("team") != team and str(cand.get("rid") or "") != str(rid):
+            continue
+        got, gave = cand.get("got") or [], cand.get("gave") or []
+        if len(got) + len(gave) < 3 or (len(got) < 2 and len(gave) < 2):
+            continue
+        if cand.get("net", 0) > -_COULDA_TRADE_MIN_GAP:
+            continue
+
+        def _with_ppg(entries, _wk=cand.get("week") or 0):
+            out = []
+            for _e in entries:
+                _wks = [w for w in (by_player.get(str(_e.get("pid") or "")) or {})
+                        if w > _wk]
+                _starts = len(_wks)
+                out.append({**_e, "starts": _starts,
+                            "ppg": round(_e["pts"] / _starts, 1)
+                            if _starts else 0.0})
+            return out
+
+        scored = {**cand, "got": _with_ppg(got), "gave": _with_ppg(gave),
+                  "gap": round(-float(cand.get("net") or 0), 1)}
+        if best is None or scored["net"] < best["net"]:
+            best = scored
+    return best
+
+
+def _coulda_perfect_coach(history_ctx: dict, team: str, rid, games: list):
+    """Perfect Coach Record: this team's regular-season record and seed
+    if it had started its optimal lineup every week, against its actual
+    record and seed, both recomputed from the same game list (optimal
+    points per team per week come from the shared season-efficiency
+    aggregation, the Coaching Report's own numbers). Gates: the optimal
+    record must be strictly better AND the optimal seed strictly
+    higher; a team that left points back without changing its fate
+    gets no slide. None when per-week optimal data is incomplete."""
+    try:
+        from dashboard_services.season_efficiency import \
+            compute_league_season_efficiency
+        data = compute_league_season_efficiency(history_ctx) or {}
+    except Exception:
+        return None
+    by_rid = data.get("by_rid") or {}
+    mine = None
+    opt_by_rid: dict = {}
+    for _k, _v in by_rid.items():
+        _wk_map = {}
+        for _w in ((_v or {}).get("weeks") or []):
+            try:
+                _wk_map[int(_w.get("week"))] = (
+                    _safe_float(_w.get("optimal")), _safe_float(_w.get("actual")))
+            except (TypeError, ValueError):
+                continue
+        opt_by_rid[str(_k)] = _wk_map
+        if str(_k) == str(rid):
+            mine = _wk_map
+    if not mine or len(mine) < 4:
+        return None
+    league = history_ctx.get("league") or {}
+    playoff_start = _playoff_start_week(league)
+    rmap = history_ctx.get("roster_map") or {}
+    rid_of = {str(_v): str(_k) for _k, _v in rmap.items()}
+    reg = [g for g in (games or []) if g["week"] < playoff_start]
+    if len(reg) < 4:
+        return None
+    act: dict = {}
+    opt: dict = {}
+    complete = True
+    for _g in reg:
+        for _t, _pts, _won in ((_g["winner"], _g["winner_pts"], 1),
+                               (_g["loser"], _g["loser_pts"], 0)):
+            _a = act.setdefault(_t, [0, 0, 0, 0.0])
+            _a[0] += _won
+            _a[1] += 0 if _won else 1
+            _a[3] += _pts
+            _o = opt.setdefault(_t, [0, 0, 0, 0.0])
+            _pair = opt_by_rid.get(rid_of.get(str(_t), ""), {}).get(
+                int(_g["week"]))
+            if _pair is None:
+                complete = False
+                continue
+            _o[3] += _pair[0]
+        if complete:
+            _wp = opt_by_rid.get(rid_of.get(str(_g["winner"]), ""), {}).get(
+                int(_g["week"]))
+            _lp = opt_by_rid.get(rid_of.get(str(_g["loser"]), ""), {}).get(
+                int(_g["week"]))
+            if _wp is None or _lp is None:
+                complete = False
+            elif _wp[0] > _lp[0]:
+                opt[_g["winner"]][0] += 1
+                opt[_g["loser"]][1] += 1
+            elif _wp[0] < _lp[0]:
+                opt[_g["loser"]][0] += 1
+                opt[_g["winner"]][1] += 1
+            else:
+                opt[_g["winner"]][2] += 1
+                opt[_g["loser"]][2] += 1
+    if not complete or team not in act or team not in opt:
+        return None
+
+    def _seed(table):
+        order = sorted(table.items(),
+                       key=lambda kv: (-kv[1][0], -kv[1][2], -kv[1][3]))
+        return {str(_t): _i + 1 for _i, (_t, _) in enumerate(order)}
+
+    def _rec(row):
+        return f"{row[0]}-{row[1]}" + (f"-{row[2]}" if row[2] else "")
+
+    act_seed, opt_seed = _seed(act), _seed(opt)
+    if not (opt[team][0] > act[team][0] and opt_seed[team] < act_seed[team]):
+        return None
+    bench_left = round(sum(_o - _a for _o, _a in mine.values()), 1)
+    # Biggest single miss: the user's worst bench leak in a game it
+    # actually lost, named with the bench player when the week's lineup
+    # analysis can name him (one small proof line, never a second
+    # single-swap slide).
+    lost_weeks = {g["week"] for g in reg if g["loser"] == team}
+    miss = None
+    for _wk, (_o, _a) in mine.items():
+        if _wk in lost_weeks and _o - _a > 0:
+            if miss is None or _o - _a > miss["gap"]:
+                miss = {"week": int(_wk), "gap": round(_o - _a, 1),
+                        "player": "", "pts": 0.0}
+    if miss is not None:
+        try:
+            from dashboard_services.recap_calculations import \
+                build_lineup_analysis
+            _an = build_lineup_analysis(
+                history_ctx.get("matchups_by_week") or {}, miss["week"],
+                roster_positions=history_ctx.get("roster_positions")) or {}
+            for _mo in (_an.get("missed_opportunities") or []):
+                if str(_mo.get("team") or "") == team:
+                    _bn = _mo.get("bench_player") or {}
+                    if _bn.get("name"):
+                        miss["player"] = str(_bn["name"])
+                        miss["pts"] = round(
+                            float(_bn.get("pts") or 0), 1)
+                    break
+        except Exception:
+            pass
+    _pset: dict = {}
+    _pset.update((league.get("settings") or {}))
+    _pset.update(history_ctx.get("league_settings") or {})
+    return {
+        "actual_record": _rec(act[team]), "opt_record": _rec(opt[team]),
+        "actual_seed": act_seed[team], "opt_seed": opt_seed[team],
+        "actual_wins": act[team][0], "opt_wins": opt[team][0],
+        "bench_left": bench_left, "miss": miss,
+        "playoff_teams": _safe_int(_pset.get("playoff_teams"), 0),
+        "n_teams": len(act),
+    }
+
+
+def _coulda_weekly_swap(ctx: dict, team: str, rid, week: int,
+                        my_pts, opp_pts):
+    """The One Swap (Personal Weekly): a single bench-for-starter swap,
+    rotation of exactly one in and one out, that flips this week's loss
+    to a win. Uses the recap's lineup analysis (the Coaching Report's
+    own missed opportunities) and only accepts its single-swap entries:
+    a multi-move rotation is a different story and never qualifies.
+    Also returns the bench player's rank at his position across every
+    rostered player that week. None when the team won, tied, or no
+    single swap flips the result."""
+    if my_pts is None or opp_pts is None or my_pts >= opp_pts:
+        return None
+    try:
+        from dashboard_services.recap_calculations import build_lineup_analysis
+        analysis = build_lineup_analysis(
+            ctx.get("matchups_by_week") or {}, week,
+            roster_positions=ctx.get("roster_positions")) or {}
+    except Exception:
+        return None
+    if not analysis.get("available"):
+        return None
+    pool: dict = {}
+    for _t in (analysis.get("teams") or []):
+        for _p in (_t.get("starters") or []) + (_t.get("bench") or []):
+            _pos = str(_p.get("pos") or "").upper()
+            if _pos and isinstance(_p.get("pts"), (int, float)):
+                pool.setdefault(_pos, []).append(float(_p["pts"]))
+    for _mo in (analysis.get("missed_opportunities") or []):
+        if str(_mo.get("team") or "") != team:
+            continue
+        if len(_mo.get("rotation_in") or []) != 1 \
+                or len(_mo.get("rotation_out") or []) != 1:
+            continue
+        _bn = _mo.get("bench_player") or {}
+        _st = _mo.get("starter") or {}
+        if not _bn.get("name") or not _st.get("name"):
+            continue
+        _gap = round(float(_bn.get("pts") or 0) - float(_st.get("pts") or 0), 1)
+        if _gap <= 0:
+            continue
+        _new = round(my_pts + _gap, 1)
+        if _new <= opp_pts:
+            continue
+        _pos = str(_bn.get("pos") or "").upper()
+        _rank = 0
+        if _pos and _pos in pool:
+            _rank = 1 + sum(1 for _v in pool[_pos]
+                            if _v > float(_bn.get("pts") or 0))
+        return {
+            "bench_name": str(_bn["name"]), "bench_pts": round(
+                float(_bn.get("pts") or 0), 1),
+            "bench_pos": _pos, "bench_rank": _rank,
+            "starter_name": str(_st["name"]), "starter_pts": round(
+                float(_st.get("pts") or 0), 1),
+            "gap": _gap, "new_pts": _new,
+            "margin": round(_new - opp_pts, 1),
+        }
+    return None
+
+
 def _wrapped_timeline(history_ctx: dict, games: list, stats, league: dict) -> list:
     """Season Timeline blocks from the weekly game data the deck already
     aggregates: how often the standings lead changed, the longest win
@@ -3133,6 +3563,130 @@ def _build_season_personal_slides(history_ctx: dict, summary: dict,
                                  plaques=_plaques, compact=True,
                                  bgword="DRAFT"))
 
+    # ── What Coulda Been: four gated slides, worst case only each ────
+    # Perfect Coach Record (the cumulative optimal-lineup fate, NOT a
+    # second single-swap slide: the biggest single miss rides as one
+    # proof line inside it).
+    _cb = _coulda_perfect_coach(history_ctx, team, rid, games)
+    if _cb:
+        _cb_blocks = [{
+            "k": "THE FATE", "n": f"{_cb['opt_record']} and the "
+            f"No. {_cb['opt_seed']} seed",
+            "note": (f"Good enough for the playoffs"
+                     if _cb["playoff_teams"]
+                     and _cb["opt_seed"] <= _cb["playoff_teams"]
+                     else "A better January, earned on Sundays")}]
+        if _cb.get("miss"):
+            _m = _cb["miss"]
+            _cb_blocks.append({
+                "k": "BIGGEST MISS", "n": f"Week {_m['week']}",
+                "note": (f"{_m['player']} scored {_m['pts']:.1f} on the "
+                         f"bench in a loss" if _m.get("player") else
+                         f"{_m['gap']:.1f} points left on the bench "
+                         f"in a loss")})
+        slides.append(_slide(
+            "coulda_coach", "WHAT COULDA BEEN",
+            title=f"SET YOUR BEST LINEUP, YOU GO {_cb['opt_record']}",
+            boxes=[{"num": _cb["actual_record"], "dp": 0,
+                    "label": f"Actual · No. {_cb['actual_seed']} seed"},
+                   {"num": _cb["opt_record"], "dp": 0,
+                    "label": f"Optimal · No. {_cb['opt_seed']} seed"},
+                   {"num": f"{_cb['bench_left']:.1f}", "dp": 1,
+                    "label": "Points left on the bench"}],
+            blocks=_cb_blocks,
+            sub="The roster was good enough. The Sunday lineup card "
+                "was not.",
+            bgword="COULDA"))
+
+    # Pick Right After Yours (biggest next-pick delta in the draft).
+    _np = _coulda_next_pick(history_ctx, rid)
+    if _np:
+        _mine_p, _next_p = _np["mine"], _np["next"]
+        slides.append(_slide(
+            "coulda_pick", "WHAT COULDA BEEN",
+            title=f"ONE PICK LATER, {_np['delta']:.1f} MORE POINTS",
+            boxes=[{"num": f"{_np['delta']:.1f}", "dp": 1,
+                    "label": "Point gap"},
+                   {"num": f"{_mine_p['pos']}{_mine_p['pos_rank'] or ''}",
+                    "dp": 0, "label": "Your pick finished"},
+                   {"num": f"{_next_p['pos']}{_next_p['pos_rank'] or ''}",
+                    "dp": 0, "label": "The next pick finished"}],
+            blocks=[
+                {"k": f"YOUR PICK {_mine_p['pick_no']}",
+                 "n": _mine_p["name"],
+                 "value": f"{_mine_p['pts']:.1f} PTS",
+                 "note": f"Round {_mine_p['round']} · {_mine_p['pos']} · "
+                         f"finished {_mine_p['pos']}"
+                         f"{_mine_p['pos_rank'] or ''}"},
+                {"k": f"NEXT PICK {_next_p['pick_no']}",
+                 "n": _next_p["name"],
+                 "value": f"{_next_p['pts']:.1f} PTS",
+                 "note": f"Round {_next_p['round']} · {_next_p['pos']} · "
+                         f"finished {_next_p['pos']}"
+                         f"{_next_p['pos_rank'] or ''}"}],
+            sub="He was the next name called. The very next one.",
+            bgword="COULDA"))
+
+    # The Drop That Beat You (worst drop, scored on other rosters).
+    _dr = _coulda_drop(history_ctx, team, rid)
+    if _dr:
+        _dr_blocks = [{"k": "DROPPED", "n": f"Week {_dr['week']}",
+                       "note": f"Cut by {team}"}]
+        if _dr.get("claimed"):
+            _dr_blocks.append({
+                "k": "CLAIMED", "n": f"Week {_dr['claimed']['week']}",
+                "note": f"Picked up by {_dr['claimed']['team']}"})
+        _dr_blocks.append({
+            "k": "AFTER THE DROP", "n": _dr["name"],
+            "value": f"{_dr['pts']:.1f} PTS",
+            "note": f"{_dr['starts']} starts for other teams"})
+        if _dr.get("beat"):
+            _b = _dr["beat"]
+            _dr_blocks.append({
+                "k": "THE REMATCH", "n": f"Week {_b['week']}",
+                "note": (f"Scored {_b['pts']:.1f} for {_b['opp']} "
+                         f"in a win over {team}" if _b.get("won") else
+                         f"Scored {_b['pts']:.1f} for {_b['opp']} "
+                         f"against {team}")})
+        slides.append(_slide(
+            "coulda_drop", "WHAT COULDA BEEN",
+            title=(f"YOU CUT THE {_dr['pos']}{_dr['pos_rank']}. "
+                   f"THEN HE BEAT YOU."
+                   if _dr.get("beat") and _dr["beat"].get("won")
+                   else f"YOU CUT THE {_dr['pos']}{_dr['pos_rank']}."),
+            boxes=[{"num": f"{_dr['pts']:.1f}", "dp": 1,
+                    "label": "Points after the drop"},
+                   {"num": f"{_dr['ppg']:.1f}", "dp": 1,
+                    "label": "PPG as a starter"},
+                   {"num": f"{_dr['pos']}{_dr['pos_rank']}", "dp": 0,
+                    "label": "Finish after the drop"}],
+            blocks=_dr_blocks,
+            sub="You did the hard part. You found him. Then you let "
+                "him go.",
+            bgword="COULDA"))
+
+    # Trade You'd Undo (multi-player packages only, full deal shown).
+    _tu = _coulda_trade_undo(history_ctx, team, rid)
+    if _tu:
+        slides.append(_slide(
+            "coulda_trade", "WHAT COULDA BEEN",
+            title="THE TRADE YOU'D UNDO",
+            boxes=[{"num": f"{_tu['gave_pts']:.1f}", "dp": 1,
+                    "label": "Points you sent"},
+                   {"num": f"{_tu['got_pts']:.1f}", "dp": 1,
+                    "label": "Points back"},
+                   {"num": f"{_tu['gap']:.1f}", "dp": 1,
+                    "label": "Point gap"}],
+            blocks=[{"k": f"WEEK {_tu['week']} · VS {_tu['partner']}",
+                     "n": f"{len(_tu['gave'])} for {len(_tu['got'])}",
+                     "note": "Scored on starter points after the trade"}],
+            deals=[{"label": f"SENT TO {_tu['partner']}",
+                    "entries": _tu["gave"]},
+                   {"label": "GOT BACK", "entries": _tu["got"]}],
+            sub="Every week since, the other side of this deal has "
+                "been a reminder.",
+            bgword="COULDA"))
+
     # 12. Final standing
     slides.append(_slide(
         "pstanding", "FINAL STANDING", big=f"#{finish}", label=team,
@@ -3525,6 +4079,8 @@ _TIMO_THEME_BY_KIND = {
         "posmix": "paper", "pheat": "navy", "mvp": "green",
         "bestweek": "black", "drought": "red", "hardware": "paper",
         "besttrade": "lime", "waivers": "gold", "playerawards": "royal",
+        "coulda_coach": "pink", "coulda_pick": "orange",
+        "coulda_drop": "green", "coulda_trade": "lime",
         "pstanding": "cream", "finalstandings": "cream", "recap": "navy",
     },
     (True, "league"): {
@@ -3537,6 +4093,7 @@ _TIMO_THEME_BY_KIND = {
     (True, "personal"): {
         "cover": "sky", "intro": "sky", "headline": "black",
         "scoreboard": "cream", "performers": "navy", "posleaders": "navy", "coaching": "pink",
+        "coulda_swap": "royal",
         "standings": "paper", "playoffs": "green", "gotw": "paper",
         "bracket": "navy",
         "ohmy": "orange", "recap": "navy",
@@ -3561,6 +4118,9 @@ _TIMO_HEAD_BY_KIND = {
     "posmix": "Season Mix", "pheat": "Week by Week",
     "bestweek": "Biggest Week", "drought": "The Drought",
     "pstanding": "Final Standing", "headline": "The Headline",
+    "coulda_swap": "What Coulda Been", "coulda_coach": "What Coulda Been",
+    "coulda_pick": "What Coulda Been", "coulda_drop": "What Coulda Been",
+    "coulda_trade": "What Coulda Been",
     "scoreboard": "Scoreboard", "coaching": "Coaching Report",
     "standings": "Standings", "playoffs": "Playoff Picture",
     "bracket": "The Bracket Is Set",
@@ -3848,6 +4408,35 @@ def _wrapped_timo_body(s, *, scope="league", weekly=False, season="",
                     f"{t.get('team') or ''} won the Week {t.get('week') or ''} "
                     f"trade by {abs(net):.1f} points the rest of the way"))
                 + deal("GAVE", t.get("gave")) + deal("GOT", t.get("got")))
+    elif kind in ("coulda_swap", "coulda_coach", "coulda_pick",
+                  "coulda_drop", "coulda_trade"):
+        # What Coulda Been: one shared template for every coulda slide:
+        # consequence headline, the league-relative proof strip (stat
+        # boxes), the detail blocks, the optional trade deal groups, and
+        # the roast line as the closing translate. Static: no buttons,
+        # toggles or actions on the slide.
+        _cparts = [kick, huge(title or label, "tw-huge-sm"),
+                   boxes_grid(s.get("boxes"))]
+        _cparts.append(blocks_html(s.get("blocks")))
+        for _deal in (s.get("deals") or []):
+            _drows = "".join(
+                f"<div class='tw-row'><span class='tw-pos "
+                f"tw-pos-{_timo_pos_cls(e.get('pos'))}'>"
+                f"{E(str(e.get('pos') or ''))}</span><div class='tw-r-main'>"
+                f"<div class='tw-r-name'>{E(str(e.get('name') or ''))}</div>"
+                + (f"<div class='tw-r-sub'>{_safe_float(e.get('ppg')):.1f} "
+                   f"PPG after the trade</div>"
+                   if e.get("ppg") is not None else "")
+                + "</div>"
+                f"<div class='tw-r-pts'>{_safe_float(e.get('pts')):.1f}</div>"
+                "</div>"
+                for e in (_deal.get("entries") or []))
+            if _drows:
+                _cparts.append(
+                    f"<div class='tw-deal'><div class='tw-deal-h'>"
+                    f"{E(str(_deal.get('label') or ''))}</div>{_drows}</div>")
+        _cparts.append(translate(sub))
+        body = "".join(_cparts)
     elif kind == "posmix":
         mix = s.get("mix") or []
         total = sum(_safe_float(r.get("pts")) for r in mix) or 1.0
@@ -6940,6 +7529,41 @@ def _build_weekly_personal_slides(ctx: dict, league_name: str, season,
                        "num": False, "big": "", "dp": 0, "suffix": "",
                        "label": "", "sub": "", "sections": _sections,
                        "bgword": "COACHING"})
+
+    # 5b. What Coulda Been: The One Swap. Only when a single
+    # bench-for-starter swap flips this week's loss to a win; the
+    # Coaching Report above shows the miss either way, this slide is
+    # the consequence when the miss actually cost the game.
+    _swap = _coulda_weekly_swap(ctx, team, rid, week, my_pts, opp_pts)
+    if _swap:
+        _sw_boxes = [
+            {"num": f"{_swap['bench_pts']:.1f}", "dp": 1, "suffix": "",
+             "label": "Points on the bench"},
+            {"num": f"+{_swap['gap']:.1f}", "dp": 1, "suffix": "",
+             "label": "The swing"},
+        ]
+        if _swap.get("bench_rank"):
+            _sw_boxes.insert(
+                1, {"num": f"{_swap['bench_pos']}{_swap['bench_rank']}",
+                    "dp": 0, "suffix": "",
+                    "label": "At his position this week"})
+        slides.append({
+            "kind": "coulda_swap", "eyebrow": "WHAT COULDA BEEN",
+            "title": (f"START {_swap['bench_name'].upper()}, "
+                      f"YOU WIN BY {_swap['margin']:.1f}"),
+            "num": False, "big": "", "dp": 0, "suffix": "", "label": "",
+            "sub": "One tap on Sunday morning flips the whole week.",
+            "boxes": _sw_boxes,
+            "blocks": [
+                {"k": "THE SWAP",
+                 "n": f"{_swap['bench_name']} for {_swap['starter_name']}",
+                 "note": (f"{_swap['bench_pts']:.1f} on the bench · "
+                          f"{_swap['starter_pts']:.1f} started")},
+                {"k": "THE RESULT",
+                 "n": f"{_swap['new_pts']:.1f} to {opp_pts:.1f}",
+                 "note": (f"A win over {opp_name} instead of a "
+                          f"{opp_pts - my_pts:.1f} point loss")}],
+            "bgword": "COULDA"})
 
     # 6. Standings: league rows with theirs marked (appended if outside 5)
     _st = by_kind.get("standings")
