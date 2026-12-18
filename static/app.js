@@ -22653,10 +22653,17 @@ function _showLaunchPopup(entry, opts) {
     title = entry.title || (one && one.name ? one.name + " is live" : hb.title) || "What's new";
     var desc = (one && one.desc) || hb.desc;
     var name = (one && one.name) || hb.title || title.replace(/ is live$/, "");
-    rowsHtml = '<div class="launch-popup-feature">' +
-        '<span class="launch-popup-feature-name">' + _launchEsc(name) + '</span>' +
-        (desc ? '<span class="launch-popup-feature-desc">' + _launchEsc(desc) + '</span>' : '') +
-      '</div>';
+    // No feature-name line in the single-launch body: the hero title
+    // already carries the name ("Win % Graph is live"), so a bold name
+    // above the description just repeats it (Kaedon 2026-12-18). The
+    // body is the description alone. Bundled launches keep their
+    // per-feature name lines -- their hero is a shared headline, so the
+    // names are the only place each feature is identified.
+    rowsHtml = desc
+      ? '<div class="launch-popup-feature">' +
+          '<span class="launch-popup-feature-desc">' + _launchEsc(desc) + '</span>' +
+        '</div>'
+      : '';
     var link = _launchResolveLink((one && one.link) || entry.link || null);
     if (link) {
       // The button label defaults to "Open <feature>"; an entry can
@@ -22696,7 +22703,7 @@ function _showLaunchPopup(entry, opts) {
   scrim.innerHTML =
     '<div class="launch-popup" role="dialog" aria-modal="true" aria-label="New feature launch">' +
       '<div class="launch-popup-hero">' +
-        '<span class="launch-popup-label"><i class="fa-solid fa-rocket"></i> Just launched</span>' +
+        '<span class="launch-popup-label">Just launched</span>' +
         '<span class="launch-popup-title">' + _launchEsc(title) + '</span>' +
         '<button type="button" class="launch-popup-close" aria-label="Dismiss">&times;</button>' +
       '</div>' +

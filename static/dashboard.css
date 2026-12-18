@@ -39948,7 +39948,7 @@ button:disabled {
 
 .launch-popup-hero {
     position: relative;
-    background: #122d4b;
+    background: var(--hero-surface);
     color: #fff;
     padding: 20px 44px 18px 20px;
     display: flex;
@@ -39962,9 +39962,6 @@ button:disabled {
     text-transform: uppercase;
     letter-spacing: .08em;
     color: #38bdf8;
-    display: flex;
-    align-items: center;
-    gap: 6px;
 }
 
 .launch-popup-title {

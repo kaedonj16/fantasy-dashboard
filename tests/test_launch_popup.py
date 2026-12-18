@@ -350,7 +350,11 @@ def test_popup_css_pins():
     css = _read("static/dashboard.css")
     assert ".launch-popup-scrim" in css
     assert ".launch-popup-hero" in css
-    assert "background: #122d4b" in css  # navy hero, site color
+    # Hero uses the shared site hero gradient (--hero-surface:
+    # linear-gradient(135deg, #0a1c30, #122d4b)), not a flat navy.
+    hero = re.search(r"\.launch-popup-hero \{([^}]*)\}", css)
+    assert hero, "launch-popup-hero rule missing"
+    assert "background: var(--hero-surface)" in hero.group(1)
     assert ".launch-popup-cta" in css
     # The pill radius is banned site-wide and contract-tested.
     assert "border-radius: 999px" not in css
@@ -481,10 +485,13 @@ _showLaunchPopup({ date: '2026-12-20', tier: 'launch', tag: 'feature',
   link: '/impact-tracker' });
 var html = lastEl.innerHTML;
 ok(html.indexOf('Just launched') !== -1, 'launch label present');
+ok(html.indexOf('fa-rocket') === -1, 'no rocket glyph in the hero kicker');
 ok(html.indexOf('Impact Tracker is live') !== -1, 'title present');
 ok((html.match(/launch-popup-cta/g) || []).length === 1, 'exactly one CTA');
 ok(html.indexOf('launch-popup-feature-link') === -1, 'single launch row is not a link');
 ok(html.indexOf('Open Impact Tracker') !== -1, 'CTA names the feature');
+ok(html.indexOf('launch-popup-feature-name') === -1, 'single launch body has no feature-name line (hero title carries the name)');
+ok(html.indexOf('Every offseason move graded by what it does to your players.') !== -1, 'single launch body is the description');
 ok(html.indexOf('Maybe later') !== -1, 'dismiss present');
 ok(html.indexOf('launch-popup-image') === -1, 'no screenshot without the image opt-in');
 
@@ -503,6 +510,8 @@ ok(html.indexOf('launch-popup-image') !== -1, 'screenshot renders when opted in'
 ok(html.indexOf('src="/static/images/win-graph-launch.webp"') !== -1, 'webp src verbatim, not league-prefixed');
 ok((html.match(/launch-popup-cta/g) || []).length === 1, 'still exactly one CTA with a screenshot');
 ok(html.indexOf('View in Matchups') !== -1, 'entry cta overrides the button label');
+ok(html.indexOf('launch-popup-feature-name') === -1, 'win graph single launch body has no feature-name line');
+ok(html.indexOf('>Win %% Graph<') === -1, 'feature name never stands alone as its own line');
 ok(html.indexOf('href="/sleeper/2026/123/weekly"') !== -1, 'CTA href lands on the league Matchups view');
 ok(html.indexOf('Open Win %% Graph') === -1, 'default Open label not used when cta is set');
 
@@ -536,6 +545,7 @@ _showLaunchPopup({ date: '2026-12-20', tier: 'launch', tag: 'feature',
   ] });
 html = lastEl.innerHTML;
 ok(html.indexOf('launch-popup-cta') === -1, 'bundle has no shared CTA');
+ok((html.match(/launch-popup-feature-name/g) || []).length === 2, 'bundle keeps both feature-name lines (shared hero headline)');
 ok((html.match(/launch-popup-feature-link/g) || []).length === 2, 'bundle has two feature links');
 ok(html.indexOf('Open Impact Tracker') !== -1 && html.indexOf('Open War Room') !== -1, 'bundle links named');
 ok(html.indexOf('/sleeper/2026/123/impact-tracker') !== -1, 'bundle link league-prefixed');
