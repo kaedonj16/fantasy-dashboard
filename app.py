@@ -31539,6 +31539,14 @@ def get_model_value_table_cached():
 
     _MODEL_VALUE_CACHE = tbl
     _MODEL_VALUE_CACHE_TS = now
+    # A rebuilt value table is the modal precompute trigger: bundles keyed
+    # to the old timestamp are stale, so queue a background pass (top
+    # valued first) before any click pays a rebuild. Best-effort.
+    try:
+        _kick_player_precompute()
+    except Exception:
+        logger.debug("[model-value-cache] precompute kick skipped",
+                     exc_info=True)
     # Build the modal's rank sidecar eagerly here (not lazily on first open)
     # so no single request pays the one-time build cost. Best-effort: the
     # modal falls back to a lazy build if this ever fails.
@@ -38069,6 +38077,154 @@ def _player_details_cache_put(key, payload) -> None:
         pass
 
 
+# ── Per-player precompute bundles ───────────────────────────────────────────
+# The deferred sections of a modal open are league-independent, so they are
+# precomputed per player into the shared store (dashboard_services/
+# player_precompute) BEFORE a click: after the model value table rebuilds
+# and when a league warms (its rostered players first). A click then reads
+# the bundle; only the thin league overlay (ownership, league-scoring
+# assembly) runs on the request, over already-warm shared sub-caches.
+# Bundles are only served to no-league requests: a league deferred build
+# can differ (playoff weeks, TE premium, hero correction under league
+# scoring), and payload equivalence is not negotiable. League clicks are
+# sped up by the same passes warming every shared input the league build
+# reads. One pass at a time per worker, admitted through the aggregate
+# heavy-job cap; a dropped pass is safe (progress is shared and resumable,
+# and the on-demand build remains the fallback).
+_PC_PASS_SEM = threading.BoundedSemaphore(1)
+_PC_KICKED: set = set()
+_PC_KICK_LOCK = threading.Lock()
+
+
+def _player_bundle_get(player_id, season, modal_lt, modal_ls):
+    """(bundle, status) for a no-league deferred serve, or (None, None)."""
+    try:
+        from dashboard_services import player_precompute as _pc
+        return _pc.get_bundle(
+            player_id, season, modal_lt, modal_ls, _MODEL_VALUE_CACHE_TS)
+    except Exception:
+        logger.debug("[player-precompute] bundle get failed", exc_info=True)
+        return None, None
+
+
+def _player_bundle_put(player_id, season, modal_lt, modal_ls, response):
+    """Store the deferred subset of a finished no-league full build as the
+    player's precompute bundle. Never raises."""
+    try:
+        if not isinstance(response, dict):
+            return
+        from dashboard_services import player_precompute as _pc
+        _pc.put_bundle(
+            player_id, season, modal_lt, modal_ls, _MODEL_VALUE_CACHE_TS,
+            _player_details_deferred_subset(response))
+    except Exception:
+        logger.debug("[player-precompute] bundle put failed", exc_info=True)
+
+
+def _precompute_build_one(player_id, season, modal_lt, modal_ls) -> bool:
+    """Build one player's bundle through the real handler (slim+deferred,
+    no league), so the stored subset is byte-identical to what a click
+    would have built, and the handler's own payload/sub-cache puts warm
+    the core key as a side effect. Never raises."""
+    try:
+        _url = (
+            f"/api/player-details/{player_id}?slim=1&deferred=1"
+            f"&season={int(season)}&league_type={modal_lt}"
+            f"&league_size={int(modal_ls)}")
+        with app.test_request_context(_url):
+            _resp = api_player_details(str(player_id))
+        return getattr(_resp, "status_code", 200) == 200
+    except Exception:
+        logger.debug("[player-precompute] build failed for %s",
+                     player_id, exc_info=True)
+        return False
+
+
+def _run_player_precompute(season, priority_ids=()) -> None:
+    """One bounded, resumable precompute pass. Runs on a background thread
+    admitted by _kick_player_precompute; progress lives in the shared
+    store, so a worker recycle resumes instead of restarting."""
+    try:
+        if app.testing:
+            return
+        if not _PC_PASS_SEM.acquire(blocking=False):
+            return
+        try:
+            from dashboard_services import player_precompute as _pc
+            _table = get_model_value_table_cached() or []
+            _model_ts = _MODEL_VALUE_CACHE_TS
+            _ordered = _pc.priority_order(_table, priority_ids)
+            _prog = _pc.get_progress(season, _model_ts)
+            _batch = _pc.next_batch(_ordered, _prog["done"],
+                                    _pc.max_per_pass())
+            _built = 0
+            for _pid in _batch:
+                _ok = True
+                for _lt, _ls in _pc.DEFAULT_COMBOS:
+                    if not _precompute_build_one(_pid, season, _lt, _ls):
+                        _ok = False
+                if _ok:
+                    _built += 1
+                _pc.mark_done(season, _model_ts, _pid)
+            logger.info(
+                "[player-precompute] pass season=%s built=%s remaining=%s",
+                season, _built,
+                max(0, len(_ordered) - len(_prog["done"]) - len(_batch)))
+        finally:
+            _PC_PASS_SEM.release()
+    except Exception:
+        logger.debug("[player-precompute] pass failed", exc_info=True)
+
+
+def _kick_player_precompute(priority_ids=(), season=None) -> None:
+    """Kick a background precompute pass, deduped per (season, model ts,
+    priority set) and admitted through the aggregate heavy-job cap.
+    Dropped kicks clear their dedupe mark so a later kick retries.
+    Never raises; never blocks the caller."""
+    try:
+        if app.testing:
+            return
+        if season is None:
+            try:
+                from dashboard_services.api import get_nfl_state as _gns
+                season = int((_gns() or {}).get("season")
+                             or datetime.now().year)
+            except Exception:
+                season = datetime.now().year
+        _key = (int(season), _MODEL_VALUE_CACHE_TS,
+                tuple(str(p) for p in (priority_ids or ())[:32]))
+        with _PC_KICK_LOCK:
+            if _key in _PC_KICKED:
+                return
+            if len(_PC_KICKED) > 64:
+                _PC_KICKED.clear()
+            _PC_KICKED.add(_key)
+        _token = _heavy_kick_acquire()
+        if _token is None:
+            with _PC_KICK_LOCK:
+                _PC_KICKED.discard(_key)
+            return
+        _prio = tuple(str(p) for p in (priority_ids or ()))
+
+        def _run():
+            _prev = _heavy_job_start(_token)
+            try:
+                _run_player_precompute(int(season), _prio)
+            finally:
+                _heavy_job_end(_token, _prev)
+
+        try:
+            threading.Thread(target=_run, daemon=True,
+                             name="player-precompute").start()
+        except Exception:
+            _heavy_kick_release(_token)
+            with _PC_KICK_LOCK:
+                _PC_KICKED.discard(_key)
+            raise
+    except Exception:
+        logger.debug("[player-precompute] kick failed", exc_info=True)
+
+
 # ── In-process build coalescing for player-details ──────────────────────────
 # A modal open fires the core and deferred requests in parallel. Both used
 # to run the FULL build simultaneously on a 1-worker / 4-thread server,
@@ -38630,6 +38786,19 @@ def api_player_details(player_id: str):
                 _reuse = _deferred_from_core_response()
                 if _reuse is not None:
                     return _reuse
+            # Precomputed bundle (no-league only: a league deferred build
+            # can differ in playoff weeks / TE premium / hero correction).
+            # A stale hit still serves -- the bundle is daily-cadence data
+            # inside a 6h bound -- and kicks the recompute in the
+            # background instead of making this click pay the build.
+            if _deferred and not league_id:
+                _bundle, _bstatus = _player_bundle_get(
+                    player_id, season, _modal_lt, _modal_ls)
+                if _bundle is not None:
+                    if _bstatus == "stale":
+                        _kick_player_precompute(
+                            priority_ids=(str(player_id),), season=season)
+                    return jsonify(_bundle)
             # Coalesce with a sibling build of the same underlying payload
             # (the modal fires core + deferred in parallel): wait briefly
             # for the in-flight build to land in the cache rather than
@@ -39647,6 +39816,13 @@ def api_player_details(player_id: str):
         # must not mask the resolved ownership for the whole TTL window.
         if _pd_cache_key is not None and not ownership_unknown:
             _player_details_cache_put(_pd_cache_key, response)
+            if _deferred_build and not league_id:
+                # A finished no-league full build IS the precompute bundle
+                # for this player: store its deferred subset in the shared
+                # bundle store so later clicks (and recycled workers) read
+                # it instead of rebuilding.
+                _player_bundle_put(player_id, season, _modal_lt, _modal_ls,
+                                   response)
             if _deferred and _pd_core_key is not None:
                 # A deferred build ran the FULL build: share it under the
                 # core key too, so the sibling core request (or the next
@@ -54274,6 +54450,21 @@ def _kick_modal_league_warm(platform: str, league_id: str, season: int, ctx) -> 
                             "modal league warm: slot map failed", exc_info=True)
             except Exception:
                 logger.debug("modal league warm: trades failed", exc_info=True)
+            # Queue this league's rostered players first in the per-player
+            # precompute, so their bundles (and every shared sub-cache the
+            # league build reads) are warm before the first click in this
+            # league. The kick is deduped/capped and never blocks.
+            try:
+                _roster_ids = []
+                for _r in ((ctx or {}).get("rosters") or []):
+                    for _p in ((_r or {}).get("players") or []):
+                        _roster_ids.append(str(_p))
+                if _roster_ids:
+                    _kick_player_precompute(
+                        priority_ids=tuple(_roster_ids), season=yr)
+            except Exception:
+                logger.debug("modal league warm: precompute kick failed",
+                             exc_info=True)
 
         def _run() -> None:
             prev = _heavy_job_start(agg_token)
