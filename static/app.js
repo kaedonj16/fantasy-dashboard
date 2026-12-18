@@ -42669,9 +42669,6 @@ window.brWinGraph = (function () {
     var pop = el.querySelector('.m-wpg-pop');
     if (pop) pop.hidden = true;
     st.pinned = null;
-    var stage = el.querySelector('.m-wpg-stage');
-    var ride = stage && stage.querySelector('.m-wpg-ride');
-    if (ride) ride.remove();
     if (st.svg) {
       var sl = st.svg.querySelector('.m-wpg-scrubline');
       var sd = st.svg.querySelector('.m-wpg-scrubdot');
@@ -42740,15 +42737,12 @@ window.brWinGraph = (function () {
       pop.style.bottom = (stageH - pxY + 14) + 'px';
       pop.style.top = 'auto';
     }
-    // Ride chip: both percentages at the scrub line.
-    var ride = stage.querySelector('.m-wpg-ride');
-    if (!ride) {
-      ride = document.createElement('div');
-      ride.className = 'm-wpg-ride';
-      stage.appendChild(ride);
-    }
-    ride.textContent = lp + '% · ' + rp + '%';
-    ride.style.left = Math.max(30, Math.min(pxX, stageW - 30)) + 'px';
+    // No ride chip any more: the small pill that used to ride the
+    // scrub line at the top of the chart was removed entirely
+    // (Kaedon 2026-12-18: "I don't think the top chip is
+    // necessary"). The current percentages stay visible in the
+    // bottom corners and the card header; the hovered point's
+    // percentages live only in this popover.
     if (st.svg) {
       var sl = st.svg.querySelector('.m-wpg-scrubline');
       var sd = st.svg.querySelector('.m-wpg-scrubdot');
@@ -42761,7 +42755,11 @@ window.brWinGraph = (function () {
         sd.setAttribute('visibility', 'visible');
       }
     }
-    updateLegend(el, st, p);
+    // The bottom corner percentages are deliberately NOT updated
+    // here: they are the "now" readout and stay on the latest point
+    // for the whole scrub (renderChart, refreshNumbers and hidePop
+    // own them and always feed them the latest point). Only the
+    // popover shows the hovered point (Kaedon 2026-12-18).
     st.pinned = pixPoint;
   }
 
@@ -42950,7 +42948,13 @@ window.brWinGraph = (function () {
         }
       });
       st.pix = pts;
-      if (!st.pinned) updateLegend(el, st, body.points[body.points.length - 1]);
+      // The legend corners always track the latest point, even
+      // mid-hover: they never show hovered values any more, so a
+      // refresh landing during a scrub updates them to the new
+      // current percentages (their job) and never to the pinned
+      // point's (Kaedon 2026-12-18). The old !st.pinned guard
+      // existed only because showPop used to drive them.
+      updateLegend(el, st, body.points[body.points.length - 1]);
     });
   }
 
