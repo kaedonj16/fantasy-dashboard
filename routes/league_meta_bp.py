@@ -672,12 +672,42 @@ def api_lineup_lock_hint():
                 pid for pid in eligible
                 if str((nfl_players.get(pid) or {}).get("team") or "").upper() in _locked_teams
             }
+            # Same math as the lineup-lock push (and Next Steps): rank the
+            # solver on the league's blended start score from
+            # start_score_pool_scores under this league's own scoring,
+            # never raw projections alone. Players the pool does not score
+            # keep their projection; a pool failure leaves the map
+            # projection-based (fail-open).
+            score_by_pid = {}
+            try:
+                from app import start_score_pool_scores
+                _pool = start_score_pool_scores(
+                    season, int(week), league.get("scoring_settings") or {},
+                ) or {}
+                if _pool.get("kind") == "score":
+                    for _pid, _val in (_pool.get("by_pid") or {}).items():
+                        try:
+                            score_by_pid[str(_pid)] = float(_val)
+                        except (TypeError, ValueError):
+                            continue
+            except Exception:
+                score_by_pid = {}
+            value_map = dict(proj_map_wk)
+            if score_by_pid:
+                for _pid in eligible:
+                    if _pid in score_by_pid:
+                        value_map[_pid] = score_by_pid[_pid]
             swaps = projection_upgrades(
-                starters, eligible, proj_map_wk, pos_map,
-                roster_positions, min_gain=2.0, max_swaps=2,
+                starters, eligible, value_map, pos_map,
+                roster_positions,
+                min_gain=0.5 if score_by_pid else 2.0, max_swaps=2,
                 injury_status=injury_status, locked_pids=_locked_pids,
             )
             if swaps:
+                for _sw in swaps:
+                    if (str(_sw.get("in") or "") in score_by_pid
+                            and str(_sw.get("out") or "") in score_by_pid):
+                        _sw["gain_unit"] = "start score"
                 names = {}
                 for sw in swaps:
                     for pid in (sw.get("in"), sw.get("out")):

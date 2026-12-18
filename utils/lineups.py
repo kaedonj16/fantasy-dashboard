@@ -575,15 +575,21 @@ def format_lineup_lock_swap(swap: dict, name_in: str, name_out: str) -> str:
     """One-line start/sit recommendation for the lineup-lock push body.
 
     Example: ``Sit Weak RB for Strong RB (+10.0 proj)``.
+
+    The gain's unit follows the math that produced the swap: callers whose
+    solver ran on the blended start score tag the swap with
+    ``gain_unit="start score"`` so the copy never quotes a score gain as
+    projected points. Untagged swaps keep the historical ``proj`` unit.
     """
     gain = swap.get("gain")
     try:
         gain_f = float(gain)
     except (TypeError, ValueError):
         gain_f = 0.0
+    unit = str(swap.get("gain_unit") or "proj").strip() or "proj"
     sit = (name_out or "a starter").strip() or "a starter"
     start = (name_in or "a bench player").strip() or "a bench player"
-    return f"Sit {sit} for {start} (+{gain_f:.1f} proj)"
+    return f"Sit {sit} for {start} (+{gain_f:.1f} {unit})"
 
 
 def format_lineup_lock_swaps(swaps: list, name_by_pid: dict | None = None) -> str:

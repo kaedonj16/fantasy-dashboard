@@ -2288,8 +2288,35 @@ def _lineup_lock_send(games, season, week, *, dedupe_key, dedupe_value, tag,
                     season_i = int(season)
                     league = get_league(platform, str(league_id), season_i) or {}
                     roster_positions = [str(s) for s in (league.get("roster_positions") or [])]
+                    scoring_settings = league.get("scoring_settings") or {}
                 except Exception:
                     roster_positions = []
+                    scoring_settings = {}
+                # Bench upgrades rank on the league's blended start score,
+                # the same number Start/Sit, Next Steps, Autopilot and
+                # Lineup Lab use, not raw projections: the projection-only
+                # solver contradicted the boards. The pool's by_pid values
+                # ARE that score under this league's own scoring settings;
+                # players the pool does not score (K/DEF, a missing bundle)
+                # keep their projection in the map, and a pool failure
+                # leaves the whole map projection-based (fail-open, exactly
+                # as before this change). The pool is cached per scoring
+                # config in app.py, so this is built once per league here
+                # and reused for every roster in it.
+                score_by_pid: dict = {}
+                try:
+                    from app import start_score_pool_scores
+                    _pool = start_score_pool_scores(
+                        season, int(week), scoring_settings,
+                    ) or {}
+                    if _pool.get("kind") == "score":
+                        for _pid, _val in (_pool.get("by_pid") or {}).items():
+                            try:
+                                score_by_pid[str(_pid)] = float(_val)
+                            except (TypeError, ValueError):
+                                continue
+                except Exception:
+                    score_by_pid = {}
                 _ll_rosters = get_rosters(platform, str(league_id), int(season)) or []
                 _owner_alias = _owner_alias_for_rosters(_ll_rosters)
                 for roster in _ll_rosters:
@@ -2351,13 +2378,33 @@ def _lineup_lock_send(games, season, week, *, dedupe_key, dedupe_value, tag,
                                 pid for pid in eligible
                                 if str((nfl_players.get(pid) or {}).get("team") or "").upper() in locked_teams
                             }
+                            value_map = dict(proj_map_wk)
+                            if score_by_pid:
+                                for _pid in eligible:
+                                    if _pid in score_by_pid:
+                                        value_map[_pid] = score_by_pid[_pid]
+                            _score_driven = bool(score_by_pid)
+                            # On the score scale the solver's 2.0-point
+                            # bar is wrong: start scores compress
+                            # projection gaps, and a score edge under 0.5
+                            # is a coin flip, not a nudge (the Next Steps
+                            # floor). The projection fallback keeps 2.0.
                             swaps = projection_upgrades(
-                                starters, eligible, proj_map_wk, pos_map,
-                                roster_positions, min_gain=2.0, max_swaps=2,
+                                starters, eligible, value_map, pos_map,
+                                roster_positions,
+                                min_gain=0.5 if _score_driven else 2.0,
+                                max_swaps=2,
                                 injury_status=injury_status,
                                 locked_pids=locked_pids,
                             )
                             if swaps:
+                                # Copy must match the math that made the
+                                # call: a swap is quoted in start score
+                                # only when both sides carry a pool score.
+                                for _sw in swaps:
+                                    if (str(_sw.get("in") or "") in score_by_pid
+                                            and str(_sw.get("out") or "") in score_by_pid):
+                                        _sw["gain_unit"] = "start score"
                                 _names = {}
                                 for _sw in swaps:
                                     for _pid in (_sw.get("in"), _sw.get("out")):
