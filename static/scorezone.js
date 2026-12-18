@@ -3134,7 +3134,7 @@
   }
 
   function _boxScoreButtonHtml() {
-    return '<button type="button" class="rz-boxscore-btn" data-boxscore-game="' + _esc(_filters.nfl) + '">'
+    return '<button type="button" class="rz-boxscore-btn" aria-label="Box score" data-boxscore-game="' + _esc(_filters.nfl) + '">'
       + '<span class="rz-boxscore-ico" aria-hidden="true">▦</span>Box score</button>';
   }
 
@@ -4446,7 +4446,16 @@
       // until the selection changes).
       var fbMount = _fbMountGid !== _filters.nfl;
       if (fbMount) _fbMountGid = _filters.nfl;
-      return window._rzRenderGameBoard(g, { id: 'rz-nfl-board', fbBackload: fbMount, fieldBoard: true, fbLive: _animationMode === 'live' || (!!_fbTdBulkGame && _fbTdBulkGame === String(_filters.nfl)), pbpPlays: (_state.pbp_by_game || {})[_filters.nfl] || [], fbMeta: _fbPinMeta }) + _dirBoardFootHtml(g) + _boxScoreButtonHtml() + _stickyBarHtml(g);
+      // The Box score button rides inside the board at the right end of
+      // the LIVE DRIVE block (passed through as fbBoxScore; the shared
+      // renderer wraps it in .rz-fb-drive-wrap), not on its own
+      // full-width row under the board. When the board renders no field
+      // board (pregame / no spot), there is no drive wrap and the button
+      // keeps its old sibling spot after the board.
+      var boardHtml = window._rzRenderGameBoard(g, { id: 'rz-nfl-board', fbBackload: fbMount, fieldBoard: true, fbLive: _animationMode === 'live' || (!!_fbTdBulkGame && _fbTdBulkGame === String(_filters.nfl)), pbpPlays: (_state.pbp_by_game || {})[_filters.nfl] || [], fbMeta: _fbPinMeta, fbBoxScore: _boxScoreButtonHtml() });
+      return boardHtml + _dirBoardFootHtml(g)
+        + (boardHtml.indexOf('rz-fb-drive-wrap') >= 0 ? '' : _boxScoreButtonHtml())
+        + _stickyBarHtml(g);
     }
     var norm = _normGameStatus(g);
     var live = norm === 'live';
@@ -5939,22 +5948,30 @@
     // it, the feed card for the same play renders closed (and vice
     // versa) so the clip never plays twice at once.
     var clipOpen = hasClip && _openClipKey === ev.playId && _openClipSurface !== 'rail';
-    // The clip row is button-left / source-right (Kaedon's pick over the
-    // old right-pushed button with dead space beside it): the source is
-    // the posting account's handle parsed from the tweet URL.
+    // The source is the posting account's handle parsed from the tweet URL.
     var clipHandle = '';
     if (hasClip && ev.clipUrl) {
       var _hm = /x\.com\/([A-Za-z0-9_]+)\/status\//.exec(ev.clipUrl);
       if (_hm) clipHandle = _hm[1];
     }
-    var clipHtml = hasClip
-      ? '<div class="rz-clip-row"><button type="button" class="rz-clip-btn" data-clip-toggle="'
+    // Watch lives in the card's body row now (2026-12-17): inside the
+    // body grid on the headline side of the fantasy-points rail, button
+    // on top with the source credit under it, instead of a full-width
+    // row of its own under the play. At phone widths the grid pairs it
+    // with the stat/contributor block's last line (the XP scorer line),
+    // and at <=400px the credit moves under the rail's TOTAL instead
+    // (the rz-clip-rail-src span in the delta). The embed panel stays a
+    // full-width row below (it only takes space once opened).
+    var clipCol = hasClip
+      ? '<div class="rz-clip-col"><button type="button" class="rz-clip-btn" data-clip-toggle="'
         + _esc(ev.playId) + '" data-tweet="' + _esc(ev.clipTweetId) + '" data-clip-url="' + _esc(ev.clipUrl || '')
         + '" data-clip-video="' + _esc(ev.clipVideoUrl || '') + '" data-clip-poster="' + _esc(ev.clipPosterUrl || '') + '">'
         + _clipBtnLabel(clipOpen) + '</button>'
         + (clipHandle ? '<span class="rz-clip-card-src">@' + _esc(clipHandle) + ' · clip from X</span>' : '')
         + '</div>'
-        + '<div class="rz-clip-panel' + (clipOpen ? ' is-open' : '') + '" data-clip-panel="'
+      : '';
+    var clipHtml = hasClip
+      ? '<div class="rz-clip-panel' + (clipOpen ? ' is-open' : '') + '" data-clip-panel="'
         + _esc(ev.playId) + '">' + (clipOpen ? _clipFrameHtml(ev) : '') + '</div>'
       : '';
     return (
@@ -5968,6 +5985,7 @@
       + '<div class="rz-event-desc">' + ev.desc + ydChip + '</div>'
       + penaltyHtml
       + cumeHtml
+      + clipCol
       + '</div>'
       + '<div class="rz-event-delta ' + deltaCls + '">'
       + ((scoreStr || clockStr) ? '<div class="rz-event-delta-game">'
@@ -5976,6 +5994,7 @@
         + '</div>' : '')
       + '<div class="rz-event-delta-pts">' + (deltaPrimary || '') + '</div>'
       + (deltaSecondary ? '<div class="rz-event-total"><span>' + deltaSecondary + '</span> total</div>' : '')
+      + (clipHandle ? '<div class="rz-clip-rail-src">@' + _esc(clipHandle) + ' · clip from X</div>' : '')
       + '</div>'
       + clipHtml
       + '</div>'
@@ -6803,11 +6822,13 @@
     var boardEl = root.querySelector('#rz-nfl-board');
     var boardHtml = showFilters ? _renderNflBoard() : '';
     // The board HTML string also carries trailing siblings (shared
-    // renderer): the Box score button and the sticky bar. The fallback
-    // renderer nests the button inside the board instead, but the sticky
-    // bar is a sibling either way. Capture the old siblings so they can
-    // be refreshed with the board -- otherwise the bar's score / clock /
-    // drive would freeze between full renders.
+    // renderer): the sticky bar, plus the Box score button when the
+    // board rendered no field board to carry it (the button otherwise
+    // rides inside the board's drive wrap and refreshes with the board
+    // itself). The fallback renderer nests the button inside the board
+    // instead, but the sticky bar is a sibling either way. Capture the
+    // old siblings so they can be refreshed with the board -- otherwise
+    // the bar's score / clock / drive would freeze between full renders.
     var sib1 = boardEl ? boardEl.nextElementSibling : null;
     // Director's board foot is a board sibling in the shared-renderer path
     // (nested inside the board in the fallback path, where it needs no

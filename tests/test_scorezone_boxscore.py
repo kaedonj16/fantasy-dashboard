@@ -62,6 +62,41 @@ def test_boxscore_button_is_not_in_the_shared_board_renderer_itself():
     assert "_boxScoreButtonHtml()" in branch
 
 
+def test_boxscore_button_rides_inside_the_drive_wrap_on_the_shared_path():
+    # 2026-12-17 tightening: on the shared-renderer path the button is
+    # passed into the field board (fbBoxScore) and rides at the right end
+    # of the LIVE DRIVE block inside .rz-fb-drive-wrap -- no full-width
+    # row under the board. The sibling append remains only as the
+    # fallback for boards that render no field board (no drive wrap).
+    board = _board_fn()
+    branch = board.split("if (window._rzRenderGameBoard) {", 1)[1].split("\n    }", 1)[0]
+    assert "fbBoxScore: _boxScoreButtonHtml()" in branch
+    assert "rz-fb-drive-wrap" in branch
+    # The shared renderer only forwards the caller-supplied markup; the
+    # button contract itself still never lives in app.js (see the pin
+    # above), it just gains the drive wrap + pass-through.
+    assert "boxScore:options.fbBoxScore" in APP_JS
+    assert "rz-fb-drive-wrap" in APP_JS
+    assert "extra.boxScore" in APP_JS
+
+
+def test_boxscore_pill_css_at_the_drive_wrap():
+    block = DASHBOARD_CSS.split(".rz-fb-drive-wrap .rz-boxscore-btn {", 1)[1].split("}", 1)[0]
+    # Out of flow, vertically centred against both drive rows, compact.
+    assert "position: absolute" in block
+    assert "translateY(-50%)" in block
+    assert "width: auto" in block
+    assert "999px" not in block
+    # Phone reserve so the pill never overlaps the drive text.
+    assert ".rz-fb-drive-wrap .rz-fb-drive { font-size: 11px; padding-right: 46px; }" in DASHBOARD_CSS
+    # Phone: the pill is icon-only (label text hidden, grid icon stays);
+    # desktop keeps icon + text. The button carries an aria-label so the
+    # icon-only state stays named.
+    assert ".rz-fb-drive-wrap .rz-boxscore-btn { font-size: 0;" in DASHBOARD_CSS
+    assert ".rz-fb-drive-wrap .rz-boxscore-btn .rz-boxscore-ico { font-size: 16px; }" in DASHBOARD_CSS
+    assert 'aria-label="Box score"' in _boxscore_button_fn()
+
+
 def test_boxscore_button_carries_the_filtered_game_id():
     button = _boxscore_button_fn()
     assert 'data-boxscore-game="' in button

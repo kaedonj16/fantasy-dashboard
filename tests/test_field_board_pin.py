@@ -420,7 +420,7 @@ console.log(JSON.stringify(o));
 
 
 def test_scorezone_passes_ownership_meta_and_css_motion_is_guarded():
-    assert "pbpPlays: (_state.pbp_by_game || {})[_filters.nfl] || [], fbMeta: _fbPinMeta })" in SCOREZONE_JS
+    assert "pbpPlays: (_state.pbp_by_game || {})[_filters.nfl] || [], fbMeta: _fbPinMeta, fbBoxScore: _boxScoreButtonHtml() });" in SCOREZONE_JS
     meta = SCOREZONE_JS.split("function _fbPinMeta(row) {", 1)[1].split("\n  }\n", 1)[0]
     assert "(m.starters || [])" in meta and "_isMyRid(rid)" in meta and "tags.opp.has(rid)" in meta
     assert "_lineToPts(" in meta and "_scoringForPid(pid, mm)" in meta
