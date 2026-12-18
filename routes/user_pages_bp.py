@@ -4398,6 +4398,49 @@ def _matchup_status_label(status_by_pid: dict, pids: list) -> str:
     return "pre"
 
 
+def _site_win_prob_left(left, right, status_by_pid, proj_map, *,
+                        frac_lookup=None, margin_lookup=None,
+                        season=None, week=None, league_id=None):
+    """LEFT team's win probability (0.0-1.0) in the site's standard order.
+
+    The matchup slides, the League Scores list builder and the dashboard
+    hero all price a game with simulate_matchup_line (the Lineup Lab
+    Monte Carlo sim) first, with margin_lookup, and fall back to the
+    analytic compute_win_prob only when the sim returns no line. The
+    My Leagues card and /api/matchup/league-scores endpoints used to run
+    the analytic model unconditionally with no margin_lookup, so they
+    quoted a different win % from every other surface for the same
+    game. Callers must pass the matchup's original left/right order:
+    the sim's seeded cache key is order-sensitive, so swapping sides
+    would price a different Monte Carlo draw instead of hitting the
+    slide's cached line. Returns None when neither model can price it.
+    """
+    from dashboard_services.matchups import (
+        compute_win_prob, simulate_matchup_line,
+    )
+    if season is not None and week is not None:
+        try:
+            _line = simulate_matchup_line(
+                left, right, status_by_pid, proj_map,
+                season=season, week=week, league_id=league_id,
+                frac_lookup=frac_lookup, margin_lookup=margin_lookup,
+            )
+        except Exception:
+            logger.debug("[win-prob] sim failed, analytic fallback",
+                         exc_info=True)
+            _line = None
+        if _line is not None:
+            return float(_line["win_prob"])
+    try:
+        return float(compute_win_prob(
+            left, right, status_by_pid, proj_map,
+            frac_lookup=frac_lookup, margin_lookup=margin_lookup,
+        ))
+    except Exception:
+        logger.debug("[win-prob] site win prob failed", exc_info=True)
+        return None
+
+
 def _finalized_fantasy_week(ctx: dict, roster_id: str, requested_week: int,
                             current_leg: int | None = None):
     """Return the applicable finalized fantasy week, if the provider has one.
@@ -5258,16 +5301,24 @@ def api_portfolio_matchup():
                         "retry_after_ms": 3000})
     matchups, status_by_pid, proj_map = _live
 
-    # Find the viewer's matchup and orient "you" / "opp".
+    # Find the viewer's matchup and orient "you" / "opp". The original
+    # left/right pair is kept alongside: the win-probability sim is
+    # priced in that order (see _site_win_prob_left), never you-first.
     you = opp = None
+    _pair_left = _pair_right = None
+    _viewer_is_left = False
     for m in matchups:
         left = m.get("left") or {}
         right = m.get("right") or {}
         if str(left.get("roster_id") or "") == viewer_rid:
             you, opp = left, right
+            _pair_left, _pair_right = left, right
+            _viewer_is_left = True
             break
         if str(right.get("roster_id") or "") == viewer_rid:
             you, opp = right, left
+            _pair_left, _pair_right = left, right
+            _viewer_is_left = False
             break
     if not you:
         return jsonify({
@@ -5276,7 +5327,8 @@ def api_portfolio_matchup():
         })
 
     from dashboard_services.matchups import (
-        _proj_value_for_pid, compute_win_prob, team_live_totals, make_frac_lookup,
+        _proj_value_for_pid, team_live_totals, make_frac_lookup,
+        make_margin_lookup,
     )
 
     # Live game progress so in-progress starters project their finish here too,
@@ -5292,13 +5344,14 @@ def api_portfolio_matchup():
         logger.debug("[portfolio-matchup] live scores load failed", exc_info=True)
         _team_game_lookup = {}
     _frac_lookup = make_frac_lookup(_team_game_lookup)
+    _margin_lookup = make_margin_lookup(_team_game_lookup)
 
     # The precomputed bundle can miss starters (ESPN/Yahoo roster pids, or a
     # first paint racing projection hydration), and those players then project
     # as 0.0 here -- understating a side's total and skewing the win bar, so the
     # card disagreed with the Matchups tab. The full matchup slide backfills such
     # misses from the raw weekly file (league-scored); do the same before scoring
-    # so both team_live_totals and compute_win_prob see complete projections.
+    # so both team_live_totals and the win probability see complete projections.
     scoring_settings = ctx.get("raw_scoring_settings") or {}
     try:
         from utils.utils import load_week_projection
@@ -5342,16 +5395,21 @@ def api_portfolio_matchup():
     has_opp = bool(opp and opp.get("roster_id"))
     opp_side = _side(opp) if has_opp else None
 
-    # Your win probability from the same model the matchup slides' win bar uses:
-    # locked scores plus projected remaining points as normal distributions.
+    # Your win probability from the same model the matchup slides' win
+    # bar uses, in the site's standard order (sim first, analytic
+    # fallback, with margin_lookup): _site_win_prob_left prices the
+    # matchup's original left team, so convert to your side.
     win_prob = None
     if has_opp:
-        try:
-            win_prob = round(compute_win_prob(
-                you, opp, status_by_pid, proj_map, frac_lookup=_frac_lookup,
-            ) * 100.0, 1)
-        except Exception:
-            logger.debug("[portfolio-matchup] win prob failed", exc_info=True)
+        _left_prob = _site_win_prob_left(
+            _pair_left, _pair_right, status_by_pid, proj_map,
+            frac_lookup=_frac_lookup, margin_lookup=_margin_lookup,
+            season=season, week=week, league_id=resolved_league_id,
+        )
+        if _left_prob is not None:
+            win_prob = round(
+                (_left_prob if _viewer_is_left else 1.0 - _left_prob)
+                * 100.0, 1)
 
     pids = [p.get("pid") for p in (you.get("starters") or []) if p]
     if has_opp:
@@ -5480,7 +5538,8 @@ def api_matchup_league_scores():
     matchups, status_by_pid, proj_map = _live
 
     from dashboard_services.matchups import (
-        _proj_value_for_pid, compute_win_prob, team_live_totals, make_frac_lookup,
+        _proj_value_for_pid, team_live_totals, make_frac_lookup,
+        make_margin_lookup,
     )
     try:
         from datetime import date as _date
@@ -5493,6 +5552,7 @@ def api_matchup_league_scores():
         logger.debug("[league-scores] live scores load failed", exc_info=True)
         _team_game_lookup = {}
     _frac_lookup = make_frac_lookup(_team_game_lookup)
+    _margin_lookup = make_margin_lookup(_team_game_lookup)
 
     scoring_settings = ctx.get("raw_scoring_settings") or {}
     try:
@@ -5591,12 +5651,17 @@ def api_matchup_league_scores():
         right_side = _side(right) if right.get("roster_id") else None
         win_prob = None
         if right_side:
-            try:
-                win_prob = round(compute_win_prob(
-                    left, right, status_by_pid, proj_map, frac_lookup=_frac_lookup,
-                ) * 100.0, 1)
-            except Exception:
-                logger.debug("[league-scores] win prob failed", exc_info=True)
+            # Same site-standard pricing as the slides / My Leagues
+            # cards (sim first, analytic fallback, with margin_lookup);
+            # this endpoint used to run the analytic model alone, so
+            # its list quoted different odds from the carousel above it.
+            _left_prob = _site_win_prob_left(
+                left, right, status_by_pid, proj_map,
+                frac_lookup=_frac_lookup, margin_lookup=_margin_lookup,
+                season=season, week=week, league_id=resolved_league_id,
+            )
+            if _left_prob is not None:
+                win_prob = round(_left_prob * 100.0, 1)
         pids = [p.get("pid") for p in (left.get("starters") or []) if p]
         if right_side:
             pids += [p.get("pid") for p in (right.get("starters") or []) if p]

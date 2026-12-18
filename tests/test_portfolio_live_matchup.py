@@ -33,8 +33,9 @@ def test_live_matchup_endpoint_wired_and_gated():
     assert "get_nfl_games_for_week" not in endpoint
     # Totals come from the shared live-total helper, oriented you/opp.
     assert "team_live_totals" in endpoint
-    # Win probability from the shared model, only when there's an opponent.
-    assert "compute_win_prob" in endpoint
+    # Win probability from the site-standard model (sim first, analytic
+    # fallback, via _site_win_prob_left), only when there's an opponent.
+    assert "_site_win_prob_left" in endpoint
     assert '"win_prob": win_prob' in endpoint
 
 
