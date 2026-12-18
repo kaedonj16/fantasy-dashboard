@@ -764,3 +764,114 @@ def test_key_popover_grows_with_content():
     # min-height floor left dead space under short content.
     for r in rules:
         assert "height:" not in r
+
+
+# ── follow-ups: blank chart after hub refresh, def label side, legend ──
+# (Kaedon 2026-12-17, phone screenshot: panel open, labels + legend
+# visible, chart mount empty; "SF ON DEFENSE" left-aligned over the
+# right player's right-aligned stats; duplicate team names in legend)
+
+def test_chart_needs_render_node_behavior():
+    """Behavioral (node): the render decision openGraph makes for a
+    replacement node. The screenshot state is rendered=true on the
+    surviving state + a fresh panel whose chart mount has no SVG:
+    the old code trusted rendered and never re-rendered, leaving the
+    panel open with an empty chart. The transplant case (mount
+    already holds the live SVG) must NOT re-render."""
+    import os
+    import shutil
+    import subprocess
+    import tempfile
+
+    if shutil.which("node") is None:
+        pytest.skip("Node.js not available")
+    if os.environ.get("SKIP_NODE") == "1":
+        pytest.skip("node skipped")
+    wpg = _wpg_js()
+    fn = wpg[wpg.index("function chartNeedsRender(panel, st)"):]
+    fn = fn[:fn.index("\n  }\n") + len("\n  }\n")]
+    harness = fn + r"""
+function panelWith(svg) {
+  var mount = { querySelector: function (sel) { return svg; } };
+  return { querySelector: function (sel) {
+    return sel === '.m-wpg-chart' ? mount : null; } };
+}
+var SVG = {};
+// Never rendered: render.
+if (chartNeedsRender(panelWith(null), { rendered: false }) !== true) process.exit(2);
+// THE SCREENSHOT STATE: state rendered into a discarded node, the
+// replacement panel's chart mount is empty: must render.
+if (chartNeedsRender(panelWith(null), { rendered: true }) !== true) process.exit(3);
+// Transplant: the live SVG is already in this panel: no redraw.
+if (chartNeedsRender(panelWith(SVG), { rendered: true }) !== false) process.exit(4);
+// No panel at all: nothing to render into.
+if (chartNeedsRender(null, { rendered: true }) !== false) process.exit(5);
+process.exit(0);
+"""
+    with tempfile.TemporaryDirectory() as td:
+        fp = os.path.join(td, "needs_render_check.js")
+        with open(fp, "w", encoding="utf-8") as fh:
+            fh.write(harness)
+        res = subprocess.run(["node", fp], capture_output=True, text=True, timeout=25)
+    assert res.returncode == 0, res.stderr or res.stdout
+
+
+def test_blank_chart_after_refresh_is_healed():
+    wpg = _wpg_js()
+    # openGraph renders via the per-node decision, not the state's
+    # rendered flag alone.
+    assert "if (chartNeedsRender(panel, st))" in wpg
+    # The fallback restore (any replacement the transplant missed, e.g.
+    # the Weekly Hub's own innerHTML re-renders in weekly_hub_page.py,
+    # which never call brWinGraphStash/Restore) also refreshes the
+    # legend numbers after rebuilding, like the transplant path does.
+    init = wpg[wpg.index("function initComponent(el)"):]
+    init = init[:init.index("function initAll")]
+    assert "openGraph(el, st, true); refreshNumbers(el, st);" in init
+    # Stash/restore cover swap units INSIDE the component too (panel /
+    # stage replacements), not only units at or above the host.
+    assert wpg.count("scope.closest('[data-wpg]')") >= 2
+    assert "hosts.indexOf(anc) === -1" in wpg
+    # Self-heal: a mutation pass that finds an open component whose
+    # chart mount lost its SVG re-renders it instead of leaving the
+    # panel blank.
+    assert "function healOpenGraphs()" in wpg
+    heal = wpg[wpg.index("function healOpenGraphs()"):]
+    heal = heal[:heal.index("if (typeof MutationObserver")]
+    assert "chart.querySelector('svg')" in heal
+    assert "renderChart(el, st);" in heal
+    observer = wpg[wpg.index("new MutationObserver"):]
+    assert "healOpenGraphs();" in observer
+
+
+def test_legend_row_is_percentages_only():
+    from dashboard_services.matchups import _wpg_panel_html
+
+    html = _wpg_panel_html()
+    # Percentages stay (left % left, right % right); the team names
+    # are gone -- the matchup header directly below the panel already
+    # shows them big with usernames and records.
+    assert "data-wpg-leg-l" in html and "data-wpg-leg-r" in html
+    assert "wpg-leg-name" not in html
+    js = (_ROOT / "static" / "app.js").read_text(encoding="utf-8")
+    css = (_ROOT / "static" / "dashboard.css").read_text(encoding="utf-8")
+    # Nothing else may depend on the removed name spans: the legend
+    # updater no longer writes them and the dead CSS rule is gone.
+    assert "data-wpg-leg-name" not in js
+    assert ".m-wpg-leg-name" not in css
+
+
+def test_on_defense_label_aligns_with_player_side():
+    css = (_ROOT / "static" / "dashboard.css").read_text(encoding="utf-8")
+    # The right player's drive-bar mount is a .mb-fld-span-r grid
+    # sibling of his cell, NOT inside .mb-cell-r (matchups.py renders
+    # left_fld/right_fld as direct .mb-row children), so the def label
+    # rule must key off the span class the same way the stat row keys
+    # off .mb-stat-row.mb-cell-r -- otherwise the right label paints
+    # left over right-aligned stat lines.
+    rule_at = css.index(".mb-fld-span-r .mb-fld-def")
+    rule = css[css.rindex("}", 0, rule_at) + 1:css.index("}", rule_at)]
+    assert "text-align: right" in rule
+    src = (_ROOT / "dashboard_services" / "matchups.py").read_text(encoding="utf-8")
+    assert "mb-fld mb-fld-span-r" in src
+    assert "mb-fld mb-fld-span-l" in src
