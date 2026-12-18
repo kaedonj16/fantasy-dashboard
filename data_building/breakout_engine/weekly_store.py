@@ -522,6 +522,38 @@ def load_previous_week_scores(season: int, before_week: int) -> Dict[str, Dict[s
     return {str(row["player_id"]): dict(row) for row in rows}
 
 
+def load_prior_call_player_ids(season: int, before_week: int) -> set:
+    """Player ids with a SURFACED call in any completed snapshot before
+    ``before_week`` (same season, current scoring version).
+
+    "Surfaced" is the canonical shared definition in
+    ``weekly_grading.is_surfaced_row`` (not watchlist/monitored, score
+    >= 30), imported lazily: weekly_grading imports this module's
+    loaders lazily too, so neither import is safe at module top. This
+    is the prior-call set the Week 12-14 monitor-only cutoff in
+    weekly_runner gates on: it scans EVERY earlier week, not just the
+    latest row per player, so a player who surfaced in Week 5 and then
+    cooled still counts as an existing call in Week 12."""
+    from data_building.breakout_engine.weekly_breakout import SCORING_VERSION
+    from data_building.breakout_engine.weekly_grading import is_surfaced_row
+    init_weekly_breakout_db()
+    with get_conn() as conn:
+        rows = conn.execute(
+            f"SELECT s.player_id, s.classification, s.breakout_score "
+            f"FROM {WEEKLY_SCORES_TABLE} s "
+            f"JOIN {WEEKLY_RUNS_TABLE} r ON r.id = s.run_id "
+            f"WHERE s.season = %s AND s.as_of_week < %s "
+            f"AND s.scoring_version = %s "
+            f"AND r.status = 'completed' AND r.completed_at IS NOT NULL "
+            f"AND r.expected_row_count = r.inserted_row_count",
+            (int(season), int(before_week), SCORING_VERSION),
+        ).fetchall()
+    return {
+        str(row["player_id"]) for row in rows
+        if row.get("player_id") and is_surfaced_row(dict(row))
+    }
+
+
 def get_latest_run(season: int) -> Optional[Dict[str, Any]]:
     """Most recent run row for a season (any status), for freshness reporting."""
     init_weekly_breakout_db()
