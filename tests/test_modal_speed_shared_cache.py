@@ -231,6 +231,11 @@ def test_metrics_response_cache_fail_soft(monkeypatch, bp_caches, boom_store):
 
 def test_def_rankings_all_teams_one_aggregation(monkeypatch, fake_store):
     import app as appmod
+    # The route's aggregation now lives in the def_rankings service
+    # (its own shared + local caches, season-keyed): clear its local
+    # cache too so a sibling suite's 2026 precompute cannot serve here.
+    from dashboard_services import def_rankings as _dr
+    _dr.clear_local()
 
     week1 = {
         "JAX": {"pts_allow": 10, "yds_allow": 250, "sack": 3, "int": 1, "fum_rec": 1},
@@ -273,6 +278,7 @@ def test_def_rankings_all_teams_one_aggregation(monkeypatch, fake_store):
     r3 = client.get("/api/player-def-rankings/BUF?season=2026")
     assert r3.status_code == 200
     assert r3.get_json()["team"] == "BUF"
+    _dr.clear_local()
 
 
 # ── 4d. Player-team shared parts ────────────────────────────────────────

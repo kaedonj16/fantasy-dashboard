@@ -294,24 +294,11 @@ function _pmStartEarlyFetches(playerId, descriptor) {
     // to the loader.)
     _pmSmallFetch('adp:' + playerId + ':' + season,
       '/api/player-adp/' + encodeURIComponent(playerId) + '?season=' + encodeURIComponent(season));
-    // News through the shared small-fetch cache, with exactly the key
-    // and URL _pmLoadNews uses, so the Overview news loader adopts this
-    // in-flight request instead of starting after the core render.
-    _pmSmallFetch('news:' + playerId, '/api/player-news/' + encodeURIComponent(playerId));
-    // Role payload (season window) through the same small-fetch cache
-    // and key pmRoleLoad uses, so Advanced > Role renders instantly
-    // from the adopted in-flight/cached promise instead of fetching on
-    // first open. The header meta line also takes the Job from this
-    // payload when it lands (see _pmRoleNoteHeaderJob); beyond that
-    // one meta fact there is no behaviour change if the user never
-    // opens Role.
-    _pmSmallFetch('role:' + playerId + ':' + season + ':season',
-      '/api/player-role/' + encodeURIComponent(playerId) + '?season=' + encodeURIComponent(season) + '&window=season')
-      .then(function (d) {
-        if (!d) return;
-        if (typeof _cmpRoleRegisterData === 'function') _cmpRoleRegisterData(d);
-        _pmRoleNoteHeaderJob(playerId, d);
-      });
+    // News and Role are NOT early-fetched on open: news loads through
+    // _pmLoadNews when the Overview news section renders, and the role
+    // payload loads through pmRoleLoad when Advanced > Role is actually
+    // opened (pmAdvSetSub). Both used to fire on every open and hold
+    // worker threads for sections most opens never view.
     // Recent Form: shared URL helper (see _pmRecentFormUrl) so the
     // loader's registry lookup hits.
     _pmEarlyResponseFetch(_pmRecentFormUrl(playerId, season));

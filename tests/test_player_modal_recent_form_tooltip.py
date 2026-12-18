@@ -10,8 +10,9 @@
   Receiving always uses labeled counts, never a fraction, and neither
   snap nor target share is ever rendered (adv is not read at all).
   No completions are ever shown (there is no such field).
-- _pmStartEarlyFetches fires the news small-fetch at click with exactly
-  the key and URL _pmLoadNews uses, so the loader adopts it.
+- _pmStartEarlyFetches does NOT fire news or role fetches on open:
+  news loads via _pmLoadNews when its section renders and role via
+  pmRoleLoad when Advanced > Role is opened.
 - The speculative warmer and _pmStartEarlyFetches share the
   _pmRecentFormUrl helper, so their Recent Form URLs cannot drift.
 """
@@ -127,13 +128,21 @@ def test_tooltip_is_recent_form_only():
 
 # ── (c) Early news fetch ─────────────────────────────────────────────────────
 
-def test_start_early_fetches_fires_news_with_loader_key_and_url():
+def test_start_early_fetches_does_not_fire_news_or_role():
     body = _early_body()
-    assert "_pmSmallFetch('news:' + playerId, '/api/player-news/' + encodeURIComponent(playerId));" in body
-    # The loader uses the same key (its URL is the template-literal form
-    # of the same string).
+    # Neither section is fetched on open anymore (modal speed audit #9):
+    # news loads through _pmLoadNews when the Overview news section
+    # renders, role through pmRoleLoad when Advanced > Role opens.
+    assert "/api/player-news/" not in body
+    assert "/api/player-role/" not in body
+    assert "'news:' + playerId" not in body
+    assert "'role:' + playerId" not in body
+    # The loaders still exist with their shared small-fetch keys, so the
+    # on-demand loads keep the exact key/URL contract.
     assert "_pmSmallFetch('news:' + playerId" in JS
     assert "/api/player-news/${encodeURIComponent(playerId)}" in JS
+    assert "function pmRoleLoad(force)" in JS
+    assert "if (sub === 'role') pmRoleLoad(false);" in JS
 
 
 # ── (d) Shared Recent Form URL helper ────────────────────────────────────────

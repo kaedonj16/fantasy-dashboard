@@ -163,12 +163,20 @@ def test_qb_detailed_passing_feed_contract():
                 "ngs_avg_intended_air_yards"):
         assert col in WEEKLY_ADV_METRIC_COLS, col
     app_src = (ROOT / "app.py").read_text()
-    # Both adv joins (game logs + recent form) carry the QB passing keys.
-    assert app_src.count('"pass_epa": _fnum(_a.get("passing_epa"))') == 2
-    assert app_src.count('"cpoe": _fnum(_a.get("cpoe"))') == 2
-    assert app_src.count('"sack_rate": _fnum(_a.get("sack_rate"))') == 2
+    # The QB passing keys live in the ONE shared adv join
+    # (_weekly_series_base); both feeds (game logs + recent form)
+    # delegate to it, so both carry the keys via that single join.
+    assert app_src.count('"pass_epa": _fnum(_a.get("passing_epa"))') == 1
+    assert app_src.count('"cpoe": _fnum(_a.get("cpoe"))') == 1
+    assert app_src.count('"sack_rate": _fnum(_a.get("sack_rate"))') == 1
     assert app_src.count(
-        '"iay": _fnum(_a.get("ngs_avg_intended_air_yards"))') == 2
+        '"iay": _fnum(_a.get("ngs_avg_intended_air_yards"))') == 1
+    _gl = app_src[app_src.index("def api_player_game_logs"):]
+    _gl = _gl[:_gl.index("def api_player_recent_form")]
+    assert "_weekly_series_base(" in _gl
+    _rf = app_src[app_src.index("def api_player_recent_form"):]
+    _rf = _rf[:_rf.index("\ndef _team_offense_ranks_disk_path")]
+    assert "_weekly_series_base(" in _rf
     js = _new_gamelog_js()
     for col in ("'pepa'", "'cpoe'", "'iay'", "'sackpct'", "'pcmpct'"):
         assert col in js, col
