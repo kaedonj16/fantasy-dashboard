@@ -94,7 +94,7 @@ def test_arrows_sit_in_gutters_on_desktop_and_hide_on_phone():
     # edge (the left arrow is hidden at scroll start, so a left gutter
     # read as a big empty gap). Only the right gutter remains, for the
     # next arrow over the peek card.
-    assert "padding: 14px 40px 6px 0" in row
+    assert "padding: 6px 40px 2px 0" in row  # tightened 2026-12-17 (was 14px/6px): the header stack spacing pass
     assert "scroll-padding-inline: 0 40px" in row
     # The phone block lands right after the arrow-off rule: arrows hidden,
     # same flush-left padding.

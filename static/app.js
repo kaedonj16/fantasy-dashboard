@@ -39084,9 +39084,13 @@ window._rzDeriveDrive = function(game, fp, plays) {
 //             latest play, ScoreZone's roster resolver, all play groups
 //             (popovers), the finished drive when there is no current one
 //             (_rzLastDriveEnd), and the board's key for tap state.
+// POST uprights are shortened (2026-12-17 tightening: posts sit just
+// behind the end zones instead of towering beside the field); the FG
+// arc targets in this file (77 good / 71 miss) are tuned to the
+// shortened upright tops, so change them together.
 window._rzFbGeom = { W: 358, H: 180, FY: 44, NY: 150, FX0: 30, FX1: 328, NX0: 2, NX1: 356, MY: 97,
   FIELD: 'M38 44 L320 44 Q328 44 330 51.7 L354 142.3 Q356 150 348 150 L10 150 Q2 150 4 142.3 L28 51.7 Q30 44 38 44 Z',
-  POST: 'M22 18 V36 L15 39.5 M15 39.5 C15 43.5 13.4 46.5 13.4 51 M15 39.5 L8 43 V21' };
+  POST: 'M22 29 V36 L15 39.5 M15 39.5 C15 43.5 13.4 46.5 13.4 51 M15 39.5 L8 43 V32' };
 
 // Low bump for a completed pass in the v2 line, by gain (viewBox px).
 window._rzBumpLift = function(gain) {
@@ -39473,7 +39477,7 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
       // Start at the line of scrimmage like the live FG arc, not the
       // hold spot, so the kick reads as the drive's last play.
       var hx = X(o.losAbs != null ? o.losAbs : o.holdAbs), right = ended.side === 'away';
-      var tx = right ? 343.5 : 14.5, ty = o.good ? 64 : 58;
+      var tx = right ? 343.5 : 14.5, ty = o.good ? 77 : 71;
       if (!o.good) tx = right ? tx + 6 : tx - 6;
       endSvg += '<path class="rz-fb2-kick is-fg' + (o.good ? ' is-good' : ' is-miss') + '" pathLength="1" d="M' + hx + ' ' + G.MY + ' Q' + r1((hx + tx) / 2 + (right ? 10 : -10)) + ' -18 ' + tx + ' ' + ty + '"/>'
         + '<circle class="rz-fb2-hold" cx="' + hx + '" cy="' + G.MY + '" r="2.6"/>';
@@ -39583,7 +39587,7 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
     }
     if (oType === 'fg' && pv.outcome.losAbs != null) {
       var fhx2 = X(pv.outcome.losAbs), fRight2 = pv.side === 'away';
-      var ftx2 = fRight2 ? 343.5 : 14.5, fty2 = pv.outcome.good ? 64 : 58;
+      var ftx2 = fRight2 ? 343.5 : 14.5, fty2 = pv.outcome.good ? 77 : 71;
       if (!pv.outcome.good) ftx2 = fRight2 ? ftx2 + 6 : ftx2 - 6;
       ghostSvg += '<path class="rz-fb2-kick is-fg' + (pv.outcome.good ? ' is-good' : ' is-miss') + '" pathLength="1" d="M' + fhx2 + ' ' + G.MY + ' Q' + r1((fhx2 + ftx2) / 2 + (fRight2 ? 10 : -10)) + ' -18 ' + ftx2 + ' ' + fty2 + '"/>'
         + '<circle class="rz-fb2-hold" cx="' + fhx2 + '" cy="' + G.MY + '" r="2.6"/>';
@@ -39681,7 +39685,7 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
         // (Kaedon, 2026-12-13: "it should show the kick coming from
         // the 16... based on where the line of scrimmage is").
         var fhx = X(fLos), fRight = fSide === 'away';
-        var ftx = fRight ? 343.5 : 14.5, fty = fGood ? 64 : 58;
+        var ftx = fRight ? 343.5 : 14.5, fty = fGood ? 77 : 71;
         if (!fGood) ftx = fRight ? ftx + 6 : ftx - 6;
         fgSvg = '<circle class="rz-fb2-hold" cx="' + fhx + '" cy="' + G.MY + '" r="2.6"/>'
           + '<path class="rz-fb2-kick is-fg' + (fGood ? ' is-good' : ' is-miss') + '" pathLength="1" d="M' + fhx + ' ' + G.MY
@@ -39887,11 +39891,18 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
     if (sumD.pass && sumD.pass.att) parts.push(sumD.pass.cmp + '/' + sumD.pass.att + ' pass, ' + sumD.pass.yds + ' yds');
     var net = drive ? drive.net : Math.round((ended.points[ended.points.length - 1] - ended.startAbs) * (ended.side === 'away' ? 1 : -1));
     var outTxt = (ended && ended.outcome && ended.outcome.summary) ? ' ' + ended.outcome.summary : '';
+    // Two rows, one plain object (2026-12-17 tightening): the summary on
+    // the first row, the rush/pass split directly under it. No box styling
+    // on the block; the split text itself is byte-identical to the old
+    // single line's tail.
+    var driveSub = (parts.length ? esc(parts.join('. ')) + '.' : '') + esc(outTxt);
     driveRow = '<div class="rz-fb-drive">'
+      + '<div class="rz-fb-drive-row">'
       + (drive ? '<span class="rz-fb-live"><span class="rz-fb-live-dot"></span>LIVE DRIVE</span>' : '<span class="rz-fb-lastk">LAST DRIVE</span>')
       + '<span class="rz-fb-drive-t">' + esc(window._rzDriveFrom(sumTeam, sumD.startAbs, sumSide, away, home)) + ': <b>'
-      + sumD.count + ' ' + (sumD.count === 1 ? 'play' : 'plays') + ', ' + net + ' ' + (Math.abs(net) === 1 ? 'yd' : 'yds') + '</b>.'
-      + (parts.length ? ' ' + esc(parts.join('. ')) + '.' : '') + esc(outTxt) + '</span></div>';
+      + sumD.count + ' ' + (sumD.count === 1 ? 'play' : 'plays') + ', ' + net + ' ' + (Math.abs(net) === 1 ? 'yd' : 'yds') + '</b></span></div>'
+      + (driveSub ? '<div class="rz-fb-drive-row">' + driveSub + '</div>' : '')
+      + '</div>';
   }
 
   var aria = 'Ball at ' + (ballSpot !== fp.spot ? window._rzSpotLabel(ballSpot, away, home) : fp.label) + ', ' + poss + ' ball' + (drive
@@ -39902,7 +39913,7 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
   var bands = '';
   [20, 40, 60, 80, 100].forEach(function(u) { bands += '<polygon class="rz-fb2-band" points="' + quad(u, u + 10) + '"/>'; });
   var nums = [[30, '20'], [60, '50'], [90, '20']].map(function(q) {
-    return '<text class="rz-fb-num" x="' + P(q[0], 0)[0] + '" y="34">' + q[1] + '</text>';
+    return '<text class="rz-fb-num" x="' + P(q[0], 0)[0] + '" y="60">' + q[1] + '</text>';
   }).join('');
   var ezL = P(5, 0.5), ezR = P(115, 0.5);
   var post = function(right) {
@@ -39917,7 +39928,6 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
     + '<linearGradient id="' + uid + '-dp" x1="0" y1="0" x2="0" y2="1"><stop offset="0" class="rz-fb2-depth-a"/><stop offset=".5" class="rz-fb2-depth-b"/></linearGradient>'
     + '<linearGradient id="' + uid + '-dr" gradientUnits="userSpaceOnUse" x1="' + gx1 + '" y1="0" x2="' + gx2 + '" y2="0">'
     + '<stop offset="0" style="stop-color:var(--accent);stop-opacity:.35"/><stop offset="1" style="stop-color:var(--accent);stop-opacity:1"/></linearGradient></defs>'
-    + nums
     + '<path class="rz-fb-slab" d="' + G.FIELD + '" transform="translate(0 10)" filter="url(#' + uid + '-sh)"/>'
     + '<g class="rz-fb-field" clip-path="url(#' + uid + '-cl)">'
     + '<rect class="rz-fb2-turf" x="0" y="40" width="' + G.W + '" height="115"/>' + bands
@@ -39926,6 +39936,7 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
     + tdSvg
     + '<rect class="rz-fb2-depth" x="0" y="40" width="' + G.W + '" height="115" fill="url(#' + uid + '-dp)"/></g>'
     + '<path class="rz-fb2-edge" d="' + G.FIELD + '"/>'
+    + nums
     + lineAt(10, 'rz-fb2-goal') + lineAt(110, 'rz-fb2-goal') + lineAt(60, 'rz-fb2-mid')
     + '<text class="rz-fb-ezt" x="' + ezL[0] + '" y="' + ezL[1] + '" transform="rotate(-76 ' + ezL[0] + ' ' + ezL[1] + ')" style="fill:' + ezInk(away) + '">' + esc(away) + '</text>'
     + '<text class="rz-fb-ezt" x="' + ezR[0] + '" y="' + ezR[1] + '" transform="rotate(76 ' + ezR[0] + ' ' + ezR[1] + ')" style="fill:' + ezInk(home) + '">' + esc(home) + '</text>'
@@ -39952,12 +39963,22 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
       + '--rz-fb-seq-settle:' + (SEQ_T + drive.count * SEQ_STEP + 0.2).toFixed(2) + 's;';
     seqStyle = ' style="' + sVars + '"';
   }
+  // A caller-supplied trailing control (ScoreZone's Box score button,
+  // passed through options.fbBoxScore -- the button markup itself never
+  // lives in this shared renderer) rides at the right end of the drive
+  // block, out of the text flow, instead of on its own full-width row
+  // under the board (2026-12-17 tightening).
+  var driveBlock = driveRow;
+  if (extra.boxScore) {
+    driveBlock = '<div class="rz-fb-drive-wrap' + (driveRow ? '' : ' is-solo') + '">'
+      + driveRow + extra.boxScore + '</div>';
+  }
   return '<div class="' + cls + '"' + (key ? ' data-fb-key="' + esc(key) + '"' : '') + seqStyle + '>' + lastLine
     + '<div class="rz-fb-stage">' + svg
     + '<div class="rz-fb-mark" style="--rz-fb-color:' + tcEff + '">'
     + endHtml + fgHtml + ghostHtml + penHtml + incHtml + ball + hits + pin + tag + tdPill + toHtml + pops
     + '</div></div>'
-    + driveRow + '</div>';
+    + driveBlock + '</div>';
 };
 
 // Tap a play dot (2026-11-30): one delegated, capture-phase handler for every
@@ -40280,7 +40301,7 @@ window._rzRenderGameBoard = function(game, options) {
   }
   var field='';
   if(fp&&options.fieldBoard){
-    field=window._rzFieldBoardHtml(game,fp,fbDrive,colors,fbAnim,{latest:fbLatest,meta:options.fbMeta,tdBackload:fbTdEnded,spTdBackload:fbSpTdBackload,
+    field=window._rzFieldBoardHtml(game,fp,fbDrive,colors,fbAnim,{latest:fbLatest,meta:options.fbMeta,boxScore:options.fbBoxScore||'',tdBackload:fbTdEnded,spTdBackload:fbSpTdBackload,
       groups:window._rzPlayGroups(options.pbpPlays),prevEnded:fbPrevEnded,ended:fbEnded,key:String(game.game_id||game.id||(away+'@'+home))});
   } else if(fp){
     var tc=colors[poss]||'#334155', atkR=fp.side==='away';

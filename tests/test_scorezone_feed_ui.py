@@ -488,8 +488,12 @@ console.log(JSON.stringify({{
     # Box score: compact pill only in the pregame state.
     assert ".rz-nfl-board--pregame + .rz-boxscore-btn" in DASHBOARD_CSS
     assert ".rz-nfl-board--pregame .rz-boxscore-btn" in DASHBOARD_CSS
-    box = DASHBOARD_CSS.split(".rz-boxscore-btn {", 1)[1].split("}", 1)[0]
-    assert "width: 100%" in box  # live/final keep the full-width control
+    box = DASHBOARD_CSS.split("\n.rz-boxscore-btn {", 1)[1].split("}", 1)[0]
+    # The base rule keeps the full-width form for the sibling spot it
+    # still serves (pregame-state boards and the fallback renderer);
+    # live boards carry the compact drive-wrap pill instead
+    # (.rz-fb-drive-wrap .rz-boxscore-btn, 2026-12-17).
+    assert "width: 100%" in box
     compact = DASHBOARD_CSS.split(".rz-nfl-board--pregame + .rz-boxscore-btn,", 1)[1].split("}", 1)[0]
     assert "width: max-content" in compact and "padding: 7px 14px" in compact
 
@@ -672,14 +676,22 @@ console.log(JSON.stringify({{drive: drive, neg: neg, sack: sack, mixed: mixed, n
     assert fb.count("rz-fb-dot is-pass") == 1
     # v2 (2026-11-30): one post behind each end zone, the soft shadow
     # (rz-fb-slab) before the clipped field group, the drive as one line --
-    # runs flat, the pass a low quadratic bump -- and 20 / 50 / 20 above
-    # the field.
+    # runs flat, the pass a low quadratic bump -- and 20 / 50 / 20 on the
+    # field's top edge (2026-12-17 tightening: the numbers moved from the
+    # strip above the field onto the field itself, y=60 inside the turf,
+    # and the post uprights were shortened to sit just behind the end
+    # zones).
     assert fb.count("rz-fb-post-l") == 1 and fb.count("rz-fb-post-r") == 1
+    assert "M22 29 V36" in fb and "V32" in fb  # shortened POST uprights
     assert fb.count("rz-fb-slab") == 1
     assert fb.index("rz-fb-slab") < fb.index("rz-fb-field")
     assert fb.count("rz-fb-ez-l") == 1 and fb.count("rz-fb-ez-r") == 1
     assert fb.count('class="rz-fb2-line"') == 1 and " Q" in fb
     assert fb.count('class="rz-fb-num"') == 3 and ">50<" in fb
+    assert fb.count('y="60"') == 3  # yard numbers on the field's top edge
+    # The drive summary is two rows in one plain block: summary row,
+    # then the rush/pass split row directly under it.
+    assert fb.count('class="rz-fb-drive-row"') == 2
     # Each play dot is a tap target with a popover.
     assert fb.count('class="rz-fb-hit"') == 3 and fb.count('class="rz-fb-pop"') == 3
     # These rows carry no booth text, so there is no LAST PLAY line.

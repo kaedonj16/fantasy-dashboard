@@ -136,7 +136,9 @@ def test_director_bar_matches_sibling_card_gutter():
     # toggle and matchup strip instead of running edge-to-edge.
     assert "margin: 14px 14px 0" in _css_rule(".rz-scope-toggle")
     wrap = _css_rule(".rz-ctrl-wrap")
-    assert "margin: 8px 14px 0" in wrap
+    # Tightened 2026-12-17: the gap above the Director row shrank with
+    # the rest of the ScoreZone header stack (was 8px).
+    assert "margin: 4px 14px 0" in wrap
     assert "position: relative" in wrap
     row = _css_rule(".rz-ctrl-row")
     assert "min-height: 44px" in row
@@ -329,8 +331,13 @@ def test_director_evaluates_on_applied_payloads_and_ticks():
 
 
 def test_director_board_foot_sits_before_boxscore_button():
-    # Shared-renderer path: board, then Director foot, then Box score button.
-    assert "+ _dirBoardFootHtml(g) + _boxScoreButtonHtml() + _stickyBarHtml(g)" in RZ
+    # Shared-renderer path: board (the Box score button rides inside its
+    # drive wrap since the 2026-12-17 tightening), then Director foot,
+    # then the sticky bar. The sibling button append survives only for
+    # boards with no drive wrap to carry it.
+    assert "return boardHtml + _dirBoardFootHtml(g)" in RZ
+    assert "(boardHtml.indexOf('rz-fb-drive-wrap') >= 0 ? '' : _boxScoreButtonHtml())" in RZ
+    assert "+ _stickyBarHtml(g);" in RZ
     # CSS keeps the button's board inset when the foot is its sibling.
     assert ".rz-nfl-board + .rz-dir-foot + .rz-boxscore-btn" in CSS
 

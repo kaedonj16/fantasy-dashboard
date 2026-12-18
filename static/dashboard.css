@@ -44736,7 +44736,7 @@ button:disabled {
        peeking card's names. The left arrow, once it appears after
        scrolling, overlays the left edge fade. The phone media query
        below uses this same padding (arrows hidden there, swipe only). */
-    padding: 14px 40px 6px 0;
+    padding: 6px 40px 2px 0;
     /* scroll-padding matches the gutters, so each card's snap position is
        its offsetLeft minus the left gutter (0) -- exactly the target the
        shared strip helper scrolls to (it derives the gutter from the
@@ -45216,7 +45216,7 @@ button:disabled {
     border: 1px solid var(--rz-border);
     border-radius: var(--radius);
     box-shadow: var(--shadow-sm);
-    margin: 12px 14px 0;
+    margin: 6px 14px 0;
     overflow: hidden;
     /* Contain the slide animation */
     position: relative;
@@ -48171,7 +48171,7 @@ a.rz-demo-link:hover {
     /* Side margin keeps the board off the main-card edges (matches the feed's
        inner gutter); vertical padding drives card height. */
     margin: 0 12px 10px;
-    padding: 12px 14px;
+    padding: 10px 14px 8px;
     background: var(--rz-card);
     border: 1px solid var(--rz-border);
     border-radius: var(--radius);
@@ -48287,11 +48287,11 @@ a.rz-demo-link:hover {
    into the card, the line of scrimmage and the drive line are the accent,
    the first-down line and posts are gold, ownership is win / loss. The
    stage is a size container so the pass flight can lift in cqw. */
-.rz-fb { margin-top: 10px; }
-.rz-fb-last { display: flex; align-items: baseline; gap: 8px; min-width: 0; margin: 2px 2px 0; font-size: 13px; }
+.rz-fb { margin-top: 6px; }
+.rz-fb-last { display: flex; align-items: baseline; gap: 8px; min-width: 0; margin: 0 2px; font-size: 13px; }
 .rz-fb-last-k { flex: 0 0 auto; font-size: 10px; font-weight: 900; letter-spacing: .1em; color: var(--accent); }
 .rz-fb-last-t { flex: 1 1 auto; min-width: 0; color: var(--rz-text, var(--text)); font-weight: 600; line-height: 1.35; }
-.rz-fb-stage { position: relative; width: 100%; max-width: 560px; margin: 2px auto 0; aspect-ratio: 358 / 180; container-type: inline-size; }
+.rz-fb-stage { position: relative; width: 100%; max-width: 560px; margin: 0 auto; aspect-ratio: 358 / 180; container-type: inline-size; }
 .rz-fb-svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; overflow: visible; }
 .rz-fb-num { font: 800 13px Archivo, Inter, system-ui, sans-serif; fill: var(--text-subtle); text-anchor: middle; }
 /* Soft shadow under the field (the 2026-11-29 mock: no slab edge). */
@@ -48431,11 +48431,56 @@ a.rz-demo-link:hover {
 .rz-fb-pop-text { font-size: 12px; font-weight: 700; line-height: 1.35; color: var(--text); }
 .rz-fb.has-pop .rz-fb-pin, .rz-fb.has-pop .rz-fb-tag { opacity: .4; transition: opacity .2s ease; }
 /* Summary sentence under the board. */
-.rz-fb-drive { margin-top: 4px; text-align: center; font-size: 12px; line-height: 1.5; color: var(--rz-muted, var(--text-muted)); font-variant-numeric: tabular-nums; }
+.rz-fb-drive { margin-top: 2px; text-align: center; font-size: 12px; line-height: 1.5; color: var(--rz-muted, var(--text-muted)); font-variant-numeric: tabular-nums; }
 .rz-fb-drive b { color: var(--rz-text, var(--text)); }
 .rz-fb-live { display: inline-flex; align-items: center; gap: 5px; margin-right: 6px; color: var(--rz-live, var(--win)); font-size: 10px; font-weight: 900; letter-spacing: .08em; white-space: nowrap; }
 .rz-fb-live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--dot-live); flex: 0 0 auto; }
 .rz-fb-lastk { margin-right: 6px; font-size: 10px; font-weight: 900; letter-spacing: .08em; color: var(--text-subtle); }
+/* Box score pill at the right end of the drive block (2026-12-17
+   tightening): the button a caller passes into the field board rides
+   here, vertically centred against both drive rows and out of the text
+   flow, so the centred drive text never shifts and the button never
+   sits on the field. No full-width row under the board anymore. The
+   solo variant (board with no drive to summarise) keeps the pill
+   right-aligned in flow. */
+.rz-fb-drive-wrap { position: relative; }
+.rz-fb-drive-wrap .rz-boxscore-btn {
+    position: absolute;
+    right: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    width: auto;
+    margin: 0;
+    padding: 5px 12px;
+    min-height: 28px;
+    font-size: 11.5px;
+    border-radius: var(--radius-pill);
+    white-space: nowrap;
+}
+.rz-fb-drive-wrap.is-solo { text-align: right; }
+.rz-fb-drive-wrap.is-solo .rz-boxscore-btn {
+    position: static;
+    transform: none;
+    display: inline-flex;
+}
+@media (max-width: 560px) {
+    /* Phone: the drive text shrinks slightly and keeps a right reserve
+       so the out-of-flow pill never overlaps it; the block stays
+       exactly two rows. */
+    .rz-fb-drive-wrap .rz-fb-drive { font-size: 11px; padding-right: 46px; }
+    .rz-fb-drive-wrap .rz-fb-drive-row { white-space: nowrap; }
+    /* The labelled pill cannot share the row at phone width (the drive
+       summary alone is ~300px), so the pill collapses to its grid icon
+       (the button keeps its "Box score" aria-label). */
+    .rz-fb-drive-wrap .rz-boxscore-btn { font-size: 0; padding: 5px 9px; min-height: 28px; }
+    .rz-fb-drive-wrap .rz-boxscore-btn .rz-boxscore-ico { font-size: 16px; }
+}
+@media (max-width: 400px) {
+    /* Narrow phones: one more step down so the summary row still fits
+       beside the icon pill on a single line. */
+    .rz-fb-drive-wrap .rz-fb-drive { font-size: 9.5px; padding-right: 40px; }
+    .rz-fb-drive-wrap .rz-fb-live { letter-spacing: .02em; margin-right: 4px; }
+}
 
 /* ── Motion: arrivals only (the renderer emits rz-fb-anim once per live
    single-play arrival, rz-fb-ev-<kind> once per new latest play). ── */
@@ -48791,7 +48836,7 @@ a.rz-demo-link:hover {
    directly below .rz-chip-bar and above the selected-game scoreboard. Bound to
    the one canonical NFL filter -- it never introduces a second selection state. */
 .rz-game-strip {
-    margin: 0 0 10px;
+    margin: 0 0 8px;
 }
 .rz-game-strip-scroll {
     display: flex;
@@ -48979,7 +49024,7 @@ a.rz-demo-link:hover {
    Director / appearance controls. */
 .rz-ctrl-wrap {
     position: relative;
-    margin: 8px 14px 0;
+    margin: 4px 14px 0;
 }
 .rz-ctrl-row {
     display: flex;
@@ -49800,7 +49845,7 @@ table.rz-bs-table tr[data-pid]:not([data-pid=""]) td.rz-bs-pname { cursor: point
 
     .rz-nfl-board {
         margin: 0 10px 10px;
-        padding: 10px 12px;
+        padding: 8px 12px 6px;
         gap: 6px;
     }
     .rz-nfl-score-row { gap: 6px; }
@@ -66350,11 +66395,81 @@ button.mb-fld-link {
 }
 
 /* ── ScoreZone TD clips ─────────────────────────────────────────────
-   A TD card with a matched official X clip wraps so the Watch row and
-   the embed panel take a full-width line under the play row. Cards
-   without a clip are untouched (no flex-wrap, no extra height). */
+   A TD card with a matched official X clip wraps so the embed panel
+   takes a full-width line under the play row. The Watch button itself
+   sits in the body row (see .rz-clip-col), not on a row of its own.
+   Cards without a clip are untouched (no flex-wrap, no extra height). */
 .rz-event.has-clip {
     flex-wrap: wrap;
+}
+/* Watch column in the feed card's body row (2026-12-17): on the
+   headline side of the fantasy-points rail, button on top with the
+   source credit under it, vertically centred in the row. */
+.rz-clip-col {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+}
+.rz-clip-col .rz-clip-card-src { white-space: nowrap; }
+/* The clip column lives inside the body as a grid cell (2026-12-17):
+   the body text stacks in column 1 and the Watch column spans those
+   rows in column 2, vertically centred -- the old separate column in
+   the card row, without the card row knowing about it. */
+.rz-event.has-clip .rz-event-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 10px;
+}
+.rz-event.has-clip .rz-event-body > * { grid-column: 1; min-width: 0; }
+.rz-event.has-clip .rz-clip-col { grid-column: 2; grid-row: 1 / span 20; align-self: center; }
+/* Rail credit: hidden except at <=400px, where it takes the column
+   credit's place under TOTAL (see the phone blocks below). */
+.rz-clip-rail-src { display: none; }
+@media (max-width: 560px) {
+    /* Phone (Kaedon's approved mock fix, 2026-12-17): Watch never
+       gets its own row. The body grid pairs the compact Watch pill
+       with the stat/contributor block -- its bottom sits on the XP
+       scorer line -- button and credit side by side on that line,
+       while the headline lines above keep the body's full width and
+       the points rail stays at the right. */
+    .rz-event.has-clip .rz-event-body > * { grid-column: 1 / -1; }
+    .rz-event.has-clip .rz-event-cume { grid-column: 1; }
+    .rz-event.has-clip .rz-clip-col {
+        grid-column: 2;
+        grid-row: auto;
+        align-self: end;
+        flex-direction: row;
+        gap: 7px;
+    }
+    .rz-clip-col .rz-clip-btn { padding: 5px 11px; font-size: 11.5px; min-height: 28px; }
+    /* The credit cannot share the scorer line at phone widths: as a
+       grid item it would size the Watch column and squeeze every
+       headline line with it (the breakage in Kaedon's screenshot).
+       So at phone widths the credit moves under the rail's TOTAL
+       instead -- the spec's own fallback -- and the scorer line
+       carries the compact Watch pill alone. */
+    .rz-clip-col .rz-clip-card-src { display: none; }
+    .rz-clip-rail-src {
+        display: block;
+        margin-top: 2px;
+        font-size: 9.5px;
+        font-weight: 600;
+        color: var(--rz-muted, var(--text-muted));
+        text-align: right;
+        white-space: nowrap;
+    }
+}
+@media (max-width: 400px) {
+    /* At 360 the contributor line is one nowrap unit wider than the
+       paired column, so it overflowed under the pill. Let it wrap
+       inside its own cell instead (and shrink the pill one step):
+       the name and points stack within the stat block, the pill
+       stays on the block's last line, nothing overlaps. */
+    .rz-clip-col .rz-clip-btn { padding: 4px 8px; font-size: 10.5px; min-height: 26px; }
+    .rz-event.has-clip .rz-event-contributor { white-space: normal; max-width: 100%; min-width: 0; }
 }
 .rz-clip-row {
     flex: 1 1 100%;

@@ -146,3 +146,59 @@ def test_video_error_retries_stream_before_embed_fallback():
     assert "data-clip-retried" in seg
     assert "video.addEventListener('error', onErr)" in seg
     assert seg.index("data-clip-retried") < seg.index("_clipFallbackToEmbed(panel);", seg.index("data-clip-retried"))
+
+
+def test_watch_lives_in_the_body_row_not_its_own_row():
+    # 2026-12-17: the feed card's Watch button moved off its full-width
+    # bottom row into the body itself, on the headline side of the
+    # points rail: the clip column is the body's last child (a grid
+    # cell beside the text stack on desktop), then the delta rail. The
+    # embed panel stays a full-width row after the rail.
+    js = _js()
+    seg = js.split("function _eventHtml(")[1].split("\n  var _PAGE_SIZE")[0]
+    assert "rz-clip-col" in seg
+    assert "rz-clip-row" not in seg
+    assert seg.index("rz-event-body") < seg.index("+ clipCol")
+    assert seg.index("+ clipCol") < seg.index("rz-event-delta")
+    # The narrow-width credit fallback lives in the rail, under TOTAL.
+    assert "rz-clip-rail-src" in seg
+    assert seg.index("+ (deltaSecondary") < seg.index("rz-clip-rail-src", seg.index("+ (deltaSecondary"))
+    # The panel markup is unchanged and still emitted after the rail.
+    assert "data-clip-panel" in seg
+    assert seg.index("data-clip-panel") < seg.index("+ clipHtml")
+
+
+def test_clip_col_phone_layout_keeps_headline_readable():
+    # Phone (Kaedon's approved mock fix, 2026-12-17): Watch never gets
+    # its own row at phone widths. The body is a grid: headline lines
+    # span the full body width, the stat/contributor block shares its
+    # row with the compact Watch pill (bottom-aligned onto the XP
+    # scorer line), and the credit moves under the rail's TOTAL
+    # because as a grid item it sized the Watch column and squeezed
+    # every headline line (the breakage in his screenshot). At <=400px
+    # the contributor unit may wrap inside its own cell rather than
+    # overflow under the pill.
+    css = CSS.read_text(encoding="utf-8")
+    assert ".rz-event.has-clip .rz-event-body > * { grid-column: 1 / -1; }" in css
+    assert ".rz-event.has-clip .rz-event-cume { grid-column: 1; }" in css
+    assert "grid-column: 2;" in css and "align-self: end;" in css
+    assert ".rz-clip-col .rz-clip-card-src { display: none; }" in css
+    assert ".rz-clip-rail-src {" in css and "display: block;" in css
+    assert ".rz-event.has-clip .rz-event-contributor { white-space: normal;" in css
+
+
+def test_clip_col_desktop_grid_places_watch_beside_the_text():
+    # Desktop: the body grid puts the text stack in column 1 and the
+    # Watch column spanning those rows in column 2, centred -- the
+    # approved desktop placement is unchanged by the phone fix.
+    css = CSS.read_text(encoding="utf-8")
+    assert "grid-template-columns: minmax(0, 1fr) auto;" in css
+    assert ".rz-event.has-clip .rz-clip-col { grid-column: 2; grid-row: 1 / span 20; align-self: center; }" in css
+    assert ".rz-clip-rail-src { display: none; }" in css
+
+
+def test_clip_col_css_exists():
+    css = CSS.read_text(encoding="utf-8")
+    block = css.split(".rz-clip-col {", 1)[1].split("}", 1)[0]
+    assert "flex-direction: column" in block
+    assert "justify-content: center" in block
