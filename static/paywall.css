@@ -261,7 +261,7 @@
 }
 
 .pricing-badge {
-  background: linear-gradient(135deg, #122d4b 0%, #1e3a5f 100%);
+  background: var(--pro-gradient, linear-gradient(135deg, #7c3aed 0%, #8b5cf6 55%, #a855f7 100%));
   color: white;
   font-size: var(--fs-micro);
   font-weight: 600;
@@ -339,7 +339,7 @@
 .premium-badge {
   display: inline-block;
   padding: 2px 8px;
-  background: linear-gradient(135deg, #122d4b 0%, #1e3a5f 100%);
+  background: var(--pro-gradient, linear-gradient(135deg, #7c3aed 0%, #8b5cf6 55%, #a855f7 100%));
   color: white;
   font-size: var(--fs-micro);
   font-weight: 600;
