@@ -42353,7 +42353,13 @@ window.brWinGraph = (function () {
   var SEEN_KEY = 'br-wpg-opened';
   var SKY = '#38bdf8';
   var NAVY = '#122d4b';
-  var W = 640, H = 190, PADL = 6, PADR = 6, PADT = 12, PADB = 8;
+  // Fixed 0-100 domain (yPix maps probability directly; no zoom or
+  // domain fitting). The plot spans the full head width with zero side
+  // pads so the line's edges align with the team names below, and the
+  // plot is taller (640x400, the approved mock's ~340x214 aspect):
+  // the open graph takes the room the hidden H2H / game-line rows
+  // were using (Kaedon 2026-12-18).
+  var W = 640, H = 400, PADL = 0, PADR = 0, PADT = 12, PADB = 8;
   var _fetchCache = {};
   // Expanded state per matchup, kept in module memory (not on the DOM
   // node): an in-place section/full-root refresh swaps the slide's DOM

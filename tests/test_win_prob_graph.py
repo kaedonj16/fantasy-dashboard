@@ -875,3 +875,94 @@ def test_on_defense_label_aligns_with_player_side():
     src = (_ROOT / "dashboard_services" / "matchups.py").read_text(encoding="utf-8")
     assert "mb-fld mb-fld-span-r" in src
     assert "mb-fld mb-fld-span-l" in src
+
+
+# ── fixed 0-100 layout: aligned inset, taller chart, open hides H2H ──
+# (Kaedon 2026-12-18: chose the mock's Fixed variant -- no dynamic
+# zoom. The plot's edges align with the team names below, the chart
+# is taller, and while a card's graph is open its H2H lines and odds
+# line hide so the chart gets their room.)
+
+def test_fixed_domain_zero_side_pads_and_taller_plot():
+    wpg = _wpg_js()
+    # Geometry line: taller 640x400 plot (the approved mock's
+    # ~340x214 aspect) with zero side pads, so x=0 and x=6 land on
+    # the SVG's own edges.
+    assert "var W = 640, H = 400, PADL = 0, PADR = 0, PADT = 12, PADB = 8;" in wpg
+    # The domain stays FIXED 0-100: yPix maps probability directly
+    # onto the plot and the gridlines sit at the fixed quartiles.
+    # No domain fitting / zoom machinery may creep back in.
+    assert "function yPix(prob) { return PADT + (1 - prob) * (H - PADT - PADB); }" in wpg
+    assert "[0.25, 0.5, 0.75]" in wpg
+    assert "computeDomain" not in wpg
+    assert "PADL = 6" not in wpg and "H = 190" not in wpg
+
+
+def test_fixed_domain_node_behavior():
+    """Behavioral (node): with the module's real geometry constants,
+    xPix spans the full SVG width edge to edge and yPix is the fixed
+    0-100 mapping (1.0 at the top pad, 0.0 at the baseline, 0.5 dead
+    centre) -- the Fixed variant, no fitted domain."""
+    import os
+    import shutil
+    import subprocess
+    import tempfile
+
+    if shutil.which("node") is None:
+        pytest.skip("Node.js not available")
+    if os.environ.get("SKIP_NODE") == "1":
+        pytest.skip("node skipped")
+    wpg = _wpg_js()
+    geo = wpg[wpg.index("var W = 640"):wpg.index(";", wpg.index("var W = 640")) + 1]
+    fns = wpg[wpg.index("function xPix(x)"):]
+    fns = fns[:fns.index("function fmtTime")]
+    harness = geo + "\n" + fns + r"""
+if (xPix(0) !== 0) process.exit(2);
+if (xPix(6) !== W) process.exit(3);
+if (yPix(1) !== PADT) process.exit(4);
+if (yPix(0) !== H - PADB) process.exit(5);
+if (Math.abs(yPix(0.5) - (PADT + (H - PADT - PADB) / 2)) > 0.001) process.exit(6);
+if (H !== 400 || W !== 640) process.exit(7);
+process.exit(0);
+"""
+    with tempfile.TemporaryDirectory() as td:
+        fp = os.path.join(td, "fixed_geo_check.js")
+        with open(fp, "w", encoding="utf-8") as fh:
+            fh.write(harness)
+        res = subprocess.run(["node", fp], capture_output=True, text=True, timeout=25)
+    assert res.returncode == 0, res.stderr or res.stdout
+
+
+def test_graph_rows_carry_no_extra_side_inset():
+    css = (_ROOT / "static" / "dashboard.css").read_text(encoding="utf-8")
+    # Stage, window labels and legend carry no horizontal padding of
+    # their own. The only side inset left is .m-head's own 12px --
+    # the same inset the team-name rows (.m-espn-teams, no padding of
+    # its own inside the head) sit at -- so the line's edges align
+    # vertically with the team names.
+    assert "padding: 4px 0 0" in _css_rule(css, ".m-wpg-stage")
+    assert "padding: 4px 0 0" in _css_rule(css, ".m-wpg-windows")
+    assert "padding: 2px 0 10px" in _css_rule(css, ".m-wpg-legend")
+    assert "padding: 10px 12px" in _css_rule(css, ".m-head")
+    # First and last window labels sit flush with the plot edges;
+    # the middle labels stay centred over their windows.
+    assert "text-align: left" in _css_rule(css, ".m-wpg-windows span:first-child")
+    assert "text-align: right" in _css_rule(css, ".m-wpg-windows span:last-child")
+
+
+def test_open_graph_hides_h2h_and_odds_line_on_same_card():
+    css = (_ROOT / "static" / "dashboard.css").read_text(encoding="utf-8")
+    # One rule, scoped by :has to the .m-head whose own graph is open
+    # (never page-wide): every home of the H2H lines plus the odds
+    # line hide while the graph is open and return when it closes.
+    for sel in (".m-espn-badges-c", ".m-espn-h2h", ".m-h2h-under", ".m-line"):
+        assert f".m-head:has(.m-wpg.is-open) {sel}" in css
+    block = css[css.index(".m-head:has(.m-wpg.is-open) .m-espn-badges-c"):]
+    block = block[:block.index("}")]
+    assert "display: none" in block
+    # The hidden blocks are real markup in the same head the component
+    # renders into (matchups.py slide template / line renderer).
+    src = (_ROOT / "dashboard_services" / "matchups.py").read_text(encoding="utf-8")
+    assert 'class="m-espn-h2h"' in src
+    assert "m-h2h-under" in src
+    assert 'class=\\"m-line\\"' in src

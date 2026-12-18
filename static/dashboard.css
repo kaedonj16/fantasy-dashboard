@@ -18620,6 +18620,19 @@ a.signed-home-league:hover {
     grid-template-rows: 1fr;
 }
 
+/* While a card's graph is open, the head gives the taller chart the
+   room the H2H lines and the game odds line were using: every home
+   of the H2H lines (badge-row centre, score-row centre, the under
+   copy) and the odds line hide for as long as THIS card's graph
+   carries .is-open (:has scopes the rule to the same .m-head), and
+   all of it returns when the graph closes (Kaedon 2026-12-18). */
+.m-head:has(.m-wpg.is-open) .m-espn-badges-c,
+.m-head:has(.m-wpg.is-open) .m-espn-h2h,
+.m-head:has(.m-wpg.is-open) .m-h2h-under,
+.m-head:has(.m-wpg.is-open) .m-line {
+    display: none;
+}
+
 /* A graph restored after a refresh swap (JS adds .m-wpg--noanim before
    the panel is shown, drops it after the restored frame paints) must
    appear instantly in its final open state: no expand transition, no
@@ -18650,7 +18663,7 @@ a.signed-home-league:hover {
 
 .m-wpg-stage {
     position: relative;
-    padding: 4px 12px 0;
+    padding: 4px 0 0;
 }
 
 .m-wpg-chart svg {
@@ -18680,7 +18693,7 @@ a.signed-home-league:hover {
     justify-content: space-between;
     align-items: flex-start;
     gap: 12px;
-    padding: 2px 12px 10px;
+    padding: 2px 0 10px;
 }
 
 .m-wpg-leg {
@@ -18710,7 +18723,7 @@ a.signed-home-league:hover {
    the line, fill and percentages still stop at the current point. */
 .m-wpg-windows {
     display: flex;
-    padding: 4px 12px 0;
+    padding: 4px 0 0;
 }
 
 .m-wpg-windows span {
@@ -18719,6 +18732,17 @@ a.signed-home-league:hover {
     font-size: 10.5px;
     color: var(--text-muted);
     white-space: nowrap;
+}
+
+/* First and last window labels sit flush with the plot edges (which
+   now align with the team names below); the middle labels stay
+   centred over their windows. */
+.m-wpg-windows span:first-child {
+    text-align: left;
+}
+
+.m-wpg-windows span:last-child {
+    text-align: right;
 }
 
 /* Graph popovers: all detail lives here. Navy card, sky tint only on the
@@ -18911,8 +18935,8 @@ a.signed-home-league:hover {
     }
 
     .m-wpg-windows {
-        padding-left: 6px;
-        padding-right: 6px;
+        padding-left: 0;
+        padding-right: 0;
     }
 
     .m-wpg-windows span {
