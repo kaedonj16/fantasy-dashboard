@@ -88,13 +88,20 @@ def test_boxscore_pill_css_at_the_drive_wrap():
     assert "width: auto" in block
     assert "999px" not in block
     # Phone reserve so the pill never overlaps the drive text.
-    assert ".rz-fb-drive-wrap .rz-fb-drive { font-size: 11px; padding-right: 46px; }" in DASHBOARD_CSS
-    # Phone: the pill is icon-only (label text hidden, grid icon stays);
+    assert ".rz-fb-drive-wrap .rz-fb-drive { font-size: 11px; padding-right: 54px; }" in DASHBOARD_CSS
+    # Phone: the pill is icon-only (label text hidden, table icon stays);
     # desktop keeps icon + text. The button carries an aria-label so the
-    # icon-only state stays named.
-    assert ".rz-fb-drive-wrap .rz-boxscore-btn { font-size: 0;" in DASHBOARD_CSS
-    assert ".rz-fb-drive-wrap .rz-boxscore-btn .rz-boxscore-ico { font-size: 16px; }" in DASHBOARD_CSS
+    # icon-only state stays named. Approved 2026-12-19: 26px table SVG,
+    # tight padding, 48px-wide button with a 40px tap height.
+    assert ".rz-fb-drive-wrap .rz-boxscore-btn { font-size: 0; padding: 4px; width: 48px; min-height: 40px; }" in DASHBOARD_CSS
+    assert ".rz-fb-drive-wrap .rz-boxscore-btn .rz-boxscore-ico svg { width: 26px; height: 26px; }" in DASHBOARD_CSS
     assert 'aria-label="Box score"' in _boxscore_button_fn()
+    # The old grid/waffle glyph is gone; the icon is an inline table SVG
+    # (outer frame, filled header row, name column, row divider).
+    button = _boxscore_button_fn()
+    assert "▦" not in button
+    assert '<svg viewBox="0 0 24 24"' in button
+    assert 'fill="currentColor"' in button
 
 
 def test_boxscore_button_carries_the_filtered_game_id():
