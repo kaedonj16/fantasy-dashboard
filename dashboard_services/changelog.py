@@ -80,6 +80,12 @@ CHANGELOG = [
     {
         "date": "2026-12-19",
         "tag": "update",
+        "text": "Target share now means the same thing everywhere on a player's card: his targets divided by his team's targets in the weeks he actually played, so the Team tab and his role label always agree and missed games no longer drag the number down.",
+        "link": "/players"
+    },
+    {
+        "date": "2026-12-19",
+        "tag": "update",
         "text": "Player roles now describe the job inside a player's own team: a dominant room leader is an Alpha WR1, a close top two reads as a 1A and 1B pair, and a clear second option is a WR2 even on a high-volume team. The same room logic now applies at running back, tight end, and quarterback.",
         "link": "/players"
     },

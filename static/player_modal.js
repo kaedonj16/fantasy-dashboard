@@ -5631,7 +5631,12 @@ function _pmBuildTeamHTML(data) {
   // backend pins it via usage_timeframe) and how far the weekly series
   // runs, so the card's basis reads true next to every other card.
   const _usageSeason = data.usage_timeframe ? data.usage_timeframe.season : null;
-  const _maxFwWeek = _fw.length ? Math.max.apply(null, _fw.map(p => p.week)) : null;
+  // The footnote's "through Week N" is the weekly store's edge for the
+  // season (usage_timeframe.through_week), not the focus player's last
+  // played week: his bye in the latest week used to make the card read
+  // a week behind while the store already held that week's data.
+  const _maxFwWeek = (data.usage_timeframe && data.usage_timeframe.through_week)
+    || (_fw.length ? Math.max.apply(null, _fw.map(p => p.week)) : null);
   const _touchDef = pos === 'RB' ? ' Touch = carries + receptions.' : '';
   const roomNote = data.roster_timeframe && data.roster_timeframe.historical_unavailable
     ? `Historical depth charts are unavailable. This is the current roster; injuries are current, while usage is from ${_usageSeason != null ? _usageSeason : 'the latest available season'}.${_touchDef} PPR PPG uses PPR scoring. Tap any teammate to open their card.`
