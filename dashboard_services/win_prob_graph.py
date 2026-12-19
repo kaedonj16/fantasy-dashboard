@@ -37,9 +37,16 @@ log = logging.getLogger(__name__)
 
 _ET = ZoneInfo("America/New_York")
 
-# Six equal-width axis windows, NOT true time scale. Index 0 is the flat
-# pregame stretch; play windows are 1..5.
+# Equal-width axis windows, NOT true time scale. Index 0 is the flat
+# pregame stretch; play windows follow it. The Saturday window exists
+# ONLY in a series whose slate actually has a Saturday game (Kaedon
+# 2026-12-19: the label shows when there are Saturday games, and only
+# then): late-season Saturday slates are a regular part of the NFL
+# calendar, and before this a Saturday game's plays bucketed to None
+# and were dropped from the series whole -- its points never banked
+# and its players read as not-started in every recompute.
 WINDOWS = ["Pregame", "Thu night", "Sun 1 PM", "Sun 4 PM", "Sun night", "Mon night"]
+WINDOWS_SAT = ["Pregame", "Thu night", "Saturday", "Sun 1 PM", "Sun 4 PM", "Sun night", "Mon night"]
 
 # A play is a key play when it swings the left win probability by at least
 # the site's existing turning-point threshold; at most this many are kept.
@@ -47,33 +54,47 @@ KEY_MIN_SWING = 0.05
 KEY_CAP = 8
 
 
-def window_for_ts(ts: Any) -> Optional[int]:
-    """Axis window (1..5) for a play observed at epoch ``ts`` (ET rules).
+def window_for_ts(ts: Any, has_sat: bool = False) -> Optional[int]:
+    """Axis window for a play observed at epoch ``ts`` (ET rules).
 
     Windows follow kickoff slots, and the store's observed_at is within a
     minute or so of the real play, so ET wall-clock bucketing is honest:
     Thursday games are the night window; Sunday splits at the 1 PM / 4 PM /
-    night kickoffs; Monday night is its own window. Anything outside the
-    Thu-Mon slate (a Wednesday or Tuesday stray) returns None and the play
-    is dropped from the series rather than misplaced.
+    night kickoffs; Monday night is its own window. When the slate has a
+    Saturday game (``has_sat``), Saturday takes the window after Thursday
+    and every later window shifts by one, so the axis the client draws
+    (labels travel with the series) matches the indices here. A Saturday
+    play in a series WITHOUT Saturday games still returns None, as does
+    anything outside the Thu-Mon slate (a Wednesday or Tuesday stray):
+    the play is dropped from the series rather than misplaced.
     """
     try:
         dt = datetime.fromtimestamp(float(ts), tz=_ET)
     except (TypeError, ValueError, OSError, OverflowError):
         return None
     wd = dt.weekday()  # Mon=0 .. Sun=6
+    shift = 1 if has_sat else 0
     if wd == 3:  # Thursday
         return 1
+    if wd == 5:  # Saturday
+        return 2 if has_sat else None
     if wd == 6:  # Sunday
         minutes = dt.hour * 60 + dt.minute
         if minutes < 16 * 60 + 15:
-            return 2
+            return 2 + shift
         if minutes < 19 * 60 + 45:
-            return 3
-        return 4
+            return 3 + shift
+        return 4 + shift
     if wd == 0:  # Monday
-        return 5
+        return 5 + shift
     return None
+
+
+def _is_saturday_ts(ts: Any) -> bool:
+    try:
+        return datetime.fromtimestamp(float(ts), tz=_ET).weekday() == 5
+    except (TypeError, ValueError, OSError, OverflowError):
+        return False
 
 
 def graph_window_open(now: datetime, cur_season: Any, cur_week: Any,
@@ -434,7 +455,14 @@ def build_series(
             gid = slot["game_id"]
             if gid not in first_ts or float(slot["ts"]) < first_ts[gid]:
                 first_ts[gid] = float(slot["ts"])
-    game_window = {gid: window_for_ts(ts) for gid, ts in first_ts.items()}
+    # The Saturday window exists only when this matchup's captured
+    # slate actually includes a Saturday game: it takes the window
+    # after Thursday and shifts the Sunday/Monday windows by one, and
+    # the series carries its own label list so the client draws (and
+    # labels) exactly the axis these indices mean.
+    has_sat = any(_is_saturday_ts(ts) for ts in first_ts.values())
+    windows_labels = WINDOWS_SAT if has_sat else WINDOWS
+    game_window = {gid: window_for_ts(ts, has_sat) for gid, ts in first_ts.items()}
     placed = []
     for slot in unique:
         w = game_window.get(slot["game_id"])
@@ -626,7 +654,7 @@ def build_series(
         # current probability flat across windows that have not happened
         # yet reads as a result for those windows (Kaedon 2026-12-17).
         points.append({
-            "x": 6.0, "window": last["window"], "ts": last["ts"],
+            "x": float(len(windows_labels)), "window": last["window"], "ts": last["ts"],
             "left_prob": last["left_prob"], "left_pts": last["left_pts"],
             "right_pts": last["right_pts"], "swing": 0.0,
             "seq_no": last["seq_no"], "key": None, "_key_info": None,
@@ -639,15 +667,17 @@ def build_series(
     if live_clip:
         elapsed = {0}
         elapsed.update(int(p["window"]) for p in points)
-        cur_window = window_for_ts(now_ts)
+        cur_window = window_for_ts(now_ts, has_sat)
         if cur_window is not None:
             elapsed.add(int(cur_window))
         elapsed_windows = sorted(elapsed)
     else:
-        elapsed_windows = list(range(len(WINDOWS)))
+        elapsed_windows = list(range(len(windows_labels)))
     return {
         "points": points,
         "live": bool(live_clip),
+        "windows": windows_labels,
+        "axis_units": len(windows_labels),
         "elapsed_windows": elapsed_windows,
         "current_x": round(float(points[-1]["x"]), 4),
     }

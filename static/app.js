@@ -26460,6 +26460,16 @@ if (typeof window !== 'undefined') {
       var cls = '';
       try { cls = typeof node.className === 'string' ? node.className : ''; } catch (e) { cls = ''; }
       if (/(^|\s)(carousel|hz-scroll|scroll-row|tab-bar)(\s|$)/.test(cls)) return true;
+      // A drag/scrub surface owns its touches outright: the Win %
+      // graph's stage (its SVG is touch-action:none with its own
+      // pointer scrub) is a HARD block, not the deferred direction
+      // check a carousel gets. A scrub is a sideways drag with plenty
+      // of downward drift, and at the top of the Weekly Hub that drift
+      // read as a vertical-dominant pull, armed, and fired a refresh
+      // on release while Kaedon was scrubbing the graph (2026-12-19).
+      // No direction proof can save it: the gesture belongs to the
+      // graph from the first pixel.
+      if (/(^|\s)(m-wpg-stage|m-wpg-chart)(\s|$)/.test(cls)) return true;
       // Inner scroller that can still scroll up: the gesture belongs to it.
       if (node.scrollTop > 0 && node.scrollHeight > node.clientHeight + 4) return true;
       node = node.parentElement || node.parentNode;
@@ -42548,7 +42558,31 @@ window.brWinGraph = (function () {
     return p;
   }
 
-  function xPix(x) { return PADL + (x / 6) * (W - PADL - PADR); }
+  // Axis span in window units: 6 normally, 7 in a week whose slate has
+  // a Saturday game (the server inserts the Saturday window and sends
+  // axis_units + the label list with the series; see syncWindowLabels).
+  function xPix(x, units) { return PADL + (x / (units || 6)) * (W - PADL - PADR); }
+
+  // The label row is static page markup with the six regular labels;
+  // when a series carries a Saturday window, rewrite the row from the
+  // series' own labels so the Saturday label shows only for matchups
+  // whose slate actually has a Saturday game (Kaedon 2026-12-19). The
+  // stamp rides the panel node, so a transplanted panel keeps its row
+  // and a fresh panel re-syncs on its first render.
+  function syncWindowLabels(el, st) {
+    var labels = st.data && st.data.windows;
+    var row = el.querySelector('.m-wpg-windows');
+    if (!row || !labels || !labels.length) return;
+    var stamp = labels.join('|');
+    if (row.dataset.wpgLabels === stamp) return;
+    row.dataset.wpgLabels = stamp;
+    row.textContent = '';
+    labels.forEach(function (t) {
+      var s = document.createElement('span');
+      s.textContent = t;
+      row.appendChild(s);
+    });
+  }
   function yPix(prob, h) { return PADT + (1 - prob) * ((h || H) - PADT - PADB); }
 
   // Catmull-Rom -> cubic bezier smoothing, presentation only. Win prob
@@ -42601,9 +42635,12 @@ window.brWinGraph = (function () {
     // rendered line, the scrub math and the viewBox always agree.
     var h = chartHeight(chart);
     st.H = h;
+    var units = (st.data && st.data.axis_units) || 6;
+    st.units = units;
+    syncWindowLabels(el, st);
     var pts = [];
     st.data.points.forEach(function (p) {
-      var px = { x: xPix(p.x), y: yPix(p.left_prob, h), src: p };
+      var px = { x: xPix(p.x, units), y: yPix(p.left_prob, h), src: p };
       if (pts.length && Math.abs(pts[pts.length - 1].x - px.x) < 0.01) {
         pts[pts.length - 1] = px;
       } else {
@@ -42626,9 +42663,9 @@ window.brWinGraph = (function () {
     // only the data stops at the current point.
     var elapsed = (st.data && st.data.elapsed_windows) || [0, 1, 2, 3, 4, 5];
     var maxElapsed = elapsed.length ? elapsed[elapsed.length - 1] : 5;
-    for (var wI = 1; wI < 6; wI++) {
+    for (var wI = 1; wI < units; wI++) {
       if (wI > maxElapsed) break;
-      var vx = xPix(wI);
+      var vx = xPix(wI, units);
       parts.push('<line x1="' + vx + '" x2="' + vx + '" y1="' + PADT + '" y2="' + (h - PADB)
         + '" stroke="rgba(100,116,139,0.16)" stroke-width="1"/>');
     }
@@ -42676,6 +42713,14 @@ window.brWinGraph = (function () {
         lineEl.style.strokeDasharray = String(len);
         lineEl.style.strokeDashoffset = String(len);
         requestAnimationFrame(function () {
+          // Closed again before this frame painted (Kaedon 2026-12-19):
+          // the draw-in must not run into a collapsed panel. Drop the
+          // dash so the line is simply whole the next time it opens.
+          if (!el.classList.contains('is-open')) {
+            lineEl.style.strokeDasharray = 'none';
+            lineEl.style.strokeDashoffset = '0';
+            return;
+          }
           lineEl.style.transition = 'stroke-dashoffset 0.9s ease';
           lineEl.style.strokeDashoffset = '0';
         });
@@ -42978,23 +43023,60 @@ window.brWinGraph = (function () {
     // otherwise clip the popover's bottom. CSS keys the visible overflow
     // off .m-wpg--settled; transitionend is the clean signal, the timeout
     // covers transitions that never run (reduced motion, hidden ancestor).
-    var settle = function () { el.classList.add('m-wpg--settled'); };
+    // Both signals are CLOSE-AWARE (Kaedon 2026-12-19, ghost screenshot):
+    // a settle that lands after the user already closed the graph used
+    // to re-add .m-wpg--settled to the closed component, un-clipping the
+    // panel inner so the whole chart, its window labels and its legend
+    // painted over the player rows below the collapsed panel. The
+    // settle now checks is-open, and closeGraph disarms both signals.
+    clearSettle(el, st);
+    var settle = function () {
+      if (st._settleTimer) { clearTimeout(st._settleTimer); st._settleTimer = null; }
+      if (!el.classList.contains('is-open')) return;
+      el.classList.add('m-wpg--settled');
+    };
+    st._settle = settle;
     if (panel) {
       var onEnd = function (ev) {
         if (ev.propertyName !== 'grid-template-rows') return;
         panel.removeEventListener('transitionend', onEnd);
+        if (st._settlePanel === panel) { st._settlePanel = null; st._settleOnEnd = null; }
         settle();
       };
+      st._settlePanel = panel;
+      st._settleOnEnd = onEnd;
       panel.addEventListener('transitionend', onEnd);
     }
-    setTimeout(settle, 550);
+    st._settleTimer = setTimeout(settle, 550);
+  }
+
+  // Disarm an open's pending settle signals (see openGraph): the
+  // fallback timer and the panel's transitionend listener. Called by
+  // closeGraph and before a re-open arms fresh ones.
+  function clearSettle(el, st) {
+    if (!st) return;
+    if (st._settleTimer) { clearTimeout(st._settleTimer); st._settleTimer = null; }
+    if (st._settlePanel && st._settleOnEnd) {
+      st._settlePanel.removeEventListener('transitionend', st._settleOnEnd);
+    }
+    st._settlePanel = null;
+    st._settleOnEnd = null;
+    st._settle = null;
   }
 
   function closeGraph(el) {
     delete _openKeys[compKey(el)];
     el.classList.remove('is-open', 'm-wpg--settled');
     var st = el._wpg;
-    if (st) hidePop(el, st);
+    if (st) {
+      // Cancel an open still in flight too: a tap that lands while the
+      // series is fetching is a close, and the fetch callback checks
+      // this intent (and its sequence) before painting anything in.
+      st.pendingOpen = false;
+      st.openSeq = (st.openSeq || 0) + 1;
+      clearSettle(el, st);
+      hidePop(el, st);
+    }
   }
 
   // Numbers-only refresh for a transplanted graph: refetch the series
@@ -43009,9 +43091,10 @@ window.brWinGraph = (function () {
       if (!body || !body.available || !body.points || !body.points.length) return;
       if (el._wpg !== st || !el.classList.contains('is-open')) return;
       st.data = body;
+      st.units = body.axis_units || st.units || 6;
       var pts = [];
       body.points.forEach(function (p) {
-        var px = { x: xPix(p.x), y: yPix(p.left_prob), src: p };
+        var px = { x: xPix(p.x, st.units), y: yPix(p.left_prob), src: p };
         if (pts.length && Math.abs(pts[pts.length - 1].x - px.x) < 0.01) {
           pts[pts.length - 1] = px;
         } else {
@@ -43136,7 +43219,7 @@ window.brWinGraph = (function () {
     // over, re-pointed at this node through st.el.
     var st = _states[key];
     if (!st) {
-      st = _states[key] = { data: null, dead: false, rendered: false, pix: null, pinned: null };
+      st = _states[key] = { data: null, dead: false, rendered: false, pix: null, pinned: null, pendingOpen: false, openSeq: 0 };
     }
     el._wpg = st;
     st.el = el;
@@ -43208,7 +43291,18 @@ window.brWinGraph = (function () {
     if (!el || !el._wpg) return;
     var st = el._wpg;
     if (el.classList.contains('is-open')) { closeGraph(el); return; }
+    // Open is async (the series fetch): a second tap that lands before
+    // the graph paints is a CLOSE, not a second open (Kaedon
+    // 2026-12-19). It cancels the pending intent, so when the fetch
+    // resolves its callback sees the cancelled intent / stale sequence
+    // and paints nothing -- the graph can no longer spring open (or
+    // half-paint its settle state) after the user already backed out.
+    if (st.pendingOpen) { closeGraph(el); return; }
+    st.pendingOpen = true;
+    var seq = (st.openSeq = (st.openSeq || 0) + 1);
     ensureData(el, st, function (ok) {
+      if (!st.pendingOpen || st.openSeq !== seq) return;
+      st.pendingOpen = false;
       if (!ok) {
         if (el.classList.contains('m-wpg--final')) el.remove();
         else deadComponent(el);
@@ -43217,6 +43311,41 @@ window.brWinGraph = (function () {
       openGraph(el, st);
     });
   });
+
+  // Scrolling the matchup carousel to another matchup closes the
+  // graph (Kaedon 2026-12-19): the open graph belongs to the slide it
+  // was opened on, and swiping away should take it down instead of
+  // leaving it expanded (with its popover state) on a slide that is no
+  // longer on screen, waiting to greet the user on the swipe back.
+  // Nearest-slide is the carousel's own measure (slide offset vs the
+  // track's scrollLeft, the same math the position dots sync with);
+  // a partial swipe that snaps back to the same slide never crosses
+  // it, so the graph only closes once another slide is the nearest.
+  function closeGraphsOffSlide(track) {
+    var slides = track.querySelectorAll('.m-slide');
+    if (!slides.length) return;
+    var idx = 0, best = Infinity;
+    slides.forEach(function (s, i) {
+      var d = Math.abs(s.offsetLeft - track.scrollLeft);
+      if (d < best) { best = d; idx = i; }
+    });
+    track.querySelectorAll('[data-wpg].is-open').forEach(function (host) {
+      if (host.closest('.m-slide') !== slides[idx]) closeGraph(host);
+    });
+  }
+
+  // Scroll events do not bubble, so listen in the capture phase:
+  // a .m-track scroll anywhere in the document reaches this once,
+  // rAF-throttled per track like the dots sync.
+  document.addEventListener('scroll', function (ev) {
+    var t = ev.target;
+    if (!t || !t.classList || !t.classList.contains('m-track')) return;
+    if (t.__brWpgScrollRaf) return;
+    t.__brWpgScrollRaf = requestAnimationFrame(function () {
+      t.__brWpgScrollRaf = 0;
+      closeGraphsOffSlide(t);
+    });
+  }, true);
 
   // Tapping anywhere outside a stage dismisses its popover.
   document.addEventListener('pointerdown', function (ev) {

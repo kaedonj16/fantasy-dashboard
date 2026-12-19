@@ -6276,9 +6276,12 @@ def api_matchup_win_graph():
 
     body = {
         "available": True,
-        "windows": _wpg.WINDOWS,
+        # The series' own axis: a Saturday window (and label) is present
+        # only when this matchup's slate has a Saturday game.
+        "windows": series.get("windows") or _wpg.WINDOWS,
+        "axis_units": series.get("axis_units") or len(_wpg.WINDOWS),
         "live": bool(series.get("live")),
-        "elapsed_windows": series.get("elapsed_windows") or list(range(len(_wpg.WINDOWS))),
+        "elapsed_windows": series.get("elapsed_windows") or list(range(len(series.get("windows") or _wpg.WINDOWS))),
         "current_x": series.get("current_x"),
         "teams": {
             "left": {"name": left.get("name") or "", "roster_id": left_rid},

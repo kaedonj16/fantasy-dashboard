@@ -899,6 +899,36 @@ async function run() {
     console.log('ok - closed More sheet in DOM = pull still refreshes');
   }
 
+  // 35. Scrubbing the Win % graph: the touch starts on the graph's
+  //     hit rect, deep inside .m-wpg-chart inside .m-wpg-stage, and
+  //     drags mostly sideways with a long downward drift (dy 140) at
+  //     the very top of the Weekly Hub. That drift used to read as a
+  //     vertical-dominant pull on the deferred carousel path, armed,
+  //     and fired a refresh on release mid-scrub (Kaedon, 2026-12-19).
+  //     A scrub surface is a hard touchstart block: no candidate, no
+  //     chip, no refresh, veto named.
+  {
+    const w = makeWorld();
+    let calls = 0;
+    w.win.brPageRefresh = () => { calls++; return Promise.resolve(); };
+    const stage = new El('div');
+    stage.className = 'm-wpg-stage';
+    const chart = new El('div');
+    chart.className = 'm-wpg-chart';
+    const hit = new El('rect');
+    stage.appendChild(chart);
+    chart.appendChild(hit);
+    w.fire('touchstart', w.touch(hit, 100, 10));
+    w.fire('touchmove', w.touch(hit, 190, 60)); // sideways scrub, drifting down
+    w.fire('touchmove', w.touch(hit, 240, 150)); // dy 140: would arm a pull
+    w.fire('touchend', w.touch(hit, 240, 150));
+    await flush();
+    assert.equal(calls, 0, 'wpg scrub: hook not called');
+    assert.equal(w.indicator(), null, 'wpg scrub: no indicator');
+    assert.equal(w.win.__brPtrDiag.lastVeto, 'blocked-target', 'wpg scrub: veto named');
+    console.log('ok - Win % graph scrub (downward drift) = no refresh');
+  }
+
   console.log('\nALL PULL-TO-REFRESH HARNESS CHECKS PASSED');
 }
 
