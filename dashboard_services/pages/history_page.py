@@ -2525,6 +2525,158 @@ def _wrapped_history_teaser(history_ctx: dict, summary: dict):
             "record": rec, "broken": broken}
 
 
+def _wrapped_owner_keys(ctx: dict) -> dict:
+    """team name -> stable owner key for one season ctx: the roster's
+    owner_id (stable across a league's season chain) when the ctx carries
+    rosters, else the team name itself. The identity the all-time
+    head-to-head aggregation joins seasons on, so a team that renamed
+    itself between seasons still counts as the same opponent."""
+    rmap = ctx.get("roster_map") or {}
+
+    def _name_for(rid):
+        for k in (rid, str(rid)):
+            if k in rmap:
+                return str(rmap[k])
+        try:
+            return str(rmap[int(rid)])
+        except (TypeError, ValueError, KeyError):
+            return ""
+
+    out: dict = {}
+    for r in (ctx.get("rosters") or []):
+        if not isinstance(r, dict):
+            continue
+        name = _name_for(r.get("roster_id"))
+        if name:
+            out[name] = str(r.get("owner_id") or "") or name
+    for v in rmap.values():
+        out.setdefault(str(v), str(v))
+    return out
+
+
+def _wrapped_h2h_snapshot(ctx: dict, season) -> dict:
+    """One season's head-to-head games keyed by stable owner key, for the
+    all-time Wrapped spectrum: {season, games: [{w, l}], names: {key:
+    team name}}. Built from the same _wrapped_all_games pairing the rest
+    of the deck reads, so every surface agrees on every scoreline. The
+    wrapped route builds these cache-only for prior seasons of the chain
+    and stashes them on the ctx as ``prior_season_h2h``."""
+    keys = _wrapped_owner_keys(ctx)
+    games = []
+    for g in _wrapped_all_games(ctx.get("df_weekly", pd.DataFrame())):
+        w = keys.get(g["winner"], g["winner"])
+        l = keys.get(g["loser"], g["loser"])
+        if w and l and w != l:
+            games.append({"w": w, "l": l})
+    names = {k: n for n, k in keys.items()}
+    return {"season": _safe_int(season, 0), "games": games, "names": names}
+
+
+def _wrapped_all_time_h2h(history_ctx: dict, team: str, rid):
+    """All-time head-to-head payload for the Personal deck's Spectrum
+    slide, or None when the slide must omit: no prior-season snapshots on
+    the ctx (first-year league, or the chain's prior seasons were not
+    cached), the viewer played no prior-season games, or every all-time
+    series is tied. Opponents whose all-time series is exactly tied are
+    left off the spectrum; the stat strip's opponent total still counts
+    them. Identity across seasons is the owner key (see
+    _wrapped_owner_keys); display names prefer the current season's."""
+    priors = [p for p in (history_ctx.get("prior_season_h2h") or [])
+              if isinstance(p, dict) and p.get("games")]
+    if not priors:
+        return None
+    viewer = ""
+    for r in (history_ctx.get("rosters") or []):
+        if isinstance(r, dict) and str(r.get("roster_id")) == str(rid):
+            viewer = str(r.get("owner_id") or "") or team
+            break
+    if not viewer:
+        viewer = _wrapped_owner_keys(history_ctx).get(team, team)
+
+    series: dict = {}
+    names: dict = {}
+    seasons: set = set()
+    prior_games = 0
+
+    def _eat(snap, is_prior):
+        nonlocal prior_games
+        for k, n in (snap.get("names") or {}).items():
+            names[str(k)] = str(n)
+        for g in (snap.get("games") or []):
+            w, l = str(g.get("w") or ""), str(g.get("l") or "")
+            if viewer not in (w, l):
+                continue
+            opp = l if w == viewer else w
+            rec = series.setdefault(opp, [0, 0])
+            rec[0 if w == viewer else 1] += 1
+            seasons.add(_safe_int(snap.get("season"), 0))
+            if is_prior:
+                prior_games += 1
+
+    for p in sorted(priors, key=lambda p: _safe_int(p.get("season"), 0)):
+        _eat(p, True)
+    if not prior_games:
+        return None
+    _eat(_wrapped_h2h_snapshot(history_ctx, history_ctx.get("season")),
+         False)
+    names[viewer] = team
+
+    rows = []
+    tot_w = tot_l = 0
+    for opp, (w, l) in series.items():
+        tot_w += w
+        tot_l += l
+        if w == l:
+            continue
+        rows.append({"key": opp, "name": names.get(opp, opp), "w": w, "l": l,
+                     "pct": (w / (w + l)) if (w + l) else 0.0})
+    if not rows:
+        return None
+    rows.sort(key=lambda r: (r["pct"], r["w"], r["name"].lower()))
+    n_owners = sum(1 for r in rows if r["l"] > r["w"])
+    if n_owners == 0:
+        headline = "NOBODY OWNS YOU"
+    elif n_owners == 1:
+        headline = "ONLY ONE TEAM OWNS YOU"
+    else:
+        headline = f"{n_owners} TEAMS OWN YOU"
+
+    # Real team photos for opponents still in the current league, keyed
+    # by owner key through the current ctx's rosters; everyone else
+    # keeps the initials disc the deck uses elsewhere.
+    ava = _wrapped_team_avatar_map(history_ctx)
+    _cur_keys = _wrapped_owner_keys(history_ctx)
+    _rmap = history_ctx.get("roster_map") or {}
+    rid_by_key: dict = {}
+    for r in (history_ctx.get("rosters") or []):
+        if isinstance(r, dict) and r.get("roster_id") is not None:
+            _nm = _rmap.get(r["roster_id"]) or _rmap.get(str(r["roster_id"]))
+            if _nm is not None and str(_nm) in _cur_keys:
+                rid_by_key[_cur_keys[str(_nm)]] = str(r["roster_id"])
+    # Compressed plot scale (100% lands at 91% of the track) so the
+    # right-edge avatars never clip, and greedy label lanes: a lane is
+    # reused only once its last label is far enough left.
+    lane_last: dict = {}
+    for r in rows:
+        r["plot"] = 17.0 + r["pct"] * 63.0
+        lane = None
+        for cand in ("a1", "b1", "a2", "b2", "a3", "b3"):
+            if lane_last.get(cand) is None or r["plot"] - lane_last[cand] >= 24.0:
+                lane = cand
+                break
+        if lane is None:
+            lane = max(lane_last, key=lambda c: r["plot"] - (lane_last[c] or 0.0))
+        lane_last[lane] = r["plot"]
+        r["lane"] = lane
+        r["img"] = ava.get(rid_by_key.get(r["key"], ""), "")
+        r["initials"], r["color"] = _wrapped_avatar(r["name"])
+    return {"headline": headline, "rows": rows,
+            "first_season": min(seasons) if seasons else 0,
+            "tot_w": tot_w, "tot_l": tot_l, "games": tot_w + tot_l,
+            "owned": len(rows) - n_owners, "n_opponents": len(series),
+            "n_owners": n_owners}
+
+
 def _wrapped_ordinal(n: int) -> str:
     if 10 <= n % 100 <= 20:
         suf = "th"
@@ -3276,7 +3428,8 @@ def _build_season_personal_slides(history_ctx: dict, summary: dict,
     when the data supports them): Cover, Archetype, Position Mix, Scoring
     Heatmap, Team MVP, Best Week, Drought, Hardware (or the empty shelf),
     Best Trade (won / lost / never dealt), Best Waiver Claim (ranked
-    league-wide), Draft Revisited, Final Standing, and the Share Card
+    league-wide), Draft Revisited, the all-time Head-to-Head Spectrum
+    (multi-season leagues only), Final Standing, and the Share Card
     finale appended by the render function. Slides gate on their own
     data exactly like the league deck's do."""
     def _slide(kind, eyebrow, **kw):
@@ -3687,7 +3840,23 @@ def _build_season_personal_slides(history_ctx: dict, summary: dict,
                 "been a reminder.",
             bgword="COULDA"))
 
-    # 12. Final standing
+    # 12. All-time head-to-head spectrum (multi-season leagues only:
+    # _wrapped_all_time_h2h gates on prior-season data being present).
+    _h2h = _wrapped_all_time_h2h(history_ctx, team, rid)
+    if _h2h:
+        slides.append(_slide(
+            "h2hspectrum",
+            f"ALL-TIME HEAD-TO-HEAD · SINCE {_h2h['first_season']}",
+            title=_h2h["headline"], spectrum=_h2h["rows"],
+            boxes=[{"num": f"{_h2h['tot_w']}-{_h2h['tot_l']}", "dp": 0,
+                    "label": "Overall"},
+                   {"num": f"{_h2h['owned']} OF {_h2h['n_opponents']}",
+                    "dp": 0, "label": "Opponents owned"},
+                   {"num": str(_h2h["games"]), "dp": 0,
+                    "label": "Games played"}],
+            bgword="VERSUS"))
+
+    # 13. Final standing
     slides.append(_slide(
         "pstanding", "FINAL STANDING", big=f"#{finish}", label=team,
         sub=f"{record} · {pf:.1f} points for · No. {pf_rank} in scoring",
@@ -4081,6 +4250,7 @@ _TIMO_THEME_BY_KIND = {
         "besttrade": "lime", "waivers": "gold", "playerawards": "royal",
         "coulda_coach": "pink", "coulda_pick": "orange",
         "coulda_drop": "green", "coulda_trade": "lime",
+        "h2hspectrum": "black",
         "pstanding": "cream", "finalstandings": "cream", "recap": "navy",
     },
     (True, "league"): {
@@ -4120,7 +4290,7 @@ _TIMO_HEAD_BY_KIND = {
     "pstanding": "Final Standing", "headline": "The Headline",
     "coulda_swap": "What Coulda Been", "coulda_coach": "What Coulda Been",
     "coulda_pick": "What Coulda Been", "coulda_drop": "What Coulda Been",
-    "coulda_trade": "What Coulda Been",
+    "coulda_trade": "What Coulda Been", "h2hspectrum": "Head to Head",
     "scoreboard": "Scoreboard", "coaching": "Coaching Report",
     "standings": "Standings", "playoffs": "Playoff Picture",
     "bracket": "The Bracket Is Set",
@@ -4737,6 +4907,51 @@ def _wrapped_timo_body(s, *, scope="league", weekly=False, season="",
                 + pill("PREVIEW · CHAMPIONSHIP CARD")
                 + translate(sub)
                 + boxes_grid(s.get("boxes")))
+    elif kind == "h2hspectrum" and s.get("spectrum"):
+        # The Spectrum: every opponent plotted on one red-to-green track
+        # at their all-time win % vs the viewer, labels staggered in
+        # three lanes above and below with connector ticks. Lane bottom /
+        # top offsets (cqw, stage is 54 tall, track center at 27).
+        _lane_off = {"a1": 30.0, "a2": 38.0, "a3": 46.0,
+                     "b1": 30.0, "b2": 38.0, "b3": 46.0}
+        _pts = []
+        for r in s.get("spectrum") or []:
+            _plot = float(r.get("plot") or 0.0)
+            _lane = str(r.get("lane") or "a1")
+            _above = _lane.startswith("a")
+            _off = _lane_off.get(_lane, 30.0)
+            _anchor = (" tw-h2h-anchor-l" if _plot <= 16.0
+                       else " tw-h2h-anchor-r" if _plot >= 84.0 else "")
+            _pos = (f"bottom:{_off}cqw" if _above else f"top:{_off}cqw")
+            _tick_h = max(_off - 27.0, 0.0)
+            _tick_pos = "bottom:27cqw" if _above else "top:27cqw"
+            _rec_cls = "win" if r.get("w", 0) > r.get("l", 0) else "lose"
+            if r.get("img"):
+                _dot = (f"<span class='tw-h2h-dot' style='left:{_plot:.1f}%'>"
+                        f"<img src='{E(str(r['img']), quote=True)}' alt='' "
+                        f"loading='lazy'></span>")
+            else:
+                _dot = (f"<span class='tw-h2h-dot tw-h2h-disc' "
+                        f"style='left:{_plot:.1f}%;background:"
+                        f"{E(str(r.get('color') or '#8ecae6'))}'>"
+                        f"{E(str(r.get('initials') or '?'))}</span>")
+            _pts.append(
+                f"<span class='tw-h2h-tick' style='left:{_plot:.1f}%;"
+                f"{_tick_pos};height:{_tick_h}cqw'></span>"
+                + _dot
+                + f"<div class='tw-h2h-lab{_anchor}' style='left:{_plot:.1f}%;"
+                  f"{_pos}'>"
+                + f"<div class='tw-h2h-name'>{E(str(r.get('name') or ''))}</div>"
+                + f"<div class='tw-h2h-rec {_rec_cls}'>"
+                  f"{int(r.get('w') or 0)}-{int(r.get('l') or 0)}</div></div>")
+        body = (kick + huge(title, "tw-huge-sm")
+                + "<div class='tw-h2h-stage'>"
+                + "<div class='tw-h2h-track'></div>"
+                + "".join(_pts)
+                + "<div class='tw-h2h-end tw-h2h-end-l'>HAS YOUR NUMBER</div>"
+                + "<div class='tw-h2h-end tw-h2h-end-r'>FREE WINS</div>"
+                + "</div>"
+                + boxes_grid(s.get("boxes"), cls="tw-final-grid"))
     elif s.get("num"):
         body = (kick
                 + f"<div class='tw-num'>{E(big)}{E(str(s.get('suffix') or ''))}</div>"
