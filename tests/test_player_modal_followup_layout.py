@@ -139,33 +139,41 @@ def test_overview_vh_summary_is_one_compact_cluster():
     # Compact fix (2026-11-04): the summary's pieces were spread across
     # the full width (empty right side on the value row, dead middle in
     # the Peak/Floor + filter row), leaving big white gaps on phone and
-    # desktop. Now the summary is one cluster: value, delta with the
-    # range text inline, and the range bar re-homed as the summary's
-    # last flex child, uniform gaps, no spread. Peak/Floor are NOT in
-    # the summary at all (Kaedon's call): the chart's own Peak / Low
-    # callouts carry them, with dates. Because updateSummary() rebuilds
-    # the summary's innerHTML on every render, the bar element is held
-    # in a closure and re-appended after each rebuild, and parked back
-    # before the chart when the summary hides.
+    # desktop. Peak/Floor are NOT in the summary at all (Kaedon's
+    # call): the chart's own Peak / Low callouts carry them, with
+    # dates. Because updateSummary() rebuilds the summary's innerHTML
+    # on every render, the bar element is held in a closure and
+    # re-appended after each rebuild, and parked back before the chart
+    # when the summary hides.
+    # Layout pass (2026-12-18): the label sits alone on its own line;
+    # below it the value row holds the big value, the delta, and the
+    # range bar re-homed into that row at its right edge. The delta is
+    # percent only, stacked: percent on top, "over <range>" directly
+    # underneath, no arrow and no absolute point change.
     assert "let _vhBarEl = null;" in JS
     assert "_vhBarEl = bar;" in JS
-    assert "if (_vhBarEl) el.appendChild(_vhBarEl);" in JS
+    assert "if (_vhBarEl && _vhRow) _vhRow.appendChild(_vhBarEl);" in JS
     assert "el.contains(_vhBarEl)" in JS
     assert "pm-vh-subrow" not in JS
     assert "pm-vh-ext" not in JS
-    # Range text sits inside the move row, after the delta.
-    move_row = JS[JS.find('pm-vh-move-row'):JS.find('if (_vhBarEl) el.appendChild')]
+    # Percent-only stacked delta: the percent text is built once and
+    # the range text sits in the same move stack, under the delta.
+    move_row = JS[JS.find('pm-vh-move'):JS.find('if (_vhBarEl && _vhRow)')]
     assert "pm-vh-delta" in move_row and "pm-vh-range" in move_row
+    assert "const pctTxt" in JS
+    assert "▲" not in JS[JS.find('function updateSummary'):JS.find('let _vhLastHistory')]
     # CSS scoped to the modal summary so Compare / player page keep
     # their own .pvc-range-bar contexts, and the Peak/Floor chip CSS
     # is gone.
     assert ".pm-vh-subrow" not in CSS
     assert "pm-vh-ext" not in CSS
-    # Tasteful pass: one line at every width; the bar is a quiet
-    # segmented control anchored to the right edge (auto left margin),
-    # active segment a light accent tint, not the solid fill; the
-    # delta is plain colored text, no pill background.
-    assert ".pm-vh-summary {\n    display: flex;\n    align-items: flex-end;\n    gap: 14px;\n    flex-wrap: nowrap;" in CSS
+    # The summary is a tight column (label over value row); the bar is
+    # a quiet compact segmented control anchored to the value row's
+    # right edge (auto left margin), active segment a light accent
+    # tint, not the solid fill; the delta is plain colored text, no
+    # pill background.
+    assert ".pm-vh-summary {\n    display: flex;\n    flex-direction: column;\n    gap: 2px;" in CSS
+    assert ".pm-vh-row {\n    display: flex;\n    align-items: center;\n    gap: 12px;\n    flex-wrap: nowrap;" in CSS
     assert ".pm-vh-summary .pvc-range-bar {\n    margin: 0 0 0 auto;" in CSS
     assert ".pm-vh-summary .pvc-range-btn + .pvc-range-btn {" in CSS
     assert ".pm-vh-summary .pvc-range-btn.is-active {" in CSS
