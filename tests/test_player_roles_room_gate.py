@@ -1,25 +1,24 @@
-"""Room gate: the top Job tier belongs to the room's rate winner.
+"""Room-relative jobs: a Job names the role inside the player's own
+room, resolved on season-average share and the gap to the next man.
 
-The Job blend is league-wide, so a room's #2 could hold the top tier
-on elite percentiles while never winning his own room (Denzel Boston
-and Jordan Addison were both Alpha WR1 as their rooms' second
-receivers). The gate caps the top tier (Alpha WR1 / Workhorse /
-Alpha TE1) to the winner of the player's own team+position room, and
-the winner is decided on opportunities PER GAME, not season totals,
+The Job blend is league-wide, so a room's #2 could hold a WR1 label
+while never winning his own room (Denzel Boston and Jordan Addison
+were both Alpha WR1 as their rooms' second receivers). Jobs now
+resolve from the room: an Alpha needs a dominant share AND a big
+gap, a close high top two is a 1A/1B pair, and everyone else falls
+by room order (room #2 at best WR2 / Committee 1B / Committee TE),
+each label still floored by the player's score band. Room standing
+is judged on per-game rates and average share, never season totals,
 so missed games do not cost a player his room: De'Von Achane leads
 Miami's RB room per game in a 3-game sample, while Ollie Gordon II
-only leads it on totals built up during Achane's absence.
+only leads it on totals built up during Achane's absence. Claiming
+a top-two room slot takes >= ROOM_GATE_MIN_GAMES games; a 1-2 game
+spike can neither block the room nor take a top slot.
 
-Room-dominance promotion runs on the same rate basis, and the gate
-runs after it: a promotion earned while the room's lead was out does
-not override the gate. Claiming the room takes >= ROOM_GATE_MIN_GAMES
-games; a 1-2 game spike can neither block the room nor take the tier.
-
-The top tier also carries a 92 score bar at all three gated
-positions (the tiers below widen to meet it). Fixture pools below
-are sized so a room #2 can actually reach 92 the way he can in the
-real 200+ player pools: pool-best snap percentile, second-best
-opportunity-share percentile, and only the room term docking him.
+Fixture pools below are sized so a room #2 can actually reach the
+top score band the way he can in the real 200+ player pools:
+pool-best snap percentile, second-best opportunity-share
+percentile, and only the room term docking him.
 """
 from dashboard_services import player_roles as pr
 
@@ -141,11 +140,13 @@ def test_rate_winner_keeps_workhorse_totals_leader_caps():
     assert (computed["ach"]["feats"]["opp_per_game"]
             > computed["gor"]["feats"]["opp_per_game"])
     assert pr.room_rate_winner("gor", pool, computed) == "ach"
-    # The rate winner keeps the tier on 3 games; the totals leader caps.
+    # The rate winner keeps the tier on 3 games; the totals leader is
+    # the room's #2 in a close-rate room (26 vs 19 per game), so he is
+    # the 1B, not a second Lead.
     assert pr.job_for_player("ach", pool, computed) == "Workhorse"
-    assert pr.job_for_player("gor", pool, computed) == "Lead 1A"
+    assert pr.job_for_player("gor", pool, computed) == "Committee 1B"
     role = pr.build_role("gor", pool, computed)
-    assert role["job"] == "Lead 1A"
+    assert role["job"] == "Committee 1B"
 
 
 def test_gordon_shape_no_longer_dominates_his_room():
@@ -164,14 +165,14 @@ def test_gordon_shape_no_longer_dominates_his_room():
 # ---------------------------------------------------------------------------
 
 def _two_alpha_wr_pool():
-    """26 WRs. w2 is second in the whole pool in opportunity share
-    and first in snap share, so even docked to the room's #2 term he
-    scores exactly 92; w1 beats him on rate and share."""
+    """26 WRs. w1 leads the room 33 to 22 in target share (an
+    Alpha-sized gap); w2 is first in snap share, so his league-wide
+    score runs high for a room #2."""
     pool = {
         "w1": {"pos": "WR", "team": "TST", "name": "Room Winner",
-               "series": _wr_series(_W, 11, 84, 25, rz=2)},
+               "series": _wr_series(_W, 11, 84, 33, rz=2)},
         "w2": {"pos": "WR", "team": "TST", "name": "Second Wideout",
-               "series": _wr_series(_W, 10, 92, 24, rz=2)},
+               "series": _wr_series(_W, 10, 92, 22, rz=2)},
     }
     shares = [22, 20, 18, 16, 14, 12, 10, 9, 8, 7, 6, 5,
               4, 3, 15, 13, 11, 9, 8, 6, 5, 4, 3, 2]
@@ -183,22 +184,24 @@ def _two_alpha_wr_pool():
     return pool
 
 
-def test_second_alpha_in_room_caps_at_wr1():
+def test_second_in_alpha_room_caps_at_wr2():
     pool = _two_alpha_wr_pool()
     computed = pr.compute_pool(pool)
-    # Both TST wideouts grade Alpha on the blend (the #2 rides a
-    # pool-best snap share, the Boston/Addison shape)...
+    # The room leader grades Alpha on the blend and holds it: a 33%
+    # share, 11 points clear of his #2, is the Alpha shape...
     assert _raw("w1", pool, computed) == "Alpha WR1"
-    assert _raw("w2", pool, computed) == "Alpha WR1"
-    # ...but only the room's rate winner keeps the title.
     assert pr.room_rate_winner("w2", pool, computed) == "w1"
     assert pr.job_for_player("w1", pool, computed) == "Alpha WR1"
-    assert pr.job_for_player("w2", pool, computed) == "WR1"
+    # ...and the #2, however high his league-wide score runs, is a
+    # WR2 in his own room. He is never a second WR1 behind an Alpha.
+    assert computed["w2"]["score"] >= 70
+    assert pr.job_for_player("w2", pool, computed) == "WR2"
 
 
-def test_room_winner_under_92_is_not_alpha():
-    # A smaller pool: the TST winner scores 91.5. Winning the room is
-    # not enough on its own; under the 92 bar he is a WR1.
+def test_room_pair_under_92_is_1a_1b():
+    # A smaller pool: the TST leader scores 91.5, under the old 92
+    # Alpha bar. His room is 25 vs 24 in target share: a close, high
+    # top two, so the pair reads 1A/1B, not Alpha and not plain WR1.
     pool = {
         "w1": {"pos": "WR", "team": "TST", "name": "Room Winner",
                "series": _wr_series(_W, 11, 84, 25, rz=2)},
@@ -218,10 +221,11 @@ def test_room_winner_under_92_is_not_alpha():
     computed = pr.compute_pool(pool)
     assert 90 <= computed["w1"]["score"] < pr.TOP_TIER_SCORE_MIN
     assert pr.room_rate_winner("w1", pool, computed) == "w1"
-    assert pr.job_for_player("w1", pool, computed) == "WR1"
+    assert pr.job_for_player("w1", pool, computed) == "WR1A"
+    assert pr.job_for_player("w2", pool, computed) == "WR1B"
 
 
-def test_te_gate_caps_second_alpha_te1():
+def test_te_pair_is_1a_1b():
     pool = {
         "te1": {"pos": "TE", "team": "TST", "name": "Room Winner",
                 "series": _wr_series(_W, 10, 80, 26, rz=2)},
@@ -238,8 +242,10 @@ def test_te_gate_caps_second_alpha_te1():
     computed = pr.compute_pool(pool)
     assert _raw("te1", pool, computed) == "Alpha TE1"
     assert _raw("te2", pool, computed) == "Alpha TE1"
-    assert pr.job_for_player("te1", pool, computed) == "Alpha TE1"
-    assert pr.job_for_player("te2", pool, computed) == "TE1"
+    # 26 vs 23 is a 3-point gap with both shares high: a shared
+    # TE1A/TE1B pair, not an Alpha with a TE1 behind him.
+    assert pr.job_for_player("te1", pool, computed) == "TE1A"
+    assert pr.job_for_player("te2", pool, computed) == "TE1B"
 
 
 # ---------------------------------------------------------------------------
@@ -285,11 +291,12 @@ def test_two_game_rate_spike_neither_claims_nor_blocks():
     assert pr.job_for_player("spike", pool, computed) != "Workhorse"
 
 
-def test_gate_beats_promotion_for_short_sample_dominator():
+def test_short_sample_dominator_cannot_take_the_room():
     # The spike's RATE dominance is real (67% of the room's rates at
-    # 2.07x), so promotion alone would hand him Workhorse from Lead
-    # 1A. The gate runs after promotion and caps him anyway: with 2
-    # games he is not the room winner.
+    # 2.07x), but with 2 games he is not eligible for a top-two room
+    # slot: he sorts behind every eligible room member, so the steady
+    # back keeps the room and the spike reads as Depth, never
+    # Workhorse and never the 1B of a room he barely played in.
     pool = {
         "spike": {"pos": "RB", "team": "TST", "name": "Spike Back",
                   "series": _rb_series([1, 2], 26, 5, 52, 55, 12, rz=2)},
@@ -307,19 +314,18 @@ def test_gate_beats_promotion_for_short_sample_dominator():
                  "series": _rb_series(_W, 4, 1, 20, 15, 3, rz=0)},
     }
     computed = pr.compute_pool(pool)
-    raw = _raw("spike", pool, computed)
-    assert raw == "Lead 1A"
-    promoted = pr._room_promoted_job("spike", pool, computed, raw)
-    assert promoted == "Workhorse"
+    assert _raw("spike", pool, computed) == "Lead 1A"
     assert pr.room_rate_winner("spike", pool, computed) == "steady"
-    assert pr.job_for_player("spike", pool, computed) == "Lead 1A"
+    # The eligible leader keeps his own band job (Committee 1B on
+    # this fixture's score); the 2-game spike drops below him.
+    assert pr.job_for_player("steady", pool, computed) == "Committee 1B"
+    assert pr.job_for_player("spike", pool, computed) == "Depth"
 
 
 def test_room_with_no_eligible_member_uses_plain_rate_leader():
     # Early-season window: nobody in the room has 3 games, so the
-    # plain rate leader is the winner. He grades Lead 1A, promotes on
-    # rate dominance, and the gate lets the promotion stand because
-    # he IS the winner.
+    # plain rate leader is the winner. He grades Lead 1A and earns
+    # Workhorse on rate dominance because he IS the room's leader.
     pool = {
         "y1": {"pos": "RB", "team": "TST", "name": "Young One",
                "series": _rb_series([1, 2], 20, 4, 70, 60, 14, rz=2)},
@@ -339,7 +345,6 @@ def test_room_with_no_eligible_member_uses_plain_rate_leader():
     assert pr.room_rate_winner("y1", pool, computed) == "y1"
     raw = _raw("y1", pool, computed)
     assert raw == "Lead 1A"
-    assert pr._room_promoted_job("y1", pool, computed, raw) == "Workhorse"
     assert pr.job_for_player("y1", pool, computed) == "Workhorse"
 
 

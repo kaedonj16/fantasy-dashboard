@@ -185,7 +185,7 @@ def test_timeline_matches_full_pool_brute_force():
             if sub:
                 sub_pool[p] = {**e, "series": sub}
         comp = pr.compute_pool(sub_pool, {})
-        job = pr.job_for("WR", comp["w1"]["score"], comp["w1"]["feats"])
+        job = pr.job_for_player("w1", sub_pool, comp)
         share = comp["w1"]["feats"]["opp_share"]
         if job != prev_job:
             reason = None

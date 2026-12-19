@@ -378,12 +378,13 @@ FRANCHISE_QB_MIN_GAMES = 5
 FRANCHISE_QB_SCORE_MIN = 90.0
 
 
-# The top tier at WR/RB/TE is a 92+ job: the blend's 85 line (80 at
-# TE) crowned second receivers and committee leads whose percentiles
-# were elite but whose roles were not, so the bar rose to 92 at all
-# three positions. The tiers below simply widen (WR1 from 70, Lead 1A
-# from 65, TE1 from 60); no other boundary moves, and Franchise QB1
-# keeps its own line (FRANCHISE_QB_SCORE_MIN).
+# job_for is the RAW league-wide score band only (92+ reads as the
+# top band, WR1 from 70, Lead 1A from 65, TE1 from 60; Franchise QB1
+# keeps its own line, FRANCHISE_QB_SCORE_MIN). No surface shows it
+# directly: job_for_player resolves the band against the player's own
+# room (see the room-relative section below), where the share/gap
+# gates, not the 92 line, decide who holds Alpha / Workhorse /
+# Alpha TE1.
 TOP_TIER_SCORE_MIN = 92.0
 
 
@@ -432,44 +433,86 @@ def job_for(pos: str, score: float, feats: Dict[str, Any]) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Room dominance (promotion) and the room gate (top-tier cap)
+# Room-relative jobs (all positions)
 # ---------------------------------------------------------------------------
-# Both room rules judge a player against his own position room on his
-# team, and both run on opportunities PER GAME (feats["opp_per_game"]),
-# never on season totals: a player who missed games to injury keeps
-# the room his per-game workload earned (De'Von Achane leads Miami's
-# RB room per game in a 3-game sample; Ollie Gordon II only leads it
-# on totals accumulated while Achane was out).
+# A Job names a player's role INSIDE HIS OWN ROOM, not a league-wide
+# tier: the rankings and PPG surfaces already carry the league-wide
+# read, and a room #2 labelled "WR1" contradicted the depth chart he
+# plays on (Pickens as a WR1 behind Lamb). Jobs are therefore resolved
+# from the room, on season-average share (feats["opp_share"]: target
+# share for WR/TE, opportunity share for RB, snap share for QB) and
+# the gap to the next man in the room, never on one game and never on
+# season totals, so missed games do not cost a player his room
+# (De'Von Achane's per-game workload leads Miami's RB room in a short
+# sample; Ollie Gordon II only leads it on totals built while Achane
+# was out). The league-wide score band still floors every starter
+# label: room order alone never crowns a low-volume room (the gates
+# are conjunctions, not either/or).
 #
-# PROMOTION: the Job blend percentiles a player's opportunity share
-# league-wide, where true bell cows pull ~70%, so a back who owns his
-# own room can still grade Lead 1A. A player the blend places one tier
-# below the top (Lead 1A / WR1 / TE1) promotes when his rate is at
-# least half of his room's combined rates AND at least 1.8x the next
-# teammate's rate. A genuine committee cannot pass either test.
+# WR (Kaedon's panel, season-average target share):
+#   Lamb 31 vs Pickens 22 (9pt gap) and St. Brown 31 vs Williams 19
+#   (12pt gap) are Alpha rooms; Golden 28 vs Watson 23 (5pt gap, both
+#   high) is a shared 1A/1B pair, and Watson outscoring Golden does
+#   not change the role read.
+#   Alpha WR1: room leader, share >= WR_ALPHA_SHARE_MIN and the gap
+#   to the #2 >= WR_ALPHA_GAP_MIN, score in the WR1 band or better.
+#   WR1A / WR1B: top two within WR_PAIR_GAP_MAX, both shares >=
+#   WR_PAIR_SHARE_MIN, both scores in the WR1 band or better.
+#   Otherwise the room falls by order: leader at best WR1, #2 at best
+#   WR2, #3 at best WR3, deeper is Rotational, each still floored by
+#   his score band.
 #
-# GATE: the top tier itself (Workhorse / Alpha WR1 / Alpha TE1) can
-# only be held by the room's rate winner. A second Alpha in the same
-# room is a contradiction the league-wide blend allowed because being
-# #2 in his room cost only ~6 points (Denzel Boston, Jordan Addison:
-# elite league-wide percentiles, second in their own rooms). Everyone
-# who is not the winner caps one tier below the top, however high the
-# score, and the gate runs AFTER promotion, so a promotion earned in
-# an injured lead's absence cannot override it. Winning the room
-# requires >= ROOM_GATE_MIN_GAMES games in the window: a 1-2 game
-# spike can neither block the room nor take the top tier. If no room
-# member reaches the minimum, the plain rate leader is the winner, so
-# early-season windows still crown one. QB is exempt from both rules:
-# there is no room split to dominate or win.
+# TE scales the same shape down to TE target-share levels (an elite
+# TE pulls ~20-30% of his team's targets, a shared room's second TE
+# ~14%+): Alpha TE1 at TE_ALPHA_SHARE_MIN with the same 8pt gap,
+# TE1A / TE1B for a close pair with both >= TE_PAIR_SHARE_MIN, a
+# clear #2 behind an Alpha is a Committee TE (or Blocking-First where
+# his traits already say so).
+#
+# RB judges dominance on the room's per-game opportunity RATES
+# (room_dominance): Workhorse = the Alpha shape (at least half the
+# room's rate at 1.8x the next back, score in the Lead band). A close
+# top two is Lead 1A / Committee 1B (Gibbs/Montgomery shape); a clear
+# #2 behind a Workhorse is Depth, not a 1B, unless his receiving
+# traits already make him a Passing-Down Specialist.
+#
+# QB: the starter who owns the dropbacks keeps Franchise QB1 / QB1.
+# A genuine two-QB rotation (the #2 throws at least
+# QB_TIMESHARE_ATT_SHARE of the pair's attempts across at least
+# QB_TIMESHARE_MIN_SHARED_WEEKS weeks they BOTH played) makes both
+# men Timeshare and neither holds Franchise. Injury fill-in weeks are
+# not shared weeks, and garbage-time attempts do not reach the share
+# bar, so a clear starter is never demoted by a backup's spike.
+#
+# Room standing requires >= ROOM_GATE_MIN_GAMES games in the window:
+# a 1-2 game spike can neither take a top-two room slot nor block
+# one. If no room member reaches the minimum, the plain share order
+# stands, so early-season windows still resolve.
 _ROOM_PROMOTE = {"RB": ("Lead 1A", "Workhorse"),
                  "WR": ("WR1", "Alpha WR1"),
                  "TE": ("TE1", "Alpha TE1")}
-_ROOM_TOP_TIER = {"RB": ("Workhorse", "Lead 1A"),
-                  "WR": ("Alpha WR1", "WR1"),
-                  "TE": ("Alpha TE1", "TE1")}
 ROOM_DOM_SHARE_MIN = 50.0
 ROOM_DOM_RATIO_MIN = 1.8
 ROOM_GATE_MIN_GAMES = 3
+
+WR_ALPHA_SHARE_MIN = 28.0
+WR_ALPHA_GAP_MIN = 8.0
+WR_PAIR_GAP_MAX = 6.0
+WR_PAIR_SHARE_MIN = 20.0
+WR_FAMILY_SCORE_MIN = 70.0
+
+TE_ALPHA_SHARE_MIN = 20.0
+TE_ALPHA_GAP_MIN = 8.0
+TE_PAIR_GAP_MAX = 6.0
+TE_PAIR_SHARE_MIN = 14.0
+TE_FAMILY_SCORE_MIN = 60.0
+
+RB_WORKHORSE_SCORE_MIN = 65.0
+RB_PAIR_SCORE_MIN = 45.0
+
+QB_TIMESHARE_MIN_SHARED_WEEKS = 3
+QB_TIMESHARE_ATT_SHARE = 0.25
+QB_TIMESHARE_MAX_COMBINED_SNAP = 130.0
 
 
 def _room_rates(pid: str, pool: Dict[str, Dict[str, Any]],
@@ -519,6 +562,13 @@ def room_dominance(pid: str, pool: Dict[str, Dict[str, Any]],
     members = _room_rates(pid, pool, computed)
     if not members:
         return None
+    # Dominance is judged against the room's eligible members when
+    # any exist: a 1-2 game spike's rate (a backup's one big week)
+    # must not dilute a workhorse's share of his room or stand in as
+    # the "next man" he is measured against.
+    eligible = [m for m in members if m[2] >= ROOM_GATE_MIN_GAMES]
+    if eligible and any(m[0] == pid for m in eligible):
+        members = eligible
     mine = next(m[1] for m in members if m[0] == pid)
     total = sum(m[1] for m in members)
     next_rate = max((m[1] for m in members if m[0] != pid), default=0.0)
@@ -529,41 +579,216 @@ def room_dominance(pid: str, pool: Dict[str, Dict[str, Any]],
     return share, next_rate / total * 100.0, ratio
 
 
-def _room_promoted_job(pid: str, pool: Dict[str, Dict[str, Any]],
-                       computed: Dict[str, Dict[str, Any]], job: str) -> str:
-    promo = _ROOM_PROMOTE.get((pool.get(pid) or {}).get("pos") or "")
-    if not promo or job != promo[0]:
-        return job
-    dom = room_dominance(pid, pool, computed)
-    if dom and dom[0] >= ROOM_DOM_SHARE_MIN and dom[2] >= ROOM_DOM_RATIO_MIN:
-        return promo[1]
-    return job
+def _room_order(pid: str, pool: Dict[str, Dict[str, Any]],
+                computed: Dict[str, Dict[str, Any]]):
+    """pid's room ordered for role purposes: [(pid, share, games)].
+
+    Eligible members (>= ROOM_GATE_MIN_GAMES games) come first by
+    season-average opportunity share, then short-sample members by
+    share, so a 1-2 game spike (a 50% share in 2 games) can neither
+    take a top-two slot nor push a real room member out of one. None
+    when the room cannot be measured."""
+    members = _room_rates(pid, pool, computed)
+    if not members:
+        return None
+    elig = sorted((m for m in members if m[2] >= ROOM_GATE_MIN_GAMES),
+                  key=lambda m: (-m[3], -m[1]))
+    short = sorted((m for m in members if m[2] < ROOM_GATE_MIN_GAMES),
+                   key=lambda m: (-m[3], -m[1]))
+    return [(m[0], m[3], m[2]) for m in elig + short]
 
 
-def _room_gated_job(pid: str, pool: Dict[str, Dict[str, Any]],
-                    computed: Dict[str, Dict[str, Any]], job: str) -> str:
-    """Cap the top Job tier to the room's rate winner: a player whose
-    job is the top tier but who does not win his own room on per-game
-    opportunities drops to the tier below it."""
-    cap = _ROOM_TOP_TIER.get((pool.get(pid) or {}).get("pos") or "")
-    if not cap or job != cap[0]:
-        return job
-    winner = room_rate_winner(pid, pool, computed)
-    if winner is None or winner == pid:
-        return job
-    return cap[1]
+def _band_below_family(pos: str, score: float, feats: Dict[str, Any]) -> str:
+    """The score-band job with the starter family removed: what a
+    player keeps when his room standing or the share gates deny him
+    the family label his score alone would have given him."""
+    job = job_for(pos, score, feats)
+    caps = {"WR": ({"Alpha WR1", "WR1", "WR1A", "WR1B"}, "WR2"),
+            "TE": ({"Alpha TE1", "TE1", "TE1A", "TE1B"}, "Committee TE")}
+    fam, cap = caps.get(pos, (set(), job))
+    return cap if job in fam else job
+
+
+def _room_relative_job(pid: str, pool: Dict[str, Dict[str, Any]],
+                       computed: Dict[str, Dict[str, Any]],
+                       score: float) -> str:
+    """Resolve a WR/RB/TE job from the player's room standing, his
+    season-average share and the gap to the next man, floored by his
+    league-wide score band. Falls back to the plain score band when
+    the room cannot be measured."""
+    pos = (pool.get(pid) or {}).get("pos") or ""
+    feats = computed[pid]["feats"]
+    order = _room_order(pid, pool, computed)
+    if order is None:
+        return job_for(pos, score, feats)
+    rank = next(i for i, m in enumerate(order) if m[0] == pid) + 1
+    shares = [m[1] for m in order]
+    top_gap = (shares[0] - shares[1]) if len(shares) > 1 else float("inf")
+
+    if pos == "WR":
+        pair = (len(shares) > 1 and top_gap <= WR_PAIR_GAP_MAX
+                and shares[0] >= WR_PAIR_SHARE_MIN
+                and shares[1] >= WR_PAIR_SHARE_MIN)
+        if rank == 1:
+            if shares[0] >= WR_ALPHA_SHARE_MIN and top_gap >= WR_ALPHA_GAP_MIN \
+                    and score >= WR_FAMILY_SCORE_MIN:
+                return "Alpha WR1"
+            if pair and score >= WR_FAMILY_SCORE_MIN:
+                return "WR1A"
+            if score >= WR_FAMILY_SCORE_MIN:
+                return "WR1"
+            return _band_below_family(pos, score, feats)
+        if rank == 2:
+            if pair and score >= WR_FAMILY_SCORE_MIN:
+                return "WR1B"
+            return _cap_wr(score, 2)
+        if rank == 3:
+            return _cap_wr(score, 3)
+        return "Rotational"
+
+    if pos == "TE":
+        pair = (len(shares) > 1 and top_gap <= TE_PAIR_GAP_MAX
+                and shares[0] >= TE_PAIR_SHARE_MIN
+                and shares[1] >= TE_PAIR_SHARE_MIN)
+        base = job_for(pos, score, feats)
+        if rank == 1:
+            if shares[0] >= TE_ALPHA_SHARE_MIN and top_gap >= TE_ALPHA_GAP_MIN \
+                    and score >= TE_FAMILY_SCORE_MIN:
+                return "Alpha TE1"
+            if pair and score >= TE_FAMILY_SCORE_MIN:
+                return "TE1A"
+            if score >= TE_FAMILY_SCORE_MIN:
+                return "TE1"
+            return _band_below_family(pos, score, feats)
+        if rank == 2 and pair and score >= TE_FAMILY_SCORE_MIN:
+            return "TE1B"
+        # A clear #2 (or deeper) is a committee/blocking role, never a
+        # TE1, however high his league-wide score runs.
+        return "Blocking-First" if base == "Blocking-First" else "Committee TE"
+
+    if pos == "RB":
+        base = job_for(pos, score, feats)
+        if base == "Passing-Down Specialist":
+            return base
+        if rank == 1:
+            dom = room_dominance(pid, pool, computed)
+            # Workhorse, two general paths: a top-band score (92+) on
+            # the room's rate winner, or outright rate dominance
+            # (half the room at 1.8x the next back) from the Lead
+            # band. A top-band score alone does not do it: the room
+            # still has to be his.
+            if score >= TOP_TIER_SCORE_MIN \
+                    and room_rate_winner(pid, pool, computed) == pid:
+                return "Workhorse"
+            if dom and dom[0] >= ROOM_DOM_SHARE_MIN \
+                    and dom[2] >= ROOM_DOM_RATIO_MIN \
+                    and score >= RB_WORKHORSE_SCORE_MIN:
+                return "Workhorse"
+            if score >= RB_WORKHORSE_SCORE_MIN:
+                return "Lead 1A"
+            if score >= RB_PAIR_SCORE_MIN:
+                return "Committee 1B"
+            return "Depth"
+        if rank == 2:
+            leader = order[0][0]
+            dom = room_dominance(leader, pool, computed)
+            leader_dominant = bool(
+                dom and dom[0] >= ROOM_DOM_SHARE_MIN
+                and dom[2] >= ROOM_DOM_RATIO_MIN)
+            if leader_dominant:
+                return "Depth"
+            if score >= RB_PAIR_SCORE_MIN:
+                return "Committee 1B"
+            return "Depth"
+        return "Depth"
+
+    return job_for(pos, score, feats)
+
+
+def _cap_wr(score: float, rank: int) -> str:
+    """WR score band capped by room rank: #2 at best WR2, #3 at best
+    WR3, with the lower bands untouched."""
+    if rank == 2:
+        if score >= 55:
+            return "WR2"
+        if score >= 40:
+            return "WR3"
+        return "Rotational"
+    if score >= 40:
+        return "WR3"
+    return "Rotational"
+
+
+def _qb_rotation_pids(pool: Dict[str, Dict[str, Any]], pid: str):
+    """The two pids of a genuine two-QB rotation in pid's room, or
+    None. Judged only on weeks BOTH quarterbacks played: the #2's
+    share of the pair's pass attempts in those shared weeks must
+    reach QB_TIMESHARE_ATT_SHARE across at least
+    QB_TIMESHARE_MIN_SHARED_WEEKS shared weeks. Weeks the starter
+    missed entirely are fill-in weeks, not rotation weeks."""
+    entry = pool.get(pid) or {}
+    team = entry.get("team")
+    if not team:
+        return None
+    room = [p for p, e in pool.items()
+            if e.get("pos") == "QB" and e.get("team") == team]
+    if len(room) < 2:
+        return None
+    totals = {}
+    by_week = {}
+    for p in room:
+        rows = {int(r.get("week") or 0): r for r in pool[p].get("series") or []}
+        by_week[p] = rows
+        totals[p] = sum(_f(r.get("pass_att")) for r in rows.values())
+    top = sorted(room, key=lambda p: -totals[p])[:2]
+    a, b = top[0], top[1]
+    shared = []
+    for w in by_week[a]:
+        if w not in by_week[b]:
+            continue
+        ra, rb = by_week[a][w], by_week[b][w]
+        if _f(ra.get("pass_att")) <= 0 or _f(rb.get("pass_att")) <= 0:
+            continue
+        # A rotation splits ONE job: the pair's combined snap share
+        # in a shared week sits near 100%. Two quarterbacks each near
+        # 100% in the same week were not sharing a job (the pool
+        # groups by current team, so a traded QB's full games for his
+        # old team land in his new team's room); those weeks do not
+        # count as shared.
+        sa, sb = ra.get("snap_pct"), rb.get("snap_pct")
+        if sa is not None and sb is not None \
+                and _f(sa) + _f(sb) > QB_TIMESHARE_MAX_COMBINED_SNAP:
+            continue
+        shared.append(w)
+    if len(shared) < QB_TIMESHARE_MIN_SHARED_WEEKS:
+        return None
+    att_a = sum(_f(by_week[a][w].get("pass_att")) for w in shared)
+    att_b = sum(_f(by_week[b][w].get("pass_att")) for w in shared)
+    if att_a + att_b <= 0:
+        return None
+    if min(att_a, att_b) / (att_a + att_b) >= QB_TIMESHARE_ATT_SHARE:
+        return (a, b)
+    return None
 
 
 def job_for_player(pid: str, pool: Dict[str, Dict[str, Any]],
-                   computed: Dict[str, Dict[str, Any]]) -> str:
-    """The full Job for one player: score tier, room promotion, then
-    the room gate. Every surface that names a Job (role card,
-    timeline, comparables tier gate, board labels via build_role)
-    goes through this or build_role so they can never disagree."""
+                   computed: Dict[str, Dict[str, Any]],
+                   score_override: Optional[float] = None) -> str:
+    """The full Job for one player: his league-wide score band
+    resolved against his own room. Every surface that names a Job
+    (role card, timeline, comparables tier gate, board labels via
+    build_role) goes through this so they can never disagree."""
     mine = computed[pid]
-    job = job_for(pool[pid].get("pos"), mine["score"], mine["feats"])
-    job = _room_promoted_job(pid, pool, computed, job)
-    return _room_gated_job(pid, pool, computed, job)
+    pos = (pool.get(pid) or {}).get("pos") or ""
+    score = mine["score"] if score_override is None else score_override
+    if pos == "QB":
+        rotation = _qb_rotation_pids(pool, pid)
+        if rotation and pid in rotation:
+            return "Timeshare"
+        return job_for(pos, score, mine["feats"])
+    if pos in ("WR", "RB", "TE"):
+        return _room_relative_job(pid, pool, computed, score)
+    return job_for(pos, score, mine["feats"])
 
 
 # (axis, tag, confirming feature-percentile key)
@@ -737,9 +962,7 @@ def build_role(pid: str, pool: Dict[str, Dict[str, Any]],
     if prior_score is not None:
         score = round(0.7 * score + 0.3 * prior_score, 1)
         force_provisional = True
-    job = _room_gated_job(pid, pool, computed,
-                          _room_promoted_job(pid, pool, computed,
-                                             job_for(pos, score, feats)))
+    job = job_for_player(pid, pool, computed, score_override=score)
     security, note, lead_pid = security_for(pid, pool, computed)
     confidence = "Provisional" if (force_provisional or feats["games"] < 5
                                    or feats["snaps"] < 100) else "High"
@@ -832,12 +1055,14 @@ def build_timeline(pid: str, pool: Dict[str, Dict[str, Any]],
 # the player's own tier or one tier adjacent: an Alpha WR1 is never a
 # "match" for a WR2-role player no matter how close one axis is.
 JOB_TIER_RANK: Dict[str, Dict[str, int]] = {
-    "WR": {"Alpha WR1": 0, "WR1": 1, "WR2": 2, "WR3": 3, "Rotational": 4},
+    "WR": {"Alpha WR1": 0, "WR1": 1, "WR1A": 1, "WR1B": 1, "WR2": 2,
+           "WR3": 3, "Rotational": 4},
     "RB": {"Workhorse": 0, "Lead 1A": 1, "Committee 1B": 2,
            "Passing-Down Specialist": 2, "Depth": 3},
-    "TE": {"Alpha TE1": 0, "TE1": 1, "Committee TE": 2, "Blocking-First": 3},
+    "TE": {"Alpha TE1": 0, "TE1": 1, "TE1A": 1, "TE1B": 1,
+           "Committee TE": 2, "Blocking-First": 3},
     "QB": {"Franchise QB1": 0, "QB1": 1, "QB2-Streamer": 2,
-           "Timeshare-Backup": 3},
+           "Timeshare": 2, "Timeshare-Backup": 3},
 }
 
 

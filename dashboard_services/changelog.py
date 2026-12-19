@@ -78,6 +78,12 @@ CHANGELOG = [
         "image_still": "/static/images/win-graph-launch-poster.png"
     },
     {
+        "date": "2026-12-19",
+        "tag": "update",
+        "text": "Player roles now describe the job inside a player's own team: a dominant room leader is an Alpha WR1, a close top two reads as a 1A and 1B pair, and a clear second option is a WR2 even on a high-volume team. The same room logic now applies at running back, tight end, and quarterback.",
+        "link": "/players"
+    },
+    {
         "date": "2026-12-18",
         "tag": "update",
         "text": "Personal Season Wrapped adds an all-time head-to-head spectrum: every opponent plotted by your career record against them, from the team that has your number to your free wins.",
