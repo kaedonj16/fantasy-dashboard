@@ -181,8 +181,16 @@ def _weekly_opp_share(row: Dict[str, Any], pos: str) -> Optional[float]:
 
 
 def player_features(series: List[Dict[str, Any]], pos: str,
-                    pbp_feats: Optional[Dict[str, float]] = None) -> Dict[str, Any]:
-    """Aggregate one player's window series into role features."""
+                    pbp_feats: Optional[Dict[str, float]] = None,
+                    share_override: Optional[float] = None) -> Dict[str, Any]:
+    """Aggregate one player's window series into role features.
+
+    ``share_override`` is the played-weeks aggregate share from
+    data_building.weekly_metrics.played_weeks_share_map (the one
+    room-share definition every surface uses); when the caller can
+    supply it, it wins over the legacy mean of the weekly share
+    column, which equal-weights low-volume weeks and inflates the
+    share (Lamb 34.0 mean vs 31.5 aggregate in 2026)."""
     rows = sorted(series or [], key=lambda r: int(r.get("week") or 0))
     games = len(rows)
     snaps = sum(_f(r.get("snaps")) for r in rows)
@@ -202,7 +210,8 @@ def player_features(series: List[Dict[str, Any]], pos: str,
         "receptions": receptions,
         "pass_att": pass_att,
         "opp": opp,
-        "opp_share": (sum(shares) / len(shares)) if shares else 0.0,
+        "opp_share": (float(share_override) if share_override is not None
+                      else (sum(shares) / len(shares)) if shares else 0.0),
         "snap_pct": (sum(snap_pcts) / len(snap_pcts)) if snap_pcts else 0.0,
         "rz_opp": rz_opp,
         "rz_share": (rz_opp / opp * 100.0) if opp > 0 else 0.0,
@@ -284,13 +293,33 @@ def compute_pool(pool: Dict[str, Dict[str, Any]],
                          "team_rank_score": float}}
     """
     pbp_feats_by_player = pbp_feats_by_player or {}
+    # Played-weeks aggregate shares (the shared room-share definition
+    # in data_building.weekly_metrics): opp_share comes from the same
+    # computation the Team tab depth chart prints, so a player's role
+    # share and his modal share are one number. A player whose series
+    # carries no usable weekly share gets no override and keeps the
+    # legacy mean-of-weekly-shares read.
+    share_map: Dict[str, Dict[str, Any]] = {}
+    try:
+        from data_building.weekly_metrics import played_weeks_share_map
+        share_map = played_weeks_share_map(
+            {str(pid): (entry.get("series") or [])
+             for pid, entry in pool.items()},
+        ) or {}
+    except Exception:
+        share_map = {}
+    _SHARE_KEY = {"WR": "target_share", "TE": "target_share",
+                  "RB": "opp_share", "QB": "snap_share"}
     feats_by_pid: Dict[str, Dict[str, Any]] = {}
     for pid, entry in pool.items():
         pos = (entry.get("pos") or "").upper()
         if pos not in AXIS_FEATURES:
             continue
+        _share_row = share_map.get(str(pid)) or {}
+        _override = _share_row.get(_SHARE_KEY.get(pos, "opp_share"))
         feats_by_pid[pid] = player_features(
-            entry.get("series") or [], pos, pbp_feats_by_player.get(pid))
+            entry.get("series") or [], pos, pbp_feats_by_player.get(pid),
+            share_override=_override)
 
     # Team rank at position (by opportunity share).
     by_team_pos: Dict[tuple, List[str]] = {}
@@ -439,10 +468,12 @@ def job_for(pos: str, score: float, feats: Dict[str, Any]) -> str:
 # tier: the rankings and PPG surfaces already carry the league-wide
 # read, and a room #2 labelled "WR1" contradicted the depth chart he
 # plays on (Pickens as a WR1 behind Lamb). Jobs are therefore resolved
-# from the room, on season-average share (feats["opp_share"]: target
-# share for WR/TE, opportunity share for RB, snap share for QB) and
-# the gap to the next man in the room, never on one game and never on
-# season totals, so missed games do not cost a player his room
+# from the room, on played-weeks aggregate share (feats["opp_share"]:
+# target share for WR/TE, opportunity share for RB, snap share for
+# QB — the shared played_weeks_share_map definition, the same number
+# the Team tab depth chart prints) and the gap to the next man in
+# the room, never on one game and never diluted by missed games, so
+# missed games do not cost a player his room
 # (De'Von Achane's per-game workload leads Miami's RB room in a short
 # sample; Ollie Gordon II only leads it on totals built while Achane
 # was out). The league-wide score band still floors every starter

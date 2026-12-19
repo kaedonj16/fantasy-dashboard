@@ -42043,8 +42043,18 @@ def _build_player_team_depth_chart(
         usage_table,
         teams_index: dict,
         pfr_snaps: dict,
+        series_by_player: dict = None,
 ) -> dict:
-    """Build QB/RB/WR/TE depth columns from Sleeper with usage overlays."""
+    """Build QB/RB/WR/TE depth columns from Sleeper with usage overlays.
+
+    When ``series_by_player`` (weekly-metrics rows for the team's
+    players) is supplied, the room shares come from the shared
+    played-weeks aggregate in data_building.weekly_metrics — the same
+    computation the player-roles engine reads — instead of the usage
+    table's all-weeks season totals, so the Team tab and the role
+    labels can never print two different target shares for one
+    player. Rows with no weekly series keep the usage-table values.
+    """
     from utils.utils import normalize_name
 
     focus_team = _canon_team_abbr(focus_team)
@@ -42170,6 +42180,36 @@ def _build_player_team_depth_chart(
     for _rows in by_pos.values():
         for _r in _rows:
             _r["team_targets"] = team_targets_total
+
+    # Played-weeks aggregate shares (the shared room-share definition)
+    # override the usage table's all-weeks totals wherever the weekly
+    # series covers the player. team_targets becomes the played-weeks
+    # denominator behind the new share, so the strip's "X of Y" counts
+    # and the percentage describe the same basis.
+    if series_by_player:
+        try:
+            from data_building.weekly_metrics import played_weeks_share_map
+            _share_map = played_weeks_share_map(
+                series_by_player) or {}
+        except Exception:
+            logger.debug("depth chart played-weeks shares failed",
+                         exc_info=True)
+            _share_map = {}
+        for _rows in by_pos.values():
+            for _r in _rows:
+                _s = _share_map.get(str(_r.get("id") or ""))
+                if not _s or not _s.get("games"):
+                    continue
+                if _s.get("target_share") is not None:
+                    _r["tgt_share"] = int(round(_s["target_share"]))
+                if _s.get("carry_share") is not None:
+                    _r["carry_share"] = int(round(_s["carry_share"]))
+                if _s.get("opp_share") is not None:
+                    _r["touch_share"] = int(round(_s["opp_share"]))
+                _r["team_targets"] = int(round(_s["team_targets"]))
+                _r["team_carries"] = int(round(_s["team_carries"]))
+                _r["team_opportunities"] = int(
+                    round(_s["team_opportunities"]))
 
     out: dict = {}
     for pos in positions:
@@ -42300,6 +42340,28 @@ def api_player_team(player_id: str):
         except Exception:
             logger.debug("get_players_global failed for team tab", exc_info=True)
 
+        # Weekly series for the whole room, so the depth chart's
+        # shares can be computed on the shared played-weeks basis (the
+        # same store and computation the roles engine uses). Fail-soft:
+        # without the series the chart keeps the usage-table shares.
+        _room_series: dict = {}
+        try:
+            from data_building.weekly_metrics import (
+                get_weekly_series_by_player as _get_room_series,
+            )
+            _room_ids = [
+                str(_pid) for _pid, _p in full_players.items()
+                if isinstance(_p, dict)
+                and _canon_team_abbr(_p.get("team") or "") == team
+                and str(_p.get("position") or "").upper() in skill_positions
+            ]
+            if _room_ids:
+                _room_series = _get_room_series(
+                    int(usage_season), 18, player_ids=_room_ids) or {}
+        except Exception:
+            logger.debug("team tab room series load failed", exc_info=True)
+            _room_series = {}
+
         # Shared parts, keyed per (team, season) instead of per player:
         # the schedule and the team's offense-rank entries are identical
         # for every teammate, so one build (local + shared store) serves
@@ -42363,7 +42425,7 @@ def api_player_team(player_id: str):
             if _depth_base is None:
                 _depth_base = _build_player_team_depth_chart(
                     "", team, full_players, usage_index, usage_table,
-                    teams_index, pfr_snaps,
+                    teams_index, pfr_snaps, series_by_player=_room_series,
                 )
                 _team_shared_cache_put(_depth_key, "ptdc", _depth_parts,
                                        _depth_base)
@@ -42373,6 +42435,7 @@ def api_player_team(player_id: str):
                 depth_chart = _build_player_team_depth_chart(
                     str(player_id), team, full_players, usage_index,
                     usage_table, teams_index, pfr_snaps,
+                    series_by_player=_room_series,
                 )
 
         # PPG rank chip for the summary strip: focus row only, actual-data
@@ -42396,6 +42459,17 @@ def api_player_team(player_id: str):
         except Exception:
             logger.debug("team tab weekly usage failed", exc_info=True)
             focus_weekly = []
+
+        def _latest_store_week(_season):
+            try:
+                from data_building.weekly_metrics import (
+                    latest_weekly_metrics_week,
+                )
+                return latest_weekly_metrics_week(int(_season))
+            except Exception:
+                logger.debug("team tab latest store week failed",
+                             exc_info=True)
+                return None
 
         # Defense-vs-position for the upcoming matchup (best-effort): the
         # next non-final game on the same schedule the Team tab renders,
@@ -42459,6 +42533,12 @@ def api_player_team(player_id: str):
                 "season": int(usage_season),
                 "mode": "actual",
                 "is_prior_season": int(usage_season) != int(season),
+                # The weekly store's real edge for the season (the last
+                # completed week the daily build stored), NOT the focus
+                # player's last played week: a bye in the latest week
+                # used to make the footnote read "through Week 13"
+                # while Week 14 data was already in the store.
+                "through_week": _latest_store_week(int(usage_season)),
             },
             "scoring_label": "PPR PPG",
             "available_seasons": available_seasons,
@@ -42855,8 +42935,30 @@ def api_nfl_team_details():
             else _resolve_stats_reg_season(season)
         )
         pfr_snaps = _get_pfr_snap_counts_cached(snap_season)
+        # Same played-weeks share basis as the modal Team tab: the
+        # teams page room chart must not print the usage table's
+        # all-weeks totals next to the modal's unified shares.
+        _room_series: dict = {}
+        try:
+            from data_building.weekly_metrics import (
+                get_weekly_series_by_player as _get_room_series,
+            )
+            _room_ids = [
+                str(_pid) for _pid, _p in full_players.items()
+                if isinstance(_p, dict)
+                and _canon_team_abbr(_p.get("team") or "") == team
+                and str(_p.get("position") or "").upper()
+                in {"QB", "RB", "WR", "TE"}
+            ]
+            if _room_ids:
+                _room_series = _get_room_series(
+                    int(usage_season), 18, player_ids=_room_ids) or {}
+        except Exception:
+            logger.debug("teams page room series load failed", exc_info=True)
+            _room_series = {}
         depth_chart = _build_player_team_depth_chart(
-            "", team, full_players, usage_index, usage_table, teams_index, pfr_snaps
+            "", team, full_players, usage_index, usage_table, teams_index,
+            pfr_snaps, series_by_player=_room_series
         )
         if isinstance(depth_chart, dict) and "rooms" in depth_chart:
             depth_chart = depth_chart.get("rooms") or {}

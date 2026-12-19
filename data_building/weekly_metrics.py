@@ -300,6 +300,126 @@ def build_weekly_metrics(season: int, weeks: Optional[List[int]] = None,
     return total
 
 
+def latest_weekly_metrics_week(season: int) -> Optional[int]:
+    """The latest week present in player_weekly_metrics for a season.
+
+    This is the data window's real edge (the last completed week the
+    daily build has stored), as opposed to any one player's last
+    played week: a player whose team was on bye in the latest week
+    has no row for it, but the store is still current through it.
+    None when the season has no stored rows.
+    """
+    init_weekly_metrics_db()
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT MAX(week) AS max_week FROM player_weekly_metrics "
+            "WHERE season = %s",
+            (int(season),),
+        ).fetchone()
+    try:
+        value = row["max_week"] if row else None
+    except (TypeError, KeyError, IndexError):
+        value = None
+    return int(value) if value is not None else None
+
+
+def played_weeks_share_map(
+        by_player: Dict[str, List[Dict[str, Any]]],
+) -> Dict[str, Dict[str, Any]]:
+    """THE room-share computation: aggregate shares over played weeks.
+
+    One definition for every surface that prints a target / carry /
+    opportunity share (the player modal Team tab depth chart and the
+    player-roles engine both consume this, so the two can never drift
+    apart again):
+
+        share = the player's summed stat over the weeks HE PLAYED
+                / his team's summed stat over those SAME weeks
+
+    That is the standard targets/team-targets definition, restricted
+    to the player's played weeks so missed games dilute neither the
+    numerator nor the denominator. It is deliberately NOT the mean of
+    the weekly share column: equal-weighting weeks inflates the share
+    whenever a player's high-share weeks were low-volume team weeks
+    (CeeDee Lamb 2026: mean of weekly shares 34.0% vs the aggregate
+    31.5% the Team tab printed from season counts). And it is NOT the
+    all-weeks season total either: the Team tab's old denominator ran
+    over every team week, so a player who missed a month was diluted
+    by team targets he was never on the field for.
+
+    ``by_player`` maps player_id -> weekly rows (the
+    player_weekly_metrics shape). Each week's team denominator is
+    reconstructed from the player's own stored weekly share
+    (team total = his stat / his share), the same denominators
+    build_weekly_metrics divided by when it stored the share columns,
+    so the helper needs nothing but the player's own series and works
+    identically on any subset of players. A week where the player
+    recorded zero of a stat stores a 0 share and carries no
+    reconstructable denominator, so that week drops out of that
+    share's denominator (its numerator is 0 anyway); snap share needs
+    no reconstruction because the rows store snaps and team_snaps
+    outright.
+
+    Returns {pid: {"games", "targets", "carries", "target_share",
+    "carry_share", "opp_share", "snap_share", "team_targets",
+    "team_carries", "team_opportunities"}} with shares as percents at
+    1 decimal (None when the denominator is empty) and the team_*
+    fields as the played-weeks denominators behind the shares, so a
+    surface can print "X of Y" counts that describe the same basis as
+    the percentage next to them.
+    """
+    out: Dict[str, Dict[str, Any]] = {}
+    for pid, rows in (by_player or {}).items():
+        tgt = car = snaps = team_snaps = 0.0
+        team_tgt = team_car = 0.0
+        opp_num = opp_den = 0.0
+        games = 0
+        for row in rows or []:
+            try:
+                week = int(row.get("week") or 0)
+            except (TypeError, ValueError):
+                continue
+            if week <= 0:
+                continue
+            games += 1
+            w_tgt = _f(row.get("targets"))
+            w_car = _f(row.get("carries"))
+            tgt += w_tgt
+            car += w_car
+            snaps += _f(row.get("snaps"))
+            team_snaps += _f(row.get("team_snaps"))
+            ts = row.get("target_share")
+            cs = row.get("carry_share")
+            w_tt = (w_tgt / (_f(ts) / 100.0)
+                    if ts is not None and _f(ts) > 0 else None)
+            w_tc = (w_car / (_f(cs) / 100.0)
+                    if cs is not None and _f(cs) > 0 else None)
+            if w_tt is not None:
+                team_tgt += w_tt
+            if w_tc is not None:
+                team_car += w_tc
+            if w_tt is not None or w_tc is not None:
+                opp_num += w_tgt + w_car
+                opp_den += (w_tt or 0.0) + (w_tc or 0.0)
+
+        def _pct(num: float, den: float):
+            return round(num / den * 100.0, 1) if den > 0 else None
+
+        out[str(pid)] = {
+            "games": games,
+            "targets": tgt,
+            "carries": car,
+            "target_share": _pct(tgt, team_tgt),
+            "carry_share": _pct(car, team_car),
+            "opp_share": _pct(opp_num, opp_den),
+            "snap_share": _pct(snaps, team_snaps),
+            "team_targets": team_tgt,
+            "team_carries": team_car,
+            "team_opportunities": team_tgt + team_car,
+        }
+    return out
+
+
 def get_player_weekly_series(player_id: str, season: int) -> List[Dict[str, Any]]:
     """Weekly usage rows for one player, oldest week first."""
     init_weekly_metrics_db()
