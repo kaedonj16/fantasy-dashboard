@@ -30738,6 +30738,40 @@ _DP_MIN_VALUE = 25.0
 _FC_MIN_VALUE = 750.0
 
 
+def _external_market_rows():
+    """(FantasyCalc rows, DynastyProcess rows) feeding the presence filter.
+
+    Per source, prefer the durable snapshot the daily build publishes to the
+    DB (external_market_store): the cron scrapes fresh vendor data inside an
+    ephemeral container whose CSV files never reach this process, so reading
+    only the CSVs in this checkout means filtering on whatever was committed
+    to the repo -- DynastyProcess's committed file is months stale, which
+    zeroed players both markets actively price (Caleb Douglas, Dec 2026).
+    Fall back to the committed CSV per source when its snapshot is missing
+    or stale."""
+    fc_rows = dp_rows = None
+    try:
+        from dashboard_services.external_market_store import (
+            load_external_market_snapshot,
+            SOURCE_FANTASYCALC,
+            SOURCE_DYNASTYPROCESS,
+        )
+        _snap = load_external_market_snapshot() or {}
+        fc_rows = _snap.get(SOURCE_FANTASYCALC)
+        dp_rows = _snap.get(SOURCE_DYNASTYPROCESS)
+    except Exception:
+        logger.debug("[external-market] snapshot load failed", exc_info=True)
+    if fc_rows is None or dp_rows is None:
+        from data_building.external_data.external_values_scraper import (
+            load_fantasycalc_api_values, load_dynastyprocess_values,
+        )
+        if fc_rows is None:
+            fc_rows = load_fantasycalc_api_values()
+        if dp_rows is None:
+            dp_rows = load_dynastyprocess_values()
+    return fc_rows or [], dp_rows or []
+
+
 def _external_market_sets():
     """(FantasyCalc sleeper-ids, DynastyProcess normalized names) -- the players
     some external dynasty market actually prices with a MEANINGFUL value.
@@ -30751,11 +30785,9 @@ def _external_market_sets():
     fc: set = set()
     dp: set = set()
     try:
-        from data_building.external_data.external_values_scraper import (
-            load_fantasycalc_api_values, load_dynastyprocess_values,
-        )
         from utils.utils import normalize_name as _nn
-        for _r in (load_fantasycalc_api_values() or []):
+        _fc_rows, _dp_rows = _external_market_rows()
+        for _r in _fc_rows:
             _sid = str(_r.get("sleeper_id") or "").strip()
             if not _sid:
                 continue
@@ -30765,7 +30797,7 @@ def _external_market_sets():
                 _fv = 0.0
             if _fv >= _FC_MIN_VALUE:
                 fc.add(_sid)
-        for _r in (load_dynastyprocess_values() or []):
+        for _r in _dp_rows:
             _nm = str(_r.get("player") or "").strip()
             if not _nm:
                 continue

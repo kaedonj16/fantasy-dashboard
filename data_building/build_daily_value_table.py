@@ -62,6 +62,22 @@ def build_daily_data(season: int, week: int, force: bool = False):
         if force:
             print("[build_daily_data] force=True — scraping vendor values regardless of CSV mtime")
         scrape_all_vendor_values()
+        # Publish the fresh scrape to the DB so the web service's market
+        # presence filter reads today's market, not the CSVs committed to
+        # the repo (this container's files never reach the web dyno).
+        try:
+            from dashboard_services.external_market_store import (
+                save_external_market_snapshot,
+            )
+            from data_building.external_data.external_values_scraper import (
+                load_fantasycalc_api_values,
+                load_dynastyprocess_values,
+            )
+            _saved = save_external_market_snapshot(
+                load_fantasycalc_api_values(), load_dynastyprocess_values())
+            print(f"[build_daily_data] External market snapshot saved: {_saved}")
+        except Exception as exc:
+            print(f"[build_daily_data] External market snapshot save failed: {exc}")
 
     # Only fetch weeks 1 through current week (or max 18)
     # In offseason, fetch last season's full data
