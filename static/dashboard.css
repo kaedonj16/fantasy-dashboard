@@ -36874,9 +36874,14 @@ table.mid-table {
   .rc-gamelog-year-head .rc-gamelog-chev { transition: none; }
 }
 .rc-gamelog-table tr.grp th { text-align: center; font-size: 10px; letter-spacing: .14em; color: var(--text); background: none; border-bottom: none; padding-bottom: 0; }
-.rc-gamelog-table tr.grp th:first-child { background: none; }
+/* The pinned header corner cells (the group row's left cell and the
+   OPPO header) sit above the scrolling header cells: opaque like the
+   rest of the header and on the higher stacking layer the standard
+   log's sticky header cells use, so group labels and column headers
+   slide under them instead of painting over the pinned column. */
+.rc-gamelog-table tr.grp th:first-child { background: var(--bg-alt); }
 .rc-gamelog-table th:first-child, .rc-gamelog-table td:first-child { position: sticky; left: 0; z-index: 1; }
-.rc-gamelog-table thead th:first-child { background: var(--bg-alt); }
+.rc-gamelog-table thead th:first-child { background: var(--bg-alt); z-index: 2; }
 .rc-gamelog-table tbody td:first-child, .rc-gamelog-table tfoot td:first-child { background: var(--bg); }
 .rc-gamelog-table tfoot td { font-weight: 800; border-top: 2px solid var(--border); border-bottom: none; }
 
