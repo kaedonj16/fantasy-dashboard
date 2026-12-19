@@ -1107,11 +1107,13 @@ def test_fixed_domain_node_behavior():
         pytest.skip("node skipped")
     wpg = _wpg_js()
     geo = wpg[wpg.index("var W = 640"):wpg.index(";", wpg.index("var W = 640")) + 1]
-    fns = wpg[wpg.index("function xPix(x)"):]
+    fns = wpg[wpg.index("function xPix(x, units)"):]
     fns = fns[:fns.index("function fmtTime")]
     harness = geo + "\n" + fns + r"""
 if (xPix(0) !== 0) process.exit(2);
 if (xPix(6) !== W) process.exit(3);
+if (xPix(7, 7) !== W) process.exit(8);
+if (xPix(6, 7) >= W) process.exit(9);
 if (yPix(1) !== PADT) process.exit(4);
 if (yPix(0) !== H - PADB) process.exit(5);
 if (Math.abs(yPix(0.5) - (PADT + (H - PADT - PADB) / 2)) > 0.001) process.exit(6);
@@ -1337,3 +1339,201 @@ process.exit(0);
             fh.write(harness)
         res = subprocess.run(["node", fp], capture_output=True, text=True, timeout=25)
     assert res.returncode == 0, res.stderr or res.stdout
+
+
+# ── close-before-paint race + scrub/PTR hardening (Kaedon 2026-12-19) ────
+# Phone screenshot: he opened the graph and closed it before it painted
+# in, and the chart, window labels and legend ghosted over the player
+# rows below the collapsed panel. Two races caused it: (1) a tap while
+# the series fetch was still in flight was treated as a second OPEN, so
+# the graph painted after he had already backed out; (2) the expand's
+# settle signals (transitionend + 550ms fallback) were not close-aware,
+# so a settle landing after a fast close re-added .m-wpg--settled to
+# the closed component, un-clipping its panel inner. Plus the PTR half:
+# scrubbing the graph at the top of the hub armed pull-to-refresh.
+
+def test_second_tap_before_paint_cancels_the_pending_open():
+    wpg = _wpg_js()
+    click = wpg[wpg.index("document.addEventListener('click'"):]
+    click = click[:click.index("// Tapping anywhere outside")]
+    # A tap while an open is in flight cancels it instead of queueing
+    # a second open, and the fetch callback re-checks the intent and
+    # its sequence before painting anything.
+    assert "if (st.pendingOpen) { closeGraph(el); return; }" in click
+    assert "if (!st.pendingOpen || st.openSeq !== seq) return;" in click
+    # closeGraph itself cancels the intent and invalidates in-flight
+    # open callbacks.
+    close = wpg[wpg.index("function closeGraph(el)"):]
+    close = close[:close.index("\n  }\n") + len("\n  }\n")]
+    assert "st.pendingOpen = false;" in close
+    assert "st.openSeq = (st.openSeq || 0) + 1;" in close
+
+
+def test_settle_signals_never_land_on_a_closed_graph():
+    wpg = _wpg_js()
+    css = (_ROOT / "static" / "dashboard.css").read_text(encoding="utf-8")
+    # The settle callback itself refuses to mark a closed component.
+    assert "if (!el.classList.contains('is-open')) return;" in wpg
+    # closeGraph disarms both settle signals (timer + transitionend).
+    assert "function clearSettle(el, st)" in wpg
+    close = wpg[wpg.index("function closeGraph(el)"):]
+    close = close[:close.index("\n  }\n") + len("\n  }\n")]
+    assert "clearSettle(el, st);" in close
+    # CSS belt-and-braces: a closed component's panel inner is clipped
+    # even if a settled class somehow lingers on it.
+    rule = _css_rule(css, ".m-wpg:not(.is-open) .m-wpg-panel-in")
+    assert "overflow: hidden" in rule
+    # The draw-in frame also bails when the graph closed before it
+    # painted, instead of animating into the collapsed panel.
+    assert "lineEl.style.strokeDasharray = 'none';" in wpg
+
+
+def test_ptr_never_arms_from_inside_the_graph_stage():
+    js = (_ROOT / "static" / "app.js").read_text(encoding="utf-8")
+    ptr = js[js.index("/* br-ptr:start */"):js.index("/* br-ptr:end */")]
+    # The scrub surface is a hard touchstart block in blockedTarget
+    # (behavioral coverage: case 35 of the PTR node harness).
+    blocked = ptr[ptr.index("function blockedTarget(node)"):]
+    blocked = blocked[:blocked.index("\n  }\n") + len("\n  }\n")]
+    assert "m-wpg-stage|m-wpg-chart" in blocked
+
+
+def test_scrolling_matchups_closes_the_graph():
+    wpg = _wpg_js()
+    # Capture-phase scroll listener (scroll does not bubble) scoped
+    # to matchup carousel tracks, rAF-throttled per track.
+    assert "document.addEventListener('scroll', function (ev) {" in wpg
+    assert "t.classList.contains('m-track')" in wpg
+    assert "__brWpgScrollRaf" in wpg
+    # The close decision: any open graph whose slide is not the
+    # track's nearest slide closes; the visible slide's graph stays.
+    fn = wpg[wpg.index("function closeGraphsOffSlide(track)"):]
+    fn = fn[:fn.index("\n  }\n") + len("\n  }\n")]
+    assert "Math.abs(s.offsetLeft - track.scrollLeft)" in fn
+    assert "host.closest('.m-slide') !== slides[idx]" in fn
+    assert "closeGraph(host);" in fn
+
+
+def test_close_graphs_off_slide_node_behavior():
+    """Behavioral (node): extracted closeGraphsOffSlide with a fake
+    track. The graph on the nearest slide stays open; a graph on any
+    other slide closes; a snap-back scroll (nearest unchanged) closes
+    nothing."""
+    import os
+    import shutil
+    import subprocess
+    import tempfile
+
+    if shutil.which("node") is None:
+        pytest.skip("Node.js not available")
+    if os.environ.get("SKIP_NODE") == "1":
+        pytest.skip("node skipped")
+    wpg = _wpg_js()
+    fn = wpg[wpg.index("function closeGraphsOffSlide(track)"):]
+    fn = fn[:fn.index("\n  }\n") + len("\n  }\n")]
+    harness = fn + r"""
+var closed = [];
+function closeGraph(host) { closed.push(host._name); }
+function slide(off) { return { offsetLeft: off }; }
+function host(name, itsSlide) {
+  return { _name: name, closest: function () { return itsSlide; } };
+}
+var s0 = slide(0), s1 = slide(400), s2 = slide(800);
+var g0 = host('g0', s0), g1 = host('g1', s1);
+var track = {
+  scrollLeft: 0,
+  querySelectorAll: function (sel) {
+    return sel === '.m-slide' ? [s0, s1, s2] : [g0, g1];
+  },
+};
+// On slide 0: only the slide-1 graph closes.
+closeGraphsOffSlide(track);
+if (closed.join(',') !== 'g1') process.exit(2);
+// Scrolled to slide 1: now the slide-0 graph closes.
+closed = [];
+track.scrollLeft = 410;
+closeGraphsOffSlide(track);
+if (closed.join(',') !== 'g0') process.exit(3);
+// Snap-back territory (nearest is still slide 1): same result, the
+// slide-1 graph is never closed by its own carousel settling.
+closed = [];
+track.scrollLeft = 380;
+closeGraphsOffSlide(track);
+if (closed.join(',') !== 'g0') process.exit(4);
+process.exit(0);
+"""
+    with tempfile.TemporaryDirectory() as td:
+        fp = os.path.join(td, "off_slide_check.js")
+        with open(fp, "w", encoding="utf-8") as fh:
+            fh.write(harness)
+        res = subprocess.run(["node", fp], capture_output=True, text=True, timeout=25)
+    assert res.returncode == 0, res.stderr or res.stdout
+
+
+# ── Saturday window (Kaedon 2026-12-19) ───────────────────────────────────
+# Late-season Saturday slates are regular, but window_for_ts bucketed
+# Saturday to None, so a Saturday game's plays were dropped from the
+# series whole: its points never banked and its players read as
+# not-started in every recompute. Now Saturday takes its own window
+# after Thursday (shifting Sun/Mon by one) ONLY in a series whose
+# slate actually has a Saturday game, and the label list travels with
+# the series so the client shows the Saturday label only then.
+
+def test_window_buckets_saturday_only_with_saturday_slate():
+    # 2026-09-26 is a Saturday.
+    assert wpg.window_for_ts(_ts(26, 17, 0), has_sat=True) == 2
+    assert wpg.window_for_ts(_ts(26, 17, 0)) is None
+    assert wpg.window_for_ts(_ts(26, 17, 0), has_sat=False) is None
+    # With a Saturday window, Sunday and Monday shift by one.
+    assert wpg.window_for_ts(_ts(27, 13, 5), has_sat=True) == 3
+    assert wpg.window_for_ts(_ts(27, 16, 30), has_sat=True) == 4
+    assert wpg.window_for_ts(_ts(27, 20, 20), has_sat=True) == 5
+    assert wpg.window_for_ts(_ts(28, 20, 15), has_sat=True) == 6
+    # Thursday never moves.
+    assert wpg.window_for_ts(_ts(24, 20, 15), has_sat=True) == 1
+
+
+def test_series_with_saturday_game_banks_points_and_shifts_axis():
+    sat_game = "20260926_KC@BUF"
+    plays = [
+        _play("s1", 1, _ts(26, 17, 2), "1", "13:00", "LRB", "Left RB", "KC",
+              {"carries": 1, "rush_yds": 10, "rush_td": 1}, is_td=True),
+        _play("u1", 2, _ts(27, 13, 5), "1", "13:00", "LQB", "Left QB", "KC",
+              {"pass_yds": 5, "pass_cmp": 1, "pass_att": 1}),
+    ]
+    plays[0]["game_id"] = sat_game
+    out = _series(plays)
+    assert out is not None
+    # The axis carries the Saturday window and label.
+    assert out["windows"] == wpg.WINDOWS_SAT
+    assert out["axis_units"] == 7
+    pts = out["points"]
+    # The Saturday TD is a real series point in window 2, with its
+    # points banked (before the fix this play vanished entirely).
+    sat_pts = [p for p in pts if p["window"] == 2]
+    assert sat_pts and sat_pts[0]["left_pts"] == pytest.approx(7.0)
+    # The Sunday 1 PM play lands in the shifted window 3.
+    assert any(p["window"] == 3 for p in pts)
+    # The terminal flat point spans the full 7-unit axis.
+    assert pts[-1]["x"] == pytest.approx(7.0)
+
+
+def test_series_without_saturday_keeps_six_window_axis():
+    out = _series(_comeback_plays())
+    assert out is not None
+    assert out["windows"] == wpg.WINDOWS
+    assert out["axis_units"] == 6
+    assert out["points"][-1]["x"] == pytest.approx(6.0)
+
+
+def test_client_uses_series_axis_and_labels():
+    wpg_js = _wpg_js()
+    # The x scale comes from the series' axis_units, not a fixed 6.
+    assert "function xPix(x, units)" in wpg_js
+    assert "xPix(p.x, units)" in wpg_js
+    assert "st.data.axis_units" in wpg_js
+    # The label row is rewritten from the series' own labels, so the
+    # Saturday label appears only when the series carries it.
+    assert "function syncWindowLabels(el, st)" in wpg_js
+    assert "st.data.windows" in wpg_js
+    assert "row.dataset.wpgLabels" in wpg_js

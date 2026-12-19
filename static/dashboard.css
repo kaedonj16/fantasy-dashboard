@@ -18626,6 +18626,15 @@ a.signed-home-league:hover {
     overflow: visible;
 }
 
+/* A CLOSED component's panel inner is always clipped, settled class
+   or not: the visible overflow above exists only for an open graph's
+   popover. Without this guard, a settle signal landing after a fast
+   close re-unclipped the collapsed panel and the chart, window
+   labels and legend painted over the rows below (Kaedon 2026-12-19). */
+.m-wpg:not(.is-open) .m-wpg-panel-in {
+    overflow: hidden;
+}
+
 .m-wpg-stage {
     position: relative;
     padding: 4px 0 0;
