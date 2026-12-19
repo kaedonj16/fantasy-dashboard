@@ -23863,6 +23863,9 @@ img, svg, canvas {
     display: grid;
     grid-template-columns: 146px minmax(0, 1fr) 118px;
     gap: 16px;
+    /* Center every column on the row's height: when a long name wraps
+       to two lines and the row grows, the bars and the delta/stat
+       column stay vertically centered, not top-aligned. */
     align-items: center;
     padding: 6px 16px;
     border-top: 1px solid var(--os-border, rgba(148, 163, 184, 0.18));
@@ -23897,9 +23900,13 @@ img, svg, canvas {
 
 .usage-mover .um-name {
     font-weight: 600;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    /* Names never truncate in this card: a long name wraps to a second
+       line (the bars column shrinks first) instead of ellipsizing.
+       break-word is only a safety net for a single unbroken word. */
+    white-space: normal;
+    overflow: visible;
+    line-height: 1.15;
+    overflow-wrap: break-word;
 }
 
 .usage-mover .um-sub {

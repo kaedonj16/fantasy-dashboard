@@ -36,6 +36,35 @@ def test_row_is_single_row_three_column_grid():
     assert "grid-template-areas" not in body
 
 
+def test_name_wraps_never_truncates_with_ellipsis():
+    # Kaedon's live phone screenshot (2026-12-18): "Jakobi Mey...",
+    # "Quinshon J...", "Jeremiyah L..." truncated in the 100px phone
+    # name column. Names wrap to two lines instead; the bars column
+    # (minmax(0, 1fr)) is what shrinks.
+    body = _rule_body(_read_css(), ".usage-mover .um-name")
+    assert "white-space: normal" in body
+    assert "overflow: visible" in body
+    assert "line-height: 1.15" in body
+    assert "overflow-wrap: break-word" in body
+    assert "text-overflow" not in body
+    assert "ellipsis" not in body
+    assert "nowrap" not in body
+    assert "overflow: hidden" not in body
+
+
+def test_columns_center_vertically_when_name_wraps():
+    # Kaedon (2026-12-18): when a wrapped name makes the row taller,
+    # the middle bars and the right delta/stat column must center on
+    # the row height, not sit at the top.
+    body = _rule_body(_read_css(), ".usage-mover")
+    assert "align-items: center" in body
+    # Neither the bars nor the right column may opt out of centering.
+    for selector in (".usage-mover .um-bars", ".usage-mover .um-side"):
+        col = _rule_body(_read_css(), selector)
+        assert "align-self: flex-start" not in col
+        assert "align-self: start" not in col
+
+
 def test_name_column_stacks_name_over_position_team():
     body = _rule_body(_read_css(), ".usage-mover .um-main")
     assert "flex-direction: column" in body
