@@ -28985,18 +28985,26 @@ var rcfDraftYear = null;
         col('YPT', function(g) { return rate(g, 'rec_yds', 'targets'); },
             R2, 'rate', 'rec_yds', 'targets')
       ];
-      var groups = [];
+      var byLabel = {};
       var pc = vis(pass);
       if ((pos === 'QB' || anyStat(['pass_att', 'pass_yds', 'pass_td', 'pass_int'])) && pc.length)
-        groups.push({ label: 'Passing', cols: pc });
+        byLabel.Passing = { label: 'Passing', cols: pc };
       var rc = vis(rush);
       if ((pos === 'RB' || anyStat(['rush_att', 'rush_yds', 'rush_td'])) && rc.length)
-        groups.push({ label: 'Rushing', cols: rc });
+        byLabel.Rushing = { label: 'Rushing', cols: rc };
       var vc = vis(rec);
       if ((pos === 'RB' || pos === 'WR' || pos === 'TE' ||
            anyStat(['targets', 'receptions', 'rec_yds', 'rec_td'])) && vc.length)
-        groups.push({ label: 'Receiving', cols: vc });
-      return groups;
+        byLabel.Receiving = { label: 'Receiving', cols: vc };
+      // Group order leads with the player's primary stat: a back's
+      // log opens on Rushing, a receiver's on Receiving, a
+      // quarterback's on Passing. Every group that clears its gate
+      // still renders; only the sequence changes.
+      var order = pos === 'RB' ? ['Rushing', 'Receiving', 'Passing']
+        : (pos === 'WR' || pos === 'TE') ? ['Receiving', 'Rushing', 'Passing']
+        : ['Passing', 'Rushing', 'Receiving'];
+      return order.filter(function(l) { return byLabel[l]; })
+        .map(function(l) { return byLabel[l]; });
     }
     function seasonHTML(sg, expanded) {
       var games = sg.games || [];
