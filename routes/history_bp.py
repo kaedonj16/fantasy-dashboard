@@ -186,12 +186,17 @@ def api_history_wrapped(platform: str, season: int, league_id: str):
         # chain, cache-only (allow_build=False) so a cold prior season
         # never triggers a build from this endpoint; when nothing is
         # cached the deck simply omits the slide.
-        if not history_ctx.get("prior_season_summaries"):
+        if (not history_ctx.get("prior_season_summaries")
+                or not history_ctx.get("prior_season_h2h")):
             try:
                 from app import build_league_history_map
+                from dashboard_services.pages.history_page import (
+                    _wrapped_h2h_snapshot,
+                )
                 _chain = build_league_history_map(
                     platform, resolved_history_league_id, season) or {}
                 _priors = []
+                _h2h_snaps = []
                 for _yr in sorted(_chain):
                     if _yr >= history_season:
                         continue
@@ -207,8 +212,15 @@ def api_history_wrapped(platform: str, season: int, league_id: str):
                         "highest_week_team": _psum.get("highest_week_team"),
                         "highest_week_week": _psum.get("highest_week_week"),
                     })
+                    # All-time head-to-head for the Personal deck's
+                    # Spectrum slide, from the same cached prior ctx.
+                    _snap = _wrapped_h2h_snapshot(_pctx, _yr)
+                    if _snap.get("games"):
+                        _h2h_snaps.append(_snap)
                 if _priors:
                     history_ctx["prior_season_summaries"] = _priors
+                if _h2h_snaps:
+                    history_ctx["prior_season_h2h"] = _h2h_snaps
             except Exception:
                 logger.debug("[api_history_wrapped] prior summaries skipped",
                              exc_info=True)

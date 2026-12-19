@@ -78,6 +78,12 @@ CHANGELOG = [
         "image_still": "/static/images/win-graph-launch-poster.png"
     },
     {
+        "date": "2026-12-18",
+        "tag": "update",
+        "text": "Personal Season Wrapped adds an all-time head-to-head spectrum: every opponent plotted by your career record against them, from the team that has your number to your free wins.",
+        "link": "/history"
+    },
+    {
         "date": "2026-12-17",
         "tag": "update",
         "title": "Kicker, defense and draft pick modals",
