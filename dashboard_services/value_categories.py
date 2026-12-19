@@ -147,18 +147,30 @@ _RISE_PRIOR_PCT = 75.0
 # Centerpiece's production floor for proven players (Kaedon,
 # Dec 2026): the starter-pool PPG line at each position (the
 # 12-team QB1 / TE1 line, the RB1/RB2 and WR1/WR2 line). A
-# player WITH a track record (1+ prior starter seasons) must
-# show production inside this band in at least one read --
-# current PPG rank, current healthy-sample PPG rank, or the
-# prior season's PPG level at the _RISE_PRIOR_PCT line -- for
-# the price / insulation bands or the youth leg to make him a
-# Centerpiece: the label means "expected to finish near the
-# top of his position consistently", and a proven player whose
-# production sits outside the starter pool in every read is
-# priced on reputation, not production. First-season players
-# are exempt: the pedigree leg (and the bands, for a rookie
-# whose price IS the credential) still read value and capital
-# alone, per the pedigree ruling.
+# Centerpiece is a cornerstone you build a roster around: a
+# proven player who produces near the top of his position
+# RIGHT NOW, or a premium-capital prospect the market already
+# prices like one (the pedigree leg). A proven player's price
+# alone never makes him a Centerpiece, and a past season alone
+# no longer carries him: a player with 2+ prior starter
+# seasons must show CURRENT production inside this band --
+# the current PPG rank, or the healthy-sample PPG rank on an
+# injury-shortened sample (missed >= 3, the condition every
+# healthy substitution in this classifier carries) -- for the
+# price / insulation bands or the youth leg to make him a
+# Centerpiece. One exception, same principle: when injury ate
+# the current season (missed >= 3 and at least as many games
+# missed as played), a top-quartile prior season IS the
+# production read, at any prior-season count -- the classifier
+# does not judge injury samples at face value anywhere else,
+# and a proven producer's level is the season he actually
+# played. A player with exactly 1 prior season keeps the wider
+# read beside these (sophomore protection): any of current
+# rank, healthy rank, or the prior season's PPG level at the
+# _RISE_PRIOR_PCT line.
+# First-season players are exempt: the pedigree leg (and the
+# bands, for a rookie whose price IS the credential) still
+# read value and capital alone, per the pedigree ruling.
 _CP_PR_CAP = {"QB": 12, "RB": 24, "WR": 24, "TE": 12}
 # Fading Star's positional value-rank ceiling, scaled like Fading
 # Asset's: a flat 30 was reachable only at QB/TE.
@@ -183,6 +195,22 @@ _FS_VR_CAP = {"QB": 30, "TE": 30, "RB": 45, "WR": 45}
 # and TE (a TE13-QB14 value rank is a QB2/TE2 price, and the
 # old arms admitted it at vr <= 24 / vr <= 30).
 _LIS_STARTER_BAND = {"QB": 12, "RB": 30, "WR": 42, "TE": 12}
+# Final Window's production bar (Kaedon, Dec 2026): the label
+# means STILL producing at a high level, so production is a
+# hard bar on EVERY entry arm, not a percentile read with an
+# escape. Every member's current PPG rank must sit inside
+# this band -- the raw rank, or the healthy-sample rank on an
+# injury-shortened sample (missed >= 3, the substitution the
+# classifier makes everywhere). The earlier structure let a
+# top-percentile read inside a shallow pool carry a collapsed
+# producer (the Kupp shape: WR73 in PPG on the old-warrior
+# arm's percentile, then a rank ceiling of 45 with the
+# percentile as an escape past it); a percentile describes
+# the pool, not the player's level. The age arms that define
+# the "window" are unchanged -- only the production
+# requirement tightened, toward the elite-producer read but
+# not to a handful of names: QB1 / RB2 / WR3 / TE1 depth.
+_FW_PR_CAP = {"QB": 12, "RB": 24, "WR": 36, "TE": 12}
 
 
 def _flash(r):
@@ -287,17 +315,21 @@ def _assign_category(r, season_key):
     missed = len((((r.get("inj_detail") or {}).get(season_key) or {})
                   .get("missed")) or [])
     games = _ppg_games(r)
-    if pr_known and seasons >= 3 and (
-            (age >= _FW_AGE[pos] and (pr <= 15 or r["_ppg_pct"] >= 82))
-            or (age >= 32.5 and seasons >= 8 and pos != "QB"
-                and (pr <= 22 or r["_ppg_pct"] >= 65))):
-        # The production leg reads the within-position PPG
-        # PERCENTILE alongside the absolute rank: rank 15 means a
-        # different thing in a 40-man TE pool than a 105-man WR
-        # pool, and a WR at rank 20-21 with a top-20% PPG (the
-        # Evans shape) is the same Final Window producer as a
-        # TE at rank 12. Thresholds set so the verified members
-        # stay and the rank-16 RB (Pollard shape) stays out.
+    # Final Window's production bar (see _FW_PR_CAP): the
+    # rank that must sit inside the band is the raw PPG rank,
+    # or the healthy-sample rank when the season was
+    # injury-shortened (missed >= 3) -- the Evans shape: a
+    # veteran whose raw rank is depressed by missed games is
+    # judged on the level he produces at when he plays, the
+    # same substitution as Blue Chip's and Locked-In Starter's.
+    # The age arms define the window; the bar defines
+    # "still producing", and it binds both arms alike.
+    fw_rank = pr
+    if missed >= 3 and r.get("_hppg_rank") is not None:
+        fw_rank = min(pr, r["_hppg_rank"])
+    if pr_known and seasons >= 3 and fw_rank <= _FW_PR_CAP[pos] and (
+            age >= _FW_AGE[pos]
+            or (age >= 32.5 and seasons >= 8 and pos != "QB")):
         return "Final Window"
     realized = seasons >= 2 or (seasons >= 1 and ins >= 84 and vr <= 5)
     prod_ok = (pr_known and pr <= 6) or (
@@ -355,17 +387,50 @@ def _assign_category(r, season_key):
                  and pr_known and pr > 60
                  and not (missed >= 3 and games <= missed)))
     # The production floor (see _CP_PR_CAP): proven players
-    # (1+ prior starter seasons) enter through the price /
-    # insulation bands or the youth leg only with a near-the-top
-    # production print in at least one read; the pedigree leg is
-    # exempt by design (first-season players, capital as the
-    # credential). A proven player who fails the floor falls
-    # through to whatever tier his full profile earns below.
-    cp_floor = seasons == 0 or (
-        (pr_known and (pr <= _CP_PR_CAP[pos]
-                       or (r.get("_hppg_rank") is not None
-                           and r["_hppg_rank"] <= _CP_PR_CAP[pos])))
-        or (r.get("_pri_pct") or 0) >= _RISE_PRIOR_PCT)
+    # enter through the price / insulation bands or the youth
+    # leg only with a near-the-top production print; the
+    # pedigree leg is exempt by design (first-season players,
+    # capital as the credential). With 2+ prior starter seasons
+    # the print must be CURRENT -- the current PPG rank, or the
+    # healthy-sample rank inside the band on an injury-
+    # shortened sample (missed >= 3: the healthy read is an
+    # injury substitution, the same condition Blue Chip's and
+    # Locked-In Starter's substitutions carry; read
+    # unconditioned, it carried veterans who simply had a
+    # better healthy stretch than season -- the Wilson /
+    # Odunze shape: missed 0-1, raw rank outside the band,
+    # healthy rank inside it). A prior season at a top level
+    # no longer carries a veteran by itself -- except when
+    # injury ate the current season (the injury arm below).
+    # Exactly 1 prior season keeps the healthy and prior reads
+    # beside the current one (sophomore protection). A proven
+    # player who fails the floor falls through to whatever
+    # tier his full profile earns below.
+    cp_healthy = (r.get("_hppg_rank") is not None
+                  and r["_hppg_rank"] <= _CP_PR_CAP[pos])
+    cp_current = pr_known and (
+        pr <= _CP_PR_CAP[pos]
+        or (cp_healthy and (seasons == 1 or missed >= 3)))
+    # The injury arm (Kaedon ruling, Dec 2026): prior season
+    # counts when injury ate the year. A proven player whose
+    # current season is injury-dominated -- missed >= 3 and at
+    # least as many games missed as played, the same condition
+    # the pedigree bust void and the Reliable Depth rescue
+    # use -- has no current sample worth judging, so a
+    # top-quartile prior season satisfies the floor at any
+    # prior-season count. It never fires on a played-through
+    # collapse (games > missed) or without the top-quartile
+    # prior season, and it only satisfies this floor: the
+    # price / insulation bands still decide whether the asset
+    # is a cornerstone, so a player whose price cratered out
+    # of the bands does not qualify on this arm (his floor is
+    # the Reliable Depth rescue below instead).
+    cp_injury = (missed >= 3 and games is not None
+                 and games <= missed
+                 and (r.get("_pri_pct") or 0) >= _RISE_PRIOR_PCT)
+    cp_floor = seasons == 0 or cp_current or cp_injury or (
+        seasons == 1
+        and (r.get("_pri_pct") or 0) >= _RISE_PRIOR_PCT)
     if age <= _CP_AGE[pos] and (
             (((ins >= 80 and r["_bovr"] <= 45)
               or (ins >= 75 and r["_bovr"] <= 35)
@@ -399,8 +464,21 @@ def _assign_category(r, season_key):
     peak = ((r.get("value") or 0) / (1 + off / 100)) if off > -100 else 0
     peak = max(peak, r.get("est_level") or 0)
     declining = _perf_declining(r)
+    # The decay-family corroboration guards against one noisy
+    # family labeling a star faded. A SEVERE healthy-sample
+    # collapse needs less guarding: when the primary read itself
+    # shows a quarter or more of his per-game production gone
+    # (ppg_decay_h <= -25), one corroborating family is enough
+    # (the live Saquon shape: healthy PPG down roughly a third
+    # year over year, fam count 1, every other leg firing, and
+    # stranded in Reliable Depth -- a depth label on a former
+    # RB1 whose per-game level fell to the RB40s).
+    fam_n = r.get("fam_decay_n") or 0
+    decay_h = r.get("ppg_decay_h")
+    fam_ok = fam_n >= 2 or (
+        fam_n >= 1 and decay_h is not None and decay_h <= -25)
     if (pr_known and peak >= 300 and off <= -25 and chg180 <= -15
-            and (r.get("fam_decay_n") or 0) >= 2 and ins < 72
+            and fam_ok and ins < 72
             and vr <= _FS_VR_CAP[pos]
             and age >= 25.5 and seasons >= 2 and declining):
         return "Fading Star"
@@ -454,8 +532,19 @@ def _assign_category(r, season_key):
         # low per-game level: On the Rise is the right read, for
         # the right reason). Unknown prior level (the Dec 11
         # prototype rows carry no ppg_pri_h) reads as unproven.
+        # The redirect's current-production bar matches
+        # Centerpiece's own floor (Dec 2026 audit): at 2+ prior
+        # seasons the riser must be producing near the top NOW
+        # (inside _CP_PR_CAP), not merely top-40 -- the wider
+        # read was a side door around the floor the definition
+        # just set, re-admitting veterans on last season's level
+        # plus a decent current year. Exactly 1 prior season
+        # keeps the top-40 read, mirroring the floor's sophomore
+        # protection.
         if (ins >= 58 and vr <= 28 and age <= _CP_AGE[pos]
-                and pr <= 40 and not declining
+                and (pr <= _CP_PR_CAP[pos]
+                     or (seasons == 1 and pr <= 40))
+                and not declining
                 and (r.get("_pri_pct") or 0) >= _RISE_PRIOR_PCT):
             return "Centerpiece"
         return "On the Rise"
@@ -500,17 +589,42 @@ def _assign_category(r, season_key):
     # sample locks in nothing) and no performance decline -- a
     # player passing the decline test is never "locked in",
     # however his price ranks.
-    lis_prod = pr_known and (
-        pr <= _LIS_STARTER_BAND[pos]
-        or (missed >= 3 and r.get("_hppg_rank") is not None
-            and r["_hppg_rank"] <= _LIS_STARTER_BAND[pos]))
+    lis_rank = pr
+    if missed >= 3 and r.get("_hppg_rank") is not None:
+        lis_rank = min(pr, r["_hppg_rank"])
+    lis_prod = pr_known and lis_rank <= _LIS_STARTER_BAND[pos]
+    # The decline veto, level-checked (Dec 2026 audit): decline
+    # is a trajectory and locked-in is a level. The veto exists
+    # so an eroding player is not called locked in, but a player
+    # whose CURRENT level -- the same read that passes the
+    # production leg above -- is still near the top of his
+    # position (inside Centerpiece's production band) has
+    # regressed from a higher peak, not eroded out of starter
+    # grade: he is a top-10 producer at his position, priced
+    # like one, and the veto otherwise strands him past every
+    # other tier (too old for Centerpiece's age cap and Final
+    # Window's age floor, too expensive for Reliable Depth's
+    # price ceiling) in Roster Fringe (the Taylor shape: RB3
+    # PPG to RB9, price RB7, 13 games played). The veto still
+    # fires through the rest of the starter band, where the
+    # erosion is actually reaching his starter status.
+    lis_veto = declining and not (
+        pr_known and lis_rank <= _CP_PR_CAP[pos])
     if ((vr <= 24 and ins >= 45) or (vr <= 30 and ins >= 70)) \
             and vr <= _LIS_STARTER_BAND[pos] \
-            and lis_prod and not declining \
+            and lis_prod and not lis_veto \
             and (games is None or games >= 4):
         return "Locked-In Starter"
+    # A prior season already at a starter level is standalone
+    # value proven, not a handcuff awaiting an event: the #2
+    # behind an elite teammate whose own prior season produced
+    # in the top quartile at his position is proven depth (the
+    # Wan'Dale shape: a top-20 PPG season on record, labeled
+    # Next Man Up behind Nabers). Unknown prior level (the
+    # prototype rows) reads as unproven, as everywhere else.
     if (r.get("_nmu_behind_elite") and (r.get("value") or 0) > 0
-            and vr >= _NMU_MIN_VR[pos] and ins < 75 and age <= 29):
+            and vr >= _NMU_MIN_VR[pos] and ins < 75 and age <= 29
+            and (r.get("_pri_pct") or 0) < _RISE_PRIOR_PCT):
         return "Next Man Up"
     # Reliable Depth requires evidence of reliability: real games
     # this season, a prior starter season, or a starter-level value
@@ -533,7 +647,45 @@ def _assign_category(r, season_key):
              or ((r.get("value") or 0) >= 150
                  and (r.get("ppg") or 0) > 0)
              or (games is None and pr_known))
-    if ins >= 38 and r["_bovr"] > 40 and (
+    # The proven-producer rescue (Dec 2026 audit): the best-of
+    # ceiling below keeps core-asset prices out of a depth
+    # label, but it has no exception for a proven producer whose
+    # price is high because he IS a producer and whose current
+    # season is an injury sample -- a prior season in the top
+    # quartile at his position, and this year he missed at least
+    # as many games as he played. The classifier does not judge
+    # injury samples at face value anywhere else (the pedigree
+    # bust void, the healthy-sample substitutions, the decline
+    # test's rescue), and without this arm he falls through
+    # every starter tier into Stash, a lottery-ticket label
+    # (the Achane shape: RB5 in PPG last season, 3 games this
+    # year, price still top-10 at RB). Proven usable production
+    # is exactly what this tier names, so it is his floor. The
+    # rescue cannot fire on a played-through collapse (games >
+    # missed), on an unproven player (no prior top-quartile
+    # season on record), or past the tier's own legs below.
+    rescue = (seasons >= 1 and missed >= 3 and games is not None
+              and games <= missed
+              and (r.get("_pri_pct") or 0) >= _RISE_PRIOR_PCT)
+    # The proven-producer fall-through (Kaedon ruling, Dec
+    # 2026): the price ceiling also strands a proven producer
+    # whose CURRENT production is still starter-level but who
+    # is blocked from every tier above -- short of
+    # Centerpiece's tighter production band, and vetoed out of
+    # Locked-In Starter by a decline read his current level
+    # does not justify (the Wilson shape: a top-quartile prior
+    # season, current PPG rank 25 at WR -- inside the starter
+    # band of 42, outside Centerpiece's 24 -- a top-20 overall
+    # price, and the decline veto active at that rank). A
+    # top-quartile prior season plus current starter-band
+    # production is a track record at a usable level, which is
+    # this tier's whole claim: the ceiling waives. It cannot
+    # fire on an unproven player (no top-quartile prior season
+    # on record) or on production outside the starter band,
+    # and the tier's own legs below still apply.
+    rd_proven = ((r.get("_pri_pct") or 0) >= _RISE_PRIOR_PCT
+                 and pr_known and pr <= _LIS_STARTER_BAND[pos])
+    if ins >= 38 and (r["_bovr"] > 40 or rescue or rd_proven) and (
             (vr <= 50 and track and (not pr_known or pr <= 75))
             or (vr <= 75 and pr_known and pr <= 55
                 and games is not None and games >= 6)):

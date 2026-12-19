@@ -62,12 +62,17 @@ def classified500():
 
 def test_top500_named_verdicts_land(classified500):
     got = {p["name"]: p["category"] for p in classified500}
-    # Kaedon's explicit Final Window ruling (plus Hunter Henry, the
-    # eighth Final Window of the verified 264 run).
+    # Kaedon's explicit Final Window ruling.
     for name in ("Christian McCaffrey", "Travis Kelce", "George Kittle",
                  "Derrick Henry", "Mike Evans", "Davante Adams",
-                 "Dallas Goedert", "Hunter Henry"):
+                 "Dallas Goedert"):
         assert got[name] == "Final Window", (name, got[name])
+    # Hunter Henry was the eighth Final Window of the verified 264
+    # run, but the Dec 19, 2026 tightening ("tighter but not too
+    # tight") put a hard production bar on every arm (TE12, healthy
+    # read only on an injury sample). His rank misses it, so he
+    # lands Reliable Depth now, by design.
+    assert got["Hunter Henry"] == "Reliable Depth"
     # Best-of cross-position rank: the Superflex-valuable QBs are
     # Blue Chip assets in 1QB too.
     assert got["Caleb Williams"] == "Blue Chip"

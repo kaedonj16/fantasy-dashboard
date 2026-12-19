@@ -204,23 +204,39 @@ def test_category_counts_match_the_settled_snapshot(classified):
     #   by the ceiling. The pedigree bust line's injury-sample
     #   protection also has no fixture mover: the prototype rows
     #   carry no games field, so the void never fires here.
-    # - Centerpiece's production floor for proven players (1+
-    #   prior starter seasons): the price bands and youth leg
-    #   now require a near-the-top production print in the
-    #   current raw rank, the current healthy rank, or the
-    #   prior season's level. NO fixture mover: every proven
-    #   Centerpiece member passes on at least one read (the
-    #   closest is Garrett Wilson, raw rank 23 against the WR
-    #   band of 24; Loveland passes on his healthy rank 12
-    #   against the TE band of 12). The floor's bite is pinned
-    #   synthetically; its production effect lands on priced-on-
-    #   reputation veterans the fixture's verified set does not
-    #   contain.
+    # - Centerpiece's production floor for proven players: the
+    #   price bands and youth leg require a near-the-top
+    #   production print -- at 2+ prior starter seasons a
+    #   CURRENT one (raw or healthy rank inside the band); the
+    #   prior season's level counts only at exactly 1 prior
+    #   season (sophomore protection). NO fixture mover: every
+    #   proven Centerpiece member passes on a current read
+    #   (the closest is Garrett Wilson, raw rank 23 against
+    #   the WR band of 24; Loveland passes on his healthy
+    #   rank 12 against the TE band of 12). The floor's bite
+    #   is pinned synthetically; its production effect lands
+    #   on priced-on-reputation veterans the fixture's
+    #   verified set does not contain.
+    # Final Window's hard production bar (Kaedon, Dec 2026):
+    # the percentile arms are gone; every member's PPG rank
+    # (raw, or healthy-sample on a missed >= 3 sample) must sit
+    # inside {QB 12, RB 24, WR 36, TE 12}. Six traced movers:
+    # - In, on starter-level ranks the percentile arms excluded
+    #   despite them: Jacobs (RB19), Pollard (RB16), Stevenson
+    #   (RB18) and Deebo (WR22) -- the producing veteran core
+    #   the label names, previously in Reliable Depth / Fringe
+    #   because their within-position percentile missed the old
+    #   arms' reads. McLaurin (raw WR58) enters on the healthy
+    #   read: his missed-games sample puts his healthy rank
+    #   inside the WR bar (the Evans mechanics).
+    # - Out: Hunter Henry (TE15 raw, healthy read does not
+    #   reach the TE bar of 12) -- a TE2-level producer is
+    #   useful, not a final-window headliner; Reliable Depth.
     assert counts == {
         "Blue Chip": 13, "Centerpiece": 33, "On the Rise": 13,
-        "Next Wave": 9, "Locked-In Starter": 12, "Final Window": 9,
-        "Fading Star": 7, "Fading Asset": 31, "Reliable Depth": 47,
-        "Next Man Up": 16, "Stash": 28, "Roster Fringe": 46,
+        "Next Wave": 9, "Locked-In Starter": 12, "Final Window": 13,
+        "Fading Star": 7, "Fading Asset": 31, "Reliable Depth": 45,
+        "Next Man Up": 16, "Stash": 28, "Roster Fringe": 44,
     }
     assert set(counts) == set(vc.CATEGORY_ORDER)
 
@@ -439,14 +455,15 @@ def test_centerpiece_pedigree_bust_line_spares_an_injury_sample():
 def test_centerpiece_production_floor_for_proven_players():
     # Kaedon (holes-v2): "Production floor for proven players,
     # pedigree rookies still get in on capital." A player with
-    # a track record (1+ prior starter seasons) enters
-    # Centerpiece's price bands only with a near-the-top
-    # production print in SOME read -- current PPG rank inside
-    # the starter-pool band (WR 24), the healthy-sample rank
-    # inside it, or a prior season already at a top level
-    # (_pri_pct at the 75 line). The Tate geometry below sits
-    # in the tight price band in every variant; only the
-    # production reads change.
+    # a track record enters Centerpiece's price bands only
+    # with a near-the-top production print: the current PPG
+    # rank inside the starter-pool band (WR 24) or the
+    # healthy-sample rank inside it; a prior season already at
+    # a top level (_pri_pct at the 75 line) counts only beside
+    # exactly 1 prior season (sophomore protection -- the
+    # veteran rule is pinned in the next test). The Tate
+    # geometry below sits in the tight price band in every
+    # variant; only the production reads change.
     base = dict(position="WR", age=23.0, value=482.0, value_rank=13,
                 ppg=12.0, chg90=12.0, starter_seasons_prior=3,
                 roleq_pct=90.0)
@@ -459,15 +476,19 @@ def test_centerpiece_production_floor_for_proven_players():
     got = _classify(_fillers(10) + [_row(ppg_rank=40, **base)])
     assert got["Target"] == "On the Rise"
     # A prior season already at the top of the position (his
-    # 19.0 prior healthy PPG leads the ballast) is the
-    # consistency the label claims: Centerpiece on the prior
-    # read, current dip notwithstanding.
+    # 19.0 prior healthy PPG leads the ballast) still carries
+    # a player with exactly ONE prior season: sophomore
+    # protection keeps the prior read beside the current ones,
+    # so the current dip does not demote him. (At 2+ prior
+    # seasons the same shape fails the floor -- pinned in
+    # test_centerpiece_floor_veterans_need_current_production.)
     pri = [_row(id=f"p{i}", name=f"P{i}", age=28.0, value=10.0,
                 value_sf=10.0, value_rank=90, ppg=20.0, ppg_rank=90,
                 ppg_pri_h=v)
            for i, v in enumerate([10.0, 11.0, 12.0, 13.0])]
     got = _classify(_fillers(10) + pri
-                    + [_row(ppg_rank=40, ppg_pri_h=19.0, **base)])
+                    + [_row(ppg_rank=40, ppg_pri_h=19.0,
+                            **{**base, "starter_seasons_prior": 1})])
     assert got["Target"] == "Centerpiece"
     # A first-season player is exempt from the floor entirely:
     # the same price with the same rank-40 print is a rookie
@@ -503,6 +524,83 @@ def test_centerpiece_production_floor_for_proven_players():
                       ppg26_h=10.0) for i in range(19)]
     got = _classify(_fillers(5) + te_all_hi + [_row(**lv)])
     assert got["Target"] == "Stash"
+
+
+def test_centerpiece_floor_veterans_need_current_production():
+    # Kaedon (Dec 2026): "idc how many are in centerpiece, just
+    # find a good definition and implement it." The definition:
+    # a Centerpiece is a cornerstone you build a roster around
+    # -- a PROVEN player who produces near the top of his
+    # position right now, or a premium-capital prospect the
+    # market already prices like one (the pedigree path,
+    # unchanged). A proven player's price alone never makes
+    # him a Centerpiece, and a past season alone no longer
+    # carries him: at 2+ prior starter seasons the production
+    # floor passes ONLY on the current PPG rank or the
+    # healthy-sample rank inside the band (_CP_PR_CAP). Exactly
+    # 1 prior season keeps the prior-season read (sophomore
+    # protection). The count is not a target; the rule is.
+    base = dict(position="WR", age=23.0, value=482.0, value_rank=13,
+                ppg=12.0, chg90=12.0, roleq_pct=90.0)
+    pri = [_row(id=f"p{i}", name=f"P{i}", age=28.0, value=10.0,
+                value_sf=10.0, value_rank=90, ppg=20.0, ppg_rank=90,
+                ppg_pri_h=v)
+           for i, v in enumerate([10.0, 11.0, 12.0, 13.0])]
+    # (1) Two prior seasons, current rank inside the band
+    # (19 vs the WR line of 24): Centerpiece.
+    got = _classify(_fillers(10)
+                    + [_row(ppg_rank=19, starter_seasons_prior=2,
+                            **base)])
+    assert got["Target"] == "Centerpiece"
+    # (2) Two prior seasons, current rank 45 AND healthy rank
+    # outside the band (31st of the healthy pool, past the 24
+    # line), prior season at the top of the position: the
+    # prior read no longer qualifies him by itself. He falls
+    # through to On the Rise. (Rank 45 is deliberate: at a
+    # top-40 current rank the On the Rise prior-level redirect
+    # -- a separate standing ruling that requires current
+    # production beside the prior level -- can still claim
+    # this shape; at 45 every current read is outside, and no
+    # door re-admits him.)
+    hballast = [_row(id=f"h{i}", name=f"H{i}", age=28.0, value=10.0,
+                     value_sf=10.0, value_rank=90, ppg=20.0,
+                     ppg_rank=90, ppg26_h=15.0) for i in range(30)]
+    got = _classify(_fillers(10) + pri + hballast
+                    + [_row(ppg_rank=45, ppg26_h=9.0, ppg_pri_h=19.0,
+                            starter_seasons_prior=2, **base)])
+    assert got["Target"] == "On the Rise"
+    # (3) Exactly one prior season, the same prior-only shape:
+    # sophomore protection keeps the prior read, Centerpiece.
+    got = _classify(_fillers(10) + pri
+                    + [_row(ppg_rank=40, ppg_pri_h=19.0,
+                            starter_seasons_prior=1, **base)])
+    assert got["Target"] == "Centerpiece"
+    # (4) The pedigree path is untouched: a first-season
+    # top-10 pick on a tiny, weak sample, priced top-55
+    # overall, is still a Centerpiece on capital alone.
+    ped = dict(position="WR", age=22.3, value=332.0, value_rank=24,
+               ppg=7.7, ppg_rank=63, starter_seasons_prior=0,
+               draft_pick=7)
+    got = _classify(_fillers(50) + [_row(**ped)])
+    assert got["Target"] == "Centerpiece"
+    # (5) Three prior seasons, 4 games missed to injury, raw
+    # rank 16 outside the TE band (12) but the healthy-sample
+    # rank exactly 12: the healthy read is current production
+    # on an injury-shortened sample -- Centerpiece.
+    te_hi = [_row(id=f"t{i}", name=f"T{i}", position="TE",
+                  age=27.0, value=10.0, value_sf=10.0, value_rank=90,
+                  ppg=6.0, ppg_rank=90, ppg26_h=10.0)
+             for i in range(11)]
+    te_lo = [_row(id=f"u{i}", name=f"U{i}", position="TE",
+                  age=27.0, value=10.0, value_sf=10.0, value_rank=90,
+                  ppg=6.0, ppg_rank=90, ppg26_h=5.0)
+             for i in range(8)]
+    lv = dict(position="TE", age=23.0, value=400.0, value_rank=3,
+              ppg=8.6, ppg_rank=16, ppg26_h=8.6,
+              starter_seasons_prior=3,
+              inj_detail={"2026": {"missed": [1, 2, 3, 4]}})
+    got = _classify(_fillers(5) + te_hi + te_lo + [_row(**lv)])
+    assert got["Target"] == "Centerpiece"
 
 
 def test_locked_in_starter_price_alone_no_longer_locks_in():
@@ -834,6 +932,365 @@ def test_next_wave_requires_play_and_a_flash():
                  roleq_pct=30.0)
     got = _classify(_fillers() + [spike])
     assert got["Spike WR"] == "Next Wave"
+
+
+# --------------------------------------- Dec 2026 full-audit fix bundle
+# Synthetic pins for the six general legs the full-category audit
+# derived from the live snapshot (each traced to fresh 2026
+# production data, never to a remembered narrative). The Dec 11
+# fixture carries no ppg_pri_h / ppg_decay_h, so four of the legs
+# structurally cannot fire there; the other two (the Final
+# Window ceiling, the level-checked LIS veto) fired nowhere on
+# the verified set -- the reproduction above is unchanged.
+
+def test_final_window_requires_current_production():
+    # The Kupp shape: 33.5 years old, 9 prior starter seasons,
+    # and a PPG rank of 73 at 7.0 PPG. The old-warrior arm's
+    # percentile read (70th in this pool) used to carry him in;
+    # "still producing at a high level" cannot describe that
+    # line. He falls to Roster Fringe.
+    wr_hi = [_row(id=f"a{i}", name=f"A{i}", age=28.0, value=10.0,
+                  value_sf=10.0, value_rank=90, ppg=20.0,
+                  ppg_rank=90) for i in range(6)]
+    wr_lo = [_row(id=f"b{i}", name=f"B{i}", age=28.0, value=10.0,
+                  value_sf=10.0, value_rank=90, ppg=5.0,
+                  ppg_rank=90) for i in range(14)]
+    kupp = dict(position="WR", age=33.5, value=44.0, value_rank=90,
+                ppg=7.0, ppg_rank=73, starter_seasons_prior=9)
+    got = _classify(_fillers() + wr_hi + wr_lo + [_row(**kupp)])
+    assert got["Target"] == "Roster Fringe"
+    # The same veteran still producing (PPG rank 30, inside
+    # the WR bar of 36) is exactly the window the label names.
+    got = _classify(_fillers() + wr_hi + wr_lo
+                    + [_row(**{**kupp, "ppg_rank": 30})])
+    assert got["Target"] == "Final Window"
+    # The bar is the bar (Kaedon, Dec 2026): a rank past it
+    # exits even on arm 1's own production level -- an 85th
+    # percentile in a shallow pool is a statement about the
+    # pool, not about his level. The percentile escape that
+    # used to re-admit this shape is gone.
+    wr_top = [_row(id=f"c{i}", name=f"C{i}", age=28.0, value=10.0,
+                   value_sf=10.0, value_rank=90, ppg=20.0,
+                   ppg_rank=90) for i in range(3)]
+    wr_bot = [_row(id=f"d{i}", name=f"D{i}", age=28.0, value=10.0,
+                   value_sf=10.0, value_rank=90, ppg=5.0,
+                   ppg_rank=90) for i in range(17)]
+    got = _classify(_fillers() + wr_top + wr_bot + [_row(**kupp)])
+    assert got["Target"] == "Roster Fringe"
+    # Just past the band edge (WR rank 40 vs the bar of 36)
+    # with the same top percentile: still out.
+    got = _classify(_fillers() + wr_top + wr_bot
+                    + [_row(**{**kupp, "ppg_rank": 40})])
+    assert got["Target"] == "Roster Fringe"
+
+
+def test_final_window_healthy_read_on_an_injury_sample():
+    # The Evans mechanics under the new bar: a veteran whose
+    # raw rank (18 at TE) sits outside the TE bar (12) but
+    # whose healthy-sample rank is exactly 12 qualifies when
+    # the sample was injury-shortened (missed >= 3) -- the
+    # substitution every other healthy read in the classifier
+    # makes. On a near-full season the raw rank stands and he
+    # is out.
+    te_hi = [_row(id=f"t{i}", name=f"T{i}", position="TE",
+                  age=27.0, value=10.0, value_sf=10.0, value_rank=90,
+                  ppg=6.0, ppg_rank=90, ppg26_h=10.0)
+             for i in range(11)]
+    vet = dict(position="TE", age=32.0, value=44.0, value_rank=90,
+               ppg=7.0, ppg_rank=18, ppg26_h=9.0,
+               starter_seasons_prior=6)
+    got = _classify(_fillers() + te_hi
+                    + [_row(inj_detail={"2026": {"missed": [1, 2, 3, 4]}},
+                            **vet)])
+    assert got["Target"] == "Final Window"
+    got = _classify(_fillers() + te_hi
+                    + [_row(inj_detail={"2026": {"missed": [5]}},
+                            **vet)])
+    assert got["Target"] == "Roster Fringe"
+
+
+def test_fading_star_severe_decay_needs_one_corroboration():
+    # The live Saquon shape: a former RB1 whose healthy-sample
+    # PPG collapsed by roughly a third (ppg_decay_h -30), price
+    # -34% off peak and still falling at 180 days, every Fading
+    # Star leg firing except the decay-family count (1 of the
+    # required 2). A severe primary collapse needs only the one
+    # corroboration: Fading Star, not Reliable Depth.
+    base = dict(position="RB", age=29.0, value=299.0, value_rank=24,
+                ppg=9.3, ppg_rank=40, roleq_pct=70.0,
+                off_peak=-34.0, chg180=-26.0, chg90=-26.0,
+                starter_seasons_prior=6, ppg_games=11)
+    got = _classify(_fillers() + [_row(fam_decay_n=1,
+                                       ppg_decay_h=-30.0, **base)])
+    assert got["Target"] == "Fading Star"
+    # A moderate decline (-15) with the same single family is
+    # still just corroboration-starved: the guard holds and he
+    # is Reliable Depth (the producer guard keeps Fading Asset
+    # off him on the way down).
+    got = _classify(_fillers() + [_row(fam_decay_n=1,
+                                       ppg_decay_h=-15.0, **base)])
+    assert got["Target"] == "Reliable Depth"
+    # And a severe collapse with NO corroborating family at all
+    # is still not enough: one signal, however loud, is one
+    # signal.
+    got = _classify(_fillers() + [_row(fam_decay_n=0,
+                                       ppg_decay_h=-30.0, **base)])
+    assert got["Target"] == "Reliable Depth"
+
+
+def test_rise_redirect_respects_the_centerpiece_floor():
+    # The redirect is Centerpiece's second door, so it reads
+    # the same production floor: a veteran (2+ prior seasons)
+    # whose prior season was top-quartile but whose CURRENT
+    # rank (30) sits outside the WR band (24) is a riser, not a
+    # cornerstone -- the top-40 read no longer re-admits him.
+    pri = [_row(id=f"p{i}", name=f"P{i}", age=28.0, value=10.0,
+                value_sf=10.0, value_rank=90, ppg=20.0, ppg_rank=90,
+                ppg_pri_h=v)
+           for i, v in enumerate([10.0, 11.0, 12.0, 13.0])]
+    riser = dict(position="WR", age=25.0, value=300.0, value_rank=15,
+                 ppg=15.0, chg90=30.0, roleq_pct=60.0, ppg_pri_h=19.0)
+    got = _classify(_fillers() + pri
+                    + [_row(ppg_rank=30, starter_seasons_prior=2,
+                            **riser)])
+    assert got["Target"] == "On the Rise"
+    # Exactly 1 prior season keeps the wider read (sophomore
+    # protection, mirroring the floor): the same shape is a
+    # Centerpiece through the redirect.
+    got = _classify(_fillers() + pri
+                    + [_row(ppg_rank=30, starter_seasons_prior=1,
+                            **riser)])
+    assert got["Target"] == "Centerpiece"
+    # And a veteran whose current rank IS inside the band still
+    # graduates through the redirect.
+    got = _classify(_fillers() + pri
+                    + [_row(ppg_rank=20, starter_seasons_prior=2,
+                            **riser)])
+    assert got["Target"] == "Centerpiece"
+
+
+def test_locked_in_starter_decline_veto_is_level_checked():
+    # The Taylor shape: RB7 by value, RB9 in PPG, 13 games --
+    # but his per-game line regressed from an RB3 peak
+    # (ppg_decay_h -20), and the flat decline veto stranded him
+    # in Roster Fringe (too old for Centerpiece's cap and Final
+    # Window's floor, too expensive for Reliable Depth's price
+    # ceiling). A top-of-position CURRENT level is regression
+    # from a peak, not erosion out of starter grade: locked in.
+    base = dict(position="RB", age=27.9, value=573.0, value_rank=7,
+                ppg=17.6, roleq_pct=90.0, off_peak=-16.0,
+                chg180=-8.0, chg90=-10.0, starter_seasons_prior=5,
+                ppg_games=13)
+    got = _classify(_fillers(10)
+                    + [_row(ppg_rank=9, ppg_decay_h=-20.0, **base)])
+    assert got["Target"] == "Locked-In Starter"
+    # The veto still fires where the erosion is reaching his
+    # starter status: the same decline at PPG rank 28 (inside
+    # the RB starter band of 30, outside the near-the-top line
+    # of 24) is not locked in -- and with a top-10 price he has
+    # no depth home either.
+    got = _classify(_fillers(10)
+                    + [_row(ppg_rank=28, ppg_decay_h=-20.0,
+                            **{**base, "ppg": 12.0})])
+    assert got["Target"] == "Roster Fringe"
+    # The same rank-28 line WITHOUT the decline is a Locked-In
+    # Starter as always: only the veto changed, not the band.
+    got = _classify(_fillers(10)
+                    + [_row(ppg_rank=28, ppg_decay_h=-5.0,
+                            **{**base, "ppg": 12.0})])
+    assert got["Target"] == "Locked-In Starter"
+
+
+def test_next_man_up_excludes_a_proven_producer():
+    # The Wan'Dale shape: the #2 by value on his team behind a
+    # top-5 WR1 -- but his own prior season produced at a
+    # top-quartile level (a top-20 PPG season on record). That
+    # is standalone value proven, not a handcuff awaiting an
+    # event: Reliable Depth, whose production leg reaches him.
+    elite = _row(id="e1", name="Elite WR", position="WR", team="NYG",
+                 age=25.0, value=700.0, value_sf=700.0, value_rank=5,
+                 ppg=20.0, ppg_rank=3)
+    pri = [_row(id=f"p{i}", name=f"P{i}", age=28.0, value=10.0,
+                value_sf=10.0, value_rank=90, ppg=20.0, ppg_rank=90,
+                ppg_pri_h=v)
+           for i, v in enumerate([8.0, 9.0, 10.0, 11.0])]
+    base = dict(position="WR", team="NYG", age=26.0, value=128.0,
+                value_rank=60, ppg=9.0, ppg_rank=54, ppg_games=9,
+                starter_seasons_prior=2)
+    got = _classify(_fillers() + [elite] + pri
+                    + [_row(ppg_pri_h=14.0, **base)])
+    assert got["Target"] == "Reliable Depth"
+    # The same #2 shape with a low prior level (no proven
+    # season on record) is a true Next Man Up.
+    got = _classify(_fillers() + [elite] + pri
+                    + [_row(ppg_pri_h=5.0, **base)])
+    assert got["Target"] == "Next Man Up"
+
+
+def test_reliable_depth_rescue_floors_a_hurt_proven_producer():
+    # The Achane shape: RB5 in PPG last season (prior level at
+    # the top of this pool), 3 games played against 11 missed
+    # this year, price still top-10 at RB. Too expensive for
+    # Reliable Depth's price ceiling, too small a sample for
+    # the starter tiers (Locked-In's 4-game sanity included),
+    # he landed in Stash -- a lottery-ticket label on a proven
+    # producer. The rescue floors him at Reliable Depth.
+    pri = [_row(id=f"p{i}", name=f"P{i}", position="RB", age=28.0,
+                value=10.0, value_sf=10.0, value_rank=90, ppg=20.0,
+                ppg_rank=90, ppg_pri_h=v)
+           for i, v in enumerate([10.0, 11.0, 12.0, 13.0])]
+    base = dict(position="RB", age=25.2, value=480.0, value_rank=10,
+                ppg=8.2, ppg_rank=49, starter_seasons_prior=3,
+                off_peak=-35.0, chg180=-30.0, chg90=-22.0)
+    hurt = _row(ppg_pri_h=20.0, ppg_games=3,
+                inj_detail={"2026": {"missed": list(range(1, 12))}},
+                **base)
+    got = _classify(_fillers(5) + pri + [hurt])
+    assert got["Target"] == "Reliable Depth"
+    # No proven season on record (prior level at the bottom of
+    # the pool): no rescue, and the price ceiling stands --
+    # Stash, as before.
+    unproven = _row(ppg_pri_h=5.0, ppg_games=3,
+                    inj_detail={"2026": {"missed": list(range(1, 12))}},
+                    **base)
+    got = _classify(_fillers(5) + pri + [unproven])
+    assert got["Target"] == "Stash"
+    # A played-through collapse is not an injury sample: 12
+    # games against 2 missed at the same rank is shown
+    # production, and the rescue does not fire.
+    played = _row(ppg_pri_h=20.0, ppg_games=12,
+                  inj_detail={"2026": {"missed": [1, 2]}}, **base)
+    got = _classify(_fillers(5) + pri + [played])
+    assert got["Target"] == "Stash"
+
+
+def test_centerpiece_floor_healthy_read_needs_an_injury_sample():
+    # Kaedon ruling (Dec 2026): the floor's healthy-sample
+    # read is an injury substitution, not a free second print.
+    # Every other healthy substitution in the classifier
+    # (Blue Chip, Locked-In Starter) requires missed >= 3; the
+    # floor read it unconditioned, which carried two live
+    # veterans whose raw rank was outside the band and whose
+    # healthy rank was inside it on a nearly full season (the
+    # Wilson / Odunze shape: missed 0-1). At 2+ prior seasons
+    # the healthy read now counts only on an injury-shortened
+    # sample.
+    base = dict(position="WR", age=23.0, value=482.0, value_rank=13,
+                ppg=9.0, ppg_rank=45, ppg26_h=14.0, chg90=12.0,
+                roleq_pct=90.0, starter_seasons_prior=2)
+    # 21 WRs with a higher healthy-sample PPG put the target's
+    # healthy rank at 22 -- inside the WR band (24) -- while
+    # his raw rank (45) is well outside it.
+    hballast = [_row(id=f"h{i}", name=f"H{i}", position="WR",
+                     age=28.0, value=10.0, value_sf=10.0,
+                     value_rank=90, ppg=20.0, ppg_rank=90,
+                     ppg26_h=15.0) for i in range(21)]
+    # Low-PPG WR ballast keeps the target's within-position
+    # PPG percentile (an insulation input) off the floor of
+    # this small pool.
+    low = [_row(id=f"l{i}", name=f"L{i}", position="WR", age=28.0,
+                value=10.0, value_sf=10.0, value_rank=90, ppg=5.0,
+                ppg_rank=90) for i in range(12)]
+    # Missed 1: the healthy read does not count, the floor
+    # fails, and he falls through to On the Rise.
+    got = _classify(_fillers(10) + hballast + low
+                    + [_row(inj_detail={"2026": {"missed": [5]}},
+                            **base)])
+    assert got["Target"] == "On the Rise"
+    # Missed 4: an injury-shortened sample, the healthy read
+    # is the substitution it is everywhere else -- Centerpiece.
+    got = _classify(_fillers(10) + hballast + low
+                    + [_row(inj_detail={"2026": {"missed": [1, 2, 3, 4]}},
+                            **base)])
+    assert got["Target"] == "Centerpiece"
+
+
+def test_reliable_depth_fall_through_for_a_vetoed_proven_producer():
+    # The Wilson shape (Kaedon ruling, Dec 2026): a proven
+    # producer (prior season at the top of the pool) whose
+    # current PPG rank (25 at WR) sits inside the starter band
+    # (42) but outside Centerpiece's band (24), priced in the
+    # top 20 overall, with the decline veto active at that
+    # rank. Centerpiece's floor rejects him (healthy rank 22,
+    # but he missed only 1 game, so the healthy read no longer
+    # counts), Locked-In Starter's veto rejects him, and
+    # Reliable Depth's price ceiling rejected him too -- he
+    # landed in Roster Fringe, a no-thesis label on a starting
+    # producer. The proven-producer fall-through waives the
+    # ceiling: prior top-quartile season plus current
+    # starter-band production is this tier's track record.
+    hballast = [_row(id=f"h{i}", name=f"H{i}", position="WR",
+                     age=28.0, value=10.0, value_sf=10.0,
+                     value_rank=90, ppg=20.0, ppg_rank=90,
+                     ppg26_h=15.0) for i in range(21)]
+    pri = [_row(id=f"q{i}", name=f"Q{i}", position="WR", age=28.0,
+                value=10.0, value_sf=10.0, value_rank=90, ppg=20.0,
+                ppg_rank=90, ppg_pri_h=v)
+           for i, v in enumerate([10.0, 11.0, 12.0, 13.0])]
+    wilson = dict(position="WR", age=26.0, value=470.0, value_rank=8,
+                  ppg=13.0, ppg_rank=25, ppg26_h=14.0,
+                  starter_seasons_prior=3, ppg_games=14,
+                  ppg_decay_h=-15.0,
+                  inj_detail={"2026": {"missed": [5]}})
+    got = _classify(_fillers(10) + hballast + pri
+                    + [_row(ppg_pri_h=19.0, **wilson)])
+    assert got["Target"] == "Reliable Depth"
+    # The same price and production with NO proven season on
+    # record (prior level at the bottom of the pool): the
+    # fall-through does not fire, the ceiling stands, and he
+    # is Roster Fringe as before.
+    got = _classify(_fillers(10) + hballast + pri
+                    + [_row(ppg_pri_h=5.0, **wilson)])
+    assert got["Target"] == "Roster Fringe"
+
+
+def test_centerpiece_floor_prior_counts_when_injury_ate_the_year():
+    # Kaedon ruling (Dec 2026): "prior season counts when
+    # injury ate the year" -- the Achane principle. A proven
+    # player (2+ prior seasons, prior season top-quartile)
+    # whose current season is injury-dominated (missed >= 3
+    # and at least as many missed as played) has no current
+    # sample worth judging: the prior season satisfies
+    # Centerpiece's production floor at any season count. The
+    # price / insulation bands still apply -- this shape sits
+    # inside them; the same shape below the bands is the
+    # Reliable Depth rescue's floor (pinned in
+    # test_reliable_depth_rescue_floors_a_hurt_proven_producer,
+    # whose price geometry the bands reject).
+    pri = [_row(id=f"p{i}", name=f"P{i}", position="RB", age=28.0,
+                value=10.0, value_sf=10.0, value_rank=90, ppg=20.0,
+                ppg_rank=90, ppg_pri_h=v)
+           for i, v in enumerate([10.0, 11.0, 12.0, 13.0])]
+    low = [_row(id=f"l{i}", name=f"L{i}", position="RB", age=28.0,
+                value=10.0, value_sf=10.0, value_rank=90, ppg=5.0,
+                ppg_rank=90) for i in range(12)]
+    base = dict(position="RB", age=23.5, value=750.0, value_rank=4,
+                ppg=11.5, ppg_rank=49, starter_seasons_prior=3,
+                roleq_pct=90.0, chg90=5.0)
+    pool = _fillers(5) + pri + low
+    # (a) Missed 11, played 3, prior season at the top of the
+    # pool, current rank (49) outside every current read:
+    # Centerpiece on the prior season.
+    hurt = _row(ppg_pri_h=20.0, ppg_games=3,
+                inj_detail={"2026": {"missed": list(range(1, 12))}},
+                **base)
+    got = _classify(pool + [hurt])
+    assert got["Target"] == "Centerpiece"
+    # (b) The same proven player who PLAYED through the year
+    # (12 played, 2 missed) at the same rank: shown
+    # production, the arm does not fire -- Stash.
+    played = _row(ppg_pri_h=20.0, ppg_games=12,
+                  inj_detail={"2026": {"missed": [1, 2]}}, **base)
+    got = _classify(pool + [played])
+    assert got["Target"] == "Stash"
+    # (c) The same injury sample with no proven season behind
+    # it (prior level at the bottom of the pool): the arm does
+    # not fire -- Stash.
+    unproven = _row(ppg_pri_h=5.0, ppg_games=3,
+                    inj_detail={"2026": {"missed": list(range(1, 12))}},
+                    **base)
+    got = _classify(pool + [unproven])
+    assert got["Target"] == "Stash"
 
 
 # ------------------------------------------------------- storage / loader
