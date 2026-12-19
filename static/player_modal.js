@@ -623,26 +623,28 @@ function _pmRenderValueHistoryChart(data) {
             const diff = last - first;
             const pct = first ? diff / first * 100 : 0;
             const dir = pct > 0.5 ? 'up' : pct < -0.5 ? 'down' : 'flat';
-            const arrow = dir === 'up' ? '▲' : dir === 'down' ? '▼' : '→';
-            const sign = diff > 0 ? '+' : diff < 0 ? '−' : '';
+            // Percent only, stacked beside the value (Kaedon's call
+            // 2026-12-18): no arrow and no absolute point change, the
+            // sign always shows, and "over <range>" sits directly
+            // under the percent in the muted style.
+            const pctTxt = `${pct < 0 ? '−' : '+'}${Math.abs(pct).toFixed(1)}%`;
             const activeBtn = document.querySelector('.pvc-range-bar .pvc-range-btn.is-active');
             const rangeLbl = activeBtn ? activeBtn.textContent.trim() : '';
             el.innerHTML = `
-              <div class="pm-vh-now">
-                <span class="pm-vh-now-lbl">${dual ? '1QB value' : 'Value'}</span>
+              <span class="pm-vh-now-lbl">${dual ? '1QB value' : 'Value'}</span>
+              <div class="pm-vh-row">
                 <span class="pm-vh-now-val">${_fmtVal(last)}</span>
-              </div>
-              <div class="pm-vh-move">
-                <div class="pm-vh-move-row">
-                  <span class="pm-vh-delta ${dir}">${arrow} ${sign}${_fmtVal(Math.abs(diff))} · ${sign}${Math.abs(pct).toFixed(1)}%</span>
+                <div class="pm-vh-move">
+                  <span class="pm-vh-delta ${dir}">${pctTxt}</span>
                   ${rangeLbl ? `<span class="pm-vh-range">over ${rangeLbl}</span>` : ''}
                 </div>
               </div>`;
             // Peak/Floor are not in the summary (Kaedon's call
             // 2026-11-04): the chart's own Peak / Low callouts carry
-            // them, with dates. Re-home the range bar as the summary's
-            // last item: no spread, no line of its own.
-            if (_vhBarEl) el.appendChild(_vhBarEl);
+            // them, with dates. Re-home the range bar into the value
+            // row as its last item, right-aligned on that row.
+            const _vhRow = el.querySelector('.pm-vh-row');
+            if (_vhBarEl && _vhRow) _vhRow.appendChild(_vhBarEl);
           }
 
           let _vhLastHistory = fullHistory;
@@ -857,12 +859,15 @@ function openPickModal(pickId, pickName) {
         const diff = last - first;
         const pct = first ? (diff / first) * 100 : 0;
         const dir = pct > 0.5 ? 'up' : pct < -0.5 ? 'down' : 'flat';
-        const arrow = dir === 'up' ? '▲' : dir === 'down' ? '▼' : '→';
-        const sign = diff > 0 ? '+' : diff < 0 ? '−' : '';
-        sumEl.innerHTML = '<div class="pm-vh-now"><span class="pm-vh-now-lbl">' + (dual ? '1QB value' : 'Value')
-          + '</span><span class="pm-vh-now-val">' + _fmtV(last) + '</span></div>'
-          + '<div class="pm-vh-move"><div class="pm-vh-move-row"><span class="pm-vh-delta ' + dir + '">'
-          + arrow + ' ' + sign + _fmtV(Math.abs(diff)) + ' · ' + sign + Math.abs(pct).toFixed(1) + '%</span></div></div>';
+        // Same summary format as the player modal: percent only,
+        // stacked beside the value, "over <range>" underneath.
+        const pctTxt = (pct < 0 ? '−' : '+') + Math.abs(pct).toFixed(1) + '%';
+        const activeBtn = document.querySelector('#pmPickRangeBar .pvc-range-btn.is-active');
+        const rangeLbl = activeBtn ? activeBtn.textContent.trim() : 'All';
+        sumEl.innerHTML = '<span class="pm-vh-now-lbl">' + (dual ? '1QB value' : 'Value') + '</span>'
+          + '<div class="pm-vh-row"><span class="pm-vh-now-val">' + _fmtV(last) + '</span>'
+          + '<div class="pm-vh-move"><span class="pm-vh-delta ' + dir + '">' + pctTxt + '</span>'
+          + '<span class="pm-vh-range">over ' + rangeLbl + '</span></div></div>';
       } else {
         sumEl.innerHTML = '';
       }

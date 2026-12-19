@@ -11391,7 +11391,11 @@ window.BRValueChart = (function () {
       j.valueText = vtxt;
       maxEndChars = Math.max(maxEndChars, (j.s.endName || j.s.name).length, vtxt.length);
     });
-    var padR = Math.min(Math.max(maxEndChars * 6.8 + 18, 58), 190);
+    // Fixed slack trimmed (2026-12-18) so the plot spans more of the
+    // card: the per-character allowances are untouched, so end labels
+    // and y ticks keep exactly the room their text needs (end labels
+    // start at plotR + 10, y ticks end at padL - 8).
+    var padR = Math.min(Math.max(maxEndChars * 6.8 + 12, 48), 190);
     // Left padding fits the widest y tick label.
     var step0 = opts.yStep || _niceStep((yHi - yLo) / 3 || 1);
     var firstTick = Math.ceil(yLo / step0) * step0;
@@ -11399,7 +11403,7 @@ window.BRValueChart = (function () {
     for (var tv = firstTick; tv <= yHi && widestTick < 12; tv += step0) {
       widestTick = Math.max(widestTick, fmtVal(tv).length);
     }
-    var padL = Math.max(widestTick * 6.4 + 14, 38);
+    var padL = Math.max(widestTick * 6.4 + 11, 34);
     var padT = 20, padB = 26;
     var plotW = Math.max(W - padL - padR, 40);
     var plotH = Math.max(H - padT - padB, 40);

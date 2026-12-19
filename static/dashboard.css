@@ -24908,8 +24908,16 @@ ins.adsbygoogle[data-ad-status="unfilled"] {
 .player-modal-title-section {
     flex: 1;
     display: flex;
-    align-items: center;
+    /* Name + meta anchor to the header's bottom edge, aligned with
+       the bottom of the headshot where it meets the tab bar, instead
+       of floating at the header's vertical center (Kaedon,
+       2026-12-18). The section stretches the full header height and
+       its single text child sits on the bottom. */
+    align-self: stretch;
+    align-items: flex-end;
+    padding-bottom: 10px;
     gap: 12px;
+    min-width: 0;
 }
 
 .player-modal-headshot-container {
@@ -25079,7 +25087,7 @@ ins.adsbygoogle[data-ad-status="unfilled"] {
     background: var(--row);
     border: 1px solid var(--border);
     border-radius: var(--radius);
-    padding: 12px 14px;
+    padding: 12px 10px;
     min-height: 300px;
 }
 
@@ -25092,19 +25100,23 @@ ins.adsbygoogle[data-ad-status="unfilled"] {
     margin: 0 0 8px;
 }
 
-/* In the player modal the range bar is re-homed into the summary as
-   its last flex child (player_modal.js). Tasteful pass (Kaedon,
-   2026-11-04): the bar reads as ONE quiet segmented control anchored
-   to the summary's right edge, hairline border and dividers, active
-   segment a light accent tint instead of the solid accent fill, so
-   the control defers to the value. Scoped to .pm-vh-summary, which
-   only exists in the modal; the standalone sibling rule above stays
-   for the fallback where the summary is unpopulated, and Compare /
-   the player page keep the shared pill style. */
+/* In the player modal the range bar is re-homed into the summary's
+   value row as its last flex child (player_modal.js). Tasteful pass
+   (Kaedon, 2026-11-04): the bar reads as ONE quiet segmented control
+   anchored to the value row's right edge, hairline border and
+   dividers, active segment a light accent tint instead of the solid
+   accent fill, so the control defers to the value. Layout pass
+   (Kaedon, 2026-12-18): the control is compact and content-sized
+   (about 28px tall) on the value row itself. Scoped to .pm-vh-summary,
+   which only exists in the modal; the standalone sibling rule above
+   stays for the fallback where the summary is unpopulated, and
+   Compare / the player page keep the shared pill style. */
 .pm-vh-summary .pvc-range-bar {
     margin: 0 0 0 auto;
     flex-wrap: nowrap;
     align-self: center;
+    flex-shrink: 1;
+    min-width: 0;
     gap: 0;
     border: 1px solid var(--border);
     border-radius: 8px;
@@ -25115,8 +25127,13 @@ ins.adsbygoogle[data-ad-status="unfilled"] {
     border: none;
     border-radius: 0;
     background: transparent;
-    padding: 6px 10px;
+    padding: 5px 9px;
     font-size: 12px;
+    line-height: 1.35;
+    /* Compact control: beats the shared 40px mobile tap-height floor
+       for .otc-day-filter, which would balloon this bar. */
+    min-height: 28px;
+    white-space: nowrap;
     color: var(--text-muted);
 }
 .pm-vh-summary .pvc-range-btn + .pvc-range-btn {
@@ -25132,26 +25149,41 @@ ins.adsbygoogle[data-ad-status="unfilled"] {
     border-color: transparent;
 }
 
-/* Value-history "momentum" summary -- sits between the section header and the
-   chart. Answers the direction/magnitude of the move (range-aware) before the
-   eye reaches the curve. Built in player_modal.js updateSummary(). */
-.pm-vh-summary {
-    display: flex;
-    align-items: flex-end;
-    gap: 14px;
-    flex-wrap: nowrap;
-    margin: 0 0 12px;
+/* Tight header cluster (Kaedon, 2026-12-18): inside the Overview
+   value-history block the section header sits closer to the summary
+   label, so header, label and value row read as one cluster. Scoped
+   to .pm-ov-value; other section headers keep the shared rhythm. */
+.pm-ov-value .pm-section-header {
+    margin-bottom: 6px;
 }
-.pm-vh-now {
+
+/* Value-history "momentum" summary -- sits between the section header and
+   the chart. Answers the direction/magnitude of the move (range-aware)
+   before the eye reaches the curve. Built in player_modal.js
+   updateSummary(). Layout (Kaedon, 2026-12-18): the label sits alone on
+   its own line, tight under the section header; below it one row holds
+   the big value, the stacked percent delta, and the compact range
+   control at the right edge. The row never wraps: on narrow screens
+   the control shrinks a step before anything else gives. */
+.pm-vh-summary {
     display: flex;
     flex-direction: column;
     gap: 2px;
+    margin: 0 0 12px;
+}
+.pm-vh-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: nowrap;
+    min-width: 0;
 }
 .pm-vh-now-lbl {
     font-size: 10px;
     font-weight: 700;
     letter-spacing: 0.06em;
     text-transform: uppercase;
+    white-space: nowrap;
     color: var(--text-muted);
 }
 .pm-vh-now-val {
@@ -25165,24 +25197,16 @@ ins.adsbygoogle[data-ad-status="unfilled"] {
 .pm-vh-move {
     display: flex;
     flex-direction: column;
-    gap: 5px;
+    gap: 1px;
     align-items: flex-start;
 }
-.pm-vh-move-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: nowrap;
-}
-/* Tasteful pass (Kaedon, 2026-11-04): the delta is plain colored
-   text on the value's baseline, not a tinted pill. This class is
+/* Percent-only delta (Kaedon, 2026-12-18): plain colored text, no
+   arrow, no absolute point change, not a tinted pill. This class is
    only used by the summary (player_modal.js updateSummary). */
 .pm-vh-delta {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    font-size: 14px;
+    font-size: 15px;
     font-weight: 700;
+    line-height: 1.15;
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
 }
@@ -25190,23 +25214,25 @@ ins.adsbygoogle[data-ad-status="unfilled"] {
 .pm-vh-delta.down { color: var(--loss); }
 .pm-vh-delta.flat { color: var(--text-muted); }
 .pm-vh-range {
-    font-size: 12px;
+    font-size: 11px;
     font-weight: 500;
+    line-height: 1.15;
+    white-space: nowrap;
     color: var(--text-muted);
 }
 @media (max-width: 768px) {
-    /* One line on phones too (Kaedon's call): everything tightens a
-       step so value, delta and the segmented control share the line. */
+    /* One row on phones too (Kaedon's call): value, stacked delta and
+       the segmented control share the row; the control tightens a
+       step so the row never wraps. */
     .pm-vh-now-val { font-size: 24px; }
-    .pm-vh-summary { gap: 10px; }
-    .pm-vh-delta { font-size: 13px; }
-    .pm-vh-range { font-size: 11px; }
-    .pm-vh-move-row { gap: 6px; }
+    .pm-vh-row { gap: 10px; }
+    .pm-vh-delta { font-size: 14px; }
     .pm-vh-summary .pvc-range-btn { padding: 5px 7px; font-size: 11px; }
 }
 @media (max-width: 380px) {
     .pm-vh-now-val { font-size: 23px; }
-    .pm-vh-summary .pvc-range-btn { padding: 5px 6px; }
+    .pm-vh-row { gap: 8px; }
+    .pm-vh-summary .pvc-range-btn { padding: 4px 6px; font-size: 11px; }
 }
 
 /* Hand-built SVG value-history chart (BRValueChart in app.js): tooltip card
@@ -26591,7 +26617,7 @@ td.t-g, td.t-o, td.t-r { font-weight: 700; }
     display: grid;
     grid-template-columns: 1.2fr 1fr 1fr;
     gap: 0;
-    margin-bottom: 10px;
+    margin-bottom: 16px;
     /* One-line strip (hero-strip spec): the row itself is the card --
        surface, border and radius live here, cells sit inside it divided
        by hairlines instead of each being its own box. */
@@ -27858,10 +27884,19 @@ a.pm-avail-row:hover { background: var(--card); }
 .pm-recent-skel-opp { width: 32px; height: 13px; }
 
 /* ── Player modal Overview: two-column body (main + right rail) ────────── */
-.pm-ov-cols { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 12px; align-items: start; }
+/* ONE spacing value through the whole Overview (Kaedon, 2026-12-18):
+   --pm-ov-gap is the only gap between cards and sections here, in the
+   main column and the rail alike, on desktop and phone. The columns
+   use it as their grid gap, the rail cards carry it as their bottom
+   margin, the main column's dividers split it (half above the line,
+   half below), and the flattened phone column gives every ordered
+   block after the first this much top margin. */
+.pm-ov-cols { --pm-ov-gap: 16px; display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: var(--pm-ov-gap); align-items: start; }
 .pm-ov-main, .pm-ov-rail { min-width: 0; }
 .pm-ov-rail { display: flex; flex-direction: column; }
 .pm-ov-recent .pm-section-divider:first-child { display: none; }
+.pm-ov-main .pm-section-divider { margin: 8px 0; }
+.pm-ov-main .pm-adp-block { margin-top: 16px; }
 /* Overview rail panels (declutter spec): ONE quiet treatment for every
    rail section -- Profile, Playoff, Role, Availability, In this league,
    Recent News. Row surface, hairline border, shared padding; the sections'
@@ -27869,7 +27904,7 @@ a.pm-avail-row:hover { background: var(--card); }
 .pm-ov-rail .pm-playoff-card, .pm-ov-rail .pm-ov-role, .pm-ov-rail .pm-avail,
 .pm-ov-rail .pm-inleague, .pm-ov-rail .pm-news-section, .pm-ov-rail .pm-ov-profile {
   background: var(--row); border: 1px solid var(--border); border-radius: var(--radius);
-  padding: 12px 14px; margin-bottom: 10px;
+  padding: 12px 14px; margin-bottom: 16px;
 }
 .pm-ov-rail .pm-section-divider { display: none; }
 .pm-ov-role[hidden] { display: none; }
@@ -27910,7 +27945,10 @@ a.pm-avail-row:hover { background: var(--card); }
      under the hero. align-items must reset to stretch here: the desktop
      grid's align-items: start otherwise carries into the flex column
      and every card shrinks to its content width. */
-  .pm-ov-cols { display: flex; flex-direction: column; align-items: stretch; }
+  /* gap: 0 here: with both columns display:contents, the container's
+     gap would stack on top of the blocks' own top margins and double
+     every space. The margins carry the one uniform gap on phone. */
+  .pm-ov-cols { display: flex; flex-direction: column; align-items: stretch; gap: 0; }
   .pm-ov-main, .pm-ov-rail { display: contents; }
   .pm-ov-recent { order: 1; }
   .pm-ov-value { order: 2; }
@@ -27924,6 +27962,18 @@ a.pm-avail-row:hover { background: var(--card); }
   .pm-ov-inleague { order: 6; }
   .pm-avail { order: 7; }
   .pm-ov-news { order: 8; }
+  /* Uniform gap in the flattened column (same --pm-ov-gap value): the
+     rail cards' desktop bottom margins would double up against the
+     next block here, so they zero out and every block after the
+     first carries the gap as its top margin instead. The value
+     block's gap comes from its divider (8px above and below the
+     line) and the ADP block from its own scoped top margin. */
+  .pm-ov-rail .pm-playoff-card, .pm-ov-rail .pm-ov-role, .pm-ov-rail .pm-avail,
+  .pm-ov-rail .pm-inleague, .pm-ov-rail .pm-news-section, .pm-ov-rail .pm-ov-profile {
+    margin-bottom: 0;
+  }
+  .pm-ov-profile, .pm-ov-playoff, .pm-ov-role,
+  .pm-ov-inleague, .pm-avail, .pm-ov-news { margin-top: 16px; }
 }
 
 /* ── Rookie tab: mock layout (hero row, components card, right stack) ──── */
@@ -29856,13 +29906,15 @@ tr.team-clickable {
 
     /* Push content below the absolutely-positioned buttons. Bottom padding
        lives here now: the header's own bottom padding is 0 so the headshot
-       can sit flush on the tab bar. */
+       can sit flush on the tab bar. The title text anchors to the bottom
+       of the header (flex-end), aligned with the headshot's bottom edge
+       instead of floating mid-header (Kaedon, 2026-12-18). */
     .player-modal-title-section {
         padding-top: 44px;
         padding-right: 35px;
-        padding-bottom: 12px;
+        padding-bottom: 10px;
         gap: 0;
-        align-items: flex-start;
+        align-items: flex-end;
         flex: 1;
         min-width: 0;
     }
@@ -29873,17 +29925,22 @@ tr.team-clickable {
         width: 100%;
     }
 
-    /* Headshot: fills the full header height on phone, its bottom edge
-       flush with the tab bar below (the header stretches it; no floating
-       56px square with dead space under it). */
+    /* Headshot: its bottom edge sits flush with the tab bar below.
+       The box is wide and short (120x95, close to the ESPN source's
+       600x436 shape) instead of the old tall 88px column, which
+       cropped about 44% of the photo's width off the sides with
+       object-fit: cover; now the crop is only a slight side trim
+       (Kaedon, 2026-12-18). The container bottom-aligns the box so
+       the flush bottom survives the fixed height. */
     .player-modal-headshot-container {
         display: flex;
+        align-items: flex-end;
         flex-shrink: 0;
     }
 
     .player-modal-headshot {
-        width: 88px;
-        height: 100%;
+        width: 120px;
+        height: 95px;
         border-radius: 0;
         object-fit: cover;
         object-position: top;
@@ -29922,11 +29979,13 @@ tr.team-clickable {
         padding: 12px;
     }
 
-    /* Make chart responsive */
+    /* Chart card keeps the modal body padding like every sibling
+       card (Category, Playoff Schedule): no negative-margin bleed
+       past the body's 12px sides (Kaedon, 2026-12-18). The SVG
+       redraws itself at the container's real width, so no
+       horizontal scroll is needed. */
     .player-modal-chart-container {
-        margin: 0 -12px;
-        padding: 0 12px;
-        overflow-x: auto;
+        margin: 0;
     }
 
     /* Make game log table scrollable */
@@ -39036,7 +39095,7 @@ button:disabled {
     flex-wrap: wrap;
     align-items: center;
     gap: 8px;
-    margin: 0 0 10px;
+    margin: 0 0 16px;
 }
 
 .pm-trades-toggle-btn {

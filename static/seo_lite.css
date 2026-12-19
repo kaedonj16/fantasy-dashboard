@@ -2751,7 +2751,7 @@ input[type="search"] {
     display: grid;
     grid-template-columns: 1.2fr 1fr 1fr;
     gap: 0;
-    margin-bottom: 10px;
+    margin-bottom: 16px;
     /* One-line strip (hero-strip spec): the row itself is the card --
        surface, border and radius live here, cells sit inside it divided
        by hairlines instead of each being its own box. */

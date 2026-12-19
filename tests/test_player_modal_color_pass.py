@@ -80,13 +80,18 @@ def test_adp_left_stock():
 
 def test_mobile_headshot_flush_with_tab_bar():
     # The mobile header block: no bottom padding, stretched items, and the
-    # headshot fills the header height.
-    start = CSS.find("/* Headshot: fills the full header height on phone")
+    # headshot's bottom edge flush with the tab bar. The box used to be a
+    # tall 88px-wide, full-height column that cropped about 44% of the
+    # wide ESPN photo's width off the sides; it is now a wide, short
+    # 120x95 box close to the source's shape (Kaedon, 2026-12-18), and
+    # its container bottom-aligns it so the flush bottom survives the
+    # fixed height.
+    start = CSS.find("/* Headshot: its bottom edge sits flush with the tab bar below.")
     assert start > 0
     block = CSS[start - 2600:start + 900]
     header_rule = re.search(r"\.player-modal-header \{(.*?)\}", block, re.S)
     assert header_rule and "padding: 10px 12px 0;" in header_rule.group(1)
     assert "align-items: stretch;" in header_rule.group(1)
     shot_rule = re.search(r"\.player-modal-headshot \{(.*?)\}", CSS[start:start + 900], re.S)
-    assert shot_rule and "height: 100%;" in shot_rule.group(1)
-    assert "width: 88px;" in shot_rule.group(1)
+    assert shot_rule and "height: 95px;" in shot_rule.group(1)
+    assert "width: 120px;" in shot_rule.group(1)
