@@ -27759,25 +27759,25 @@ td.t-g, td.t-o, td.t-r { font-weight: 700; }
     line-height: 20px; text-align: center; }
 
 /* Player modal "In this league" acquisition/ownership timeline. */
-/* Player modal Start/Sit verdict line: one slim line of text on the modal
-   surface -- verdict + plain slot + the reason's facts divided by hairlines.
-   No filled box, no tint, no pills (declutter spec; the boxed strip with its
-   slot/grade pills read too thick and wrapped to two rows). */
-.pm-ss-strip { display: flex; align-items: center; gap: 4px 8px; flex-wrap: wrap; padding: 2px 2px 7px; margin: 0 0 8px; border-bottom: 1px solid var(--border); font-size: 13px; line-height: 1.3; }
+/* Player modal Start/Sit verdict: two quiet rows of text on the modal
+   surface -- verdict + plain slot with the compare link on row 1, short
+   Score / Proj / matchup fragments on row 2. No filled box, no tint, no
+   pills, no reason sentences (cleanup spec; the one wrapping sentence of
+   facts read clunky and tall). */
+.pm-ss-strip { padding: 2px 2px 9px; margin: 0 0 8px; border-bottom: 1px solid var(--border); font-size: 14px; line-height: 1.35; }
 .pm-ss-strip[hidden] { display: none; }
-.pm-ss-verdict { font-size: 15px; font-weight: 800; color: var(--text); white-space: nowrap; }
+.pm-ss-strip.pm-ss-na { display: flex; align-items: baseline; gap: 8px; }
+.pm-ss-row1 { display: flex; align-items: baseline; gap: 8px; }
+.pm-ss-verdict { font-size: 15px; font-weight: 600; color: var(--text); white-space: nowrap; }
 .pm-ss-start .pm-ss-verdict { color: var(--win); }
 .pm-ss-bench .pm-ss-verdict { color: color-mix(in srgb, var(--warning) 72%, var(--text)); }
-.pm-ss-slot { font-weight: 700; color: var(--text); white-space: nowrap; }
-.pm-ss-sep { width: 1px; height: 12px; background: var(--border); flex: none; }
-.pm-ss-why { color: var(--muted, var(--text-muted)); }
-.pm-ss-why b { color: var(--text); font-weight: 700; }
-.pm-ss-text { color: var(--muted, var(--text-muted)); }
-.pm-ss-link { margin-left: auto; color: var(--accent); font-weight: 600; font-size: 13px; text-decoration: none; white-space: nowrap; }
+.pm-ss-slot { font-size: 15px; color: var(--text); white-space: nowrap; }
+.pm-ss-frags { display: flex; align-items: baseline; gap: 8px; margin-top: 6px; color: var(--muted, var(--text-muted)); font-size: 14px; flex-wrap: wrap; }
+.pm-ss-frags b { color: var(--text); font-weight: 600; }
+.pm-ss-dot { flex: none; }
+.pm-ss-text { color: var(--muted, var(--text-muted)); font-size: 13px; }
+.pm-ss-link { margin-left: auto; color: var(--info); font-weight: 600; font-size: 13px; text-decoration: none; white-space: nowrap; }
 .pm-ss-link:hover { text-decoration: underline; }
-@media (max-width: 640px) {
-  .pm-ss-strip { gap: 4px 6px; }
-}
 .pm-inleague-list { display: flex; flex-direction: column; gap: 2px; }
 .pm-inleague-row { display: flex; align-items: baseline; gap: 9px; font-size: 13px; padding: 5px 0; }
 .pm-inleague-text { color: var(--text); }
