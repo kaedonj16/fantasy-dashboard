@@ -1,14 +1,14 @@
-"""Player modal Start/Sit strip: the slim verdict line (declutter, 2026-11-03).
+"""Player modal Start/Sit strip: two quiet rows (cleanup, 2026-12-19).
 
-The old strip was a tinted, bordered box with slot + grade pills; with the
-long reason it wrapped to ~61px (+12px margin) in the modal. The approved
-declutter replaces it with one line of text on the modal surface: verdict
-word in its tone color, the slot as plain bold text, the reason's facts as
-separate segments divided by hairline rules, and the Compare deep-link as
-a plain text link. No fill, no border box, no pills -- the grade chip is
-dropped entirely (it was not in the approved mock). A typical two-fact
-verdict measures 29.5px tall, 37.5px including its bottom margin, in a
-local render of the real stylesheet (844px modal content width).
+The old strip was one wrapping sentence of the reason's facts divided by
+hairlines; it read clunky and tall. The approved cleanup replaces it with
+two rows of plain text on the modal surface: row 1 is the verdict word in
+its tone color + the slot as plain text, with the Compare deep-link at
+the right in sky; row 2 is short fragments (Score / Proj / matchup rank)
+built from the endpoint's structured fields. The reason's lineup-context
+sentences (top score in lineup, bench gap) are not rendered at all. No
+fill, no border box, no pills, no grade chip -- a single bottom hairline
+separates the strip from the scoring toggles.
 """
 from __future__ import annotations
 
@@ -45,13 +45,17 @@ def test_strip_builder_has_no_pills_or_grade():
     # The grade chip is gone from the strip entirely.
     assert "pm-ss-grade" not in fn
     assert "d.grade" not in fn
-    # The reason's facts render as hairline-divided segments.
-    assert "split(' · ')" in fn
-    assert "pm-ss-sep" in fn
+    # Two rows: verdict row + fragments row, from structured fields.
+    assert "pm-ss-row1" in fn
+    assert "pm-ss-frags" in fn
+    assert "d.score != null" in fn and "d.proj != null" in fn
+    assert "d.def_rank && d.opp" in fn
+    # The old hairline-segment rendering is gone from the primary path.
+    assert "pm-ss-sep" not in fn
     # Verdict + plain-text slot + the Compare deep-link survive.
     assert "pm-ss-verdict" in fn
     assert "pm-ss-slot" in fn
-    assert "Compare in Start/Sit" in fn
+    assert "Compare in Start/Sit ›" in fn
 
 
 def test_strip_css_is_a_line_not_a_box():
@@ -63,9 +67,13 @@ def test_strip_css_is_a_line_not_a_box():
     # The slot is plain text now: no pill padding/border of its own.
     slot = _css_rule(".pm-ss-slot")
     assert "padding" not in slot and "border" not in slot
-    # Dead pill styles are gone; the hairline divider exists.
+    # Dead pill/divider styles are gone; the two-row styles exist.
     assert ".pm-ss-grade" not in CSS
-    assert ".pm-ss-sep {" in CSS
+    assert ".pm-ss-sep {" not in CSS
+    assert ".pm-ss-row1 {" in CSS
+    assert ".pm-ss-frags {" in CSS
+    # The link is sky and semibold.
+    assert ".pm-ss-link { margin-left: auto; color: var(--info);" in CSS
     # Verdict tone colors are unchanged.
     assert ".pm-ss-start .pm-ss-verdict { color: var(--win); }" in CSS
     assert ".pm-ss-bench .pm-ss-verdict" in CSS
@@ -76,7 +84,7 @@ def test_strip_css_is_a_line_not_a_box():
 # ---------------------------------------------------------------------------
 
 @pytest.mark.skipif(os.environ.get("SKIP_NODE") == "1", reason="node skipped")
-def test_strip_renders_slim_line_node():
+def test_strip_renders_two_rows_node():
     if shutil.which("node") is None:
         pytest.skip("Node.js not available")
     harness = (
@@ -88,10 +96,11 @@ def test_strip_renders_slim_line_node():
         + _strip_fn() + "\n"
         "var cases = [\n"
         "  { name: 'start', payload: { state: 'ok', tone: 'start', verdict: 'Start',\n"
-        "      slot: 'WR1', grade: 92, compare: true,\n"
-        "      reason: 'Projects 19.6 · top WR score in your lineup · bench WR projects 9.4 lower · IND allows the 2nd most points to WRs' } },\n"
+        "      slot: 'WR1', compare: true, score: 22.96, proj: 17.7,\n"
+        "      opp: 'WAS', def_rank: 9, pos: 'WR',\n"
+        "      reason: 'Projects 17.7 · top WR score in your lineup · bench WR projects 10.4 lower · WAS allows the 9th most points to WRs' } },\n"
         "  { name: 'would-start', payload: { state: 'ok', tone: 'start', verdict: 'Would start for you',\n"
-        "      slot: 'WR2', compare: true,\n"
+        "      slot: 'WR2', compare: true, proj: 18.1, opp: 'KC', def_rank: 3, pos: 'WR',\n"
         "      reason: \"Projects 18.1 vs your WR2's 11.4 · KC allows the 3rd most points to WRs\" } },\n"
         "  { name: 'bench', payload: { state: 'ok', tone: 'bench', verdict: 'Bench',\n"
         "      slot: 'WR3', compare: true, reason: 'Projects 12.3 · your starters project more' } },\n"
@@ -114,24 +123,26 @@ def test_strip_renders_slim_line_node():
         "  var s = results['start'];\n"
         "  chk(s && s.hidden === false, 'start: strip shows');\n"
         "  chk(s.cls === 'pm-ss-strip pm-ss-start', 'start: tone class');\n"
+        "  chk(s.html.indexOf('pm-ss-row1') >= 0, 'start: verdict row');\n"
         "  chk(s.html.indexOf('>Start<') >= 0, 'start: verdict');\n"
         "  chk(s.html.indexOf('>WR1<') >= 0, 'start: slot');\n"
-        "  chk(s.html.indexOf('Projects <b>19.6</b>') >= 0, 'start: projection fact');\n"
-        "  chk(s.html.indexOf('top WR score in your lineup') >= 0, 'start: top-score fact');\n"
-        "  chk(s.html.indexOf('bench WR projects <b>9.4</b> lower') >= 0, 'start: bench-gap fact');\n"
-        "  chk(s.html.indexOf('IND allows the <b>2</b>nd most points to WRs') >= 0, 'start: matchup fact');\n"
-        "  chk(s.html.indexOf('pm-ss-sep') >= 0, 'start: hairline separators');\n"
-        "  chk(s.html.indexOf('Compare in Start/Sit') >= 0, 'start: compare link');\n"
+        "  chk(s.html.indexOf('Score 22.96') >= 0, 'start: score fragment');\n"
+        "  chk(s.html.indexOf('Proj 17.7') >= 0, 'start: proj fragment');\n"
+        "  chk(s.html.indexOf('WAS #9 vs WRs') >= 0, 'start: matchup fragment');\n"
+        "  chk(s.html.indexOf('top WR score in your lineup') < 0, 'start: lineup-context fact dropped');\n"
+        "  chk(s.html.indexOf('bench WR projects') < 0, 'start: bench-gap fact dropped');\n"
+        "  chk(s.html.indexOf('pm-ss-sep') < 0, 'start: no hairline separators');\n"
+        "  chk(s.html.indexOf('Compare in Start/Sit ›') >= 0, 'start: compare link');\n"
         "  chk(s.html.indexOf('tab=startsit&guest=4242') >= 0, 'start: deep link');\n"
         "  chk(s.html.indexOf('pm-ss-grade') < 0, 'start: no grade pill');\n"
-        "  chk(s.html.indexOf('>92<') < 0, 'start: grade value not rendered');\n"
         "  var w = results['would-start'];\n"
         "  chk(w.html.indexOf('Would start for you') >= 0, 'guest: verdict');\n"
-        "  chk(w.html.indexOf(\"Projects <b>18.1</b> vs your WR<b>2</b>'s <b>11.4</b>\") >= 0, 'guest: vs fact');\n"
-        "  chk(w.html.indexOf('KC allows the <b>3</b>rd most points to WRs') >= 0, 'guest: matchup fact');\n"
+        "  chk(w.html.indexOf('Proj 18.1') >= 0, 'guest: proj fragment');\n"
+        "  chk(w.html.indexOf('KC #3 vs WRs') >= 0, 'guest: matchup fragment');\n"
         "  var b = results['bench'];\n"
         "  chk(b.cls === 'pm-ss-strip pm-ss-bench', 'bench: tone class');\n"
         "  chk(b.html.indexOf('>Bench<') >= 0 && b.html.indexOf('>WR3<') >= 0, 'bench: verdict + slot');\n"
+        "  chk(b.html.indexOf('Projects <b>12.3</b>') >= 0, 'bench: fragment-less payload falls back to reason');\n"
         "  var u = results['unavailable'];\n"
         "  chk(u.cls === 'pm-ss-strip pm-ss-na', 'unavailable: class');\n"
         "  chk(u.html.indexOf('On bye in Week 9') >= 0, 'unavailable: text kept');\n"
@@ -142,7 +153,7 @@ def test_strip_renders_slim_line_node():
         "run(0);\n"
     )
     with tempfile.TemporaryDirectory() as td:
-        fp = os.path.join(td, "strip_slim_check.js")
+        fp = os.path.join(td, "strip_two_row_check.js")
         with open(fp, "w", encoding="utf-8") as fh:
             fh.write(harness)
         res = subprocess.run(["node", fp], capture_output=True, text=True, timeout=15)

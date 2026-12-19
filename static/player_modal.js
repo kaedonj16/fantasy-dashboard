@@ -3188,7 +3188,7 @@ function _pmLoadStartSitStrip(playerId, data, leagueId, platform, season) {
       if (d.compare) {
         var href = '/' + encodeURIComponent(platform || 'sleeper') + '/' + encodeURIComponent(season || '')
           + '/' + encodeURIComponent(leagueId) + '/waivers?tab=startsit&guest=' + encodeURIComponent(playerId);
-        link = '<a class="pm-ss-link" href="' + href + '">Compare in Start/Sit</a>';
+        link = '<a class="pm-ss-link" href="' + href + '">Compare in Start/Sit ›</a>';
       }
       if (d.state === 'unavailable') {
         el.className = 'pm-ss-strip pm-ss-na';
@@ -3198,16 +3198,30 @@ function _pmLoadStartSitStrip(playerId, data, leagueId, platform, season) {
       }
       if (d.state !== 'ok') return;
       el.className = 'pm-ss-strip ' + (d.tone === 'start' ? 'pm-ss-start' : 'pm-ss-bench');
-      // Slim verdict line (declutter spec): verdict + slot as plain text,
-      // then the reason's facts as separate segments divided by hairlines.
-      // No pills, no grade chip, no filled box. The endpoint's reason is
-      // already " · "-joined, so splitting it into segments loses nothing.
-      var _ssItems = ['<span class="pm-ss-verdict">' + esc(d.verdict || '') + '</span>'
-        + (d.slot ? '<span class="pm-ss-slot">' + esc(d.slot) + '</span>' : '')];
-      String(d.reason || '').split(' · ').forEach(function(part) {
-        if (part) _ssItems.push('<span class="pm-ss-why">' + why(part) + '</span>');
-      });
-      el.innerHTML = _ssItems.join('<span class="pm-ss-sep" aria-hidden="true"></span>') + link;
+      // Two quiet rows (cleanup spec): verdict + slot as plain text with
+      // the compare link on row 1, then short Score / Proj / matchup
+      // fragments on row 2. No pills, no filled box, and none of the
+      // reason's lineup-context sentences. Falls back to the reason
+      // segments when an older payload carries no fragments.
+      function fmt(n) { return String(Math.round(Number(n) * 100) / 100); }
+      var frags = [];
+      if (d.score != null) frags.push('Score ' + esc(fmt(d.score)));
+      if (d.proj != null) frags.push('Proj ' + esc(fmt(d.proj)));
+      if (d.def_rank && d.opp) frags.push(esc(d.opp) + ' #' + esc(d.def_rank) + ' vs ' + esc(d.pos || '') + 's');
+      var row2;
+      if (frags.length) {
+        row2 = '<div class="pm-ss-frags">' + frags.map(function(f) { return '<span class="pm-ss-frag">' + f + '</span>'; }).join('<span class="pm-ss-dot">·</span>') + '</div>';
+      } else {
+        var _ssItems = [];
+        String(d.reason || '').split(' · ').forEach(function(part) {
+          if (part) _ssItems.push('<span class="pm-ss-frag">' + why(part) + '</span>');
+        });
+        row2 = '<div class="pm-ss-frags">' + _ssItems.join('<span class="pm-ss-dot">·</span>') + '</div>';
+      }
+      el.innerHTML = '<div class="pm-ss-row1"><span class="pm-ss-verdict">' + esc(d.verdict || '') + '</span>'
+        + (d.slot ? '<span class="pm-ss-slot">' + esc(d.slot) + '</span>' : '')
+        + link + '</div>'
+        + row2;
       el.hidden = false;
     })
     .catch(function() { if (timer) clearTimeout(timer); });

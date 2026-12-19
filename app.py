@@ -22166,6 +22166,25 @@ def api_player_startsit_strip():
                        "slot": f"{row_pos}{_rank}" if _rank else row_pos,
                        "reason": " · ".join(_parts)}
 
+    if out.get("state") == "ok":
+        # Structured fragments for the modal's two-row strip: it renders
+        # Score / Proj / matchup-rank pieces, not the reason sentences.
+        try:
+            _score = round(float(row.get("start_score")), 2)
+        except (TypeError, ValueError):
+            _score = None
+        try:
+            _dr = int(row.get("def_rank") or 0)
+        except (TypeError, ValueError):
+            _dr = 0
+        out.update({
+            "score": _score,
+            "proj": row.get("proj_pts"),
+            "opp": str(row.get("opponent_team") or "").upper() if 0 < _dr <= 10 else "",
+            "def_rank": _dr if 0 < _dr <= 10 else None,
+            "pos": row_pos,
+        })
+
     if len(_SS_STRIP_CACHE) > 512:
         _SS_STRIP_CACHE.clear()
     _SS_STRIP_CACHE[_ckey] = (time.monotonic(), out)
