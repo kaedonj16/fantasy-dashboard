@@ -1,9 +1,12 @@
 import logging
 from datetime import date, datetime, timezone
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 from typing import Optional
 from dotenv import load_dotenv
@@ -20,7 +23,9 @@ from utils.paths import DATA_DIR, CACHE_DIR, ROOT_DIR
 # This tuple is ALSO the CRON_ONLY validator list: main() runs NOTHING when
 # CRON_ONLY names a step missing here, so EVERY step name passed to
 # _run_step in main() must be registered below (guarded by
-# tests/test_cron_steps_registry.py). Order matches the run order in main().
+# tests/test_cron_steps_registry.py). Order is the pre-parallel serial run
+# order; main() now groups the steps into dependency lanes (see
+# _run_lane_group) whose within-lane order matches this list.
 CRON_STEPS = (
     "refresh_current_nfl_teams",
     "build_daily_data",
@@ -253,6 +258,14 @@ def _wls_fresh() -> bool:
 # individual steps fail but the process itself survives.
 _FAILED_STEPS: list = []
 
+# Serializes the parent-process bookkeeping that parallel lane threads
+# share: _FAILED_STEPS appends and pipeline_health.json writes (a
+# read-modify-write merge - concurrent writers would lose entries).
+# Step subprocesses always run OUTSIDE this lock; only the fast
+# record-keeping is serialized. RLock because _record_step_failure
+# calls record_pipeline_health while already holding it.
+_BOOKKEEPING_LOCK = threading.RLock()
+
 
 class _CronStepFailures(Exception):
     """Aggregated per-step failures, for the end-of-run failure email."""
@@ -293,32 +306,99 @@ def _run_step(code: str, step_name: str, timeout: int = 3600) -> bool:
         print(f"[cron] CRON_ONLY={_only} - skipping {step_name}")
         return True
     print(f"[cron] -> {step_name}")
+    _t0 = time.monotonic()
     try:
         result = subprocess.run(
             [sys.executable, "-c", code],
             timeout=timeout,
             env=os.environ.copy(),
         )
+        _elapsed = time.monotonic() - _t0
         if result.returncode != 0:
             reason = f"exited with code {result.returncode}"
             print(f"[cron] {step_name} {reason}")
-            _FAILED_STEPS.append((step_name, reason))
-            record_pipeline_health(step_name, "error")
+            _record_step_failure(step_name, reason, "error")
+            print(f"[cron] <- {step_name} failed in {_elapsed:.1f}s")
             return False
-        record_pipeline_health(step_name, "ok")
+        with _BOOKKEEPING_LOCK:
+            record_pipeline_health(step_name, "ok")
+        print(f"[cron] <- {step_name} ok in {_elapsed:.1f}s")
         return True
     except subprocess.TimeoutExpired:
         reason = f"timed out after {timeout}s"
         print(f"[cron] {step_name} {reason}")
-        _FAILED_STEPS.append((step_name, reason))
-        record_pipeline_health(step_name, "timeout")
+        _record_step_failure(step_name, reason, "timeout")
         return False
     except Exception as e:
         reason = f"failed to launch: {e}"
         print(f"[cron] {step_name} {reason}")
-        _FAILED_STEPS.append((step_name, reason))
-        record_pipeline_health(step_name, "error")
+        _record_step_failure(step_name, reason, "error")
         return False
+
+
+def _record_step_failure(step_name: str, reason: str, status: str) -> None:
+    """Append to _FAILED_STEPS and record health as one atomic unit.
+
+    In parallel mode several lane threads can finish steps at the same
+    moment; without the lock, two health writes could interleave their
+    read-modify-write of pipeline_health.json and drop one step's row.
+    """
+    with _BOOKKEEPING_LOCK:
+        _FAILED_STEPS.append((step_name, reason))
+        record_pipeline_health(step_name, status)
+
+
+# ---------------------------------------------------------------------------
+# Parallel lane runner
+# ---------------------------------------------------------------------------
+# main() groups the steps into dependency lanes: steps inside a lane run
+# sequentially in the old serial order, lanes in the same stage run
+# concurrently (each step is already a subprocess, so a lane is just a
+# thread waiting on its subprocesses), and a stage fully finishes before
+# the next stage starts. A step failure stays fail-soft exactly as in
+# the serial job - _run_step records it and the lane moves on; only an
+# exception escaping a lane body itself (a guard bug, not a step
+# failure) aborts the run, propagated to the __main__ failure email
+# after the stage's other lanes drain, mirroring the serial job where
+# such an exception aborted all later steps.
+
+def _parallel_workers() -> int:
+    """Lane concurrency for the daily run (CRON_PARALLEL_WORKERS, default 3).
+
+    Sized for the 4-vCPU jobs box: most steps are I/O-bound subprocesses
+    (external fetches, DB upserts), and several steps parallelize
+    internally already (draft ADP crawl x10), so 3 lanes is the point of
+    diminishing returns. CRON_ONLY single-step runs always get 1: a
+    rescue run must behave exactly like the pre-parallel job, and every
+    non-target step self-skips in _run_step anyway.
+    """
+    if _cron_only_step() is not None:
+        return 1
+    try:
+        return max(1, int(os.environ.get("CRON_PARALLEL_WORKERS", "3")))
+    except ValueError:
+        return 3
+
+
+def _run_lane_group(lanes, workers: int, label: str) -> None:
+    """Run one stage: its lanes concurrently (bounded), then a barrier.
+
+    With workers <= 1 the lanes run in the calling thread in list order,
+    which is the serial fallback (and the CRON_ONLY path).
+    """
+    lanes = [fn for fn in lanes if fn is not None]
+    if not lanes:
+        return
+    _t0 = time.monotonic()
+    if workers <= 1 or len(lanes) == 1:
+        for fn in lanes:
+            fn()
+    else:
+        with ThreadPoolExecutor(max_workers=min(workers, len(lanes))) as pool:
+            futures = [pool.submit(fn) for fn in lanes]
+            for f in futures:
+                f.result()
+    print(f"[cron] {label} finished in {time.monotonic() - _t0:.1f}s")
 
 
 def record_pipeline_health(step_name: str, status: str, path: Optional[Path] = None) -> Path:
@@ -328,7 +408,16 @@ def record_pipeline_health(step_name: str, status: str, path: Optional[Path] = N
     can read it: the cron container's disk is invisible to the web container
     on Render. The mirror is best-effort and skipped silently when APP_URL or
     CRON_SECRET is unset (same vars as the cache-flush step).
+
+    Serialized under _BOOKKEEPING_LOCK: in parallel mode several lane
+    threads record health at once, and the underlying file write is a
+    read-modify-write merge that would lose rows if interleaved.
     """
+    with _BOOKKEEPING_LOCK:
+        return _record_pipeline_health_unlocked(step_name, status, path)
+
+
+def _record_pipeline_health_unlocked(step_name: str, status: str, path: Optional[Path] = None) -> Path:
     from utils.pipeline_health import write_step_health, health_path
 
     dest = path or health_path()
@@ -749,13 +838,38 @@ def main():
     if n_cleaned:
         print(f"[cron] Cleaned up {n_cleaned} old dated file(s)")
 
+
     # ------------------------------------------------------------------ #
-    # Step 0: Current NFL team affiliations (trades / FA / signings)      #
-    # Sleeper → players_index JSON (cron disk) + player_current_team DB   #
-    # (shared with web). Must run before usage/value builds so those      #
-    # snapshots stamp the post-trade team.                                #
+    # Parallel lanes (see _run_lane_group). The step blocks below are    #
+    # grouped into lanes whose WITHIN-lane order is exactly the old      #
+    # serial order; lanes in a stage run concurrently and a stage must   #
+    # finish before the next starts. Grouping, by dependency:            #
+    #   prelude (serial): team refresh + vendor/usage build - the        #
+    #     players index and vendor files almost every later step reads.  #
+    #   stage 1: values core (model -> snapshot -> DB values), metrics   #
+    #     (projections -> weekly/nflverse -> bundles), trade crawl,      #
+    #     rookie/CFBD lane, and two independent fetches.                 #
+    #   stage 2: WLS calibration (needs stage-1 values AND trades),      #
+    #     trade analytics (reads stage-1 player_values + crawl),         #
+    #     archetype/breakout (needs stage-1 advanced metrics),           #
+    #     historical warehouse (needs stage-1 weekly metrics).           #
+    #   final (serial): digest flush (after every notify step), the      #
+    #     failure report, churn scan, DB maintenance.                    #
+    # CRON_ONLY runs force one worker, so a single-step rescue run       #
+    # executes the lanes serially in stage order and every non-target    #
+    # step self-skips in _run_step, exactly like the old straight-line    #
+    # main().                                                            #
     # ------------------------------------------------------------------ #
-    _run_step("""
+    _trade_ctx = {"block_ran": False}
+
+    def _lane_prelude():
+        # ------------------------------------------------------------------ #
+        # Step 0: Current NFL team affiliations (trades / FA / signings)      #
+        # Sleeper → players_index JSON (cron disk) + player_current_team DB   #
+        # (shared with web). Must run before usage/value builds so those      #
+        # snapshots stamp the post-trade team.                                #
+        # ------------------------------------------------------------------ #
+        _run_step("""
 from dotenv import load_dotenv; load_dotenv()
 from data_building.updates.update_players import refresh_current_nfl_teams
 summary = refresh_current_nfl_teams()
@@ -770,45 +884,139 @@ print(
 )
 """, "refresh_current_nfl_teams")
 
-    # ------------------------------------------------------------------ #
-    # Step 1: Vendor data + usage table                                   #
-    # ------------------------------------------------------------------ #
-    if not force_rebuild and _vendor_values_fresh() and _usage_table_fresh():
-        print("[cron] Vendor + usage data already fresh today, skipping")
-    else:
-        _run_step(f"""
+        # ------------------------------------------------------------------ #
+        # Step 1: Vendor data + usage table                                   #
+        # ------------------------------------------------------------------ #
+        if not force_rebuild and _vendor_values_fresh() and _usage_table_fresh():
+            print("[cron] Vendor + usage data already fresh today, skipping")
+        else:
+            _run_step(f"""
 from dotenv import load_dotenv; load_dotenv()
 from data_building.build_daily_value_table import build_daily_data
 build_daily_data({season!r}, {week!r}, force={force_rebuild!r})
 """, "build_daily_data")
 
-    # ------------------------------------------------------------------ #
-    # Step 2: Weekly projections                                         #
-    # In-season (reg/post): refresh current + next week daily            #
-    # Offseason: refresh all 18 weeks, but only once per week            #
-    # ------------------------------------------------------------------ #
-    in_season = season_type in ("reg", "post")
-    if in_season:
-        _proj_weeks = sorted(set([week, min(week + 1, 18)]))
-        _proj_fresh = all(
-            _projection_file_fresh(Path(f"{CACHE_DIR}/projections/projections_s{season}_w{w}.json"))
-            for w in _proj_weeks
-        )
-    else:
-        _proj_weeks = list(range(1, 19))
-        _proj_fresh = all(
-            (
-                (p := Path(f"{CACHE_DIR}/projections/projections_s{season}_w{w}.json")).exists()
-                and p.stat().st_size >= 16
-                and (date.today() - date.fromtimestamp(p.stat().st_mtime)).days < 7
-            )
-            for w in _proj_weeks
-        )
+    def _lane_values_core():
+        # ------------------------------------------------------------------ #
+        # Step 5: Model values                                                #
+        # ------------------------------------------------------------------ #
+        if not force_rebuild and _model_values_fresh():
+            print("[cron] Model values already built today, skipping")
+        else:
+            # The board now anchors the top-5 average to 999.9 fresh each run (no basket
+            # EMA), with a per-player ±10% day-over-day clamp for stability — so there
+            # is no basket/headroom state to reset here anymore.
+            _run_step("""
+from dotenv import load_dotenv; load_dotenv()
+from data_building.build_daily_value_table import build_daily_model_values
+build_daily_model_values()
+""", "build_daily_model_values")
 
-    if _proj_fresh:
-        print(f"[cron] Projections already fresh ({'today' if in_season else 'this week'}), skipping")
-    else:
+        # ------------------------------------------------------------------ #
+        # Step 3b: EMA snapshot — always run so sf_value is always written   #
+        # even on days when model_values.json is already fresh (step 3       #
+        # skipped).  record_model_value_snapshot's min_change_pct guard      #
+        # skips rows whose values haven't moved, so double-running on model- #
+        # rebuild days is safe.                                               #
+        # ------------------------------------------------------------------ #
         _run_step(f"""
+from dotenv import load_dotenv; load_dotenv()
+from utils.utils import load_model_value_table
+from data_building.player_value_history import record_model_value_snapshot
+tbl = load_model_value_table(apply_calibration=False) or []
+n = record_model_value_snapshot(tbl, ema_alpha={_ema_alpha})
+print(f"[cron] EMA snapshot wrote {{n}} rows (value + sf_value + size variants)")
+""", "record_model_value_snapshot")
+
+        _run_step("""
+from dotenv import load_dotenv; load_dotenv()
+from utils.push_notifications import notify_value_drops
+notify_value_drops()
+print("[cron] Value drop notifications dispatched")
+""", "notify_value_drops")
+
+        _run_step("""
+from dotenv import load_dotenv; load_dotenv()
+from utils.push_notifications import notify_waiver_candidates, notify_playoff_odds
+notify_waiver_candidates()
+notify_playoff_odds()
+print("[cron] Waiver + playoff-odds notifications dispatched")
+""", "notify_waiver_playoff")
+
+        _run_step("""
+from dotenv import load_dotenv; load_dotenv()
+from utils.push_notifications import notify_top_movers
+notify_top_movers()
+print("[cron] Weekly top-movers notification dispatched (throttled to 7 days)")
+""", "notify_top_movers")
+
+        # The weekly-recap push is NOT sent from here: it moved to the dedicated
+        # weekly-recap-push Render cron (Tuesdays ~9am ET) so subscribers get it
+        # Tuesday morning, not at this job's ~4am ET run. notify_recap_ready's
+        # per-league app_state claims would dedupe an overlap anyway.
+        _run_step("""
+from dotenv import load_dotenv; load_dotenv()
+from utils.push_notifications import notify_matchup_preview, notify_standings_update
+notify_matchup_preview()
+notify_standings_update()
+print("[cron] Matchup/standings notifications dispatched")
+""", "notify_weekly_game")
+
+        # ------------------------------------------------------------------ #
+        # Step 4: Save player values to DB                                   #
+        # ------------------------------------------------------------------ #
+        if not hard_reset and _player_values_fresh():
+            print("[cron] Player values already saved to DB today, skipping")
+        else:
+            _run_step("""
+from dotenv import load_dotenv; load_dotenv()
+from data_building.update_player_values_with_rankings import update_player_values_with_rankings
+n = update_player_values_with_rankings()
+print(f"[cron] Saved {n} player values")
+""", "update_player_values_with_rankings")
+
+        # ------------------------------------------------------------------ #
+        # Step 4b: Sync EMA values from player_value_history → player_values #
+        # EMA-smoothed values from record_model_value_snapshot() (step 3)   #
+        # are copied into player_values.value_1qb, replacing the raw model  #
+        # values written by step 4.  Calibrated columns are cleared so the  #
+        # EMA values are immediately visible site-wide.                      #
+        # ------------------------------------------------------------------ #
+        _run_step("""
+from dotenv import load_dotenv; load_dotenv()
+from data_building.build_daily_value_table import sync_history_to_player_values
+n = sync_history_to_player_values()
+print(f"[cron] Synced {n} EMA values from player_value_history to player_values")
+""", "sync_ema_to_player_values")
+
+    def _lane_metrics():
+        # ------------------------------------------------------------------ #
+        # Step 2: Weekly projections                                         #
+        # In-season (reg/post): refresh current + next week daily            #
+        # Offseason: refresh all 18 weeks, but only once per week            #
+        # ------------------------------------------------------------------ #
+        in_season = season_type in ("reg", "post")
+        if in_season:
+            _proj_weeks = sorted(set([week, min(week + 1, 18)]))
+            _proj_fresh = all(
+                _projection_file_fresh(Path(f"{CACHE_DIR}/projections/projections_s{season}_w{w}.json"))
+                for w in _proj_weeks
+            )
+        else:
+            _proj_weeks = list(range(1, 19))
+            _proj_fresh = all(
+                (
+                    (p := Path(f"{CACHE_DIR}/projections/projections_s{season}_w{w}.json")).exists()
+                    and p.stat().st_size >= 16
+                    and (date.today() - date.fromtimestamp(p.stat().st_mtime)).days < 7
+                )
+                for w in _proj_weeks
+            )
+
+        if _proj_fresh:
+            print(f"[cron] Projections already fresh ({'today' if in_season else 'this week'}), skipping")
+        else:
+            _run_step(f"""
 from dotenv import load_dotenv; load_dotenv()
 from utils.utils import fetch_week_projections, save_week_projections
 for w in {_proj_weeks!r}:
@@ -820,29 +1028,29 @@ for w in {_proj_weeks!r}:
         print(f"[cron] Projections week {{w}}: empty fetch — left previous cache untouched")
 """, "fetch_weekly_projections")
 
-    # ------------------------------------------------------------------ #
-    # Step 2b: Pregame projection snapshot (waiver big-game detector).     #
-    # Save the current week's projections as the pregame baseline so an     #
-    # unexpected big game can be graded against what was expected going in, #
-    # never a number revised after kickoff. Idempotent: never overwrites an #
-    # existing snapshot for the week, so early-week runs win.               #
-    # ------------------------------------------------------------------ #
-    if in_season:
-        _run_step(f"""
+        # ------------------------------------------------------------------ #
+        # Step 2b: Pregame projection snapshot (waiver big-game detector).     #
+        # Save the current week's projections as the pregame baseline so an     #
+        # unexpected big game can be graded against what was expected going in, #
+        # never a number revised after kickoff. Idempotent: never overwrites an #
+        # existing snapshot for the week, so early-week runs win.               #
+        # ------------------------------------------------------------------ #
+        if in_season:
+            _run_step(f"""
 from dotenv import load_dotenv; load_dotenv()
 from dashboard_services.waiver_discoveries import save_pregame_snapshot
 n = save_pregame_snapshot({season!r}, {week!r})
 print(f"[cron] Pregame projection snapshot week {week}: {{n}} rows")
 """, "save_pregame_snapshot")
 
-    # Advanced Metrics dependency order:
-    # 1) completed-week caches are fetched above; 2) weekly usage;
-    # 3) weekly nflverse; 4) base season snapshot; 5) season aggregation.
-    # ------------------------------------------------------------------ #
-    # Step 4a: Weekly usage metrics (snap/target share per week)          #
-    # Powers usage risers, trend sparklines, and start/sit usage factor.  #
-    # ------------------------------------------------------------------ #
-    _run_step("""
+        # Advanced Metrics dependency order:
+        # 1) completed-week caches are fetched above; 2) weekly usage;
+        # 3) weekly nflverse; 4) base season snapshot; 5) season aggregation.
+        # ------------------------------------------------------------------ #
+        # Step 4a: Weekly usage metrics (snap/target share per week)          #
+        # Powers usage risers, trend sparklines, and start/sit usage factor.  #
+        # ------------------------------------------------------------------ #
+        _run_step("""
 from dotenv import load_dotenv; load_dotenv()
 from datetime import datetime
 from dashboard_services.api import get_nfl_state
@@ -867,9 +1075,9 @@ else:
 print(f"[cron] Weekly metrics: {n} rows upserted")
 """, "build_weekly_metrics")
 
-    # Per-week rows run daily. Providers publish on different schedules and a
-    # missed Tuesday deployment must not postpone Week 1 until the next week.
-    _run_step("""
+        # Per-week rows run daily. Providers publish on different schedules and a
+        # missed Tuesday deployment must not postpone Week 1 until the next week.
+        _run_step("""
 from dotenv import load_dotenv; load_dotenv()
 from datetime import datetime
 from dashboard_services.api import get_nfl_state
@@ -900,10 +1108,10 @@ wn = upsert_weekly_season(target_season, players_index, xfp_by_pw=xfp_weekly)
 print(f"[cron] nflverse weekly metrics: {wn} player-weeks for season {target_season}")
 """, "sync_nflverse_weekly_metrics")
 
-    # ------------------------------------------------------------------ #
-    # Step 4: Advanced metrics                                            #
-    # ------------------------------------------------------------------ #
-    _run_step(f"""
+        # ------------------------------------------------------------------ #
+        # Step 4: Advanced metrics                                            #
+        # ------------------------------------------------------------------ #
+        _run_step(f"""
 from dotenv import load_dotenv; load_dotenv()
 from datetime import datetime, date
 from dashboard_services.api import get_nfl_state
@@ -949,8 +1157,8 @@ except Exception as _e:
     print(f"[cron] Air yards + WOPR import failed: {{_e}}")
 """, "build_daily_advanced_metrics")
 
-    # ------------------------------------------------------------------ #
-    _run_step("""
+        # ------------------------------------------------------------------ #
+        _run_step("""
 from dotenv import load_dotenv; load_dotenv()
 from datetime import datetime
 from dashboard_services.api import get_nfl_state
@@ -972,21 +1180,21 @@ n = upsert_season(target_season, players_index, purge_pff=True)
 print(f"[cron] nflverse (NGS/FTN/EPA) season metrics: {n} rows for season {target_season}")
 """, "sync_nflverse_season_metrics")
 
-    # ------------------------------------------------------------------ #
-    # Step 4-nflverse: Free advanced metrics (NGS / FTN / pbp EPA)        #
-    # Season-aggregate metrics run daily (fast upsert).                   #
-    # Per-week rows run daily so delayed provider data is picked up promptly     #
-    # and the data doesn't change until the next week's games complete.   #
-    # Historical seasons are handled by a one-time manual backfill:       #
-    #   scripts.sync_nflverse_metrics --seasons ...                       #
-    # ------------------------------------------------------------------ #
-    # Step 4a1b: Detect unexpected big games for the completed week.       #
-    # Reuses the weekly metrics just built + the pregame snapshot and       #
-    # upserts discoveries idempotently, so the waiver surfaces read them    #
-    # cheaply instead of detecting on the request path.                     #
-    # ------------------------------------------------------------------ #
-    if season_type in ("reg", "post"):
-        _run_step(f"""
+        # ------------------------------------------------------------------ #
+        # Step 4-nflverse: Free advanced metrics (NGS / FTN / pbp EPA)        #
+        # Season-aggregate metrics run daily (fast upsert).                   #
+        # Per-week rows run daily so delayed provider data is picked up promptly     #
+        # and the data doesn't change until the next week's games complete.   #
+        # Historical seasons are handled by a one-time manual backfill:       #
+        #   scripts.sync_nflverse_metrics --seasons ...                       #
+        # ------------------------------------------------------------------ #
+        # Step 4a1b: Detect unexpected big games for the completed week.       #
+        # Reuses the weekly metrics just built + the pregame snapshot and       #
+        # upserts discoveries idempotently, so the waiver surfaces read them    #
+        # cheaply instead of detecting on the request path.                     #
+        # ------------------------------------------------------------------ #
+        if season_type in ("reg", "post"):
+            _run_step(f"""
 from dotenv import load_dotenv; load_dotenv()
 from datetime import datetime
 from dashboard_services.api import get_nfl_state
@@ -999,18 +1207,18 @@ _found = detect_week(_season, _target, status="final")
 print(f"[cron] Big-game discoveries s{{_season}}w{{_target}}: {{len(_found)}} surfaced")
 """, "detect_big_game_discoveries")
 
-    # ------------------------------------------------------------------ #
-    # Step 4a2: Per-week NFL team map (recent_team per player-week).       #
-    # Lets game logs show the opponent for the team a player was on THAT   #
-    # week, and the Advanced Metrics team filter match every team a        #
-    # traded player played for in a season (not just his current team).   #
-    # Backfills every season the game logs actually display (derived from  #
-    # the cached sleeper_stats files, ~2016+), so a traded veteran's older #
-    # seasons are correct too. Historical seasons build once (file guard); #
-    # the active season is rebuilt each run for new weeks / mid-season     #
-    # trades.                                                              #
-    # ------------------------------------------------------------------ #
-    _run_step("""
+        # ------------------------------------------------------------------ #
+        # Step 4a2: Per-week NFL team map (recent_team per player-week).       #
+        # Lets game logs show the opponent for the team a player was on THAT   #
+        # week, and the Advanced Metrics team filter match every team a        #
+        # traded player played for in a season (not just his current team).   #
+        # Backfills every season the game logs actually display (derived from  #
+        # the cached sleeper_stats files, ~2016+), so a traded veteran's older #
+        # seasons are correct too. Historical seasons build once (file guard); #
+        # the active season is rebuilt each run for new weeks / mid-season     #
+        # trades.                                                              #
+        # ------------------------------------------------------------------ #
+        _run_step("""
 from dotenv import load_dotenv; load_dotenv()
 import glob, os, re
 from datetime import datetime
@@ -1043,17 +1251,17 @@ for yr in sorted(set(seasons)):
 print("[cron] weekly team maps built/refreshed: %d" % built)
 """, "build_weekly_team_map")
 
-    # ------------------------------------------------------------------ #
-    # Step 4a3: One-time backfill of weekly target share by per-week team. #
-    # The incremental weekly-metrics build (4a) only rebuilds the latest   #
-    # weeks, so historical rows keep the old current-team target share -    #
-    # which is wrong for traded players and NULL when their team was blank  #
-    # at build time, dropping them from the target-share leaderboard. Force #
-    # a full rebuild of recent seasons ONCE (guarded by a marker) so the    #
-    # corrected per-week-team shares land. Runs after the team map (4a2) so  #
-    # mid-season trades resolve; falls back to season team otherwise.       #
-    # ------------------------------------------------------------------ #
-    _run_step("""
+        # ------------------------------------------------------------------ #
+        # Step 4a3: One-time backfill of weekly target share by per-week team. #
+        # The incremental weekly-metrics build (4a) only rebuilds the latest   #
+        # weeks, so historical rows keep the old current-team target share -    #
+        # which is wrong for traded players and NULL when their team was blank  #
+        # at build time, dropping them from the target-share leaderboard. Force #
+        # a full rebuild of recent seasons ONCE (guarded by a marker) so the    #
+        # corrected per-week-team shares land. Runs after the team map (4a2) so  #
+        # mid-season trades resolve; falls back to season team otherwise.       #
+        # ------------------------------------------------------------------ #
+        _run_step("""
 from dotenv import load_dotenv; load_dotenv()
 from datetime import datetime
 from dashboard_services.api import get_nfl_state
@@ -1082,12 +1290,12 @@ else:
     print("[cron] weekly target-share backfill complete: %d rows" % total)
 """, "backfill_weekly_target_share")
 
-    # The RZ source fix alone cannot repair stored historical snapshots. Run a
-    # targeted repair once; keep retrying if the provider has unavailable data.
-    # NOTE: the marker lives in Postgres (app_state), not a dotfile: Render's
-    # cron containers get a fresh ephemeral disk every run, so a cache/.done
-    # file never survives to the next run and this repair re-ran daily.
-    _run_step("""
+        # The RZ source fix alone cannot repair stored historical snapshots. Run a
+        # targeted repair once; keep retrying if the provider has unavailable data.
+        # NOTE: the marker lives in Postgres (app_state), not a dotfile: Render's
+        # cron containers get a fresh ephemeral disk every run, so a cache/.done
+        # file never survives to the next run and this repair re-ran daily.
+        _run_step("""
 from dotenv import load_dotenv; load_dotenv()
 from scripts.backfill_redzone_metrics import backfill_redzone_metrics
 from data_building.pipeline_markers import backfill_done, mark_backfill_done
@@ -1102,25 +1310,25 @@ else:
 """, "backfill_redzone_metrics")
 
 
-    # ------------------------------------------------------------------ #
-    # Step 4b: Defense-vs-position matchup ratings (z-scores)             #
-    # Powers the Schedule Assistant rankings / ease scores.               #
-    # Only rebuilt on Wednesdays during the regular/post season so each   #
-    # week's new game data is captured after the Tuesday final box-score  #
-    # update. Skipped entirely in the offseason.                          #
-    # ------------------------------------------------------------------ #
-    if not in_season:
-        print("[cron] Matchup ratings skipped - offseason")
-        record_pipeline_health("build_matchup_ratings", "skipped")
-    elif today_weekday != 2 and _cron_only_step() != "build_matchup_ratings":
-        # 0=Mon … 2=Wed … 6=Sun. A CRON_ONLY run naming this step is a
-        # deliberate manual trigger, so it bypasses the Wednesday gate
-        # (the offseason skip above still applies to it); scheduled runs
-        # keep the Wednesday cadence.
-        print(f"[cron] Matchup ratings skipped - not Wednesday (weekday={today_weekday})")
-        record_pipeline_health("build_matchup_ratings", "skipped")
-    else:
-        _run_step(f"""
+        # ------------------------------------------------------------------ #
+        # Step 4b: Defense-vs-position matchup ratings (z-scores)             #
+        # Powers the Schedule Assistant rankings / ease scores.               #
+        # Only rebuilt on Wednesdays during the regular/post season so each   #
+        # week's new game data is captured after the Tuesday final box-score  #
+        # update. Skipped entirely in the offseason.                          #
+        # ------------------------------------------------------------------ #
+        if not in_season:
+            print("[cron] Matchup ratings skipped - offseason")
+            record_pipeline_health("build_matchup_ratings", "skipped")
+        elif today_weekday != 2 and _cron_only_step() != "build_matchup_ratings":
+            # 0=Mon … 2=Wed … 6=Sun. A CRON_ONLY run naming this step is a
+            # deliberate manual trigger, so it bypasses the Wednesday gate
+            # (the offseason skip above still applies to it); scheduled runs
+            # keep the Wednesday cadence.
+            print(f"[cron] Matchup ratings skipped - not Wednesday (weekday={today_weekday})")
+            record_pipeline_health("build_matchup_ratings", "skipped")
+        else:
+            _run_step(f"""
 from dotenv import load_dotenv; load_dotenv()
 from data_building.matchup_ratings import build_matchup_rating_profiles
 statuses = build_matchup_rating_profiles({season!r})
@@ -1133,20 +1341,20 @@ for _s in statuses:
 print('[cron] Matchup rating profiles complete: ' + ', '.join(_parts))
 """, "build_matchup_ratings", timeout=900)
 
-    # ------------------------------------------------------------------ #
-    # Step 4c: Offensive-line unit ratings (nflverse pbp, public-safe)    #
-    # Adjusted Line Yards (run) + sack/hit rate allowed (pass), scaled to #
-    # a 0-100 league percentile. Same Wednesday/in-season cadence as the  #
-    # matchup ratings above, for the same reason (fresh weekly game data).#
-    # ------------------------------------------------------------------ #
-    if not in_season:
-        print("[cron] O-line ratings skipped - offseason")
-        record_pipeline_health("build_oline_ratings", "skipped")
-    elif today_weekday != 2:  # 0=Mon … 2=Wed … 6=Sun
-        print(f"[cron] O-line ratings skipped - not Wednesday (weekday={today_weekday})")
-        record_pipeline_health("build_oline_ratings", "skipped")
-    else:
-        _run_step(f"""
+        # ------------------------------------------------------------------ #
+        # Step 4c: Offensive-line unit ratings (nflverse pbp, public-safe)    #
+        # Adjusted Line Yards (run) + sack/hit rate allowed (pass), scaled to #
+        # a 0-100 league percentile. Same Wednesday/in-season cadence as the  #
+        # matchup ratings above, for the same reason (fresh weekly game data).#
+        # ------------------------------------------------------------------ #
+        if not in_season:
+            print("[cron] O-line ratings skipped - offseason")
+            record_pipeline_health("build_oline_ratings", "skipped")
+        elif today_weekday != 2:  # 0=Mon … 2=Wed … 6=Sun
+            print(f"[cron] O-line ratings skipped - not Wednesday (weekday={today_weekday})")
+            record_pipeline_health("build_oline_ratings", "skipped")
+        else:
+            _run_step(f"""
 from dotenv import load_dotenv; load_dotenv()
 from data_building.oline_ratings import build_oline_ratings, out_path
 res = build_oline_ratings({season!r})
@@ -1156,22 +1364,22 @@ if not res.get("db_saved"):
                        "the file build is lost when this ephemeral container exits")
 """, "build_oline_ratings", timeout=900)
 
-    # ------------------------------------------------------------------ #
-    # Step 4d: Team play-volume table (opp plays faced; nflverse pbp)     #
-    # 'Opp plays faced' pace/possession context for the Start/Sit advisor #
-    # -- offensive plays each defense faces per game. Same in-season /    #
-    # Wednesday cadence as the O-line + matchup ratings above (fresh      #
-    # weekly game data). Raw values display separately; the bounded pace #
-    # multiplier enters shared scoring exactly once.                       #
-    # ------------------------------------------------------------------ #
-    if not in_season:
-        print("[cron] Team play volume skipped - offseason")
-        record_pipeline_health("build_team_play_volume", "skipped")
-    elif today_weekday != 2:  # 0=Mon … 2=Wed … 6=Sun
-        print(f"[cron] Team play volume skipped - not Wednesday (weekday={today_weekday})")
-        record_pipeline_health("build_team_play_volume", "skipped")
-    else:
-        _run_step(f"""
+        # ------------------------------------------------------------------ #
+        # Step 4d: Team play-volume table (opp plays faced; nflverse pbp)     #
+        # 'Opp plays faced' pace/possession context for the Start/Sit advisor #
+        # -- offensive plays each defense faces per game. Same in-season /    #
+        # Wednesday cadence as the O-line + matchup ratings above (fresh      #
+        # weekly game data). Raw values display separately; the bounded pace #
+        # multiplier enters shared scoring exactly once.                       #
+        # ------------------------------------------------------------------ #
+        if not in_season:
+            print("[cron] Team play volume skipped - offseason")
+            record_pipeline_health("build_team_play_volume", "skipped")
+        elif today_weekday != 2:  # 0=Mon … 2=Wed … 6=Sun
+            print(f"[cron] Team play volume skipped - not Wednesday (weekday={today_weekday})")
+            record_pipeline_health("build_team_play_volume", "skipped")
+        else:
+            _run_step(f"""
 from dotenv import load_dotenv; load_dotenv()
 from data_building.team_play_volume import build_team_play_volume
 res = build_team_play_volume({season!r}, persist=True)
@@ -1186,15 +1394,15 @@ print(f"team_play_volume season={{res['season']}} teams={{teams}} "
       f"avg={{res.get('nfl_avg_plays_faced_pg')}} persisted=true")
 """, "build_team_play_volume", timeout=900)
 
-    # ------------------------------------------------------------------ #
-    # Step 4e: Start/sit score input bundles (per player x variant)       #
-    # Daily precompute of every compute_start_score input so the Start/Sit #
-    # page becomes a DB lookup + live injury overlay + pure scoring,      #
-    # instead of re-reading stat files and rebuilding the usage map per   #
-    # request. Needs projections (step 2), usage (4a), o-line (4c) and    #
-    # play volume (4d) above.                                            #
-    # ------------------------------------------------------------------ #
-    _run_step(f"""
+        # ------------------------------------------------------------------ #
+        # Step 4e: Start/sit score input bundles (per player x variant)       #
+        # Daily precompute of every compute_start_score input so the Start/Sit #
+        # page becomes a DB lookup + live injury overlay + pure scoring,      #
+        # instead of re-reading stat files and rebuilding the usage map per   #
+        # request. Needs projections (step 2), usage (4a), o-line (4c) and    #
+        # play volume (4d) above.                                            #
+        # ------------------------------------------------------------------ #
+        _run_step(f"""
 from dotenv import load_dotenv; load_dotenv()
 from data_building.start_score_bundle import build_start_score_bundles
 summary = build_start_score_bundles({season!r}, {week!r})
@@ -1203,124 +1411,337 @@ if not summary.get("ok"):
     raise RuntimeError(f"start-score bundles failed: {{summary.get('error')}}")
 """, "build_start_score_bundles", timeout=1800)
 
-    # ------------------------------------------------------------------ #
-    # Step 4f: Grade Start/Sit snapshots from completed weeks.            #
-    # Snapshots are captured when a viewer loads the Start/Sit page; this  #
-    # step grades every still-ungraded snapshot from a week before the   #
-    # current one against the provider matchup actuals (league scoring). #
-    # Incomplete matchup data leaves a snapshot pending for the next run.#
-    # ------------------------------------------------------------------ #
-    if in_season:
-        _run_step(f"""
+        # ------------------------------------------------------------------ #
+        # Step 4f: Grade Start/Sit snapshots from completed weeks.            #
+        # Snapshots are captured when a viewer loads the Start/Sit page; this  #
+        # step grades every still-ungraded snapshot from a week before the   #
+        # current one against the provider matchup actuals (league scoring). #
+        # Incomplete matchup data leaves a snapshot pending for the next run.#
+        # ------------------------------------------------------------------ #
+        if in_season:
+            _run_step(f"""
 from dotenv import load_dotenv; load_dotenv()
 from dashboard_services.start_sit_tracking import grade_pending
 res = grade_pending({season!r}, {week!r})
 print(f"[cron] Start/sit grading: {{res}}")
 """, "grade_start_sit_snapshots", timeout=900)
 
-    # ------------------------------------------------------------------ #
-    # Step 5: Model values                                                #
-    # ------------------------------------------------------------------ #
-    if not force_rebuild and _model_values_fresh():
-        print("[cron] Model values already built today, skipping")
-    else:
-        # The board now anchors the top-5 average to 999.9 fresh each run (no basket
-        # EMA), with a per-player ±10% day-over-day clamp for stability — so there
-        # is no basket/headroom state to reset here anymore.
+    def _lane_trade_crawl():
+        # ------------------------------------------------------------------ #
+        # Step 7: Trade intel discovery + crawl + analytics                  #
+        # Split into three subprocesses so each step's memory is fully       #
+        # released before the next one starts.                                #
+        # ------------------------------------------------------------------ #
+        _trade_ctx["block_ran"] = not _trade_intel_fresh()
+        if not _trade_ctx["block_ran"]:
+            print("[cron] Trade intel already crawled today, skipping discovery + crawl")
+        else:
+            _run_step(f"""
+from dotenv import load_dotenv; load_dotenv()
+from data_building.trade_intel.league_discovery import run_discovery, backfill_superflex, seed_from_stored_users
+seeded = seed_from_stored_users(batch_size=200)
+print(f"[cron] Trade intel: seeded {{seeded}} new leagues from stored users")
+backfilled = backfill_superflex(batch_size=500)
+if backfilled:
+    print(f"[cron] Backfilled is_superflex for {{backfilled}} leagues")
+discovered = run_discovery(target=200)
+print(f"[cron] Trade intel: discovered {{discovered}} new leagues")
+""", "trade_intel_discovery")
+
+            _run_step(f"""
+from dotenv import load_dotenv; load_dotenv()
+from data_building.trade_intel.trade_crawler import run_crawl
+crawl_result = run_crawl(batch_size=50, workers=2)
+print(f"[cron] Trade intel: {{crawl_result}}")
+""", "trade_intel_crawl")
+
+    def _lane_rookie():
+        # ------------------------------------------------------------------ #
+        # Step 6: Weekly rookie data (Sundays, Sept-Apr)                      #
+        # ------------------------------------------------------------------ #
+        # Runs on Sundays during the prospect window (Sept-Apr), which matches
+        # the draft-class rollover rule (class turns ~week 4 of the CFB season).
+        # The old `season_type not in ("reg", "post")` gate skipped the entire
+        # CFB season, exactly when the active class accumulates weekly data.
+        ROOKIE_PIPELINE_PAUSED = (os.environ.get("ROOKIE_PIPELINE_PAUSED") or "0").strip().lower() in (
+            "1", "true", "yes", "on",
+        )
+        # ROOKIE_PIPELINE_FORCE=1 bypasses the Sunday-only gate for manual runs.
+        ROOKIE_PIPELINE_FORCE = (os.environ.get("ROOKIE_PIPELINE_FORCE") or "0").strip().lower() in (
+            "1", "true", "yes", "on",
+        )
+        _rookie_window = date.today().month in (1, 2, 3, 4, 9, 10, 11, 12)
+        if not ROOKIE_PIPELINE_PAUSED and (ROOKIE_PIPELINE_FORCE or (today_weekday == 6 and _rookie_window)):
+            # Timeout is 3h, not the 1h default: on 2026-11-08 and
+            # 2026-11-15 this step was killed at 3600s while still in the
+            # college-stats fetch, so no grades were written for two
+            # Sundays running (and the failure was silent). The step also
+            # enables the persistent CFBD response store: without it the
+            # fetch stage re-pulls everything live from CFBD every week,
+            # which is what made the stage slow enough to hit the cap.
+            _run_step(f"""
+from dotenv import load_dotenv; load_dotenv()
+import os
+os.environ.setdefault("CFBD_PERSIST_STORE", "1")
+from data_building.rookie_pipeline.pipeline import run_rookie_pipeline, get_active_rookie_class
+from data_building.rookie_pipeline.rookie_evaluation_pipeline import run_rookie_evaluation_pipeline
+year = get_active_rookie_class()
+print(f"[cron] Weekly rookie refresh - {{year}} draft class")
+eval_result = run_rookie_evaluation_pipeline(year)
+print(f"[cron] Eval: {{eval_result.get('profile_count', 0)}} profiles")
+result = run_rookie_pipeline(year)
+print(f"[cron] Scoring: {{len(result.get('prospects', []))}} prospects")
+""", "build_weekly_rookie_data", timeout=10800)
+        else:
+            reason = "paused" if ROOKIE_PIPELINE_PAUSED else f"weekday={today_weekday}, season_type={season_type!r}"
+            print(f"[cron] Rookie weekly run skipped - {reason}")
+            record_pipeline_health("build_weekly_rookie_data", "skipped")
+
+        # ------------------------------------------------------------------ #
+        # Step 6-boards: weekly draft big-board snapshots (Tuesdays)          #
+        # Public boards (Stick to the Model, PFN industry consensus, PFN's    #
+        # own board, DraftTek, NFL Draft Buzz) -> prospect_board_snapshots.   #
+        # History for measuring when a pre-draft market read is worth         #
+        # blending in. Display/research only.                                 #
+        # PROSPECT_BOARDS_FORCE=1 runs it on any day.                         #
+        # ------------------------------------------------------------------ #
+        _boards_force = (os.environ.get("PROSPECT_BOARDS_FORCE") or "0").strip().lower() in (
+            "1", "true", "yes", "on",
+        )
+        if _boards_force or today_weekday == 1 or _cron_only_step() == "prospect_board_snapshots":
+            _run_step("""
+from dotenv import load_dotenv; load_dotenv()
+from data_building.rookie_pipeline.draft_board_snapshots import run_board_snapshots
+res = run_board_snapshots()
+for src, info in res["ok"].items():
+    print(f"[cron] Board snapshot {src}: {info['rows']} rows ({info['skill_rows']} skill), class {info['draft_year']}")
+if res["failed"]:
+    raise RuntimeError(f"board snapshot failures: {res['failed']}")
+""", "prospect_board_snapshots", timeout=600)
+        else:
+            print(f"[cron] Board snapshots skipped - not Tuesday (weekday={today_weekday})")
+            record_pipeline_health("prospect_board_snapshots", "skipped")
+
+        # ------------------------------------------------------------------ #
+        # Step 6a: Prospect targets fill (EVERY daily run)                    #
+        # ------------------------------------------------------------------ #
+        # Separate from the Sunday-gated Step 6 on purpose: Kaedon ordered
+        # this to run on the next daily trigger, so there is no weekday or
+        # season-window gate here.  Scoped inside run_daily_prospect_targets
+        # to the latest stored season only, per-team-season persisted and
+        # week-incremental, so the first fill is bounded and every later run
+        # fetches only the new week.  Fail-soft via _run_step: a targets
+        # failure records health "error" and never blocks later steps.
+        # ROOKIE_PIPELINE_PAUSED is honored (documented choice): a paused
+        # pipeline means no prospect work at all.  A manual daily trigger
+        # with the pipeline unpaused runs this step unconditionally.
+        if not ROOKIE_PIPELINE_PAUSED:
+            _run_step("""
+from dotenv import load_dotenv; load_dotenv()
+from data_building.rookie_pipeline.pipeline import get_active_rookie_class
+from data_building.rookie_pipeline.ingestion import run_daily_prospect_targets
+year = get_active_rookie_class()
+print(f"[cron] Prospect targets fill - {year} draft class (latest season)")
+summary = run_daily_prospect_targets(year)
+print(f"[cron] Prospect targets: {summary}")
+""", "build_prospect_targets", timeout=5400)
+        else:
+            print("[cron] Prospect targets fill skipped - ROOKIE_PIPELINE_PAUSED")
+            record_pipeline_health("build_prospect_targets", "skipped")
+
+        # ------------------------------------------------------------------ #
+        # Step 6b: Prospect accuracy report (annually in February)           #
+        # Compares past prospect grades vs actual NFL outcomes. Separate     #
+        # from the rookie pipeline schedule (which is paused during the      #
+        # CFB season) - this runs after the NFL season ends.                 #
+        # ------------------------------------------------------------------ #
+        today_month = date.today().month
+        if today_month == 2:
+            _run_step("""
+from dotenv import load_dotenv; load_dotenv()
+from scripts.prospect_accuracy_report import run_accuracy_report
+stats = run_accuracy_report()
+print(f"[cron] Prospect accuracy: {stats}")
+""", "prospect_accuracy_report")
+            record_pipeline_health("prospect_accuracy_report", "ok")
+        else:
+            print(f"[cron] Prospect accuracy report skipped - month={today_month} (runs in February)")
+            record_pipeline_health("prospect_accuracy_report", "skipped")
+
+        # ------------------------------------------------------------------ #
+        # Step 6c: v4 reference derive (every run until artifact stored)     #
+        # ------------------------------------------------------------------ #
+        # Resumable by design (classes bank in Postgres per run), so there
+        # is no weekday gate: the first runs do the heavy CFBD lifting one
+        # class subprocess at a time, the assembly stores the artifact, and
+        # every later run is a one-query skip. Fail-soft: the step never
+        # raises and never touches _FAILED_STEPS - health carries the state.
+        if cron_only in (None, DERIVE_V4_STEP):
+            _derive_v4_summary = run_derive_v4_reference()
+            record_pipeline_health("derive_v4_reference", _derive_v4_summary["status"])
+        else:
+            print(f"[cron] CRON_ONLY={cron_only} - skipping derive_v4_reference")
+
+        # ------------------------------------------------------------------ #
+        # Step 6d: rookie_pipeline_full (CRON_ONLY trigger only)              #
+        # ------------------------------------------------------------------ #
+        # The consolidated rookie stack (targets -> evaluation/grading ->
+        # reference population -> v4 derive) as one manually triggered step.
+        # Not part of the normal daily sequence: the individual steps above
+        # already cover it there. Runs only when CRON_ONLY names it.
+        if cron_only == ROOKIE_FULL_STEP:
+            _rookie_full_summary = run_rookie_pipeline_full()
+            record_pipeline_health(ROOKIE_FULL_STEP, _rookie_full_summary["status"])
+
+    def _lane_fetches():
         _run_step("""
 from dotenv import load_dotenv; load_dotenv()
-from data_building.build_daily_value_table import build_daily_model_values
-build_daily_model_values()
-""", "build_daily_model_values")
+from dashboard_services.injury_return import refresh_espn_return_dates
+rows = refresh_espn_return_dates(force=True)
+if not rows:
+    raise RuntimeError("ESPN injury return dates empty")
+print(f"[cron] ESPN injury return dates: {len(rows)} players")
+""", "espn_injury_return_dates")
 
-    # ------------------------------------------------------------------ #
-    # Step 3b: EMA snapshot — always run so sf_value is always written   #
-    # even on days when model_values.json is already fresh (step 3       #
-    # skipped).  record_model_value_snapshot's min_change_pct guard      #
-    # skips rows whose values haven't moved, so double-running on model- #
-    # rebuild days is safe.                                               #
-    # ------------------------------------------------------------------ #
-    _run_step(f"""
+        # ------------------------------------------------------------------ #
+        # Step 8b: Refresh tokenless global ADP feeds (Yahoo/ESPN/MFL).       #
+        # Isolated per provider; an outage keeps the last good snapshot.      #
+        # ------------------------------------------------------------------ #
+        _run_step(f"""
 from dotenv import load_dotenv; load_dotenv()
-from utils.utils import load_model_value_table
-from data_building.player_value_history import record_model_value_snapshot
-tbl = load_model_value_table(apply_calibration=False) or []
-n = record_model_value_snapshot(tbl, ema_alpha={_ema_alpha})
-print(f"[cron] EMA snapshot wrote {{n}} rows (value + sf_value + size variants)")
-""", "record_model_value_snapshot")
+from dashboard_services.adp_service import (
+    refresh_global_adp_sources,
+    freeze_prior_season_global_snapshots,
+)
+frozen = freeze_prior_season_global_snapshots({season!r})
+summary = refresh_global_adp_sources({season!r})
+print(f"[cron] Global ADP freeze prior season: {{frozen}}")
+print(f"[cron] Global ADP refresh: {{summary}}")
+""", "refresh_global_adp", timeout=600)
 
-    _run_step("""
+    def _lane_calibration():
+        # ------------------------------------------------------------------ #
+        # Step 9: WLS calibration - one subprocess per combo so numpy        #
+        # matrices and trade data are fully released between runs.            #
+        # ------------------------------------------------------------------ #
+        if not hard_reset and _wls_fresh():
+            print("[cron] WLS calibration already ran today, skipping")
+        else:
+            for _lt, _lt_name, _sz in [
+                (2, "dynasty", 10),
+                (2, "dynasty", 12),
+                (0, "redraft", 10),
+                (0, "redraft", 12),
+            ]:
+                _run_step(f"""
 from dotenv import load_dotenv; load_dotenv()
-from utils.push_notifications import notify_value_drops
-notify_value_drops()
-print("[cron] Value drop notifications dispatched")
-""", "notify_value_drops")
+from data_building.trade_intel.trade_value_model import run_trade_value_model
+res = run_trade_value_model(season={season!r}, league_type={_lt}, league_size={_sz})
+print(f"[cron] WLS {_lt_name} {_sz}-team: {{res}}")
+""", f"wls_{_lt_name}_{_sz}team")
 
-    _run_step("""
-from dotenv import load_dotenv; load_dotenv()
-from utils.push_notifications import notify_waiver_candidates, notify_playoff_odds
-notify_waiver_candidates()
-notify_playoff_odds()
-print("[cron] Waiver + playoff-odds notifications dispatched")
-""", "notify_waiver_playoff")
-
-    _run_step("""
-from dotenv import load_dotenv; load_dotenv()
-from utils.push_notifications import notify_top_movers
-notify_top_movers()
-print("[cron] Weekly top-movers notification dispatched (throttled to 7 days)")
-""", "notify_top_movers")
-
-    # The weekly-recap push is NOT sent from here: it moved to the dedicated
-    # weekly-recap-push Render cron (Tuesdays ~9am ET) so subscribers get it
-    # Tuesday morning, not at this job's ~4am ET run. notify_recap_ready's
-    # per-league app_state claims would dedupe an overlap anyway.
-    _run_step("""
-from dotenv import load_dotenv; load_dotenv()
-from utils.push_notifications import notify_matchup_preview, notify_standings_update
-notify_matchup_preview()
-notify_standings_update()
-print("[cron] Matchup/standings notifications dispatched")
-""", "notify_weekly_game")
-
-    # ------------------------------------------------------------------ #
-    # Step 4: Save player values to DB                                   #
-    # ------------------------------------------------------------------ #
-    if not hard_reset and _player_values_fresh():
-        print("[cron] Player values already saved to DB today, skipping")
-    else:
+        # ------------------------------------------------------------------ #
+        # Step 10: Calibrated history snapshot                               #
+        # ------------------------------------------------------------------ #
         _run_step("""
 from dotenv import load_dotenv; load_dotenv()
-from data_building.update_player_values_with_rankings import update_player_values_with_rankings
-n = update_player_values_with_rankings()
-print(f"[cron] Saved {n} player values")
-""", "update_player_values_with_rankings")
+from data_building.build_daily_value_table import record_calibrated_history_snapshot
+n = record_calibrated_history_snapshot()
+print(f"[cron] Calibrated history snapshot: {n} players")
+""", "record_calibrated_history_snapshot")
 
-    # ------------------------------------------------------------------ #
-    # Step 4b: Sync EMA values from player_value_history → player_values #
-    # EMA-smoothed values from record_model_value_snapshot() (step 3)   #
-    # are copied into player_values.value_1qb, replacing the raw model  #
-    # values written by step 4.  Calibrated columns are cleared so the  #
-    # EMA values are immediately visible site-wide.                      #
-    # ------------------------------------------------------------------ #
-    _run_step("""
+        # ------------------------------------------------------------------ #
+        # Step 10b: Value profiles                                           #
+        # Descriptive dynasty profiles (primary + trait per player, both    #
+        # formats), computed from the history snapshot recorded above and   #
+        # stored in player_value_profiles for the rankings board and the    #
+        # player modal. Runs before the cache flush so fresh profiles are   #
+        # in place when the value cache repopulates.                         #
+        # ------------------------------------------------------------------ #
+        _run_step("""
 from dotenv import load_dotenv; load_dotenv()
-from data_building.build_daily_value_table import sync_history_to_player_values
-n = sync_history_to_player_values()
-print(f"[cron] Synced {n} EMA values from player_value_history to player_values")
-""", "sync_ema_to_player_values")
+from data_building.build_value_profiles import run_value_profiles
+counts = run_value_profiles()
+print(f"[cron] Value profiles: {counts}")
+""", "build_value_profiles")
 
-    # ------------------------------------------------------------------ #
-    # Step 5a: Archetype cache export (WR/TE role-fit context for        #
-    # breakout engine). Runs unconditionally so the cache stays current  #
-    # as PFF advanced metrics are refreshed throughout the offseason.    #
-    # Exports the STATS season (season-1): the breakout build scores from #
-    # the prior completed season's usage and loads archetype_{season-1}. #
-    # The current season has no game data yet (0 rows), so exporting it   #
-    # would write an empty cache and silently disable all role-fit labels.#
-    # ------------------------------------------------------------------ #
-    _archetype_season = season - 1
-    _run_step(f"""
+        # ------------------------------------------------------------------ #
+        # Step 11: Flush in-memory value cache                               #
+        # WLS (step 9) updates calibrated_value_sf AFTER the cache may have  #
+        # been repopulated mid-cron.  Flushing here ensures the next request  #
+        # reads the final WLS-calibrated values, not a stale mid-cron state.  #
+        # Requires APP_URL and CRON_SECRET env vars; skipped silently if      #
+        # either is missing.                                                   #
+        # ------------------------------------------------------------------ #
+        _app_url    = os.environ.get("APP_URL", "").rstrip("/")
+        _cron_secret = os.environ.get("CRON_SECRET", "")
+        if _app_url and _cron_secret:
+            try:
+                import urllib.request, json as _json
+                _body = _json.dumps({"secret": _cron_secret}).encode()
+                _req  = urllib.request.Request(
+                    f"{_app_url}/api/flush-value-cache",
+                    data=_body,
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(_req, timeout=10) as _resp:
+                    print(f"[cron] Cache flush: HTTP {_resp.status}")
+            except Exception as _flush_err:
+                print(f"[cron] Cache flush failed (non-fatal): {_flush_err}")
+        else:
+            print("[cron] Cache flush skipped — APP_URL or CRON_SECRET not set")
+
+    def _lane_trade_analytics():
+        if _trade_ctx["block_ran"]:
+
+            _run_step(f"""
+from dotenv import load_dotenv; load_dotenv()
+from data_building.trade_intel.analytics import run_analytics
+analytics_result = run_analytics(season={season!r})
+print(f"[cron] Trade intel analytics: {{analytics_result}}")
+""", "trade_intel_analytics")
+
+            _run_step("""
+from dotenv import load_dotenv; load_dotenv()
+from utils.push_notifications import notify_rival_trades
+notify_rival_trades()
+print("[cron] Rival trade notifications dispatched")
+""", "notify_rival_trades")
+
+        _run_step("""
+from dotenv import load_dotenv; load_dotenv()
+from dashboard_services.trade_time_values import backfill_from_trade_intel
+n = backfill_from_trade_intel()
+print(f"[cron] Trade-time value backfill: {n} rows")
+""", "trade_time_value_backfill")
+
+        # ------------------------------------------------------------------ #
+        # Step 8: Draft ADP crawl                                            #
+        # Batch/workers match the crawler's designed scale (2000 leagues,    #
+        # 10 workers; the old 150/2 starved a ~400k-league pool). Runtime    #
+        # stays bounded by _run_step's default 3600s step timeout: at 10     #
+        # workers the no-new-draft case is one Sleeper call per league.      #
+        # ------------------------------------------------------------------ #
+        _run_step("""
+from dotenv import load_dotenv; load_dotenv()
+from data_building.trade_intel.draft_adp_crawler import run_draft_adp_crawl
+result = run_draft_adp_crawl(batch_size=2000, workers=10, crawl_mode="both", recrawl_days=30)
+print(f"[cron] Draft ADP: {result}")
+""", "draft_adp_crawl")
+
+    def _lane_breakout():
+        # ------------------------------------------------------------------ #
+        # Step 5a: Archetype cache export (WR/TE role-fit context for        #
+        # breakout engine). Runs unconditionally so the cache stays current  #
+        # as PFF advanced metrics are refreshed throughout the offseason.    #
+        # Exports the STATS season (season-1): the breakout build scores from #
+        # the prior completed season's usage and loads archetype_{season-1}. #
+        # The current season has no game data yet (0 rows), so exporting it   #
+        # would write an empty cache and silently disable all role-fit labels.#
+        # ------------------------------------------------------------------ #
+        _archetype_season = season - 1
+        _run_step(f"""
 from dotenv import load_dotenv; load_dotenv()
 import sys, os; sys.path.insert(0, os.getcwd())
 from scripts.export_archetype_cache import run as export_archetype
@@ -1328,10 +1749,10 @@ n = export_archetype({_archetype_season!r})
 print(f"[cron] Archetype cache: {{n}} WR/TE profiles -> cache/archetype_{_archetype_season!r}.json")
 """, "export_archetype_cache")
 
-    # ------------------------------------------------------------------ #
-    # Step 5b: Breakout candidates                                       #
-    # ------------------------------------------------------------------ #
-    _run_step(f"""
+        # ------------------------------------------------------------------ #
+        # Step 5b: Breakout candidates                                       #
+        # ------------------------------------------------------------------ #
+        _run_step(f"""
 from dotenv import load_dotenv; load_dotenv()
 from datetime import date
 today = date.today()
@@ -1351,269 +1772,26 @@ else:
     print(f"[cron] Breakout: {{result}}")
 """, "build_daily_breakout_scores")
 
-    _run_step("""
+        _run_step("""
 from dotenv import load_dotenv; load_dotenv()
 from utils.push_notifications import notify_breakout_roster
 notify_breakout_roster()
 print("[cron] Breakout roster notifications dispatched")
 """, "notify_breakout_roster")
 
-    # NOTE: the weekly "new breakout board" announcement is intentionally NOT
-    # here. It goes out Tuesdays around 12pm ET via the hourly notification
-    # cron (run_hourly -> notify_breakout_weekly), which gates on the
-    # weekday/hour itself.
+        # NOTE: the weekly "new breakout board" announcement is intentionally NOT
+        # here. It goes out Tuesdays around 12pm ET via the hourly notification
+        # cron (run_hourly -> notify_breakout_weekly), which gates on the
+        # weekday/hour itself.
 
-    # ------------------------------------------------------------------ #
-    # Step 6: Weekly rookie data (Sundays, Sept-Apr)                      #
-    # ------------------------------------------------------------------ #
-    # Runs on Sundays during the prospect window (Sept-Apr), which matches
-    # the draft-class rollover rule (class turns ~week 4 of the CFB season).
-    # The old `season_type not in ("reg", "post")` gate skipped the entire
-    # CFB season, exactly when the active class accumulates weekly data.
-    ROOKIE_PIPELINE_PAUSED = (os.environ.get("ROOKIE_PIPELINE_PAUSED") or "0").strip().lower() in (
-        "1", "true", "yes", "on",
-    )
-    # ROOKIE_PIPELINE_FORCE=1 bypasses the Sunday-only gate for manual runs.
-    ROOKIE_PIPELINE_FORCE = (os.environ.get("ROOKIE_PIPELINE_FORCE") or "0").strip().lower() in (
-        "1", "true", "yes", "on",
-    )
-    _rookie_window = date.today().month in (1, 2, 3, 4, 9, 10, 11, 12)
-    if not ROOKIE_PIPELINE_PAUSED and (ROOKIE_PIPELINE_FORCE or (today_weekday == 6 and _rookie_window)):
-        # Timeout is 3h, not the 1h default: on 2026-11-08 and
-        # 2026-11-15 this step was killed at 3600s while still in the
-        # college-stats fetch, so no grades were written for two
-        # Sundays running (and the failure was silent). The step also
-        # enables the persistent CFBD response store: without it the
-        # fetch stage re-pulls everything live from CFBD every week,
-        # which is what made the stage slow enough to hit the cap.
-        _run_step(f"""
-from dotenv import load_dotenv; load_dotenv()
-import os
-os.environ.setdefault("CFBD_PERSIST_STORE", "1")
-from data_building.rookie_pipeline.pipeline import run_rookie_pipeline, get_active_rookie_class
-from data_building.rookie_pipeline.rookie_evaluation_pipeline import run_rookie_evaluation_pipeline
-year = get_active_rookie_class()
-print(f"[cron] Weekly rookie refresh - {{year}} draft class")
-eval_result = run_rookie_evaluation_pipeline(year)
-print(f"[cron] Eval: {{eval_result.get('profile_count', 0)}} profiles")
-result = run_rookie_pipeline(year)
-print(f"[cron] Scoring: {{len(result.get('prospects', []))}} prospects")
-""", "build_weekly_rookie_data", timeout=10800)
-    else:
-        reason = "paused" if ROOKIE_PIPELINE_PAUSED else f"weekday={today_weekday}, season_type={season_type!r}"
-        print(f"[cron] Rookie weekly run skipped - {reason}")
-        record_pipeline_health("build_weekly_rookie_data", "skipped")
-
-    # ------------------------------------------------------------------ #
-    # Step 6-boards: weekly draft big-board snapshots (Tuesdays)          #
-    # Public boards (Stick to the Model, PFN industry consensus, PFN's    #
-    # own board, DraftTek, NFL Draft Buzz) -> prospect_board_snapshots.   #
-    # History for measuring when a pre-draft market read is worth         #
-    # blending in. Display/research only.                                 #
-    # PROSPECT_BOARDS_FORCE=1 runs it on any day.                         #
-    # ------------------------------------------------------------------ #
-    _boards_force = (os.environ.get("PROSPECT_BOARDS_FORCE") or "0").strip().lower() in (
-        "1", "true", "yes", "on",
-    )
-    if _boards_force or today_weekday == 1 or _cron_only_step() == "prospect_board_snapshots":
+    def _lane_historical():
+        # ------------------------------------------------------------------ #
+        # Step 9b: Historical analytics warehouse (usage_rows → parquet)     #
+        # Rebuilds canonical player-seasons + finishes + prior-career        #
+        # features from committed cache. No live NFL APIs; request paths     #
+        # only read the parquet this writes.                                 #
+        # ------------------------------------------------------------------ #
         _run_step("""
-from dotenv import load_dotenv; load_dotenv()
-from data_building.rookie_pipeline.draft_board_snapshots import run_board_snapshots
-res = run_board_snapshots()
-for src, info in res["ok"].items():
-    print(f"[cron] Board snapshot {src}: {info['rows']} rows ({info['skill_rows']} skill), class {info['draft_year']}")
-if res["failed"]:
-    raise RuntimeError(f"board snapshot failures: {res['failed']}")
-""", "prospect_board_snapshots", timeout=600)
-    else:
-        print(f"[cron] Board snapshots skipped - not Tuesday (weekday={today_weekday})")
-        record_pipeline_health("prospect_board_snapshots", "skipped")
-
-    # ------------------------------------------------------------------ #
-    # Step 6a: Prospect targets fill (EVERY daily run)                    #
-    # ------------------------------------------------------------------ #
-    # Separate from the Sunday-gated Step 6 on purpose: Kaedon ordered
-    # this to run on the next daily trigger, so there is no weekday or
-    # season-window gate here.  Scoped inside run_daily_prospect_targets
-    # to the latest stored season only, per-team-season persisted and
-    # week-incremental, so the first fill is bounded and every later run
-    # fetches only the new week.  Fail-soft via _run_step: a targets
-    # failure records health "error" and never blocks later steps.
-    # ROOKIE_PIPELINE_PAUSED is honored (documented choice): a paused
-    # pipeline means no prospect work at all.  A manual daily trigger
-    # with the pipeline unpaused runs this step unconditionally.
-    if not ROOKIE_PIPELINE_PAUSED:
-        _run_step("""
-from dotenv import load_dotenv; load_dotenv()
-from data_building.rookie_pipeline.pipeline import get_active_rookie_class
-from data_building.rookie_pipeline.ingestion import run_daily_prospect_targets
-year = get_active_rookie_class()
-print(f"[cron] Prospect targets fill - {year} draft class (latest season)")
-summary = run_daily_prospect_targets(year)
-print(f"[cron] Prospect targets: {summary}")
-""", "build_prospect_targets", timeout=5400)
-    else:
-        print("[cron] Prospect targets fill skipped - ROOKIE_PIPELINE_PAUSED")
-        record_pipeline_health("build_prospect_targets", "skipped")
-
-    # ------------------------------------------------------------------ #
-    # Step 6b: Prospect accuracy report (annually in February)           #
-    # Compares past prospect grades vs actual NFL outcomes. Separate     #
-    # from the rookie pipeline schedule (which is paused during the      #
-    # CFB season) - this runs after the NFL season ends.                 #
-    # ------------------------------------------------------------------ #
-    today_month = date.today().month
-    if today_month == 2:
-        _run_step("""
-from dotenv import load_dotenv; load_dotenv()
-from scripts.prospect_accuracy_report import run_accuracy_report
-stats = run_accuracy_report()
-print(f"[cron] Prospect accuracy: {stats}")
-""", "prospect_accuracy_report")
-        record_pipeline_health("prospect_accuracy_report", "ok")
-    else:
-        print(f"[cron] Prospect accuracy report skipped - month={today_month} (runs in February)")
-        record_pipeline_health("prospect_accuracy_report", "skipped")
-
-    # ------------------------------------------------------------------ #
-    # Step 6c: v4 reference derive (every run until artifact stored)     #
-    # ------------------------------------------------------------------ #
-    # Resumable by design (classes bank in Postgres per run), so there
-    # is no weekday gate: the first runs do the heavy CFBD lifting one
-    # class subprocess at a time, the assembly stores the artifact, and
-    # every later run is a one-query skip. Fail-soft: the step never
-    # raises and never touches _FAILED_STEPS - health carries the state.
-    if cron_only in (None, DERIVE_V4_STEP):
-        _derive_v4_summary = run_derive_v4_reference()
-        record_pipeline_health("derive_v4_reference", _derive_v4_summary["status"])
-    else:
-        print(f"[cron] CRON_ONLY={cron_only} - skipping derive_v4_reference")
-
-    # ------------------------------------------------------------------ #
-    # Step 6d: rookie_pipeline_full (CRON_ONLY trigger only)              #
-    # ------------------------------------------------------------------ #
-    # The consolidated rookie stack (targets -> evaluation/grading ->
-    # reference population -> v4 derive) as one manually triggered step.
-    # Not part of the normal daily sequence: the individual steps above
-    # already cover it there. Runs only when CRON_ONLY names it.
-    if cron_only == ROOKIE_FULL_STEP:
-        _rookie_full_summary = run_rookie_pipeline_full()
-        record_pipeline_health(ROOKIE_FULL_STEP, _rookie_full_summary["status"])
-
-    # ------------------------------------------------------------------ #
-    # Step 7: Trade intel discovery + crawl + analytics                  #
-    # Split into three subprocesses so each step's memory is fully       #
-    # released before the next one starts.                                #
-    # ------------------------------------------------------------------ #
-    if _trade_intel_fresh():
-        print("[cron] Trade intel already crawled today, skipping discovery + crawl")
-    else:
-        _run_step(f"""
-from dotenv import load_dotenv; load_dotenv()
-from data_building.trade_intel.league_discovery import run_discovery, backfill_superflex, seed_from_stored_users
-seeded = seed_from_stored_users(batch_size=200)
-print(f"[cron] Trade intel: seeded {{seeded}} new leagues from stored users")
-backfilled = backfill_superflex(batch_size=500)
-if backfilled:
-    print(f"[cron] Backfilled is_superflex for {{backfilled}} leagues")
-discovered = run_discovery(target=200)
-print(f"[cron] Trade intel: discovered {{discovered}} new leagues")
-""", "trade_intel_discovery")
-
-        _run_step(f"""
-from dotenv import load_dotenv; load_dotenv()
-from data_building.trade_intel.trade_crawler import run_crawl
-crawl_result = run_crawl(batch_size=50, workers=2)
-print(f"[cron] Trade intel: {{crawl_result}}")
-""", "trade_intel_crawl")
-
-        _run_step(f"""
-from dotenv import load_dotenv; load_dotenv()
-from data_building.trade_intel.analytics import run_analytics
-analytics_result = run_analytics(season={season!r})
-print(f"[cron] Trade intel analytics: {{analytics_result}}")
-""", "trade_intel_analytics")
-
-        _run_step("""
-from dotenv import load_dotenv; load_dotenv()
-from utils.push_notifications import notify_rival_trades
-notify_rival_trades()
-print("[cron] Rival trade notifications dispatched")
-""", "notify_rival_trades")
-
-    _run_step("""
-from dotenv import load_dotenv; load_dotenv()
-from dashboard_services.trade_time_values import backfill_from_trade_intel
-n = backfill_from_trade_intel()
-print(f"[cron] Trade-time value backfill: {n} rows")
-""", "trade_time_value_backfill")
-
-    _run_step("""
-from dotenv import load_dotenv; load_dotenv()
-from dashboard_services.injury_return import refresh_espn_return_dates
-rows = refresh_espn_return_dates(force=True)
-if not rows:
-    raise RuntimeError("ESPN injury return dates empty")
-print(f"[cron] ESPN injury return dates: {len(rows)} players")
-""", "espn_injury_return_dates")
-
-    # ------------------------------------------------------------------ #
-    # Step 8: Draft ADP crawl                                            #
-    # Batch/workers match the crawler's designed scale (2000 leagues,    #
-    # 10 workers; the old 150/2 starved a ~400k-league pool). Runtime    #
-    # stays bounded by _run_step's default 3600s step timeout: at 10     #
-    # workers the no-new-draft case is one Sleeper call per league.      #
-    # ------------------------------------------------------------------ #
-    _run_step("""
-from dotenv import load_dotenv; load_dotenv()
-from data_building.trade_intel.draft_adp_crawler import run_draft_adp_crawl
-result = run_draft_adp_crawl(batch_size=2000, workers=10, crawl_mode="both", recrawl_days=30)
-print(f"[cron] Draft ADP: {result}")
-""", "draft_adp_crawl")
-
-    # ------------------------------------------------------------------ #
-    # Step 8b: Refresh tokenless global ADP feeds (Yahoo/ESPN/MFL).       #
-    # Isolated per provider; an outage keeps the last good snapshot.      #
-    # ------------------------------------------------------------------ #
-    _run_step(f"""
-from dotenv import load_dotenv; load_dotenv()
-from dashboard_services.adp_service import (
-    refresh_global_adp_sources,
-    freeze_prior_season_global_snapshots,
-)
-frozen = freeze_prior_season_global_snapshots({season!r})
-summary = refresh_global_adp_sources({season!r})
-print(f"[cron] Global ADP freeze prior season: {{frozen}}")
-print(f"[cron] Global ADP refresh: {{summary}}")
-""", "refresh_global_adp", timeout=600)
-
-    # ------------------------------------------------------------------ #
-    # Step 9: WLS calibration - one subprocess per combo so numpy        #
-    # matrices and trade data are fully released between runs.            #
-    # ------------------------------------------------------------------ #
-    if not hard_reset and _wls_fresh():
-        print("[cron] WLS calibration already ran today, skipping")
-    else:
-        for _lt, _lt_name, _sz in [
-            (2, "dynasty", 10),
-            (2, "dynasty", 12),
-            (0, "redraft", 10),
-            (0, "redraft", 12),
-        ]:
-            _run_step(f"""
-from dotenv import load_dotenv; load_dotenv()
-from data_building.trade_intel.trade_value_model import run_trade_value_model
-res = run_trade_value_model(season={season!r}, league_type={_lt}, league_size={_sz})
-print(f"[cron] WLS {_lt_name} {_sz}-team: {{res}}")
-""", f"wls_{_lt_name}_{_sz}team")
-
-    # ------------------------------------------------------------------ #
-    # Step 9b: Historical analytics warehouse (usage_rows → parquet)     #
-    # Rebuilds canonical player-seasons + finishes + prior-career        #
-    # features from committed cache. No live NFL APIs; request paths     #
-    # only read the parquet this writes.                                 #
-    # ------------------------------------------------------------------ #
-    _run_step("""
 from dotenv import load_dotenv; load_dotenv()
 from data_building.historical.build_player_seasons import rebuild_historical_warehouse
 coverage = rebuild_historical_warehouse()
@@ -1621,12 +1799,12 @@ print("[cron] Historical warehouse: %s combined rows, seasons=%s"
       % (coverage.get("combined_rows"), coverage.get("written_seasons")))
 """, "rebuild_historical_warehouse")
 
-    # ------------------------------------------------------------------ #
-    # Step 9c: Historical profile aggregates (parquet → small JSON)      #
-    # Age curves, career-stage / repeat / breakout / draft-capital rates.#
-    # Request paths read this JSON; they never scan parquet.             #
-    # ------------------------------------------------------------------ #
-    _run_step("""
+        # ------------------------------------------------------------------ #
+        # Step 9c: Historical profile aggregates (parquet → small JSON)      #
+        # Age curves, career-stage / repeat / breakout / draft-capital rates.#
+        # Request paths read this JSON; they never scan parquet.             #
+        # ------------------------------------------------------------------ #
+        _run_step("""
 from dotenv import load_dotenv; load_dotenv()
 from data_building.historical.build_profiles import rebuild_historical_profiles
 payload = rebuild_historical_profiles()
@@ -1634,103 +1812,66 @@ print("[cron] Historical profiles: %s player-seasons, range=%s"
       % (payload.get("n_player_seasons"), payload.get("season_range")))
 """, "rebuild_historical_profiles")
 
-    # ------------------------------------------------------------------ #
-    # Step 10: Calibrated history snapshot                               #
-    # ------------------------------------------------------------------ #
-    _run_step("""
-from dotenv import load_dotenv; load_dotenv()
-from data_building.build_daily_value_table import record_calibrated_history_snapshot
-n = record_calibrated_history_snapshot()
-print(f"[cron] Calibrated history snapshot: {n} players")
-""", "record_calibrated_history_snapshot")
-
-    # ------------------------------------------------------------------ #
-    # Step 10b: Value profiles                                           #
-    # Descriptive dynasty profiles (primary + trait per player, both    #
-    # formats), computed from the history snapshot recorded above and   #
-    # stored in player_value_profiles for the rankings board and the    #
-    # player modal. Runs before the cache flush so fresh profiles are   #
-    # in place when the value cache repopulates.                         #
-    # ------------------------------------------------------------------ #
-    _run_step("""
-from dotenv import load_dotenv; load_dotenv()
-from data_building.build_value_profiles import run_value_profiles
-counts = run_value_profiles()
-print(f"[cron] Value profiles: {counts}")
-""", "build_value_profiles")
-
-    # ------------------------------------------------------------------ #
-    # Step 11: Flush in-memory value cache                               #
-    # WLS (step 9) updates calibrated_value_sf AFTER the cache may have  #
-    # been repopulated mid-cron.  Flushing here ensures the next request  #
-    # reads the final WLS-calibrated values, not a stale mid-cron state.  #
-    # Requires APP_URL and CRON_SECRET env vars; skipped silently if      #
-    # either is missing.                                                   #
-    # ------------------------------------------------------------------ #
-    _app_url    = os.environ.get("APP_URL", "").rstrip("/")
-    _cron_secret = os.environ.get("CRON_SECRET", "")
-    if _app_url and _cron_secret:
-        try:
-            import urllib.request, json as _json
-            _body = _json.dumps({"secret": _cron_secret}).encode()
-            _req  = urllib.request.Request(
-                f"{_app_url}/api/flush-value-cache",
-                data=_body,
-                headers={"Content-Type": "application/json"},
-                method="POST",
-            )
-            with urllib.request.urlopen(_req, timeout=10) as _resp:
-                print(f"[cron] Cache flush: HTTP {_resp.status}")
-        except Exception as _flush_err:
-            print(f"[cron] Cache flush failed (non-fatal): {_flush_err}")
-    else:
-        print("[cron] Cache flush skipped — APP_URL or CRON_SECRET not set")
-
-    # ------------------------------------------------------------------ #
-    # Step 12: Flush the push digest                                     #
-    # Daily notification steps above buffer eligible pushes into the     #
-    # push_digest_items table for digest-mode devices. Flush here so the #
-    # combined digest goes out with the daily run instead of waiting for #
-    # the next hourly runner.                                            #
-    # ------------------------------------------------------------------ #
-    _run_step("""
+    def _lane_final():
+        # ------------------------------------------------------------------ #
+        # Step 12: Flush the push digest                                     #
+        # Daily notification steps above buffer eligible pushes into the     #
+        # push_digest_items table for digest-mode devices. Flush here so the #
+        # combined digest goes out with the daily run instead of waiting for #
+        # the next hourly runner.                                            #
+        # ------------------------------------------------------------------ #
+        _run_step("""
 from dotenv import load_dotenv; load_dotenv()
 from utils.push_notifications import _flush_digest
 sent = _flush_digest()
 print(f"[cron] Push digest flush: {sent} sent")
 """, "push_digest_flush")
 
-    _report_step_failures(season, week)
+        _report_step_failures(season, week)
 
-    # ------------------------------------------------------------------ #
-    # Step 13: Churn reduction scan                                      #
-    # Dunning escalation (touch 2 while still past due), trial-expiry    #
-    # reminders (no-op until the free-trial workstream lands its          #
-    # pro_trials table), and the one-time win-back offer for lapsed PRO. #
-    # ------------------------------------------------------------------ #
-    _run_step("""
+        # ------------------------------------------------------------------ #
+        # Step 13: Churn reduction scan                                      #
+        # Dunning escalation (touch 2 while still past due), trial-expiry    #
+        # reminders (no-op until the free-trial workstream lands its          #
+        # pro_trials table), and the one-time win-back offer for lapsed PRO. #
+        # ------------------------------------------------------------------ #
+        _run_step("""
 from dotenv import load_dotenv; load_dotenv()
 from utils.churn import run_daily_scan
 summary = run_daily_scan()
 print(f"[cron] Churn scan: {summary}")
 """, "churn_reduction_scan")
 
-    # ------------------------------------------------------------------ #
-    # Step 14: Database retention maintenance (2026-12-16 audit)        #
-    # Weekly thinning of old value-history snapshots, rookie snapshot   #
-    # prune, analytics 90-day prune, prior-season injury snapshot       #
-    # purge, stale injury_last_seen_* app_state keys. Every pass is     #
-    # fail-soft and reports rows deleted; redzone_plays retention is    #
-    # handled by the scorezone-store-poll cron, not here.               #
-    # ------------------------------------------------------------------ #
-    _run_step(f"""
+        # ------------------------------------------------------------------ #
+        # Step 14: Database retention maintenance (2026-12-16 audit)        #
+        # Weekly thinning of old value-history snapshots, rookie snapshot   #
+        # prune, analytics 90-day prune, prior-season injury snapshot       #
+        # purge, stale injury_last_seen_* app_state keys. Every pass is     #
+        # fail-soft and reports rows deleted; redzone_plays retention is    #
+        # handled by the scorezone-store-poll cron, not here.               #
+        # ------------------------------------------------------------------ #
+        _run_step(f"""
 from dotenv import load_dotenv; load_dotenv()
 from dashboard_services.db_maintenance import run_daily_maintenance
 summary = run_daily_maintenance(season={season}, week={week})
 print(f"[cron] DB maintenance: {{summary}}")
 """, "db_maintenance")
 
-    print(f"[cron] Daily run completed - Season {season}, Week {week}")
+        print(f"[cron] Daily run completed - Season {season}, Week {week}")
+
+    _workers = _parallel_workers()
+    _lane_prelude()
+    _run_lane_group(
+        [_lane_values_core, _lane_metrics, _lane_trade_crawl,
+         _lane_rookie, _lane_fetches],
+        _workers, "stage 1 (values core / metrics / trade crawl / rookie / fetches)",
+    )
+    _run_lane_group(
+        [_lane_calibration, _lane_trade_analytics, _lane_breakout,
+         _lane_historical],
+        _workers, "stage 2 (calibration / trade analytics / breakout / historical)",
+    )
+    _lane_final()
 
 
 if __name__ == "__main__":
