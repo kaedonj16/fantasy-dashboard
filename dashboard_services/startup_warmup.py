@@ -46,6 +46,69 @@ _WARM_LEAGUE_CONTEXTS = os.environ.get(
 
 _warmup_thread: threading.Thread | None = None
 
+# Runtime index files the web process reads from cache/ at request time.
+# They are committed in the repo and ship inside the Docker image; if a
+# deploy path ever drops them again (the 2026-12-20 Hetzner flip did, via
+# .dockerignore), player names silently degrade to raw provider IDs
+# site-wide with no other symptom, so the warmup pass checks for them and
+# logs loudly. The check never raises and never blocks boot.
+_RUNTIME_INDEX_FILES = (
+    "players_index.json",
+    "players_index_relevant.json",
+    "idp_players_index.json",
+    "teams_index.json",
+    "value_scale_1qb.json",
+)
+
+
+def missing_runtime_index_files(cache_dir=None) -> list[str]:
+    """Names of required cache/ index files absent from ``cache_dir``.
+
+    Defaults to the app's real cache dir (utils.data_cache.CACHE_DIR).
+    Pure filesystem check: never raises; [] means everything is present.
+    """
+    if cache_dir is None:
+        try:
+            from utils.data_cache import CACHE_DIR
+
+            cache_dir = CACHE_DIR
+        except Exception:  # noqa: BLE001 - the guard must never break warmup
+            return []
+    missing = []
+    for name in _RUNTIME_INDEX_FILES:
+        try:
+            present = os.path.isfile(os.path.join(cache_dir, name))
+        except Exception:  # noqa: BLE001
+            present = False
+        if not present:
+            missing.append(name)
+    return missing
+
+
+def check_runtime_index_files() -> list[str]:
+    """Warn loudly for each missing runtime index file. Never raises."""
+    try:
+        missing = missing_runtime_index_files()
+    except Exception:  # noqa: BLE001 - the tripwire must never break warmup
+        logger.warning(
+            "[startup-warmup] runtime index check failed", exc_info=True
+        )
+        return []
+    for name in missing:
+        logger.warning(
+            "[startup-warmup] MISSING runtime index file: cache/%s -- "
+            "player names and values will degrade until it is restored. "
+            "It is committed in the repo and ships in the Docker image; "
+            "check .dockerignore and the /app/cache persistent storage.",
+            name,
+        )
+    if not missing:
+        logger.info(
+            "[startup-warmup] runtime index files present (%d checked)",
+            len(_RUNTIME_INDEX_FILES),
+        )
+    return missing
+
 
 def _step(name: str, fn) -> None:
     started = time.monotonic()
@@ -136,6 +199,12 @@ def _warm_recent_leagues() -> None:
 
 def warm_shared_caches() -> None:
     """Warm league-independent caches in this worker. Never raises."""
+    try:
+        check_runtime_index_files()
+    except Exception:  # noqa: BLE001 - the tripwire must never break warmup
+        logger.warning(
+            "[startup-warmup] runtime index check raised", exc_info=True
+        )
     if not _ENABLED:
         logger.info("[startup-warmup] disabled via STARTUP_WARMUP_ENABLED=0")
         return
