@@ -11127,6 +11127,55 @@ window.resetMatchupCarousels = function (root) {
   initAllCarousels(root || document);
 };
 
+// Preserve the matchup the user is actually looking at across a
+// repaint (Kaedon, 2026-12-19: the page repaints and changes the
+// matchup he's on). A repaint swaps the carousel's innerHTML, which
+// resets the fresh track to the first slide; capture the visible
+// slide's identity (its two roster ids, stamped on every full slide)
+// before the swap and restore by identity afterwards -- the same
+// pairing may sit at a different index after the repaint. Falls back
+// to the index when a slide carries no ids (compact slides) or the
+// pairing is gone (a genuine week change: back to the first slide,
+// which is the viewer's own matchup).
+window.brCaptureCarouselView = function (root) {
+  const views = [];
+  (root || document).querySelectorAll(".matchup-carousel").forEach(card => {
+    const { slides, idx } = getCarouselState(card);
+    const slide = slides[idx];
+    views.push({
+      key: slide
+        ? (slide.getAttribute("data-mb-left-rid") || "") + "|" +
+          (slide.getAttribute("data-mb-right-rid") || "")
+        : "",
+      idx: idx || 0,
+    });
+  });
+  return views;
+};
+
+window.brRestoreCarouselView = function (root, views) {
+  if (!views || !views.length) return;
+  (root || document).querySelectorAll(".matchup-carousel").forEach((card, ci) => {
+    const v = views[ci];
+    if (!v) return;
+    const { track, slides } = getCarouselState(card);
+    if (!track || !slides.length) return;
+    let target = -1;
+    if (v.key && v.key !== "|") {
+      slides.forEach((s, i) => {
+        const k = (s.getAttribute("data-mb-left-rid") || "") + "|" +
+          (s.getAttribute("data-mb-right-rid") || "");
+        if (k === v.key) target = i;
+      });
+    }
+    if (target < 0) target = Math.min(v.idx || 0, slides.length - 1);
+    if (target >= 0 && slides[target]) {
+      track.scrollLeft = slides[target].offsetLeft;
+    }
+    syncCarouselDots(card);
+  });
+};
+
 // ------------------------------------------------------------
 // Plotly Fixes (hover offset + axis title placement)
 // ------------------------------------------------------------

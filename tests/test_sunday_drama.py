@@ -476,14 +476,17 @@ def _drama_matchup():
     }, half
 
 
-def test_slide_plays_lead_change_moment_on_flip(monkeypatch):
+def test_slide_records_flip_but_shows_no_lead_change_banner(monkeypatch):
+    # Kaedon (2026-12-19) did not want the lead-change banner on the
+    # slide. Snapshots still record (they feed the Win % graph), but a
+    # flip renders no banner.
     m = _slide_modules()
     _live_fixtures(monkeypatch, m)
     matchup, half = _drama_matchup()
+    recorded = {}
 
     def _fake_record(**kwargs):
-        assert kwargs["league_id"] == "L1"
-        assert kwargs["matchup_key"] == "mid:7"
+        recorded.update(kwargs)
         return {"flip": {"from": "right", "to": "left", "delta": 0.2},
                 "leader": "left",
                 "observed_at": datetime.now(timezone.utc)}
@@ -497,10 +500,11 @@ def test_slide_plays_lead_change_moment_on_flip(monkeypatch):
         team_game_lookup={"KC": half, "BUF": half},
         league_id="L1",
     )
-    assert "m-drama-flip" in html_out
-    assert "Lead change" in html_out
-    assert "Team A now favored" in html_out
-    assert "data-br-moment=\"leadchange\"" in html_out
+    assert recorded["league_id"] == "L1"
+    assert recorded["matchup_key"] == "mid:7"
+    assert "m-drama-flip" not in html_out
+    assert "now favored" not in html_out
+    assert "data-br-moment=\"leadchange\"" not in html_out
 
 
 def test_slide_skips_drama_without_league_id(monkeypatch):

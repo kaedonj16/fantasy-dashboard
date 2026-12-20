@@ -170,3 +170,63 @@ def test_rendered_slide_has_button_inside_tappable_stat_rows(monkeypatch):
     # Inert slides (no stats) render no button.
     html2 = gs._render_slide(monkeypatch, {}, matchup)
     assert "mb-gs-btn" not in html2
+
+
+def test_solo_stat_row_extends_across_centre_column(monkeypatch):
+    # Kaedon (2026-12-19): a lone stat line (Purdy's, with the other
+    # QB not started) wrapped to three lines in its half while the
+    # centre column beside its game-sheet chevron sat vacant. A solo
+    # row spans that column too; paired rows keep their halves.
+    pytest.importorskip("pandas")
+    import tests.test_matchup_game_sheet as gs
+
+    matchup = {
+        "left": {"name": "Left", "roster_id": "1", "pts_total": 12.0,
+                 "starters": [{"pid": "1", "name": "Starter QB", "pos": "QB",
+                               "nfl": "BUF", "pts": 12.0}], "bench": []},
+        "right": {"name": "Right", "roster_id": "2", "pts_total": 9.0,
+                  "starters": [{"pid": "9", "name": "Right RB", "pos": "RB",
+                                "nfl": "MIA", "pts": 9.0}], "bench": []},
+    }
+    only_right = {"MIA": {"RB": {"right rb": {"rush_att": 12, "rush_yds": 80}}}}
+    html = gs._render_slide(monkeypatch, only_right, matchup)
+    assert "mb-stat-span-r-solo" in html
+    assert "mb-stat-span-l-solo" not in html
+
+    both = {
+        "BUF": {"QB": {"starter qb": {"pass_yds": 200}}},
+        "MIA": {"RB": {"right rb": {"rush_att": 12, "rush_yds": 80}}},
+    }
+    html2 = gs._render_slide(monkeypatch, both, matchup)
+    assert "mb-stat-span-r-solo" not in html2
+    assert "mb-stat-span-l-solo" not in html2
+
+    assert ".mb-stat-span-l-solo { grid-column: 1 / 4; }" in CSS
+    assert ".mb-stat-span-r-solo { grid-column: 3 / 6; }" in CSS
+
+
+def test_scorezone_moments_titles_flip_in_dark_mode():
+    # Kaedon (2026-12-19): "ScoreZone Moments" read navy-on-dark in
+    # dark mode. Every navy Moments title gets a dark override.
+    for cls in (".rzm-row-title", ".rzm-modal-title", ".rzm-tl-who", ".rzm-foot-num"):
+        assert f':root[data-theme="dark"] {cls}' in CSS
+
+
+def test_carousel_view_preserved_across_repaints():
+    # Kaedon (2026-12-19): the page repaints and changes the matchup
+    # he is looking at. The carousel helpers capture the visible
+    # slide's pairing and restore it by identity after a repaint.
+    js = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
+    assert "window.brCaptureCarouselView = function" in js
+    assert "window.brRestoreCarouselView = function" in js
+    capture = js[js.index("window.brCaptureCarouselView"):]
+    assert 'getAttribute("data-mb-left-rid")' in capture[:900]
+    restore = js[js.index("window.brRestoreCarouselView"):]
+    assert "track.scrollLeft = slides[target].offsetLeft" in restore[:1400]
+    # Both hub repaint paths (week-change handler incl. pull-to-refresh,
+    # and the 20 s live auto-refresh) capture before and restore after.
+    page = (ROOT / "dashboard_services" / "pages" / "weekly_hub_page.py").read_text(
+        encoding="utf-8"
+    )
+    assert page.count("brCaptureCarouselView(matchupsContainer)") == 2
+    assert page.count("brRestoreCarouselView(matchupsContainer,") == 2

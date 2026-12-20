@@ -4291,9 +4291,23 @@ def render_matchup_slide(
                 f"{inner}{gs_btn}</div>"
             )
 
-        left_stat_row = _stat_row(_left_stats, "mb-fld-span-l", team=left_nfl)
+        # Solo stat line (Kaedon, 2026-12-19): when only one side has
+        # stats, that row extends across the centre column too, into the
+        # vacant space beside the game-sheet chevron, instead of wrapping
+        # to three lines inside its half. Both sides having stats keeps
+        # the normal half spans.
+        def _has_stats(stats_tuple):
+            return bool(stats_tuple and (stats_tuple[0] or stats_tuple[1]))
+
+        _left_span = "mb-fld-span-l"
+        _right_span = "mb-fld-span-r"
+        if _has_stats(_right_stats) and not _has_stats(_left_stats):
+            _right_span += " mb-stat-span-r-solo"
+        elif _has_stats(_left_stats) and not _has_stats(_right_stats):
+            _left_span += " mb-stat-span-l-solo"
+        left_stat_row = _stat_row(_left_stats, _left_span, team=left_nfl)
         right_stat_row = _stat_row(
-            _right_stats, "mb-fld-span-r", "mb-cell-r", team=right_nfl,
+            _right_stats, _right_span, "mb-cell-r", team=right_nfl,
             side="right",
         )
 
@@ -4390,11 +4404,10 @@ def render_matchup_slide(
                     bar_html=win_bar_html,
                 )
             _wp_by_side = {"left": (lp, l_col), "right": (rp, r_col)}
-            # Sunday drama: while games are actually live, compare this poll's
-            # favorite against the last recorded snapshot. A flipped favorite
-            # plays an in-page lead-change moment; the snapshot is archived for
-            # the post-game turning-points list. Lazy import + swallowed
-            # errors: drama must never break the slide.
+            # Sunday drama: while games are actually live, record this
+            # poll's win probability as a snapshot for the Win % graph
+            # series. No banner is rendered from it. Lazy import +
+            # swallowed errors: drama must never break the slide.
             if (
                 league_id and not compact and allow_live
                 and _matchup_games_in_progress(m, _status_by_pid)
@@ -4419,14 +4432,10 @@ def render_matchup_slide(
                         left_win_prob=float(l_prob),
                         left_pts=float(_l_live), right_pts=float(_r_live),
                     )
-                    _flip = (_drama_res or {}).get("flip")
-                    if _flip:
-                        _to = _flip["to"]
-                        _fname = str((m.get(_to) or {}).get("name") or "")
-                        _fpct = round((l_prob if _to == "left" else 1.0 - l_prob) * 100)
-                        drama_html = _drama.flip_banner_html(
-                            _fname, _fpct, (_drama_res or {}).get("observed_at"),
-                        )
+                    # No lead-change banner on the slide (Kaedon,
+                    # 2026-12-19: "I'm not a fan of that"). Snapshots are
+                    # still recorded above: they feed the Win % graph
+                    # series, only the in-page flip banner is retired.
                 except Exception:
                     logging.getLogger(__name__).debug(
                         "sunday drama flip check failed", exc_info=True,
@@ -4543,6 +4552,29 @@ def render_matchup_slide(
     except Exception:
         div_badge_html = ""
 
+    # Playoff banner (Kaedon, 2026-12-19, Sleeper as the example): a
+    # bracket game gets a prominent full-width banner across the top of
+    # the slide head, not another small badge, and it is not a
+    # divisional game anymore, so the Divisional badge drops. The
+    # bracket provenance is the same one League Scores tags read;
+    # regular-season matchups get no banner, never a guessed one.
+    playoff_banner_html = ""
+    _bracket_tag = matchup_bracket_tag(m)
+    if _bracket_tag:
+        div_badge_html = ""
+        _is_losers = m.get("bracket") == "losers"
+        _banner_text = _bracket_tag.replace(" Rd ", " · Round ")
+        if _banner_text.endswith(" Place"):
+            _banner_text += " Game"
+        _banner_icon = "" if _is_losers else (
+            "<i class='fa-solid fa-trophy' aria-hidden='true'></i>"
+        )
+        playoff_banner_html = (
+            f"<div class='m-playoff-banner "
+            f"{'is-losers' if _is_losers else 'is-winners'}'>"
+            f"{_banner_icon}<span>{html.escape(_banner_text)}</span></div>"
+        )
+
     # Matchup Moments: the client (brInitMatchupMoments) filters the shared live
     # play feed to this slide's starters and paints a big-play strip. Starter
     # pids are emitted so an arbitrary (Prev/Next) matchup can be filtered, and
@@ -4608,6 +4640,7 @@ def render_matchup_slide(
     return f"""
     <div class="{slide_cls}"{win_attr}{moments_attrs}>
       <div class="m-head m-head-espn">
+        {playoff_banner_html}
         {espn_badges_html}
         <div class="m-espn-score-row">
           {_espn_avatar(m['left'])}
@@ -4834,7 +4867,12 @@ def build_league_scores_list(matchups, viewer_rid, status_by_pid, proj_map, proj
         # when the caller's division map puts both teams in one
         # division. Every tag is absent when its data is absent.
         is_div_game = False
-        if div_by_rid and right_side:
+        _bracket_tag = matchup_bracket_tag(m)
+        if div_by_rid and right_side and not _bracket_tag:
+            # A bracket game is not a divisional game anymore, even when
+            # both teams share a division (Kaedon, 2026-12-19): the Div
+            # tag drops in the playoffs so the card head stays uncrowded
+            # and the bracket tag carries the context.
             try:
                 from utils.standings import is_division_game as _is_div_game
                 is_div_game = bool(_is_div_game(
@@ -4848,7 +4886,7 @@ def build_league_scores_list(matchups, viewer_rid, status_by_pid, proj_map, proj
             "win_prob": win_prob,
             "status": _status_label(pids),
             "is_you": is_you,
-            "bracket_tag": matchup_bracket_tag(m),
+            "bracket_tag": _bracket_tag,
             "is_gotw": bool(gotw_flags[_idx]) if gotw_flags and _idx < len(gotw_flags) else False,
             "is_div_game": is_div_game,
         })

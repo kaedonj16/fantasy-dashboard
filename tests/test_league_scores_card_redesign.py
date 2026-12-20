@@ -114,6 +114,55 @@ def test_payload_regular_season_has_no_bracket_tag():
     assert out[0]["is_div_game"] is False
 
 
+def test_payload_playoff_game_is_not_a_div_game():
+    # Kaedon (2026-12-19): a playoff game is not a divisional game
+    # anymore, even when both teams share a division. The Div tag
+    # drops so the bracket tag carries the card head.
+    m = _matchup(_team(1, "A", "a"), _team(2, "B", "b"),
+                 bracket="winners", bracket_round=1, placement=None)
+    out = _payload([m], div_by_rid={1: 1, 2: 1})
+    assert out[0]["bracket_tag"] == "Playoffs Rd 1"
+    assert out[0]["is_div_game"] is False
+
+
+def test_slide_playoff_banner_replaces_divisional(monkeypatch):
+    # Carousel slides get the prominent playoff banner (Sleeper's
+    # Round 1 strip as the reference), not a small badge.
+    pytest.importorskip("pandas")
+    import tests.test_matchup_game_sheet as gs
+
+    base = {
+        "left": {"name": "Left", "roster_id": "1", "pts_total": 12.0,
+                 "starters": [{"pid": "1", "name": "Starter QB", "pos": "QB",
+                               "nfl": "BUF", "pts": 12.0}], "bench": []},
+        "right": {"name": "Right", "roster_id": "2", "pts_total": 9.0,
+                  "starters": [{"pid": "9", "name": "Right RB", "pos": "RB",
+                                "nfl": "MIA", "pts": 9.0}], "bench": []},
+    }
+    html = gs._render_slide(monkeypatch, {}, dict(base, bracket="winners", bracket_round=1))
+    assert "m-playoff-banner is-winners" in html
+    assert "Playoffs · Round 1" in html
+    html = gs._render_slide(monkeypatch, {}, dict(base, bracket="losers", bracket_round=2))
+    assert "m-playoff-banner is-losers" in html
+    assert "Toilet Bowl · Round 2" in html
+    html = gs._render_slide(monkeypatch, {}, base)
+    assert "m-playoff-banner" not in html
+
+
+def test_ls_card_head_declutter_css():
+    css = open(os.path.join(_ROOT, "static", "dashboard.css"), encoding="utf-8").read()
+    # Pills never wrap internally; the head row wraps instead, and the
+    # first card clears the top of its view so its corners render.
+    assert ".ls-card-head { display: flex; align-items: center; flex-wrap: wrap;" in css
+    assert ".ls-you-badge {" in css and "white-space: nowrap; }" in css
+    assert ".ls-view .ls-list { padding-top: 4px; }" in css
+    assert ".m-playoff-banner {" in css
+    # Winners strip is the sky gradient with navy text (mock variant B,
+    # Kaedon's pick 2026-12-19).
+    assert "background: linear-gradient(90deg, #38bdf8, #60a5fa);" in css
+    assert ".weekly-hub .m-playoff-banner { margin: -8px -10px 8px; }" in css
+
+
 # ── (c) GOTW / Div game / seeds only with real data ─────────────────
 
 def test_payload_gotw_and_div_game_flags():
