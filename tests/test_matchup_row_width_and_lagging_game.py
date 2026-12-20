@@ -184,7 +184,7 @@ def test_final_players_stats_survive_a_lagging_schedule_game(monkeypatch):
     html = _bernard_slide(monkeypatch)
     # The box score renders (before the fix the not-started schedule
     # verdict suppressed it and blocked the Sleeper gap fill too).
-    assert "REC 3/5 27 yds" in html
+    assert "3/5 rec, 27 yds" in html
     assert "Stats unavailable" not in html
 
 
@@ -231,4 +231,4 @@ def test_lagging_game_line_corrects_to_final_after_the_window(monkeypatch):
     # a final line, not the pregame kickoff the screenshot showed.
     assert "mb-final-tag" in html
     assert "9:30 am" not in html
-    assert "REC 3/5 27 yds" in html
+    assert "3/5 rec, 27 yds" in html

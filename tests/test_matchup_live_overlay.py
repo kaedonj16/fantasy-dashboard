@@ -358,7 +358,7 @@ def test_slide_renders_fresh_line_and_points_over_stale_snapshot(monkeypatch):
     out, overlay = _apply(m, _built_matchups())
     html = _render_slide(monkeypatch, m, out[0], overlay)
     # Fresh Sleeper line replaces the stale snapshot line...
-    assert "7/9 92 yds, 1 TD" in html
+    assert "7/9 rec, 92 yds, 1 TD" in html
     assert "21 yds" not in html
     # ...and the fresh provider points are what the row scores.
     assert "18.6" in html
@@ -367,7 +367,7 @@ def test_slide_renders_fresh_line_and_points_over_stale_snapshot(monkeypatch):
 def test_slide_without_overlay_keeps_stale_snapshot_line(monkeypatch):
     m = _mmod()
     html = _render_slide(monkeypatch, m, _built_matchups()[0], None)
-    assert "2/3 21 yds" in html
+    assert "2/3 rec, 21 yds" in html
 
 
 def test_slide_renders_fresh_def_line_without_double_counting(monkeypatch):
