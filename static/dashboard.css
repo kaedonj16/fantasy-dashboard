@@ -14904,7 +14904,7 @@ button.compare-roles-comp:hover .compare-roles-comp-name { text-decoration: unde
         border-radius: 10px;
         box-shadow: 0 1px 2px rgba(18, 45, 75, .05);
         padding: 6px 8px;
-        height: 90px;
+        height: 88px;
         overflow: hidden;
         flex-wrap: wrap;
         align-content: flex-start;
@@ -14914,13 +14914,28 @@ button.compare-roles-comp:hover .compare-roles-comp-name { text-decoration: unde
        must not repaint the second box's top edge. */
     .pb-mtree .pb-trow + .pb-trow { border-top: 1px solid var(--border); }
     .pb-mtree .pb-trow:has(.pb-av--tbd) {
-        background: var(--card-soft); border-style: dashed; height: 102px;
+        background: var(--card-soft); border-style: dashed; height: 98px;
     }
     .pb-mtree .pb-trow--winner {
         border-color: #e3d193; background: #fffdf3;
     }
     .pb-mtree .pb-tmain { flex: 1 1 100%; order: 3; }
-    .pb-mtree .pb-tscore { margin-left: auto; font-size: 11px; }
+    /* Live-round score: right side of the box, on the seed-pill line.
+       The leader reads bold navy, the trailer muted, and an undecided
+       match with a score carries the green live dot. Decided matches
+       keep the winner/loser treatment above. */
+    .pb-mtree .pb-tscore {
+        margin-left: auto; font-size: 13px; font-weight: 700;
+        color: var(--accent);
+    }
+    .pb-mtree .pb-trow--trail .pb-tscore {
+        color: var(--text-muted); font-weight: 600;
+    }
+    .pb-mtree .pb-live-dot {
+        display: inline-block; width: 6px; height: 6px;
+        border-radius: 50%; background: #16a34a;
+        margin-left: 4px; vertical-align: 2px;
+    }
     /* break-word: a word wraps whole to its own line instead of
        overflowing the box, and only a word longer than the full line
        ever splits. (anywhere split normal words mid-word at phone
@@ -14954,8 +14969,9 @@ button.compare-roles-comp:hover .compare-roles-comp-name { text-decoration: unde
        wide, so type steps down and boxes grow a little taller to hold
        the extra name lines. */
     .pb-mtree--dense .pb-mhead-col { font-size: 9px; }
-    .pb-mtree--dense .pb-trow { height: 98px; padding: 5px 6px; }
-    .pb-mtree--dense .pb-trow:has(.pb-av--tbd) { height: 110px; }
+    .pb-mtree--dense .pb-trow { height: 92px; padding: 5px 6px; }
+    .pb-mtree--dense .pb-trow:has(.pb-av--tbd) { height: 104px; }
+    .pb-mtree--dense .pb-tscore { font-size: 10.5px; }
     .pb-mtree--dense .pb-tname { font-size: 9px; }
     /* 7px keeps "10-0 · 1,962.7 PF" on one line in a dense box;
        at 8px it wrapped and orphaned "PF" on a second line. */

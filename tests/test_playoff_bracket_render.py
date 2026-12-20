@@ -178,6 +178,73 @@ def test_scores_render_with_str_match_keys():
     assert "121.50" in html
 
 
+def _row_chunk(html, team_name):
+    """The pb-trow chunk carrying the given team's row."""
+    for chunk in html.split("<div class='pb-trow"):
+        if f"data-team-name='{team_name}'" in chunk:
+            return chunk
+    raise AssertionError(f"no row for {team_name}")
+
+
+def test_live_match_marks_leader_trailer_and_dot():
+    # Round 1 Game 1 (m=1): #3 Little Dike 84.62 vs #6 Hit the (Sa)Quon
+    # 91.34, no winner recorded yet: the match is live.
+    scores = {1: {"t1_score": 84.62, "t2_score": 91.34}}
+    html = _render(match_scores=scores)
+    lead = _row_chunk(html, "Hit the (Sa)Quon")
+    trail = _row_chunk(html, "Little Dike")
+    assert "pb-trow--lead" in lead
+    assert "pb-trow--trail" in trail
+    assert "pb-live-dot" in lead and "pb-live-dot" in trail
+    assert "91.34" in lead and "84.62" in trail
+    # No winner/loser treatment on a live match.
+    assert "pb-trow--winner" not in lead
+    assert "pb-trow--loser" not in trail
+
+
+def test_decided_match_has_no_live_marks():
+    wb = _winners()
+    wb[0]["w"] = 6
+    wb[0]["l"] = 3
+    scores = {1: {"t1_score": 84.62, "t2_score": 91.34}}
+    html = playoff_bracket(wb, NAMES, {}, seed_map=SEEDS, team_meta=META,
+                           playoff_week_start=15, match_scores=scores)
+    win = _row_chunk(html, "Hit the (Sa)Quon")
+    assert "pb-trow--winner" in win
+    assert "pb-live-dot" not in win
+    assert "pb-trow--lead" not in win
+
+
+def test_tied_live_match_dots_without_lead_or_trail():
+    scores = {2: {"t1_score": 50.0, "t2_score": 50.0}}
+    html = _render(match_scores=scores)
+    row = _row_chunk(html, "Nunky Figgas")
+    assert "pb-live-dot" in row
+    assert "pb-trow--lead" not in row
+    assert "pb-trow--trail" not in row
+
+
+def test_phone_tiles_compact_geometry_and_live_score_css():
+    import pathlib
+    import re
+    css = pathlib.Path(__file__).resolve().parent.parent.joinpath(
+        "static", "dashboard.css").read_text()
+    phone = css[css.index(".pb-mtree { display: none; }"):]
+    phone = phone[:phone.index("/* Big-moment build-in")]
+    trow = re.search(r"\.pb-mtree \.pb-trow \{([^}]*)\}", phone).group(1)
+    assert "height: 88px" in trow
+    # Score sits on the seed-pill line (margin-left auto in the tile
+    # rules), leader bold navy via the accent, trailer muted, live dot
+    # styled. All scoped to the phone tree.
+    assert ".pb-mtree .pb-trow--trail .pb-tscore" in phone
+    assert ".pb-mtree .pb-live-dot" in phone
+    score = re.search(r"\.pb-mtree \.pb-tscore \{([^}]*)\}", phone).group(1)
+    assert "margin-left: auto" in score
+    # Desktop tree keeps its plain score rule (no live-dot styling
+    # anywhere outside the phone tile block).
+    assert css.count(".pb-live-dot") == 1
+
+
 def test_history_shape_single_match_no_seeds():
     """History page call: positional, scores only, no seed_map/team_meta."""
     wb = [{"r": 1, "m": 1, "t1": 1, "t2": 2, "w": 1, "l": 2, "p": 1}]

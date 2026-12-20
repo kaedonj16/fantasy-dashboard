@@ -2409,6 +2409,23 @@ def playoff_bracket(
         txt = score_text(match, side)
         return f"<span class='pb-tscore'>{txt}</span>" if txt else ""
 
+    def score_value(match, side):
+        """The numeric score for one side of a match, or None when no
+        numeric score is recorded (unplayed round, or that side has not
+        scored yet in a partially recorded match)."""
+        mid = match.get("m")
+        sc = None
+        if mid is not None:
+            sc = match_scores.get(mid)
+            if sc is None:
+                sc = match_scores.get(str(mid))
+        if not isinstance(sc, dict):
+            return None
+        v = sc.get(f"{side}_score")
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            return None
+        return float(v)
+
     # ------------------------------------------------------------------ tree
     def build_tree(bracket, champ_label, final_name, losers=False):
         entries = []
@@ -2685,12 +2702,44 @@ def playoff_bracket(
             # rows never mark: their match has not been played.
             is_loss = (not bare and winner is not None
                        and _k(winner) != _k(rid))
+            # An undecided match with scores is LIVE: the leading side
+            # marks pb-trow--lead, the trailing side pb-trow--trail, and
+            # its score carries the live dot. "Undecided" is the
+            # renderer's own decision state (decided_winner): a recorded
+            # winner only counts once its round is complete, so a
+            # mid-round score never reads as final. The phone tile CSS
+            # styles these; the desktop tree keeps its plain score.
+            live = False
+            is_lead = is_trail = False
+            if not bare and winner is None:
+                s_this = score_value(match, side)
+                if s_this is not None:
+                    live = True
+                    s_opp = score_value(
+                        match, "t2" if side == "t1" else "t1")
+                    if s_opp is not None:
+                        is_lead = s_this > s_opp
+                        is_trail = s_this < s_opp
             cls = "pb-trow"
             if is_win:
                 cls += " pb-trow--winner"
             elif is_loss:
                 cls += " pb-trow--loser"
-            score = "" if bare else score_span(match, side)
+            elif is_lead:
+                cls += " pb-trow--lead"
+            elif is_trail:
+                cls += " pb-trow--trail"
+            score = ""
+            if not bare:
+                txt = score_text(match, side)
+                if txt:
+                    # The dot rides INSIDE the score span, after the
+                    # number: the Wrapped slide strips an unplayed
+                    # game's "0.00" span by exact match, and the anim
+                    # fade (.pb-anim-scores-off) keys on the span too.
+                    dot = ("<span class='pb-live-dot'></span>"
+                           if live else "")
+                    score = f"<span class='pb-tscore'>{txt}{dot}</span>"
             attrs = ""
             if anim_on and not bare:
                 attrs = f" data-pb-team='{_k(rid)}'"

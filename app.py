@@ -78,6 +78,7 @@ from dashboard_services.pages.history_page import (
     build_regular_season_team_stats,
     get_champion_and_runner_up,
     sort_team_stats,
+    _build_match_scores as _build_bracket_match_scores,
     _build_summary as _build_history_summary,
 )
 from dashboard_services.pages.trade_calculator_page import build_trade_calculator_body
@@ -12851,6 +12852,8 @@ def render_power_and_playoffs(
         playoffs_started: bool = False,
         alive_rids=None,
         title_by_rid=None,
+        bracket_df_weekly=None,
+        bracket_league=None,
 ) -> str:
     """
     Single card that shows:
@@ -12873,6 +12876,10 @@ def render_power_and_playoffs(
         grey dash when unchanged or unknown).
     playoff_week_start: first playoff week from league settings; labels the
         bracket match heads with their week (None hides the week labels).
+    bracket_df_weekly / bracket_league: the caller's weekly-points frame
+        and league dict, used to build the bracket's per-match scores
+        (live rounds show current points). None renders a scoreless
+        bracket, as before.
     power_index_display: when True (standings / week views), the PowerScore
         z prints as the 0-100 Power Index (power_score.power_index) and the
         bars use that fixed scale. The offseason standings caller passes
@@ -13278,10 +13285,37 @@ def render_power_and_playoffs(
             team_meta = None
             bracket_seed_map = seed_map
 
+    # Bracket scores from the caller's weekly points (the same
+    # _build_match_scores the History and Recap/Wrapped surfaces use):
+    # each round reads its week span, so a live round shows its current
+    # points and decided rounds their finals. Winners bracket only:
+    # match ids are numbered per bracket, so losers scores merged into
+    # the same map could collide with winners ids. Without weekly data
+    # (offseason synthetic card, tests) the bracket renders scoreless,
+    # exactly as before.
+    match_scores = None
+    if wb and bracket_df_weekly is not None:
+        try:
+            _score_league = dict(bracket_league or {})
+            _score_settings = dict(_score_league.get("settings") or {})
+            if playoff_week_start and not _score_settings.get(
+                    "playoff_week_start"):
+                _score_settings["playoff_week_start"] = playoff_week_start
+            _score_league["settings"] = _score_settings
+            match_scores = _build_bracket_match_scores(
+                wb, bracket_df_weekly, _score_league) or None
+        except Exception:
+            logger.debug(
+                "playoff bracket scores failed platform=%s league=%s",
+                platform, league_id, exc_info=True,
+            )
+            match_scores = None
+
     bracket_html = playoff_bracket(
         wb,
         roster_name_map=roster_map,
         roster_avatar_map=roster_avatar_map,
+        match_scores=match_scores,
         seed_map=bracket_seed_map,
         losers_bracket=losers_bracket,
         team_meta=team_meta,
@@ -14499,6 +14533,8 @@ def _standings_panels(ctx: dict, power_rankings=None, prev_power_ranks=None) -> 
         playoffs_started=_po_started_st,
         alive_rids=_po_alive_st,
         title_by_rid=_po_title_st or None,
+        bracket_df_weekly=df_weekly,
+        bracket_league={"settings": _settings},
     )
     # Roster values only feed the preseason tiles (records all 0-0); skip the DB
     # read once games are being played and the game-derived tiles take over.
