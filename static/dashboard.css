@@ -18034,6 +18034,34 @@ a.signed-home-league:hover {
     margin-bottom: 5px;
 }
 
+/* Playoff banner: full-width strip across the top of the matchup slide
+   head (Sleeper's Round 1 banner is the reference, in BR grammar: his
+   navy and sky, one shared template). Full-bleed against the head's
+   padding, top corners matching the head's radius. Winners-bracket
+   games get the sky strip; Toilet Bowl games keep the same shape in
+   neutral tones. */
+.m-playoff-banner {
+    display: flex; align-items: center; justify-content: center; gap: 7px;
+    margin: -10px -12px 10px;
+    padding: 7px 12px;
+    border-radius: var(--radius) var(--radius) 0 0;
+    /* Winners bracket: the sky strip (mock variant B, Kaedon's pick
+       2026-12-19) -- bright gradient, navy text. */
+    background: linear-gradient(90deg, #38bdf8, #60a5fa);
+    color: #122d4b;
+    font-size: 12.5px; font-weight: 800;
+    letter-spacing: .14em; text-transform: uppercase;
+    white-space: nowrap;
+}
+.m-playoff-banner i { color: #122d4b; font-size: 12px; }
+.m-playoff-banner.is-losers {
+    background: var(--card);
+    color: var(--text-muted);
+    border-bottom: 1px solid var(--border);
+}
+/* The Weekly Hub head is tighter (8px 10px) than the base head. */
+.weekly-hub .m-playoff-banner { margin: -8px -10px 8px; }
+
 .m-gotw-badge {
     display: inline-flex;
     align-items: center;
@@ -58688,6 +58716,10 @@ a, button, [role="button"], [role="tab"], summary, label,
 /* Drive-bar mounts span the player's cell plus their points column. */
 .mb-fld-span-l { grid-column: 1 / 3; }
 .mb-fld-span-r { grid-column: 4 / 6; }
+/* Solo stat rows only (see matchups.py): a lone stat line also takes the
+   centre column, so it wraps only when it truly does not fit. */
+.mb-stat-span-l-solo { grid-column: 1 / 4; }
+.mb-stat-span-r-solo { grid-column: 3 / 6; }
 
 /* projection trend arrow in the header scoreboard */
 .mb-trend { font-size: 11px; margin-left: 3px; vertical-align: middle; }
@@ -60333,12 +60365,20 @@ table.rz-bs-table.rz-bs-teamcmp tr.rz-bs-teamcmp-bar td:last-child { padding-lef
 .ls-view[hidden] { display: none; }
 .ls-loading, .ls-empty { text-align: center; color: var(--text-subtle); font-size: 13px; padding: 18px 8px; }
 .ls-list { display: flex; flex-direction: column; gap: 8px; }
+/* Clearance above the first card: flush against the top of its view,
+   the card's top border and corners were cropped by the container
+   edge (Kaedon, 2026-12-19). */
+.ls-view .ls-list { padding-top: 4px; }
 .ls-card { background: var(--card-soft); border: 1px solid var(--border); border-radius: var(--radius-pill); padding: 10px 12px; }
 .ls-card.is-you { border-color: var(--accent); }
-.ls-card-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
-.ls-status { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--text-subtle); }
+/* The head wraps as whole pills instead of squeezing: with Live, a
+   bracket tag, GOTW and Your matchup on one card the old single row
+   crushed "Your matchup" onto two lines (Kaedon, 2026-12-19). Every
+   pill is nowrap; the row wraps to a second line when it has to. */
+.ls-card-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.ls-status { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--text-subtle); white-space: nowrap; }
 .ls-status.is-live { color: var(--loss); }
-.ls-you-badge { font-size: 11px; font-weight: 700; color: var(--accent); background: var(--accent-soft); border-radius: var(--radius-sm); padding: 2px 6px; }
+.ls-you-badge { font-size: 11px; font-weight: 700; color: var(--accent); background: var(--accent-soft); border-radius: var(--radius-sm); padding: 2px 6px; white-space: nowrap; }
 /* Bracket/context tag (Playoffs Rd 1, Toilet Bowl Rd 1, placement
    games): the ls-you-badge pill shape, neutral by default and accent
    for winners-bracket games. One shared class for every card. */
@@ -60368,6 +60408,19 @@ table.rz-bs-table.rz-bs-teamcmp tr.rz-bs-teamcmp-bar td:last-child { padding-lef
 .rzm-row-btn:hover { background: var(--rz-red-soft); }
 .rzm-row-accent { align-self: stretch; width: 4px; background: var(--rz-red); border-radius: 0 var(--radius-sm) var(--radius-sm) 0; flex: none; }
 .rzm-row-title { font-weight: 800; font-size: 14.5px; color: var(--navy, #1e3a5f); letter-spacing: -0.01em; }
+/* Dark mode: the Moments titles are hard navy (--navy is never defined, so
+   the #1e3a5f fallback always wins), which is unreadable on the dark card
+   (Kaedon, 2026-12-19). Flip every navy Moments title to the theme text
+   color in dark mode: the launcher row, the modal head, the timeline
+   names and the footer numbers. */
+:root[data-theme="dark"] .rzm-row-title,
+:root[data-theme="dark"] .rzm-modal-title,
+:root[data-theme="dark"] .rzm-tl-who,
+:root[data-theme="dark"] .rzm-foot-num,
+:root:not([data-theme="light"]) .rzm-row-title,
+:root:not([data-theme="light"]) .rzm-modal-title,
+:root:not([data-theme="light"]) .rzm-tl-who,
+:root:not([data-theme="light"]) .rzm-foot-num { color: var(--text); }
 .rzm-row-count { font-size: 13px; color: var(--text-muted); }
 .rzm-row-chevron { margin-left: auto; color: var(--rz-red); font-size: 22px; font-weight: 700; line-height: 1; }
 

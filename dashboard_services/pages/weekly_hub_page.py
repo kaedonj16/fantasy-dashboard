@@ -735,6 +735,13 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
         if (window.wkSetLeadersTitle) window.wkSetLeadersTitle(w);
 
         if (matchupsContainer && typeof data.matchups_html === 'string') {{
+          // Keep the user on the matchup they are viewing across the
+          // repaint (a same-week reload, e.g. pull-to-refresh, must not
+          // throw them back to the first slide). On a real week change
+          // the pairing is absent and the restore falls back to the
+          // first slide.
+          var _cvWeek = window.brCaptureCarouselView
+            ? window.brCaptureCarouselView(matchupsContainer) : null;
           matchupsContainer.innerHTML = data.matchups_html;
 
           if (typeof window.resetMatchupCarousels === 'function') {{
@@ -742,6 +749,9 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
           }}
           if (typeof window.initPageRoot === 'function') {{
             window.initPageRoot(matchupsContainer);
+          }}
+          if (_cvWeek && window.brRestoreCarouselView) {{
+            window.brRestoreCarouselView(matchupsContainer, _cvWeek);
           }}
           if (window.brInitMoments) window.brInitMoments(matchupsContainer);
 
@@ -936,10 +946,16 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
       }}
       if (window.wkSetLeadersTitle) window.wkSetLeadersTitle(w);
       if (matchupsContainer && typeof data.matchups_html === 'string') {{
+        // The 20 s live repaint must not change the matchup the user
+        // is looking at: capture the visible slide before the swap
+        // and restore it by pairing afterwards.
+        var _cvAuto = window.brCaptureCarouselView
+          ? window.brCaptureCarouselView(matchupsContainer) : null;
         var _applyMatchups = function() {{
           matchupsContainer.innerHTML = data.matchups_html;
           if (typeof window.resetMatchupCarousels === 'function') window.resetMatchupCarousels(matchupsContainer);
           if (typeof window.initPageRoot === 'function') window.initPageRoot(matchupsContainer);
+          if (_cvAuto && window.brRestoreCarouselView) window.brRestoreCarouselView(matchupsContainer, _cvAuto);
           if (window.brInitMoments) window.brInitMoments(matchupsContainer);
         }};
         // Tween win-probability bars and count up scores that moved since the
