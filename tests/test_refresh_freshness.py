@@ -386,8 +386,8 @@ def test_home_resume_refresh_wired():
     assert "window.refreshHomeLeagues({ force: true })" in src
     assert "window.__homeTickerHtml = ''" in src
     assert "window.brHomeResumeRefresh = homeResumeRefresh" in src
-    assert "if (awayMs >= AWAY_REFRESH_MS) { autoRevalidate(); homeResumeRefresh(); }" in src
-    assert "if (awayMs === null || awayMs >= AWAY_REFRESH_MS) { autoRevalidate(); homeResumeRefresh(); }" in src
+    assert "resumeGateCheck(awayMs, awayMs >= AWAY_REFRESH_MS);" in src
+    assert "resumeGateCheck(awayMs, awayMs === null || awayMs >= AWAY_REFRESH_MS);" in src
 
 
 def test_sw_late_network_notifies_after_explicit_refresh_fallback():
@@ -1340,11 +1340,13 @@ def test_resume_revalidate_hooks_present():
     src = _freshness_iife()
     assert "AWAY_REFRESH_MS = 15 * 60 * 1000" in src
     assert "RESUME_REVALIDATE_MS" not in src
+    assert "if (gatePassed) { autoRevalidate(); homeResumeRefresh(); return; }" in src
+    assert "function resumeGateCheck(awayMs, gatePassed)" in src
     assert "AUTO_REVALIDATE_MS" not in src
     assert "document.addEventListener('visibilitychange'" in src
-    assert "if (awayMs >= AWAY_REFRESH_MS) { autoRevalidate(); homeResumeRefresh(); }" in src
+    assert "resumeGateCheck(awayMs, awayMs >= AWAY_REFRESH_MS);" in src
     assert "window.addEventListener('pageshow'" in src
-    assert "if (awayMs === null || awayMs >= AWAY_REFRESH_MS) { autoRevalidate(); homeResumeRefresh(); }" in src
+    assert "resumeGateCheck(awayMs, awayMs === null || awayMs >= AWAY_REFRESH_MS);" in src
     # The load-time pass uses the snapshot's age as its away proxy.
     assert "Date.now() - ts < AWAY_REFRESH_MS" in src
 
