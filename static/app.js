@@ -41342,6 +41342,13 @@ function _rzStubLinePts(line, sc) {
     var v = parseFloat((line || {})[k] || 0), r = parseFloat((sc || {})[_RZ_LINE_SCORE_MAP[k]] || 0);
     if (v && r) total += v * r;
   });
+  // Safety rate key differs by provider ("safety" on Sleeper, "safe" in
+  // the modal default), so it cannot ride the single-key map above.
+  var safN = parseFloat((line || {}).def_safety || 0);
+  if (safN) {
+    var safRate = parseFloat((sc || {}).safety != null ? (sc || {}).safety : (sc || {}).safe || 0);
+    if (safRate) total += safN * safRate;
+  }
   return parseFloat(total.toFixed(2));
 }
 window._rzStubPbpEvents = function(pid, state) {
@@ -41398,7 +41405,7 @@ window._rzStubPbpEvents = function(pid, state) {
 // scope is attached: no mine/opp, no running totals, no clips.
 function _rzGamePlayNflPoints(rows) {
   var pts = {};
-  var td = {}, fg = {}, xp = {}, conv = {};
+  var td = {}, fg = {}, xp = {}, conv = {}, saf = {};
   (rows || []).forEach(function (r) {
     if (!r) return;
     var st = r.play_state || 'VALID';
@@ -41411,9 +41418,10 @@ function _rzGamePlayNflPoints(rows) {
     if (n(line.fgm)) fg[t] = true;
     if (n(line.xpm)) xp[t] = true;
     if (n(line.pass_2pt) || n(line.rush_2pt) || n(line.rec_2pt)) conv[t] = true;
+    if (n(line.def_safety)) saf[t] = true;
   });
-  [td, fg, xp, conv].forEach(function (set, i) {
-    var val = [6, 3, 1, 2][i];
+  [td, fg, xp, conv, saf].forEach(function (set, i) {
+    var val = [6, 3, 1, 2, 2][i];
     Object.keys(set).forEach(function (t) { pts[t] = (pts[t] || 0) + val; });
   });
   return pts;
@@ -41434,7 +41442,7 @@ function _rzGamePrimaryActor(contribs) {
     || pick(function (L) { return L.pass_td > 0; })
     || pick(function (L) { return L.pass_yds > 0; })
     || pick(function (L) { return L.def_td > 0; })
-    || pick(function (L) { return L.sacks || L.def_int || L.fum_rec; })
+    || pick(function (L) { return L.sacks || L.def_int || L.fum_rec || L.def_safety; })
     || pick(function (L) { return L.fgm || L.xpm; })
     || contribs[0];
 }
