@@ -39419,6 +39419,23 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
     && drive.points && drive.points.length
     && Math.abs(drive.points[drive.points.length - 1] - fp.spot) > 1.5);
   if (pinTrail) ballSpot = drive.points[drive.points.length - 1];
+  // TD landing (2026-12-19, Kaedon video SEA@PHI, Kupp 4-yd TD): the
+  // goal line is where the play CROSSES, not where it lands -- the
+  // ball, pin and trail's last dot all stopped exactly on the goal
+  // line and the scorer never actually arrived in the end zone.
+  // On a TD drive the VISUAL end pushes 5 yards past the goal line
+  // into the end zone it attacked (abs 105 attacking right, -5
+  // attacking left: the middle of that end zone). ballSpot itself
+  // stays on the goal line, so the flag still reads "PHI 0", the
+  // line of scrimmage and the aria keep the true spot, and the
+  // drive's own points/net stay goal-line truth.
+  var tdLandAbs = (drive && drive.td && drive.points && drive.points.length)
+    ? (dir === 1 ? 105 : -5) : null;
+  var visPoints = drive && drive.points ? drive.points.slice() : null;
+  if (tdLandAbs != null && visPoints && visPoints.length) {
+    visPoints[visPoints.length - 1] = tdLandAbs;
+  }
+  var visBallSpot = tdLandAbs != null ? tdLandAbs : ballSpot;
   // The latest play IS a kickoff on this drive: the kick is the
   // current event, so the drive's play line, dots, ball, pin and
   // tag -- all still describing the last scrimmage play -- come off
@@ -39432,7 +39449,7 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
   var kickLive = !!(latestCurrent && latest && drive
     && latest.kind === 'kickoff');
   var fgLive = !!(latestCurrent && latest && latest.kind === 'fg' && drive);
-  var ballX = X(ballSpot);
+  var ballX = X(visBallSpot);
   var grow = !!(fbAnim && fbAnim.type !== 'event');
   var groupsBySeq = {};
   (extra.groups || []).forEach(function(gr) { groupsBySeq[gr.seq] = gr; });
@@ -39505,7 +39522,7 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
   // ── The current drive: one continuous line --------------------------------
   var segs = [], dotsSvg = '', lastLift = 0, lastKind = null, lastInc = false, driveTrailD = '';
   if (drive && !kickLive) {
-    var trail = trailOf(drive.startAbs, drive.points, drive.snaps, drive.kinds, drive.incs);
+    var trail = trailOf(drive.startAbs, visPoints || drive.points, drive.snaps, drive.kinds, drive.incs);
     driveTrailD = trail.d;
     segs = trail.segs.map(function(s, k) {
       return { d: s.d, playD: s.playD, walk: s.walk, x1: s.x1, x2: s.x2, lift: s.lift, seq: drive.seqs ? drive.seqs[k] : null };
@@ -39515,7 +39532,7 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
     lastInc = !!(drive.incs && drive.incs[drive.incs.length - 1]);
     dotsSvg += '<circle class="rz-fb2-start" cx="' + X(drive.startAbs) + '" cy="' + G.MY + '" r="3.5"'
       + (seqMode ? ' style="animation:rz-fb-fade-in .3s ease-out ' + SEQ_T.toFixed(2) + 's backwards"' : '') + '/>';
-    drive.points.forEach(function(p, i) {
+    (visPoints || drive.points).forEach(function(p, i) {
       var pass = drive.kinds && drive.kinds[i] === 'pass';
       var isNew = seqMode || (grow && i === drive.points.length - 1);
       var t = drive.points.length === 1 ? 1 : i / (drive.points.length - 1);
@@ -39620,10 +39637,17 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
   var ghostSvg = '', ghostHtml = '';
   if (seqMode) {
     var pv = prevEnded;
-    // Same one-continuous-path construction as the live trail.
-    var gd = trailOf(pv.startAbs, pv.points, pv.snaps, pv.kinds, pv.incs).d;
     var oType = pv.outcome ? pv.outcome.type : (pv.td ? 'td' : null);
+    // TD ghost lands in the end zone too (same 5-yards-past-the-goal
+    // rule as the live board); its flag label still reads the goal line.
+    var gLandAbs = (oType === 'td' && pv.points && pv.points.length)
+      ? (pv.side === 'away' ? 105 : -5) : null;
+    var gVisPoints = pv.points ? pv.points.slice() : [];
+    if (gLandAbs != null && gVisPoints.length) gVisPoints[gVisPoints.length - 1] = gLandAbs;
+    // Same one-continuous-path construction as the live trail.
+    var gd = trailOf(pv.startAbs, gVisPoints, pv.snaps, pv.kinds, pv.incs).d;
     var gSpot = pv.points[pv.points.length - 1];
+    var gPinSpot = gLandAbs != null ? gLandAbs : null;
     var gTeam = pv.team;
     var gGr = (pv.endSeq != null) ? groupsBySeq[pv.endSeq] : null;
     var gRd = gGr ? window._rzReadPlay(gGr, away, home) : null;
@@ -39713,7 +39737,8 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
       var flashTeam = oType === 'td' ? pv.team : gTeam;
       ghostSvg += '<polygon class="rz-fb-tdflash" points="' + ezPoly(flashTeam !== away) + '" style="fill:' + teamEff(flashTeam) + '"/>';
     }
-    ghostSvg += '<circle class="rz-fb2-enddot rz-fb2-ghost-end" cx="' + X(gSpot) + '" cy="' + G.MY + '" r="2.6"/></g>';
+    var gEndSpot = (oType === 'td' && gPinSpot != null) ? gPinSpot : gSpot;
+    ghostSvg += '<circle class="rz-fb2-enddot rz-fb2-ghost-end" cx="' + X(gEndSpot) + '" cy="' + G.MY + '" r="2.6"/></g>';
     var gColor = teamEff(gTeam);
     var gInk = lum(gColor) >= 66 ? '#122d4b' : '#ffffff';
     var gHeadHtml;
@@ -39728,9 +39753,9 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
     } else {
       gHeadHtml = '<span class="rz-fb-pin-head" style="background:' + gColor + ';color:' + gInk + '">' + esc(gTeam) + '</span>';
     }
-    ghostHtml = '<span class="rz-fb-pin rz-fb-ghost-pin' + (gWho ? ' is-player' : '') + '" style="left:' + pX(clampN(X(gSpot), 22, 336)) + '%;top:' + pY(G.MY) + '%">'
+    ghostHtml = '<span class="rz-fb-pin rz-fb-ghost-pin' + (gWho ? ' is-player' : '') + '" style="left:' + pX(clampN(X(gEndSpot), 22, 336)) + '%;top:' + pY(G.MY) + '%">'
       + '<span class="rz-fb-pin-fly">' + gHeadHtml + '</span></span>'
-      + '<span class="rz-fb-tag rz-fb-ghost-tag" style="' + anchor(X(gSpot)) + ';top:calc(' + pY(G.MY) + '% + 11px)">'
+      + '<span class="rz-fb-tag rz-fb-ghost-tag" style="' + anchor(X(gEndSpot)) + ';top:calc(' + pY(G.MY) + '% + 11px)">'
       + ((gWho && gWho.short) ? '<span class="rz-fb-who">' + esc(gWho.short) + '</span>' : '')
       + '<span class="rz-fb-flag">' + esc(window._rzSpotLabel(gSpot, away, home)) + '</span>'
       + (gWho ? ownChip(gWho.meta) : '') + '</span>';
@@ -39867,7 +39892,10 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
   } else {
     pinHead = '<span class="rz-fb-pin-head" style="background:' + tcEff + ';color:' + pillInk + '">' + esc(poss) + '</span>';
   }
-  var pin = kickLive ? '' : '<span class="rz-fb-pin' + (flight ? ' is-' + flight : '') + (who ? ' is-player' : '') + '" style="' + pinStyle + '">'
+  // A TD keeps its mark on the settled board (Kaedon, 2026-12-19):
+  // the pin head wears a ring in the scoring team's colour.
+  if (drive && drive.td) pinStyle += ';--rz-td-ring:' + tcEff;
+  var pin = kickLive ? '' : '<span class="rz-fb-pin' + (flight ? ' is-' + flight : '') + (who ? ' is-player' : '') + ((drive && drive.td) ? ' is-td' : '') + '" style="' + pinStyle + '">'
     + '<span class="rz-fb-pin-fly">' + pinHead + '</span></span>';
   var ball = kickLive ? '' : '<span class="rz-fb-ball" style="left:' + pX(ballX) + '%;top:' + pY(G.MY) + '%'
     + ((fbAnim && fbAnim.fromAbs != null) ? ';--rz-fb-ball-from:' + pX(X(fbAnim.fromAbs)) + '%' : '') + '"></span>';
@@ -39895,7 +39923,10 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
     tagInner = ((who && who.short) ? '<span class="rz-fb-who">' + esc(who.short) + '</span>' : '') + chip + flag
       + (who ? ownChip(who.meta) : '');
   }
-  var tag = kickLive ? '' : '<span class="rz-fb-tag" style="' + anchor(ballX) + ';top:calc(' + pY(G.MY) + '% + 11px)">' + tagInner + '</span>';
+  // ...and the tag keeps a small TD chip in the scoring team's
+  // colour, so a settled TD board still reads as a TD at a glance.
+  var tdMark = (drive && drive.td && !kickLive) ? '<b class="rz-fb-tdmark" style="background:' + tcEff + ';color:' + pillInk + '">TD</b>' : '';
+  var tag = kickLive ? '' : '<span class="rz-fb-tag" style="' + anchor(ballX) + ';top:calc(' + pY(G.MY) + '% + 11px)">' + tdMark + tagInner + '</span>';
 
   // ── TD celebration and turnover callout ----------------------------------
   var tdSvg = '', tdPill = '';
@@ -39945,7 +39976,7 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
       tdSvg = '<polygon class="rz-fb-tdflash" points="' + ezPoly(tdSide !== 'away') + '" style="fill:' + tdColor + '"/>';
     }
     if (tdArrival || reduced) {
-      tdPill = '<span class="rz-fb-td" style="background:' + tdColor + ';color:' + tdInk + ';box-shadow:0 6px 22px ' + tdColor + '">TOUCHDOWN</span>';
+      tdPill = '<span class="rz-fb-td" style="background:' + tdColor + ';color:' + tdInk + ';box-shadow:0 3px 12px ' + tdColor + '">TOUCHDOWN</span>';
     }
   }
   var toHtml = (latestCurrent && latest.turnover && !spTd)
@@ -39956,6 +39987,34 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
   // current offensive TD drive keeps its flash + pill, delayed to
   // the end of Step B by the .rz-fb-seq rules.
   if (seqMode && !(drive && drive.td)) { tdSvg = ''; tdPill = ''; }
+  // TD celebration layout (Kaedon, 2026-12-19): while the TOUCHDOWN
+  // box is up, the scorer's stat line ("C.Kupp +4 pass · PHI 0") sits
+  // directly UNDER the box, centred over the field with it, instead of
+  // down at the ball in the end zone -- one stacked announcement to
+  // read, not two spots to hunt between. The box is centred at 48%
+  // with a ~37px height, so the tag's top at 48% + 24px clears it by
+  // ~6px at any stage width. Settled TD boards (no box) keep the tag
+  // at the ball as usual.
+  // The stack is choreographed as one flow (Kaedon, later 2026-12-19):
+  // the pin lands, the box pops, the stacked tag pops with the SAME
+  // motion staggered ~0.25s behind it, both hold, then both dissolve
+  // out together in a shared sink outro while the regular ball tag
+  // fades in at the pin underneath (from 4.95s, fully in by 5.45s,
+  // before the centre clears at 5.6s -- no gap, no pop-up after). An
+  // earlier version GLIDED the stacked tag across the field to the
+  // ball; frame by frame it dragged a wide pill through midfield and
+  // looked cheap, so the handoff is a tight crossfade instead. On
+  // animated boards both tags render (stacked for the celebration,
+  // ball for the settled state); static box boards (reduced motion,
+  // a just-ended drive's pill) get only the stacked tag.
+  if (tdPill && tag) {
+    var stackedTag = '<span class="rz-fb-tag rz-fb-tag-td" style="left:50%;transform:translateX(-50%);top:calc(48% + 24px)">' + tdMark + tagInner + '</span>';
+    if (seqMode || (fbAnim && fbAnim.type === 'td' && !reduced)) {
+      tag = stackedTag + tag.replace('class="rz-fb-tag"', 'class="rz-fb-tag rz-fb-tag-ball"');
+    } else {
+      tag = stackedTag;
+    }
+  }
 
   // ── Tap a play: a hit target on each dot, a popover per play -------------
   var key = String(extra.key || '');
@@ -39968,7 +40027,7 @@ window._rzFieldBoardHtml = function(game, fp, drive, colors, fbAnim, extra) {
       if (!gr) return;
       var head = gr.rows[0] || {};
       var rp = window._rzReadPlay(gr, away, home);
-      var px = X(drive.points[i]);
+      var px = X((visPoints || drive.points)[i]);
       var isOpen = openSeq === String(sq);
       var downTxt = dn[String(head.down)] ? dn[String(head.down)] + ' & ' + (head.distance || '?') : '';
       var meta2 = rp.actor ? meta(rp.actor.row) : {};

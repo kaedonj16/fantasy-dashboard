@@ -13,7 +13,7 @@ Pins here:
   animation mock (2026-12-14): 800ms hard-ease travel, then at the
   landing one big single-peak end-zone flash (.65s), a quick scale
   pulse on the whole board, the pill popping in oversized and
-  settling (1.7s), and the score pop synced to the landing (.8s).
+  settling (4.8s hold since 2026-12-19, was 1.7s then 3.2s), and the score pop synced to the landing (.8s).
   The rejected landing package (ripple rings, light sweep, trail
   wave, ball spring pop) is gone from CSS and app.js. The fly path
   is eased (not linear), kick start/end markers fade on arrivals,
@@ -72,7 +72,7 @@ def test_bold_td_celebration_timing():
     assert "scale(1.022)" in CSS
     # The pill pops in oversized and settles, then fades inside the
     # bold window; it does not drop in by translate any more.
-    assert ".rz-fb-anim-td .rz-fb-td { animation: rz-fb-td-pill 1.7s cubic-bezier(.34, 1.45, .64, 1) .8s both; }" in CSS
+    assert ".rz-fb-anim-td .rz-fb-td { animation: rz-fb-td-pill 4.8s cubic-bezier(.34, 1.45, .64, 1) .8s both; }" in CSS
     pill = _between(CSS, "@keyframes rz-fb-td-pill", "@keyframes rz-fb-score-pop")
     assert "scale(1.6)" in pill and "scale(1.42)" in pill and "scale(1)" in pill
     assert "translate(-50%, -12px)" not in pill
