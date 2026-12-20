@@ -1076,6 +1076,24 @@ def extract_pbp_plays(
                 emitted += 1
                 dst_emitted = True
         
+        # Fallback: a safety the teamStats rows did not carry — credit the
+        # defending DST from the booth line, like the sack fallback below.
+        if not dst_emitted and not is_no_play and "safety" in text.lower() and offense_team \
+                and "punts" not in text.lower() and "kickoff" not in text.lower():
+            defending_team = _opponent_team(game_context, offense_team)
+            if defending_team:
+                pid = team_to_def_pid.get(defending_team) if defending_team else ""
+                out.append({
+                    **base,
+                    "pid": pid or "",
+                    "name": (defending_team + " DEF") if defending_team else "Defense",
+                    "team": defending_team,
+                    "stat_line": {"def_safety": 1},
+                    "is_td": False,
+                })
+                emitted += 1
+                dst_emitted = True
+
         # Fallback: Detect sacks from play text and create DST contribution
         if not dst_emitted and not is_no_play and "sack" in text.lower() and offense_team:
             defending_team = _opponent_team(game_context, offense_team)
@@ -3260,6 +3278,12 @@ def extract_espn_pbp_plays(
                     ):
                         _dst_stat = {"def_td": 1}
                         _dst_td = True
+                    elif not kick and re.search(r"\bsafety\b", parse_text, re.IGNORECASE):
+                        # A safety on a scrimmage play is the defending
+                        # DST's score: 2 NFL points and the league's safety
+                        # rate in fantasy. (Kick plays are excluded: there
+                        # the "defense" is the kicking team, not _def_team.)
+                        _dst_stat = {"def_safety": 1}
                     elif "intercepted by" in parse_text.lower():
                         _dst_stat = {"def_int": 1}
                     elif "fumble" in _td_low and "recovered by" in _td_low:
