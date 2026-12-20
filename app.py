@@ -52419,10 +52419,13 @@ def build_portfolio_body(
         "border:1px solid color-mix(in srgb,var(--accent) 35%,transparent);"
         "border-radius:8px;padding:3px 8px;margin-left:8px;vertical-align:2px;}"
         ".pf-stage-chip[hidden]{display:none;}"
-        ".pf-summary-card{position:relative;}"
+        # overflow:hidden clips the playoffs accent bar to the card's
+        # rounded corners: a 4px-tall bar cannot carry the card's 12px
+        # corner radius itself (radii scale down to the bar height), so
+        # the old top:-1px bar poked square corners past the card edge.
+        ".pf-summary-card{position:relative;overflow:hidden;}"
         ".pf-summary-card--playoffs::before{"
-        "content:'';position:absolute;top:-1px;left:-1px;right:-1px;height:4px;"
-        "border-radius:12px 12px 0 0;"
+        "content:'';position:absolute;top:0;left:0;right:0;height:4px;"
         "background:linear-gradient(90deg,var(--text) 0 72%,var(--accent) 72% 100%);}"
         # Playoffs stage chip turns navy (the race chip stays sky, the
         # championship chip stays sky on the navy band).
