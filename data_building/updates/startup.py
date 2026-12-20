@@ -53,19 +53,19 @@ def _db_already_initialized() -> bool:
 def resolve_gunicorn_config():
     """Return (port, workers, threads) for the gunicorn command.
 
-    Workers default to 1 (was 2): the box is 2GB / 1 CPU, and every worker
-    pays the full post-fork warmup footprint (~265MB RSS measured locally
-    for the shared caches alone, more in production with the real value
-    table and DB-backed caches). The second worker bought almost no CPU
-    parallelism on one core but halved the headroom for request work --
-    a My Leagues load (25+ fanned-out requests: 11 league cards, actions
-    scan, insights, matchups) OOM-restarted the instance even after
-    background playoff sims were capped in #2812. Threads carry the
-    concurrency instead: 4 threads share one address space. Override
-    with WEB_THREADS / WEB_WORKERS.
+    Workers default to 3: the 1-worker default was a Render-era setting
+    for the 2GB / 1 CPU box, where every worker pays the full post-fork
+    warmup footprint (~265MB RSS measured locally for the shared caches
+    alone) and a second worker bought almost no CPU parallelism on one
+    core -- a My Leagues load OOM-restarted that instance. Production
+    now runs on an 8GB / 4 vCPU box (Hetzner, since 2026-12-20), where
+    3 workers x ~650MB steady state fits with room to spare and the
+    extra processes buy real parallelism for the CPU-bound page builds.
+    Threads carry the rest of the concurrency: 4 threads share one
+    address space. Override with WEB_THREADS / WEB_WORKERS.
     """
     port = int(os.environ.get('PORT', 5000))
-    workers = int(os.environ.get('WEB_WORKERS', 1))
+    workers = int(os.environ.get('WEB_WORKERS', 3))
     threads = int(os.environ.get('WEB_THREADS', 4))
     return port, workers, threads
 
@@ -149,11 +149,19 @@ def main():
         "--worker-class", "gthread",
         "--timeout", "120",
         "--keep-alive", "5",
-        # Recycle workers often: caps how long per-request memory
-        # accumulation can grow before the worker is replaced. The 2GB
-        # Render box OOM-crashed when this was raised to 10000.
-        "--max-requests", "1000",
-        "--max-requests-jitter", "1000",
+        # Recycle workers periodically: caps how long per-request memory
+        # accumulation (allocator retention) can grow before the worker
+        # is replaced. 1000 was a Render-era setting: on the 2GB box,
+        # 10000 correlated with OOM crashes. On the 8GB Hetzner box the
+        # same retention has ~4x the headroom, and every recycle repays
+        # the full post-fork cache warmup while requests queue on the
+        # remaining workers -- the recycle churn was a measurable source
+        # of TTFB variance (identical back-to-back page loads swinging
+        # 0.35s -> 1.09s, 2026-12-20 measurements). 10000 + jitter 2000
+        # still recycles each worker regularly; watch worker RSS in the
+        # periodic [memory] snapshots after deploy.
+        "--max-requests", "10000",
+        "--max-requests-jitter", "2000",
         "--preload",
         "--access-logfile", "-",
         "--error-logfile", "-",

@@ -79,12 +79,17 @@ def test_cron_uses_db_markers_for_both_backfills():
 
 # ── P2: gunicorn recycle threshold ────────────────────────────────────────────
 
-def test_gunicorn_max_requests_restores_frequent_recycling():
-    # Frequent recycling caps per-request memory accumulation on the 2GB box;
-    # the 10000 value correlated with OOM crashes and was reverted.
+def test_gunicorn_max_requests_recycles_on_8gb_cadence():
+    # Recycling caps per-request memory accumulation. 1000 was the 2GB
+    # Render cadence (10000 correlated with OOM crashes there and was
+    # reverted); on the 8GB Hetzner box (2026-12-20) 10000 + jitter 2000
+    # is the deliberate setting -- frequent-enough recycling to bound the
+    # allocator ratchet, without repaying the post-fork warmup every
+    # ~1000 requests. Pin it so the value never drifts silently again.
     src = (ROOT / "data_building" / "updates" / "startup.py").read_text(encoding="utf-8")
-    assert '"--max-requests", "1000"' in src
-    assert '"--max-requests", "10000"' not in src
+    assert '"--max-requests", "10000"' in src
+    assert '"--max-requests-jitter", "2000"' in src
+    assert '"--max-requests", "1000"' not in src
 
 
 # ── P3: /api/league-players ETag caching ──────────────────────────────────────
@@ -168,18 +173,20 @@ def test_scorezone_client_polls_conditionally():
 
 # ── OOM caps (2026-09-26): tightened after 31 memory-limit restarts in 7 days ──
 
-def test_dashboard_cache_max_is_4():
-    # Each gunicorn worker holds its own full copy of DASHBOARD_CACHE, so the
-    # worst case is 2x the cap against the 2GB plan. 24 entries of full league
-    # context was the dominant term in the OOM estimate; 4 keeps the hottest
-    # leagues warm while bounding the worst case tighter.
-    # Split (cleanup Batch 1): the ctx cap is LEAGUE_CTX_CACHE_MAX, defaulting
-    # to 4, with DASHBOARD_CACHE_MAX kept as the deprecated fallback alias.
+def test_dashboard_cache_max_is_8():
+    # Each gunicorn worker holds its own full copy of DASHBOARD_CACHE.
+    # 24 entries of full league context was the dominant term in the 2GB
+    # OOM estimate and the cap was tightened to 4 there; on the 8GB
+    # Hetzner box (2026-12-20) the default is 8, so a typical
+    # multi-league portfolio stays warm per worker.
+    # Split (cleanup Batch 1): the ctx cap is LEAGUE_CTX_CACHE_MAX,
+    # with DASHBOARD_CACHE_MAX kept as the deprecated fallback alias.
     assert '"LEAGUE_CTX_CACHE_MAX"' in APP
-    assert '_positive_env_int("DASHBOARD_CACHE_MAX", 4)' in APP
+    assert '_positive_env_int("DASHBOARD_CACHE_MAX", 8)' in APP
 
 
-def test_game_logs_cache_max_is_500():
-    # Per-worker copy too; 1500 multi-season game-log entries was the second
-    # biggest term. 500 still covers the modal prefetch working set.
-    assert "_GAME_LOGS_CACHE_MAX = 500" in APP
+def test_game_logs_cache_max_is_1000():
+    # Per-worker copy too; 1500 multi-season game-log entries was the
+    # second biggest term on the 2GB plan. 1000 on the 8GB box
+    # (2026-12-20) doubles the modal working set the cache can hold.
+    assert "_GAME_LOGS_CACHE_MAX = 1000" in APP

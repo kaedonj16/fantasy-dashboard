@@ -3,7 +3,9 @@
 Covers:
 - _WEEK_STAT_INDEX season bounding: the per-(season, week) parsed stat index
   measured ~300MB per gunicorn worker for 10 seasons of history. It is now
-  capped at the N most recent seasons (WEEK_STAT_INDEX_MAX_SEASONS, default 4);
+  capped at the N most recent seasons (WEEK_STAT_INDEX_MAX_SEASONS, default 6
+  since the 8GB Hetzner move; the eviction test below pins the cap to 4 so
+  the mechanics stay independent of the shipped default);
   older seasons re-parse on demand. Stat keys / player ids are interned.
 - LEAGUE_HISTORY_CACHE bound: previously unbounded; now evicts oldest-first
   past LEAGUE_HISTORY_CACHE_MAX entries.
@@ -43,6 +45,7 @@ def stat_index_env(tmp_path, monkeypatch):
     """Point app's CACHE_DIR at a tmp dir and start with an empty index."""
     monkeypatch.setattr(appmod, "CACHE_DIR", str(tmp_path))
     monkeypatch.setattr(appmod, "_WEEK_STAT_INDEX", {})
+    monkeypatch.setattr(appmod, "_WEEK_STAT_INDEX_MAX_SEASONS", 4)
     return tmp_path
 
 

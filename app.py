@@ -255,10 +255,12 @@ DASHBOARD_CACHE = {}
 # Bound the per-league cache. Each entry holds a full league context plus
 # rendered page HTML (tens of MB), and on the public site any visitor can look
 # up any league, so without eviction this dict grows without limit (a slow OOM
-# on a long-running worker). The cap is deliberately small: each gunicorn
-# worker holds its own full copy, so the worst case is 2x this many entries
-# against the 2GB plan. Cap the entry count and evict the oldest ~10% when
-# exceeded -- the same bounded pattern used by _GAME_LOGS_CACHE below.
+# on a long-running worker). Each gunicorn worker holds its own full copy.
+# The cap was 4 against the 2GB plan; raised to 8 on the 8GB Hetzner box
+# (2026-12-20) so a typical multi-league user's whole portfolio (the
+# heaviest repeat-traffic working set) stays warm in a worker instead of
+# thrashing at 4. Still bounded: evict the oldest ~10% when exceeded --
+# the same bounded pattern used by _GAME_LOGS_CACHE below.
 def _positive_env_int(name: str, default: int) -> int:
     try:
         return max(1, int(os.getenv(name, str(default))))
@@ -284,7 +286,7 @@ if os.getenv("DASHBOARD_CACHE_MAX") is not None and os.getenv("LEAGUE_CTX_CACHE_
     )
 LEAGUE_CTX_CACHE_MAX = _positive_env_int(
     "LEAGUE_CTX_CACHE_MAX",
-    _positive_env_int("DASHBOARD_CACHE_MAX", 4),
+    _positive_env_int("DASHBOARD_CACHE_MAX", 8),
 )
 DASHBOARD_CACHE_MAX = LEAGUE_CTX_CACHE_MAX
 _DASHBOARD_CACHE_LOCK = threading.RLock()
@@ -451,7 +453,7 @@ _ROSTER_API_CACHE_MAX = 300  # entries; oldest ~10% evicted when exceeded
 # Cache for Monte Carlo playoff simulation results (keyed by platform/league_id/season).
 _PLAYOFF_SIM_CACHE: dict = {}
 _PLAYOFF_SIM_CACHE_TTL = 3600  # 1 hour
-_PLAYOFF_SIM_CACHE_MAX = 32  # entries; oldest ~10% evicted when exceeded
+_PLAYOFF_SIM_CACHE_MAX = 64  # entries; oldest ~10% evicted when exceeded
 
 _PLAYOFF_SIM_BUILDING: set = set()
 _PLAYOFF_SIM_BUILDING_LOCK = threading.Lock()
@@ -465,7 +467,10 @@ _PLAYOFF_SIM_BUILDING_LOCK = threading.Lock()
 # Cap concurrent background sims per process: a kick that cannot get a slot
 # is dropped, not queued, and a later odds read re-kicks it once a slot
 # frees (block=False semantics: the odds appear on a later load).
-_PLAYOFF_SIM_MAX_CONCURRENT = 2
+# 2 was sized for the 2GB Render box; 3 on the 8GB Hetzner box lets a
+# multi-league portfolio load warm its sims faster while the aggregate
+# _BG_HEAVY_SEM below still bounds total concurrent heavy work.
+_PLAYOFF_SIM_MAX_CONCURRENT = 3
 _PLAYOFF_SIM_SEM = threading.BoundedSemaphore(_PLAYOFF_SIM_MAX_CONCURRENT)
 
 # Aggregate per-worker ceiling for heavy background kicks, non-blocking,
@@ -476,7 +481,10 @@ _PLAYOFF_SIM_SEM = threading.BoundedSemaphore(_PLAYOFF_SIM_MAX_CONCURRENT)
 # once and reach ~11 simultaneous full-context builds -- the peak-memory
 # shape behind the recurring web OOM restarts (steady state already sits
 # at ~450-650 MB per worker on the 2 GB instance, so three concurrent
-# heavy builds is what the headroom above that baseline can carry).
+# heavy builds is what the headroom above that baseline could carry).
+# Raised 3 -> 5 on the 8GB / 4 vCPU Hetzner box (2026-12-20): the same
+# per-build footprint now has ~4x the headroom, and the cap was the
+# binding constraint on cold portfolio / page loads fanning out warms.
 # Every heavy background kick -- page builds, teams/activity builds,
 # activity-section fills, history preloads, playoff sims, impact warms,
 # league warms, roster-freshness rebuilds, modal warms, assistant
@@ -495,7 +503,7 @@ _PLAYOFF_SIM_SEM = threading.BoundedSemaphore(_PLAYOFF_SIM_MAX_CONCURRENT)
 # outermost kick owns the slot, inner work is part of its tree, and the
 # per-mechanism caps still bound each inner fan-out. Worker bodies mark
 # their thread via _heavy_job_start/_heavy_job_end for exactly this.
-_BG_HEAVY_SEM = threading.BoundedSemaphore(3)
+_BG_HEAVY_SEM = threading.BoundedSemaphore(5)
 _BG_HEAVY_LOCAL = threading.local()
 
 
@@ -23735,9 +23743,12 @@ _RZ_COLLECT_WAIT_TIMEOUT = 90.0
 # Retained collect payloads are the largest values on the web worker: one
 # entry is ~1 MB serialized (multi-MB parsed) because it embeds pbp_by_game
 # for every game. The old 32-entry cap let dozens of leagues' payloads sit
-# resident at once on top of the ~450-650 MB steady state; 8 covers the hot
-# set of leagues actually being watched inside one 60s TTL window.
-_RZ_COLLECT_CACHE_MAX = 8
+# resident at once on top of the ~450-650 MB steady state; 8 covered the hot
+# set of leagues actually being watched inside one 60s TTL window on the
+# 2GB box. Raised to 16 on the 8GB Hetzner box (2026-12-20): ~16 multi-MB
+# entries is a small slice of the new headroom and doubles the hot set
+# before a watched league's collect has to rebuild.
+_RZ_COLLECT_CACHE_MAX = 16
 # Foreground build concurrency: single-flight dedupes builds per key, but
 # distinct leagues build in parallel, so on a game day all 4 request threads
 # could each be assembling a full collect (plus the ETag serialization copy)
@@ -23849,13 +23860,16 @@ def _rz_cached_collect(platform, league_id, season, week):
 # Each entry aggregates up to MAX_USER_LEAGUES league slices with their own
 # pbp_by_game, so one entry can outweigh a league collect several times
 # over; the old 32-entry cap was the single largest retention on the worker
-# (see the 2026-11-08 OOM restarts).
+# (see the 2026-11-08 OOM restarts), and 8 was the 2GB-era compromise.
+# Raised to 16 on the 8GB Hetzner box (2026-12-20), matching the collect
+# cache: more concurrent viewers' aggregates stay resident inside the
+# 60s TTL instead of rebuilding on every poll.
 _RZ_USER_CACHE: dict = {}
 _RZ_USER_CACHE_LOCK = threading.Lock()
 _RZ_USER_INFLIGHT: dict = {}
 _RZ_USER_TTL = 60.0
 _RZ_USER_LIVE_TTL = 10.0
-_RZ_USER_CACHE_MAX = 8
+_RZ_USER_CACHE_MAX = 16
 
 
 def _rz_user_cache_key(platform, league_id, season, week):
@@ -31045,8 +31059,11 @@ _WEEK_STAT_INDEX_LOCK = threading.Lock()
 # the single biggest per-worker structure on the 2GB Render box. Game-log
 # traffic is overwhelmingly for recent seasons, so keep only the N most
 # recent seasons in memory; older seasons re-parse on demand (slower but
-# rare and still correct). Override with WEEK_STAT_INDEX_MAX_SEASONS.
-_WEEK_STAT_INDEX_MAX_SEASONS = _positive_env_int("WEEK_STAT_INDEX_MAX_SEASONS", 4)
+# rare and still correct). N was 4 on the 2GB box; 6 on the 8GB Hetzner
+# box (2026-12-20) keeps ~180MB/worker of parsed history resident so
+# game-log opens for 2021+ seasons stop paying the re-parse.
+# Override with WEEK_STAT_INDEX_MAX_SEASONS.
+_WEEK_STAT_INDEX_MAX_SEASONS = _positive_env_int("WEEK_STAT_INDEX_MAX_SEASONS", 6)
 
 
 def _evict_old_week_stat_seasons() -> None:
@@ -40436,11 +40453,13 @@ def api_player_adp(player_id: str):
 # weekly stats and updated projections still surface.
 _GAME_LOGS_CACHE: Dict[str, tuple] = {}
 _GAME_LOGS_CACHE_TTL = 300  # seconds
-# Kept small on purpose: each entry holds a player's multi-season game logs and
-# every gunicorn worker keeps its own full copy, so 1500 entries/worker was a
-# meaningful slice of the 2GB plan. 500 still covers the modal prefetch working
-# set; entries evict oldest-first when exceeded.
-_GAME_LOGS_CACHE_MAX = 500  # entries; evict oldest when exceeded
+# Kept bounded on purpose: each entry holds a player's multi-season game
+# logs and every gunicorn worker keeps its own full copy, so 1500
+# entries/worker was a meaningful slice of the 2GB plan. 500 covered the
+# modal prefetch working set there; raised to 1000 on the 8GB Hetzner box
+# (2026-12-20) so repeat modal opens across a full slate of players stay
+# cached; entries evict oldest-first when exceeded.
+_GAME_LOGS_CACHE_MAX = 1000  # entries; evict oldest when exceeded
 
 # Default scoring for the modal game-log feeds when no league is given:
 # standard Sleeper scoring, including kicker/defense. Bucket keys only:

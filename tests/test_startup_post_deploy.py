@@ -79,9 +79,11 @@ def test_web_worker_default_is_one_and_post_deploy_omits_breakout_rebuild():
     breakout = open(os.path.join(
         repo_root, "data_building", "breakout_engine", "calculate_breakouts_with_real_data.py"
     ), encoding="utf-8").read()
-    # One worker by default: two fully-warmed workers OOM the 2GB box on
-    # a My Leagues load (2026-10-25/26); see resolve_gunicorn_config.
-    assert "os.environ.get('WEB_WORKERS', 1)" in startup
+    # Three workers by default since the 8GB Hetzner move (2026-12-20);
+    # one worker was the 2GB Render setting (two fully-warmed workers
+    # OOM'd that box on a My Leagues load, 2026-10-25/26); see
+    # resolve_gunicorn_config.
+    assert "os.environ.get('WEB_WORKERS', 3)" in startup
     assert "build_historical_scores" not in post_deploy
     assert "run_breakouts()" in cron
     assert "stats_season = season - 1" in breakout

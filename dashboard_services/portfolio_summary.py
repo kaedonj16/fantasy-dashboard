@@ -42,6 +42,67 @@ def get_cached_summary(account_id, platform, league_id, season):
     return _read_persistent(cache_key(account_id, platform, league_id, season))
 
 
+def get_cached_summaries(account_id, keys):
+    """Bulk variant of get_cached_summary for the /portfolio page build.
+
+    ``keys`` is an iterable of (platform, league_id, season) triples for ONE
+    account. Returns a dict keyed by cache_key(...) with the stored summary
+    for every key that has one, fetched with a single query instead of one
+    pooled-connection round trip per league (the page previously paid N
+    sequential reads for an N-league portfolio).
+
+    Returns None when the read itself is unavailable (DB down / driver
+    missing), so callers can fall back to the per-league read; an empty dict
+    means the read ran and no summaries are stored.
+    """
+    wanted = []
+    seen = set()
+    for platform, league_id, season in keys or []:
+        try:
+            key = cache_key(account_id, platform, league_id, season)
+        except (TypeError, ValueError):
+            continue
+        if key not in seen:
+            seen.add(key)
+            wanted.append(key)
+    if not wanted:
+        return {}
+    try:
+        from dashboard_services.accounts import init_accounts_tables
+        from dashboard_services.db import get_conn
+        init_accounts_tables()
+        placeholders = ",".join("(%s,%s,%s)" for _ in wanted)
+        params = [int(account_id)]
+        for _acct, platform, league_id, season in wanted:
+            params.extend((platform, league_id, season))
+        with get_conn() as conn:
+            rows = conn.execute(
+                "SELECT platform, league_id, season, summary"
+                " FROM portfolio_summary_cache"
+                " WHERE account_id=%s"
+                f" AND (platform, league_id, season) IN (VALUES {placeholders})",
+                params,
+            ).fetchall()
+    except Exception:
+        logger.debug("portfolio SWR bulk read unavailable", exc_info=True)
+        return None
+    out = {}
+    for row in rows or []:
+        if hasattr(row, "get"):
+            platform, league_id = row.get("platform"), row.get("league_id")
+            season, raw = row.get("season"), row.get("summary")
+        else:
+            platform, league_id, season, raw = row[0], row[1], row[2], row[3]
+        try:
+            key = cache_key(account_id, platform, league_id, season)
+            out[key] = raw if isinstance(raw, dict) else json.loads(raw)
+        except (TypeError, ValueError):
+            # A malformed stored row reads as a cache miss for that league
+            # only (the per-league read has the same fail-soft contract).
+            continue
+    return out
+
+
 def _store_persistent(key, value):
     try:
         from dashboard_services.accounts import init_accounts_tables

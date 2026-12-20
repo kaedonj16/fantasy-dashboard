@@ -17,10 +17,13 @@ logged and swallowed, and the whole pass never raises.
 
 Disable with ``STARTUP_WARMUP_ENABLED=0``.
 
-League-context warming (the ``recent_leagues`` step) is disabled by default:
-each warmed context is large and the per-worker warmup was a major
-contributor to OOM crashes on the 2GB Render box. Re-enable with
-``WARM_LEAGUE_CONTEXTS=1`` if memory headroom improves.
+League-context warming (the ``recent_leagues`` step) is enabled by
+default: each warmed context is large and the per-worker warmup was a
+major contributor to OOM crashes on the 2GB Render box, so it shipped
+opt-in -- but on the 8GB Hetzner box (2026-12-20) the headroom exists,
+and cold league contexts after every deploy / worker recycle are the
+site's biggest first-load stall. Disable with ``WARM_LEAGUE_CONTEXTS=0``
+if memory pressure ever returns.
 """
 from __future__ import annotations
 
@@ -35,11 +38,11 @@ _ENABLED = os.environ.get("STARTUP_WARMUP_ENABLED", "1").lower() not in {
     "0", "false", "no", "off",
 }
 
-# League-context warming is off by default (OOM safety on the 2GB box);
-# set WARM_LEAGUE_CONTEXTS=1 to re-enable it.
+# League-context warming is ON by default (see module docstring); only an
+# explicit opt-out value disables it.
 _WARM_LEAGUE_CONTEXTS = os.environ.get(
     "WARM_LEAGUE_CONTEXTS", ""
-).strip().lower() in {"1", "true", "yes"}
+).strip().lower() not in {"0", "false", "no", "off"}
 
 _warmup_thread: threading.Thread | None = None
 
@@ -172,8 +175,8 @@ def warm_shared_caches() -> None:
         steps.append(("recent_leagues", _warm_recent_leagues))
     else:
         logger.info(
-            "[startup-warmup] league-context warming disabled; "
-            "set WARM_LEAGUE_CONTEXTS=1 to re-enable"
+            "[startup-warmup] league-context warming disabled via "
+            "WARM_LEAGUE_CONTEXTS opt-out"
         )
     for name, fn in steps:
         _step(name, fn)

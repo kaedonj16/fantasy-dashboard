@@ -31,9 +31,11 @@ def _clean_gunicorn_env(monkeypatch):
 
 def test_gunicorn_defaults_to_four_threads(monkeypatch):
     _clean_gunicorn_env(monkeypatch)
-    # One worker: the 2GB/1-CPU box cannot afford two fully-warmed worker
-    # footprints (see resolve_gunicorn_config); threads carry concurrency.
-    assert resolve_gunicorn_config() == (5000, 1, 4)
+    # Three workers by default since the 8GB / 4 vCPU Hetzner move
+    # (2026-12-20): the 1-worker default was for the 2GB/1-CPU Render
+    # box, which could not afford two fully-warmed worker footprints
+    # (see resolve_gunicorn_config); threads still carry concurrency.
+    assert resolve_gunicorn_config() == (5000, 3, 4)
 
 
 def test_gunicorn_honors_env_overrides(monkeypatch):
