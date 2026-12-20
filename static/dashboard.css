@@ -59035,11 +59035,15 @@ a, button, [role="button"], [role="tab"], summary, label,
        its 44px tap target and not next to the stat text. */
     .mb-stat-row.mb-cell-r[data-gs-team] .mb-gs-btn { justify-content: flex-start; }
     .mb-stat-row:not(.mb-cell-r)[data-gs-team] .mb-gs-btn { justify-content: flex-end; }
-    /* Solo rows span the pill column so their text has room; the
-       button keeps its segment-edge anchor, offset by the 44px pill
-       column it now sits across. */
-    .mb-stat-row.mb-stat-span-r-solo[data-gs-team] .mb-gs-btn { margin-left: 44px; }
-    .mb-stat-row.mb-stat-span-l-solo[data-gs-team] .mb-gs-btn { margin-right: 44px; }
+    /* Solo rows span the pill column so their text has room. The
+       button box (44px, exactly the pill column's width) sits IN
+       that column and the glyph flips to the box's segment-side
+       edge, so the glyph lands on the same boundary as a paired
+       row while the text keeps the full column width -- an offset
+       margin here instead shrank the text box by 44px and pushed
+       full stat lines to three rows (Kaedon, 2026-12-20). */
+    .mb-stat-row.mb-stat-span-r-solo[data-gs-team] .mb-gs-btn { justify-content: flex-end; }
+    .mb-stat-row.mb-stat-span-l-solo[data-gs-team] .mb-gs-btn { justify-content: flex-start; }
     /* Bare chevron only (Kaedon, 2026-12-06): no box, border or
        background -- just the ~16px glyph in muted slate. The button
        itself stays a full 44x40px tap target; only the visual shrinks. */

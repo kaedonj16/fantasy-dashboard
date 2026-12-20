@@ -206,12 +206,17 @@ def test_solo_stat_row_extends_across_centre_column(monkeypatch):
     # The chevron anchors to the inner edge of the player's segment,
     # pointing in at the position pill (Kaedon, 2026-12-19, stated as
     # a layout rule after two text-relative attempts): the glyph
-    # aligns to the tap target's segment-side edge, and solo rows
-    # offset the button by the 44px pill column their text spans.
+    # aligns to the tap target's segment-side edge. Solo rows span
+    # the pill column; their button box sits IN that column and the
+    # glyph flips to the box's other edge, landing on the same
+    # boundary without shrinking the text box (an offset margin
+    # pushed full stat lines to three rows, 2026-12-20).
     assert ".mb-stat-row.mb-cell-r[data-gs-team] .mb-gs-btn { justify-content: flex-start; }" in CSS
     assert ".mb-stat-row:not(.mb-cell-r)[data-gs-team] .mb-gs-btn { justify-content: flex-end; }" in CSS
-    assert ".mb-stat-row.mb-stat-span-r-solo[data-gs-team] .mb-gs-btn { margin-left: 44px; }" in CSS
-    assert ".mb-stat-row.mb-stat-span-l-solo[data-gs-team] .mb-gs-btn { margin-right: 44px; }" in CSS
+    assert ".mb-stat-row.mb-stat-span-r-solo[data-gs-team] .mb-gs-btn { justify-content: flex-end; }" in CSS
+    assert ".mb-stat-row.mb-stat-span-l-solo[data-gs-team] .mb-gs-btn { justify-content: flex-start; }" in CSS
+    assert ".mb-gs-btn { margin-left: 44px; }" not in CSS
+    assert ".mb-gs-btn { margin-right: 44px; }" not in CSS
 
 
 def test_scorezone_moments_titles_flip_in_dark_mode():
