@@ -98,6 +98,19 @@ _AGE_CURVES = {"RB": (22, 26, 30), "WR": (22, 28, 32),
 # (TE is a thin pool, so its band is shallower: a TE20 sitting behind
 # the TE1 is the same one-injury-away profile as an RB40 handcuff).
 _NMU_MIN_VR = {"RB": 35, "WR": 35, "TE": 15, "QB": 20}
+# The substance floor (Kaedon calibration, Dec 2026): below
+# this value a player is not an asset in any tier that asserts
+# a present claim -- Next Man Up's one-injury-away profile and
+# Stash's price arm both assert one, and both used to read a
+# bare value > 0 (or a positional rank alone), which admitted
+# the pool's epsilon tail on a flag or a rank (the Ewers
+# shape: the #2 behind an elite QB on a value of 20, no
+# measured production at all -- a name on a depth chart, not
+# a handcuff). Kaedon's rule for the bottom of the board is
+# value-based: no value, no claim. The floor sits in the
+# empty stretch between that shape (20) and the shallowest
+# real member of either gate (48).
+_SUBSTANCE_VALUE_FLOOR = 40.0
 # Fading Asset: the positional value-rank ceiling, scaled to how
 # deep each position's valued pool runs. A flat 40 was nearly free
 # at QB/TE (~40 deep) but a wall at RB/WR (75-100+ deep), because a
@@ -107,6 +120,17 @@ _FA_VR_CAP = {"QB": 40, "TE": 50, "RB": 65, "WR": 80}
 # On the Rise reads chg90 as a signal only when the value 90 days
 # ago was a real price; a % move off a near-zero base is noise.
 _CHG90_MIN_BASE = 25.0
+# The dead-zone arm's price floor (Kaedon calibration, Dec
+# 2026): the arm exists for a producing riser priced outside
+# the main arm's value band, but a percentage climb is not a
+# rise at any base -- a player priced in the pool's tail
+# (the Darnell Washington shape: +96% in 90 days off a ~26
+# base, still 323rd overall, insulation under the main arm's
+# bar) has a noisy print, not momentum. The arm now requires
+# a real current price as well as a real base; the arm's
+# other live members sit at 130-175, the excluded shape at
+# ~51, and the floor sits in the empty stretch between.
+_RISE_DZ_MIN_VALUE = 100.0
 # Fading Asset's steep-decline path (Kaedon ruling, Dec 2026): a
 # price in freefall (chg90 at or beyond this) is itself decline
 # evidence, so the insulation ceiling relaxes on that path --
@@ -135,6 +159,12 @@ _CHG90_MIN_BASE = 25.0
 # flashes).
 _FA_STEEP_CHG90 = -40.0
 _FA_STEEP_INS_CAP = 72.0
+# Fading Asset's veteran-fall peak line (see the FA gate in
+# _assign_category): wider than the peak floor's elite line
+# (50) -- the floor rescues former core assets from Fringe,
+# while this path only has to separate a former top-75 asset's
+# completed fall from an ordinary price dip.
+_FA_VETERAN_PEAK_BOVR = 75
 # On the Rise's prior-level bar (Kaedon ruling, Dec 2026): a
 # riser whose PRIOR season already produced at this percentile
 # of his position (healthy-sample PPG, within position) is not
@@ -190,6 +220,12 @@ _CP_PR_CAP = {"QB": 12, "RB": 18, "WR": 18, "TE": 12}
 # top-quartile prior season behind it; below them the same
 # print can still be a young player breaking out.
 _CP_SUSTAIN_AGE = {"QB": 29, "RB": 25, "WR": 26, "TE": 27}
+# The reference arm's healthy-sample ceiling (see the
+# Centerpiece floor in _assign_category): a wrecked season is
+# one whose healthy sample is no larger than this -- a real
+# starter's healthy workload runs well past it, and the one
+# live admit sits exactly on it (Daniels: 7 healthy games).
+_CP_REF_MAX_HEALTHY_GAMES = 7
 # The starter snap-share lines the career tenure count reads
 # (see _career_starter_detail): a season at or above the line
 # is an outright starter season. Below it, a season still
@@ -215,6 +251,11 @@ _PRI_ROLE_FACTOR_CAP = 1.30
 # Fading Star's positional value-rank ceiling, scaled like Fading
 # Asset's: a flat 30 was reachable only at QB/TE.
 _FS_VR_CAP = {"QB": 30, "TE": 30, "RB": 45, "WR": 45}
+# Fading Star's usage-decay line (see the fam_ok block in
+# _assign_category): a healthy snap-share fall of at least
+# this many points against the prior season counts as one
+# corroborating decay family.
+_FS_USAGE_DECAY = -11.0
 # Locked-In Starter's starter band (Kaedon definition, Dec
 # 2026): the position's 12-team starter count -- QB1 and TE1
 # run 12 deep, the RB band runs through the flex (~30), the
@@ -236,14 +277,33 @@ _FS_VR_CAP = {"QB": 30, "TE": 30, "RB": 45, "WR": 45}
 # old arms admitted it at vr <= 24 / vr <= 30).
 _LIS_STARTER_BAND = {"QB": 12, "RB": 30, "WR": 42, "TE": 12}
 # Blue Chip's best-of overall-rank cap (Dec 2026): the tier is
-# the untouchable core, so the price line is tight -- but a
-# top-6 producer with elite insulation sitting at overall 25-26
-# is indistinguishable from one at 24, and a cap there stranded
-# exactly that shape (the Jordan Love print: QB6, insulation
-# 88.9, best-of rank 25). The cap is 26: at the live pool it
-# admits Love and nobody else (the next name at the line,
-# London at 26, fails the production leg regardless).
-_BC_BOVR_CAP = 26
+# the untouchable core, so the price line is tight. The cap was
+# widened to 26 in the Dec 2026 error-hunt cleanup for exactly
+# one shape (the Jordan Love print: QB6, elite insulation,
+# best-of rank 25); Kaedon's calibration round then ruled Love
+# a Centerpiece, not a Blue Chip, so the widening is reverted:
+# the cap is 24, and a top-6 print at 25th overall is a
+# cornerstone, not an untouchable.
+_BC_BOVR_CAP = 24
+# Blue Chip's prior-season ceiling arm (Kaedon calibration,
+# Dec 2026): a demonstrated top-6 season is a demonstrated
+# ceiling, and the current season's raw rank is not the only
+# place a ceiling can be shown -- a player whose PRIOR season's
+# healthy-sample PPG rank was top-6 at his position (on a real
+# prior healthy sample, at least the healthy floor of games)
+# has shown the level Blue Chip's production leg exists to
+# certify. The arm is deliberately narrower than the standard
+# leg: it additionally requires insulation at the tier's elite
+# end (_BC_PRIOR_INS), because a past print plus a merely good
+# present profile is a Centerpiece (the London / Lawrence /
+# Cook shapes: prior top-6 seasons, insulation 79-85, all
+# ruled Centerpiece in the same round). The one live admit is
+# the Nabers shape: prior healthy rank 6 on a 3-game sample,
+# insulation 90.7, priced top-10 overall. An unmeasured prior
+# sample (no games_pri_h on the row) cannot carry the arm --
+# a demonstrated ceiling needs a measured sample, the same
+# doctrine as the healthy floor.
+_BC_PRIOR_INS = 88.0
 # Healthy-sample floors (Dec 2026 error hunt): the classifier's
 # healthy-sample rank / percentile is computed over the rows
 # carrying a healthy PPG, and until now ANY sample counted --
@@ -365,6 +425,27 @@ def _lost_his_job(r):
     if order is None or r.get("depth_inj"):
         return False
     return order > _STARTER_LINE.get(r["position"], 1)
+
+
+def _buried(r):
+    """True when the depth chart says the player is not even
+    his team's direct backup: a measured depth order at least
+    TWO slots beyond his position's starting line, with no
+    injury designation to explain it (the Kyler Murray shape:
+    a healthy QB3 behind two quarterbacks on his own team).
+    One slot beyond the line is still depth -- the direct
+    backup is the handcuff / the Superflex QB2, and Reliable
+    Depth is full of him (the Pickett shape: QB2, a measured
+    production pulse, priced like a backup). Two slots beyond
+    is off the chart for fantasy purposes: he is not depth,
+    and the peak floor's fall narrative does not describe him
+    either -- a fading star is a starter losing his level, not
+    a player his own team has already replaced twice over.
+    Unknown chart reads as no evidence, as everywhere else."""
+    order = r.get("depth_order")
+    if order is None or r.get("depth_inj"):
+        return False
+    return order > _STARTER_LINE.get(r["position"], 1) + 1
 
 
 # Final Window's production bar (Kaedon, Dec 2026): the label
@@ -527,11 +608,22 @@ def _assign_category(r, season_key):
     # detail; never a cumulative multi-season field.
     missed = len((((r.get("inj_detail") or {}).get(season_key) or {})
                   .get("missed")) or [])
+    # Mid-game exits from the same detail: a week he started and
+    # left is a disrupted week the missed count never sees (the
+    # Daniels shape: 2 missed + 2 exits in 2026 -- a season can
+    # be wrecked by the games he left, not only the games he
+    # never reached). The Centerpiece reference arm below reads
+    # missed + exited as the disruption count.
+    exited = len((((r.get("inj_detail") or {}).get(season_key) or {})
+                  .get("exit")) or [])
     games = _ppg_games(r)
     # The starter gate (see _lost_his_job): a non-starter is
     # blocked from the two build-around tiers and falls through
     # to whatever his profile earns below them.
     job_lost = _lost_his_job(r)
+    # The buried read (see _buried): not even the direct
+    # backup. Reliable Depth and the peak floor both skip him.
+    buried = _buried(r)
     # Final Window's production bar (see _FW_PR_CAP): the
     # rank that must sit inside the band is the raw PPG rank,
     # or the healthy-sample rank when the season was
@@ -551,7 +643,11 @@ def _assign_category(r, season_key):
     realized = seasons >= 2 or (seasons >= 1 and ins >= 84 and vr <= 5)
     prod_ok = (pr_known and pr <= 6) or (
         r.get("_hppg_rank") is not None and r["_hppg_rank"] <= 6
-        and missed >= 3)
+        and missed >= 3) or (
+        ins >= _BC_PRIOR_INS
+        and r.get("_pri_rank") is not None and r["_pri_rank"] <= 6
+        and r.get("games_pri_h") is not None
+        and r["games_pri_h"] >= _HEALTHY_MIN_GAMES)
     if (ins >= 83 and r["_bovr"] <= _BC_BOVR_CAP and age <= _AGE_CAP[pos]
             and realized and prod_ok and not job_lost):
         return "Blue Chip"
@@ -673,9 +769,23 @@ def _assign_category(r, season_key):
     if (pri_pct is not None and pri_pct < _RISE_PRIOR_PCT
             and r.get("_pri_pct_role") is not None):
         pri_pct = max(pri_pct, r["_pri_pct_role"])
+    # The sustained-print veto does not judge an injury-ruined
+    # season (Kaedon calibration, Dec 2026): when the current
+    # year is injury-dominated (missed >= 3 and at least as many
+    # missed as played -- the injury arm's own condition), there
+    # is no current print to call a spike, and a weak prior
+    # percentile that is ITSELF an injury-season read cannot
+    # veto the healthy level he shows when he plays (the Lamar
+    # shape: 9 missed to 5 played, the prior season's 63rd
+    # percentile itself an injury read, the current healthy
+    # rank inside the QB band). The exemption is narrow by
+    # construction: it asks the same injury-domination test the
+    # arm below already trusts.
     if (seasons >= 2 and age >= _CP_SUSTAIN_AGE[pos]
             and pri_pct is not None
-            and pri_pct < _RISE_PRIOR_PCT):
+            and pri_pct < _RISE_PRIOR_PCT
+            and not (missed >= 3 and games is not None
+                     and games <= missed)):
         cp_current = False
     # The injury arm (Kaedon ruling, Dec 2026): prior season
     # counts when injury ate the year. A proven player whose
@@ -694,7 +804,34 @@ def _assign_category(r, season_key):
     cp_injury = (missed >= 3 and games is not None
                  and games <= missed
                  and (r.get("_pri_pct") or 0) >= _RISE_PRIOR_PCT)
-    cp_floor = seasons == 0 or cp_current or cp_injury or (
+    # The reference arm (Kaedon calibration, Dec 2026): the
+    # injury arm above reads the prior season only when the
+    # current season is injury-DOMINATED (at least as many
+    # missed as played). A season can be wrecked short of that
+    # line: a starter who keeps returning and keeps leaving
+    # (the Daniels shape: 2 missed + 2 mid-game exits, only 7
+    # healthy games in an 11-game season, a QB8 healthy level
+    # the year before) has no honest current sample either --
+    # his raw and healthy ranks both judge a compromised year.
+    # When the disruption (missed + exited >= 3) leaves at most
+    # _CP_REF_MAX_HEALTHY_GAMES healthy games, the floor reads
+    # the prior season's healthy level instead: its rank inside
+    # this same band, at the top-quartile percentile bar every
+    # prior-season read in this classifier uses. The test is a
+    # season test, not an availability count: a played-through
+    # season never qualifies (Collins: 2 disrupted, 9 healthy
+    # games -- his WR19 is his read; Wilson: 1 disrupted, 10
+    # healthy games), and a wrecked season whose prior level
+    # was not cornerstone-grade does not either (Hall: 3
+    # disrupted, 6 healthy games, but a prior healthy rank of
+    # 23 against the RB band of 18).
+    cp_ref = (seasons >= 2 and missed + exited >= 3
+              and r.get("games_h") is not None
+              and r["games_h"] <= _CP_REF_MAX_HEALTHY_GAMES
+              and (r.get("_pri_pct") or 0) >= _RISE_PRIOR_PCT
+              and r.get("_pri_rank") is not None
+              and r["_pri_rank"] <= _CP_PR_CAP[pos])
+    cp_floor = seasons == 0 or cp_current or cp_injury or cp_ref or (
         seasons == 1
         and (r.get("_pri_pct") or 0) >= _RISE_PRIOR_PCT)
     if not job_lost and age <= _CP_AGE[pos] and (
@@ -740,6 +877,24 @@ def _assign_category(r, season_key):
     # stranded in Reliable Depth -- a depth label on a former
     # RB1 whose per-game level fell to the RB40s).
     fam_n = r.get("fam_decay_n") or 0
+    # Usage is a decay family (Kaedon calibration, Dec 2026):
+    # a star can fade by losing the ROLE before he loses the
+    # per-game efficiency the trend families read -- the
+    # healthy snap share is the role, and a double-digit fall
+    # in it against the prior season's healthy share is decay
+    # evidence of the same standing as a trend family (the
+    # Saquon shape: per-game families silent, healthy snap
+    # share down 24 points, touches per game halved across two
+    # seasons; the Rice shape: the same read at -11.4, every
+    # other Fading Star leg firing, ruled Fading Star in the
+    # same round -- the line sits at -11, the shallowest fall
+    # that completes a full-gate passer; nobody else inside it
+    # passes the remaining legs). Unmeasured snap reads (the
+    # prototype rows) add no family, as everywhere else.
+    snap_h, snap_pri_h = r.get("snap_h"), r.get("snap_pri_h")
+    if (snap_h is not None and snap_pri_h is not None
+            and snap_h - snap_pri_h <= _FS_USAGE_DECAY):
+        fam_n += 1
     decay_h = r.get("ppg_decay_h")
     fam_ok = fam_n >= 2 or (
         fam_n >= 1 and decay_h is not None and decay_h <= -25)
@@ -769,16 +924,40 @@ def _assign_category(r, season_key):
     # applies and this rank read never fires.
     relaxed_producer = (steep and ins >= 58 and games is None
                         and pr_known and pr <= 55)
+    # The veteran-fall path (Kaedon calibration, Dec 2026):
+    # the decline verdict judges the current healthy sample,
+    # and it can read silent on a veteran whose fall is
+    # nonetheless complete -- a 30+ former top-75 overall
+    # asset, down 40+ ranks from that peak, his price in the
+    # steep freefall this gate already treats as decline
+    # evidence, his production read mid-pack rather than
+    # collapsed (the McLaurin shape: 31 years old, peak 65th
+    # overall, priced 152nd, PPG rank 51 with a top-40 healthy
+    # read, the decay verdict at +5.6 because his per-game
+    # level in 4 healthy games held). That is a fading asset
+    # by every input except the one verdict, and at his age
+    # the forward window the verdict protects is closed
+    # anyway. The path is narrow on purpose: it needs the
+    # age, the steep fall AND the peak fall together, and the
+    # producer guard above still vetoes anyone actually
+    # producing.
+    _fa_peak = r.get("peak_bovr")
+    fa_veteran_fall = (age >= 30 and steep
+                       and _fa_peak is not None
+                       and _fa_peak <= _FA_VETERAN_PEAK_BOVR
+                       and r["_bovr"] - _fa_peak >= _PEAK_FLOOR_DROP)
     if (pr_known and chg90 < -8 and ins < fa_ins_cap
             and vr <= _FA_VR_CAP[pos]
-            and not producer and not relaxed_producer and declining
+            and not producer and not relaxed_producer
+            and (declining or fa_veteran_fall)
             and not r.get("_nmu_behind_elite")):
         return "Fading Asset"
     rise_cap = 29 if pos == "QB" else 27
     chg90_rise = _rise_chg90(r)
     if pr_known and chg90_rise > 5 and age <= rise_cap and (
             (ins >= 58 and vr <= 28)
-            or (39 <= vr <= 60 and pr <= 40)):
+            or (39 <= vr <= 60 and pr <= 40
+                and (r.get("value") or 0) >= _RISE_DZ_MIN_VALUE)):
         # The second leg is the dead-zone path: a producing, rising
         # player ranked 39-75 at his position previously had NO
         # upward category available (Rise capped at vr 28, Next Wave
@@ -830,7 +1009,14 @@ def _assign_category(r, season_key):
     # came from) has shown what he is for now.
     nw_blocked = (not pr_known) or (
         pr > 60 and (games is None or games >= 6))
-    if (age <= 24.5 and vr <= 38 and seasons <= 2 and pr > 15
+    # The age line is 25, not 24.5 (Kaedon calibration, Dec
+    # 2026): the half-year stranded a 24.8-year-old committee
+    # lead with a top-10 prior season and a real flash (the
+    # Skattebo shape) in a depth tier, when every other leg of
+    # the wave read present. The line stays a line -- the next
+    # names past it sit at 25.1 -- it just reads at the round
+    # age the definition means by "young".
+    if (age <= 25.0 and vr <= 38 and seasons <= 2 and pr > 15
             and not nw_blocked and _flash(r)):
         return "Next Wave"
     # Locked-In Starter means good value AND producing, at
@@ -876,7 +1062,16 @@ def _assign_category(r, season_key):
     # erosion is actually reaching his starter status.
     lis_veto = declining and not (
         pr_known and lis_rank <= _CP_PR_CAP[pos])
-    if ((vr <= 24 and ins >= 45) or (vr <= 30 and ins >= 70)) \
+    # The deeper arm (value rank 25-30) asks more insulation
+    # than the shallow one: its bar is 72, not 70 (Kaedon
+    # calibration, Dec 2026 -- the 70 line was fitted to the
+    # Warren print before his starter-season count was fixed;
+    # with the count honest he reads 70.3, and Kaedon ruled
+    # that shape Reliable Depth, a group lead with a back-end
+    # starter's production, not a locked-in starter. The
+    # arm's other live member sits at 79.9, so the bar moves
+    # inside an empty stretch of the pool).
+    if ((vr <= 24 and ins >= 45) or (vr <= 30 and ins >= 72)) \
             and vr <= _LIS_STARTER_BAND[pos] \
             and lis_prod and not lis_veto \
             and (games is None or games >= 4):
@@ -888,7 +1083,8 @@ def _assign_category(r, season_key):
     # Wan'Dale shape: a top-20 PPG season on record, labeled
     # Next Man Up behind Nabers). Unknown prior level (the
     # prototype rows) reads as unproven, as everywhere else.
-    if (r.get("_nmu_behind_elite") and (r.get("value") or 0) > 0
+    if (r.get("_nmu_behind_elite")
+            and (r.get("value") or 0) >= _SUBSTANCE_VALUE_FLOOR
             and vr >= _NMU_MIN_VR[pos] and ins < 75 and age <= 29
             and (r.get("_pri_pct") or 0) < _RISE_PRIOR_PCT):
         return "Next Man Up"
@@ -961,7 +1157,8 @@ def _assign_category(r, season_key):
     # and the tier's own legs below still apply.
     rd_proven = ((r.get("_pri_pct") or 0) >= _RISE_PRIOR_PCT
                  and pr_known and pr <= _LIS_STARTER_BAND[pos])
-    if ins >= 38 and (r["_bovr"] > 40 or rescue or rd_proven) and (
+    if ins >= 38 and not buried and (
+            r["_bovr"] > 40 or rescue or rd_proven) and (
             (vr <= 50 and track and (not pr_known or pr <= 75))
             or (vr <= 75 and pr_known and pr <= 55
                 and games is not None and games >= 6)):
@@ -1002,11 +1199,40 @@ def _assign_category(r, season_key):
     # block -- the floor only ever relabels the fall-through.
     pk_bovr = r.get("peak_bovr")
     if (pk_bovr is not None and pk_bovr <= _PEAK_FLOOR_BOVR
+            and not buried
             and r["_bovr"] - pk_bovr >= _PEAK_FLOOR_DROP):
         if pr_known and pr > _LIS_STARTER_BAND[pos]:
             return "Fading Star"
         return "Fading Asset"
-    if age <= 25.5 and vr <= 75:
+    # Stash (Kaedon calibration, Dec 2026): a young player is a
+    # stash when SOMETHING real backs the wait -- the old gate
+    # (age + a positional rank inside 75) floored every young
+    # player at Stash, including names whose only asset was
+    # their age-curve insulation, and stranded genuinely
+    # backed young players priced past the rank line (the
+    # Hunter shape: the #2 pick in his draft, a top-half
+    # season on record, priced 87th at his position) in
+    # Fringe. The gate is now a set of arms, any one of which
+    # is a real claim: a rosterable price at a rosterable rank
+    # (the rank arm, now carrying the substance floor -- a
+    # rank with no value behind it is the Ewers shape, and
+    # Kaedon's bottom-of-board rule is value-based), a real
+    # price outright (best-of value in the pool's top ~100
+    # points), premium draft capital (a top-10 pick), or a
+    # top-half season on record at his position (the better
+    # of the current and prior seasons' PPG percentiles --
+    # the Noel / Tez Johnson shapes: a real season in the
+    # books is a claim even when the current price is thin).
+    # A young player with none of the four is Roster Fringe,
+    # however the age curve scores his insulation (the
+    # Thornton shape: insulation 55 on age alone, a 22nd-
+    # percentile best season, no capital, no price).
+    best_pct = max(r["_ppg_pct"], r.get("_pri_pct") or 0)
+    if age <= 25.5 and (
+            (vr <= 75 and (r.get("value") or 0) >= _SUBSTANCE_VALUE_FLOOR)
+            or (r.get("value") or 0) >= 100
+            or (draft_pick is not None and draft_pick <= 10)
+            or best_pct >= 50):
         return "Stash"
     return "Roster Fringe"
 
@@ -1016,7 +1242,8 @@ def compute_player_categories(rows, *, season_key="2026"):
 
     Each row carries the feature fields the gates read (name, position,
     team, age, value, value_rank, ppg, ppg_rank, ppg26_h, ppg_pri_h,
-    games_h, games_pri_h, ppg_decay_h, roleq_pct, depth_order,
+    games_h, games_pri_h, ppg_decay_h, snap_h, snap_pri_h, roleq_pct,
+    depth_order,
     depth_inj, starter_seasons_prior, chg90, chg180, off_peak,
     fam_decay_n, inj_detail, peak_bovr) plus value_sf for the best-of rank. Returns one dict
     per row: {id, name, position, team, category, insulation}.

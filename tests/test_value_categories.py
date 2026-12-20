@@ -13,8 +13,10 @@ The cross-positional rank is BEST-OF, not a blend (Kaedon ruling):
 the better of the player's 1QB and SF overall ranks, so a player who
 is super valuable in Superflex is still a valuable asset in 1QB.
 Under best-of, Caleb Williams and Brock Purdy are Blue Chip and
-Jordan Love is Centerpiece; C.J. Stroud joined Blue Chip when
-the best-of cap widened to 26 (Dec 2026 error-hunt cleanup).
+Jordan Love is Centerpiece. (C.J. Stroud briefly joined Blue
+Chip when the best-of cap widened to 26 in the Dec 2026
+error-hunt cleanup; Kaedon's calibration round reverted the
+cap to 24 and he is a Centerpiece again.)
 
 Pick rules under test: a pick's category comes from the expected
 rookie at the slot; when the expected player is in the classified
@@ -252,25 +254,33 @@ def test_category_counts_match_the_settled_snapshot(classified):
     # and the missing-roleq reweight cannot move this fixture --
     # the prototype rows carry no games_h / games_pri_h /
     # ppg_decay_h, so every sample reads unmeasured and stands.
-    # Two movers, both traced:
-    # - C.J. Stroud Centerpiece -> Blue Chip on the widened
-    #   best-of cap (24 -> 26): on these Dec 11 inputs he is a
-    #   QB5 print with 94.2 insulation at best-of rank 26, the
-    #   exact shape the cap widening names. (On the live pool
-    #   the same widening admits Jordan Love only; the fixture
-    #   is a different, older pool where Stroud's print was
-    #   stronger.)
-    # - Terrance Ferguson Next Wave -> On the Rise on the
-    #   insulation PPG leg's healthy substitution: 10 missed
-    #   games, so his healthy percentile (not the raw one his
-    #   missed games depressed) carries the leg, 53.8 -> 58.6,
-    #   across On the Rise's 58 insulation line -- the find-8
-    #   shape, measured on the fixture itself.
+    # The movers below are all traced to the Dec 2026
+    # calibration round (Kaedon's label fits); earlier traces
+    # (Stroud's cap-26 Blue Chip, Ferguson's healthy
+    # substitution) are in this file's history.
+    # - C.J. Stroud Blue Chip -> Centerpiece: the best-of cap
+    #   reverted 26 -> 24 with the Love ruling, so his rank-26
+    #   print no longer clears it.
+    # - Ladd McConkey (age exactly 25.0 on these rows, healthy
+    #   pop 14.4 vs 10.6), Cam Skattebo (24.8, the labeled
+    #   case) and AJ Barner (24.6, role 63.6) Reliable Depth
+    #   -> Next Wave on the age line 24.5 -> 25.0. (On the
+    #   live pool McConkey is 25.1 and Barner's role reads
+    #   55.3, so neither moves there.)
+    # - Dontayvion Wicks Roster Fringe -> Stash on the rebuilt
+    #   gate's top-half-season arm (he moves the same way on
+    #   the live pool).
+    # - The substance floor (value 40) empties three epsilon
+    #   Next Man Up flags (Jake Tonges 22.8, Justin Fields
+    #   14.0, Theo Johnson 15.6 -- the last two land in
+    #   Reliable Depth on their track legs) and two epsilon
+    #   Stash price claims (Jaylen Wright 39.9, Justin Joly
+    #   7.4): names on a depth chart, not assets.
     assert counts == {
-        "Blue Chip": 14, "Centerpiece": 29, "On the Rise": 14,
-        "Next Wave": 9, "Locked-In Starter": 14, "Final Window": 13,
-        "Fading Star": 7, "Fading Asset": 31, "Reliable Depth": 45,
-        "Next Man Up": 16, "Stash": 28, "Roster Fringe": 44,
+        "Blue Chip": 13, "Centerpiece": 30, "On the Rise": 14,
+        "Next Wave": 12, "Locked-In Starter": 14, "Final Window": 13,
+        "Fading Star": 7, "Fading Asset": 31, "Reliable Depth": 44,
+        "Next Man Up": 13, "Stash": 27, "Roster Fringe": 46,
     }
     assert set(counts) == set(vc.CATEGORY_ORDER)
 
@@ -281,12 +291,14 @@ def test_best_of_rank_lands_the_superflex_qbs(classified):
     # ranks alone would leave them a tier lower under a 50/50 blend).
     assert got["Caleb Williams"] == "Blue Chip"
     assert got["Brock Purdy"] == "Blue Chip"
-    # Stroud is Blue Chip since the best-of cap widened to 26
-    # (Dec 2026 error-hunt cleanup): QB5 print, 94.2 insulation,
-    # best-of rank exactly 26 on these inputs. Love stays
-    # Centerpiece: his rank (23) was never the blocker -- his
-    # PPG rank (7) fails the top-6 production leg.
-    assert got["C.J. Stroud"] == "Blue Chip"
+    # Stroud was Blue Chip while the best-of cap sat at 26
+    # (Dec 2026 error-hunt cleanup): QB5 print, 94.2
+    # insulation, best-of rank exactly 26 on these inputs.
+    # Kaedon's calibration round reverted the cap to 24 with
+    # the Love ruling, and both are Centerpieces again. Love's
+    # rank (23) was never his blocker -- his PPG rank (7)
+    # fails the top-6 production leg.
+    assert got["C.J. Stroud"] == "Centerpiece"
     assert got["Jordan Love"] == "Centerpiece"
 
 
@@ -1430,7 +1442,11 @@ def test_healthy_rank_needs_three_healthy_games():
                   value=900.0 + i, value_sf=900.0 + i, value_rank=90,
                   ppg=4.0, ppg_rank=90, ppg26_h=5.0, games_h=10)
              for i in range(20)]
-    base = dict(position="RB", age=25.0, value=300.0, value_sf=300.0,
+    # Age 25.5 keeps Next Wave's flash (his healthy pop is
+    # real) out of this test: the calibration round moved the
+    # Wave age line to 25.0, and at 25.0 sharp he would enter
+    # it at 2 healthy games instead of landing in depth.
+    base = dict(position="RB", age=25.5, value=300.0, value_sf=300.0,
                 value_rank=10, ppg=11.0, ppg_rank=46, ppg26_h=26.0,
                 starter_seasons_prior=2, ppg_games=7,
                 inj_detail={"2026": {"missed": list(range(1, 11))}})
@@ -1534,10 +1550,13 @@ def test_insulation_ppg_leg_substitutes_the_healthy_sample():
         == raw_only
 
 
-def test_blue_chip_cap_admits_bovr_25_and_26_not_27():
+def test_blue_chip_cap_admits_bovr_24_not_25():
     # A top-6 producer with elite insulation: the only leg in
     # question is the best-of overall-rank cap. Fillers above
-    # him set his best-of rank exactly.
+    # him set his best-of rank exactly. The cap was widened to
+    # 26 for the Jordan Love print and reverted to 24 when
+    # Kaedon's calibration round ruled that shape a
+    # Centerpiece (Dec 2026).
     def _target(n_above):
         fillers = [_row(id=f"f{i}", name=f"F{i}", position="RB",
                         age=30.0, value=200.0 + i, value_sf=200.0 + i,
@@ -1548,9 +1567,9 @@ def test_blue_chip_cap_admits_bovr_25_and_26_not_27():
                  roleq_pct=90.0, starter_seasons_prior=3)
         return _classify(fillers + [t])["Target"]
 
-    assert _target(24) == "Blue Chip"   # best-of rank 25
-    assert _target(25) == "Blue Chip"   # best-of rank 26
-    assert _target(26) == "Centerpiece"  # 27: the cap still binds
+    assert _target(23) == "Blue Chip"   # best-of rank 24
+    assert _target(24) == "Centerpiece"  # 25: the cap binds again
+    assert _target(25) == "Centerpiece"  # 26: the Love shape
 
 
 def test_build_around_tiers_require_holding_the_job():
@@ -1559,10 +1578,13 @@ def test_build_around_tiers_require_holding_the_job():
     # he lost the job -- third QB on his team, active, no injury
     # designation. Build-around tiers are closed to him; he
     # falls through to the starter tier his profile earns.
+    # 20 fillers put his best-of rank at 21, inside the
+    # Blue Chip cap (24 since the calibration round reverted
+    # the Love widening); the gate is the leg under test.
     fillers = [_row(id=f"f{i}", name=f"F{i}", position="RB",
                     age=30.0, value=200.0 + i, value_sf=200.0 + i,
                     value_rank=90, ppg=5.0, ppg_rank=90)
-               for i in range(24)]
+               for i in range(20)]
     base = dict(position="QB", age=28.0, value=100.0, value_sf=100.0,
                 value_rank=5, ppg=24.0, ppg_rank=5, roleq_pct=90.0,
                 starter_seasons_prior=3)
@@ -2054,3 +2076,344 @@ def test_reliable_depth_history_only_track_needs_current_value():
                    starter_seasons_prior=2, ppg_games=3)
     got = _classify(_fillers(170) + [_row(**pickett)])
     assert got["Target"] == "Reliable Depth"
+
+
+# --------------------------------------- Dec 2026 calibration round
+# Synthetic pins for the legs Kaedon's label round fitted:
+# every threshold below was set by his confirm/deny answers on
+# the live pool (the scorecard is re-run against production
+# data before each snapshot; these pins hold the shapes).
+
+def test_blue_chip_prior_season_ceiling_arm():
+    # The Nabers shape: a prior season's healthy-sample rank
+    # inside the top 6 (on a measured 3-game prior sample) is a
+    # demonstrated ceiling, and with insulation at the tier's
+    # elite end it satisfies Blue Chip's production leg even
+    # though the current raw rank (20) does not.
+    fillers = [_row(id=f"f{i}", name=f"F{i}", position="RB",
+                    age=30.0, value=200.0 + i, value_sf=200.0 + i,
+                    value_rank=90, ppg=5.0, ppg_rank=90)
+               for i in range(20)]
+    base = dict(position="QB", age=27.0, value=100.0,
+                value_sf=100.0, value_rank=5, ppg=24.0, ppg_rank=20,
+                ppg_pri_h=22.0, roleq_pct=90.0,
+                starter_seasons_prior=3)
+    got = _classify(fillers + [_row(games_pri_h=3, **base)])
+    assert got["Target"] == "Blue Chip"
+    # The same print on a 2-game prior sample is not a
+    # demonstrated ceiling: an unmeasured-at-the-floor sample
+    # cannot carry the arm.
+    got = _classify(fillers + [_row(games_pri_h=2, **base)])
+    assert got["Target"] != "Blue Chip"
+    # The London / Lawrence / Cook shape: the same prior top-6
+    # with insulation merely at the standard bar (here ~70,
+    # under the arm's 88) is a Centerpiece profile, not a Blue
+    # Chip -- the arm is narrower than the standard leg.
+    low_ins = dict(base, ppg=10.0, roleq_pct=40.0)
+    got = _classify(fillers + [_row(games_pri_h=17, **low_ins)])
+    assert got["Target"] != "Blue Chip"
+
+
+def test_centerpiece_reference_arm_reads_a_wrecked_season():
+    # The Daniels shape: 2 missed + 2 mid-game exits, only 7
+    # healthy games, the prior season's healthy level inside
+    # the band at a top-quartile percentile. The current reads
+    # (raw 17, healthy 21) judge a compromised year; the floor
+    # reads the prior season instead.
+    pri_qbs = [_row(id=f"p{i}", name=f"P{i}", position="QB",
+                    age=28.0, value=10.0, value_sf=10.0,
+                    value_rank=90, ppg=12.0, ppg_rank=90,
+                    ppg26_h=16.0, ppg_pri_h=12.0)
+               for i in range(20)]
+    base = dict(position="QB", age=26.0, value=100.0,
+                value_sf=100.0, value_rank=11, ppg=18.0,
+                ppg_rank=17, ppg26_h=15.0, ppg_pri_h=22.0,
+                roleq_pct=90.0, starter_seasons_prior=2,
+                ppg_games=11, games_h=7)
+    wrecked = _row(inj_detail={"2026": {"missed": [3, 4],
+                                        "exit": [2, 13]}}, **base)
+    got = _classify(_fillers(30) + pri_qbs + [wrecked])
+    assert got["Target"] == "Centerpiece"
+    # The Collins shape: he played his season (2 disrupted
+    # weeks, 9 healthy games) and landed a spot short -- the
+    # current read binds, the arm does not fire.
+    played = _row(inj_detail={"2026": {"missed": [3, 4]}},
+                  **dict(base, games_h=9))
+    got = _classify(_fillers(30) + pri_qbs + [played])
+    assert got["Target"] != "Centerpiece"
+
+
+def test_centerpiece_reference_arm_needs_a_cornerstone_prior():
+    # The Hall shape: the current season IS wrecked (3 missed,
+    # 6 healthy games) but the prior season's healthy level
+    # was not cornerstone-grade (rank 23 against the RB band
+    # of 18, at a top-quartile percentile) -- there is no
+    # reference level to read, and he stays a Locked-In
+    # Starter on his current print.
+    above = [_row(id=f"a{i}", name=f"A{i}", position="RB",
+                  age=28.0, value=10.0, value_sf=10.0,
+                  value_rank=90, ppg=5.0, ppg_rank=90,
+                  ppg_pri_h=20.0) for i in range(22)]
+    below = [_row(id=f"b{i}", name=f"B{i}", position="RB",
+                  age=28.0, value=10.0, value_sf=10.0,
+                  value_rank=90, ppg=5.0, ppg_rank=90,
+                  ppg_pri_h=8.0) for i in range(77)]
+    base = dict(position="RB", age=25.5, value=750.0,
+                value_sf=750.0, value_rank=11, ppg=11.5,
+                ppg_rank=24, ppg_pri_h=15.0, roleq_pct=90.0,
+                starter_seasons_prior=3, ppg_games=8, games_h=6)
+    hurt = _row(inj_detail={"2026": {"missed": [1, 2, 3]}}, **base)
+    got = _classify(above + below + [hurt])
+    assert got["Target"] == "Locked-In Starter"
+
+
+def test_centerpiece_veto_spares_an_injury_dominated_season():
+    # The Lamar shape: the prior season's percentile is itself
+    # an injury read (57.9, under the corroboration bar), but
+    # the current season is injury-dominated (9 missed to 5
+    # played), so there is no spike print for the veto to
+    # judge -- the healthy level inside the band carries the
+    # floor.
+    # The healthy rank sits at 9: inside Centerpiece's band,
+    # outside Blue Chip's top-6 healthy leg -- Lamar's live
+    # shape (healthy 13), not a stronger one.
+    pri_qbs = [_row(id=f"p{i}", name=f"P{i}", position="QB",
+                    age=28.0, value=10.0, value_sf=10.0,
+                    value_rank=90, ppg=12.0, ppg_rank=90,
+                    ppg26_h=24.0 if i < 8 else 14.0,
+                    ppg_pri_h=20.0 if i < 8 else 10.0)
+               for i in range(20)]
+    base = dict(position="QB", age=30.0, value=750.0,
+                value_sf=750.0, value_rank=8, ppg=20.0,
+                ppg_rank=19, ppg26_h=22.0, ppg_pri_h=15.0,
+                roleq_pct=90.0, starter_seasons_prior=7)
+    hurt = _row(ppg_games=5,
+                inj_detail={"2026": {"missed": list(range(1, 10))}},
+                **base)
+    got = _classify(pri_qbs + [hurt])
+    assert got["Target"] == "Centerpiece"
+    # The same veteran who PLAYED through the year: the veto
+    # stands, a sub-bar prior season cannot corroborate the
+    # print, and the floor fails.
+    played = _row(ppg_games=12,
+                  inj_detail={"2026": {"missed": [1, 2]}},
+                  **dict(base, ppg_rank=8))
+    got = _classify(pri_qbs + [played])
+    assert got["Target"] != "Centerpiece"
+
+
+def test_fading_star_usage_decay_is_a_decay_family():
+    # The Rice shape: every trend family silent (fam 0) and a
+    # severe per-game collapse, but the role itself fell --
+    # healthy snap share down 11.4 points on the prior season.
+    # Usage decay completes the corroboration.
+    wrs = ([_row(id=f"h{i}", name=f"H{i}", position="WR", age=28.0,
+                 value=10.0, value_sf=10.0, value_rank=90, ppg=20.0,
+                 ppg_rank=90) for i in range(4)]
+           + [_row(id=f"l{i}", name=f"L{i}", position="WR",
+                   age=28.0, value=10.0, value_sf=10.0,
+                   value_rank=90, ppg=5.0, ppg_rank=90)
+              for i in range(16)])
+    base = dict(position="WR", age=26.6, value=292.0,
+                value_sf=292.0, value_rank=28, ppg=12.0,
+                ppg_rank=41, roleq_pct=60.0,
+                starter_seasons_prior=3, off_peak=-52.7,
+                chg180=-41.9, fam_decay_n=0, ppg_decay_h=-40.0,
+                games_h=8, games_pri_h=8, ppg_games=11)
+    got = _classify(wrs + [_row(snap_h=67.35, snap_pri_h=78.77,
+                                **base)])
+    assert got["Target"] == "Fading Star"
+    # A single-digit snap fall is not the family: with no
+    # other corroboration the label does not fire.
+    got = _classify(wrs + [_row(snap_h=70.0, snap_pri_h=78.77,
+                                **base)])
+    assert got["Target"] != "Fading Star"
+
+
+def test_locked_in_starter_deep_arm_needs_insulation_72():
+    # The Warren shape (after his starter-season count was
+    # fixed): value rank 27, insulation ~70.7, a group lead's
+    # production. The deep arm's bar is 72 now -- he is
+    # Reliable Depth. The same shape with a real track record
+    # (3 counted seasons, insulation ~74) still locks in.
+    high = [_row(id=f"h{i}", name=f"H{i}", position="RB",
+                 age=30.0, value=1000.0 + i, value_sf=1000.0 + i,
+                 value_rank=90, ppg=20.0, ppg_rank=90)
+            for i in range(50)]
+    low = [_row(id=f"l{i}", name=f"L{i}", position="RB",
+                age=30.0, value=10.0, value_sf=10.0,
+                value_rank=90, ppg=5.0, ppg_rank=90)
+           for i in range(99)]
+    base = dict(position="RB", age=28.1, value=270.0,
+                value_sf=270.0, value_rank=27, ppg=12.0,
+                ppg_rank=18, roleq_pct=95.0, ppg_decay_h=2.9,
+                games_h=13, games_pri_h=13, ppg_games=13)
+    got = _classify(high + low + [_row(starter_seasons_prior=1,
+                                       **base)])
+    assert got["Target"] == "Reliable Depth"
+    got = _classify(high + low + [_row(starter_seasons_prior=3,
+                                       **base)])
+    assert got["Target"] == "Locked-In Starter"
+
+
+def test_buried_players_are_not_depth_and_not_peak_floor():
+    # The Kyler shape: a healthy QB3 (two slots past the QB1
+    # line), a former elite peak (46th overall), a collapsed
+    # price (150th). He is not Reliable Depth (he is not
+    # depth) and the peak floor does not relabel him a fading
+    # star (his own team replaced him twice over) -- Roster
+    # Fringe.
+    base = dict(position="QB", age=29.3, value=53.0,
+                value_sf=53.0, value_rank=39, ppg=12.0,
+                ppg_rank=31, roleq_pct=90.0,
+                starter_seasons_prior=7, ppg_games=6,
+                peak_bovr=46)
+    got = _classify(_fillers(149) + [_row(depth_order=3, **base)])
+    assert got["Target"] == "Roster Fringe"
+    # The direct backup (one slot past the line) is still
+    # depth: the Pickett shape keeps Reliable Depth.
+    got = _classify(_fillers(149) + [_row(depth_order=2, **base)])
+    assert got["Target"] == "Reliable Depth"
+    # A designation explains the chart spot: not buried.
+    got = _classify(_fillers(149) + [_row(depth_order=3,
+                                          depth_inj="Out", **base)])
+    assert got["Target"] == "Reliable Depth"
+
+
+def test_on_the_rise_dead_zone_arm_needs_a_real_price():
+    # The Darnell Washington shape: +96% in 90 days, a
+    # producing rank, but priced at ~51 (323rd overall) with
+    # insulation under the main arm's bar. A percentage off a
+    # tiny base is not a rise. (He lands in Reliable Depth on
+    # his production -- see the calibration report: Kaedon
+    # called the shape Fringe, but his own Reliable Depth legs
+    # admit producers at this price, the Kmet shape; the Rise
+    # floor is the part of the ruling the classifier can state
+    # generally.)
+    base = dict(position="TE", age=25.3, value=51.3,
+                value_sf=51.3, value_rank=43, ppg=9.0,
+                ppg_rank=34, roleq_pct=40.0,
+                starter_seasons_prior=1, chg90=95.8,
+                val_90d_ago=26.0, ppg_games=13)
+    got = _classify(_fillers(120) + [_row(**base)])
+    assert got["Target"] != "On the Rise"
+    # The Douglas shape: the same arm at a real price (173)
+    # still rises.
+    got = _classify(_fillers(120) + [_row(
+        position="WR", age=23.2, value=173.0, value_sf=173.0,
+        value_rank=45, ppg=10.0, ppg_rank=39, roleq_pct=80.0,
+        starter_seasons_prior=0, chg90=134.8, val_90d_ago=30.0,
+        ppg_games=10)])
+    assert got["Target"] == "On the Rise"
+
+
+def test_next_man_up_needs_substance():
+    # The Ewers shape: flagged #2 behind an elite QB, but a
+    # value of 20 and no measured production -- a name on a
+    # depth chart, not a handcuff. He is not Next Man Up, and
+    # the Stash price arm does not claim him either (Kaedon's
+    # bottom-of-board rule is value-based).
+    qb1 = _row(id="q1", name="QB One", position="QB", team="JAX",
+               age=27.0, value=500.0, value_sf=500.0, value_rank=5,
+               ppg=22.0, ppg_rank=8, ppg_pri_h=20.0)
+    base = dict(position="QB", team="JAX", age=23.7,
+                value_sf=20.0, value_rank=61, ppg=None,
+                ppg_rank=None, ppg_pri_h=8.0, roleq_pct=40.0,
+                starter_seasons_prior=0, ppg_games=2)
+    got = _classify([qb1, _row(value=20.0, **base)])
+    assert got["Target"] == "Roster Fringe"
+    # The same flag at a real (if shallow) price is the
+    # handcuff the label names.
+    got = _classify([qb1, _row(value=48.0, **base)])
+    assert got["Target"] == "Next Man Up"
+
+
+def test_next_wave_age_line_is_25():
+    # The Skattebo shape: 24.8 years old, a committee lead's
+    # role flash, a starter's price shape. The old 24.5 line
+    # stranded him in a depth tier.
+    base = dict(position="RB", age=24.8, value=290.0,
+                value_sf=290.0, value_rank=23, ppg=10.6,
+                ppg_rank=30, roleq_pct=63.3,
+                starter_seasons_prior=1, ppg_games=11)
+    got = _classify(_fillers(40) + [_row(**base)])
+    assert got["Target"] == "Next Wave"
+    # Past 25 the same shape is not the wave.
+    got = _classify(_fillers(40) + [_row(**dict(base, age=25.1))])
+    assert got["Target"] != "Next Wave"
+
+
+def test_stash_needs_a_real_claim():
+    # The Thornton shape: young, but no claim -- priced past
+    # the rank line, no real value, no premium capital, no
+    # top-half season on record (his insulation is the age
+    # curve alone). Roster Fringe.
+    wrs = [_row(id=f"w{i}", name=f"W{i}", position="WR",
+                age=28.0, value=10.0, value_sf=10.0,
+                value_rank=90, ppg=12.0, ppg_rank=90)
+           for i in range(20)]
+    base = dict(position="WR", age=23.7, value=60.0,
+                value_sf=60.0, value_rank=90, ppg=6.0,
+                ppg_rank=90, roleq_pct=30.0,
+                starter_seasons_prior=0, draft_pick=90)
+    got = _classify(_fillers(100) + wrs + [_row(**base)])
+    assert got["Target"] == "Roster Fringe"
+    # The Hunter shape: the #2 pick in his draft with a
+    # top-half prior season is a claim, at any current price
+    # rank.
+    got = _classify(_fillers(100) + wrs + [_row(
+        **dict(base, draft_pick=2, ppg_pri_h=18.0))])
+    assert got["Target"] == "Stash"
+    # The Tez Johnson shape: no capital and a thin price, but
+    # a top-half current season on record (11th of 21 in the
+    # pool's PPG) is a claim of its own.
+    pool = ([_row(id=f"h{i}", name=f"H{i}", position="WR",
+                  age=28.0, value=10.0, value_sf=10.0,
+                  value_rank=90, ppg=15.0, ppg_rank=90)
+             for i in range(10)]
+            + [_row(id=f"l{i}", name=f"L{i}", position="WR",
+                    age=28.0, value=10.0, value_sf=10.0,
+                    value_rank=90, ppg=5.0, ppg_rank=90)
+               for i in range(10)])
+    got = _classify(pool + [_row(**dict(base, value=25.0,
+                                        value_sf=25.0,
+                                        value_rank=120, ppg=12.0,
+                                        draft_pick=235))])
+    assert got["Target"] == "Stash"
+
+
+def test_fading_asset_veteran_fall_path():
+    # The McLaurin shape: 31 years old, a former top-75
+    # overall asset (peak 65), down 87 ranks from the peak,
+    # the price in steep freefall -- but the decline verdict
+    # reads silent (his per-game level in 4 healthy games
+    # held, +5.6). A completed fall at his age is a fading
+    # asset even without the verdict.
+    wrs = ([_row(id=f"h{i}", name=f"H{i}", position="WR",
+                 age=28.0, value=10.0, value_sf=10.0,
+                 value_rank=90, ppg=15.0, ppg_rank=90)
+            for i in range(10)]
+           + [_row(id=f"l{i}", name=f"L{i}", position="WR",
+                   age=28.0, value=10.0, value_sf=10.0,
+                   value_rank=90, ppg=5.0, ppg_rank=90)
+              for i in range(10)])
+    base = dict(position="WR", age=31.2, value=123.0,
+                value_sf=123.0, value_rank=64, ppg=10.0,
+                ppg_rank=51, roleq_pct=40.0,
+                starter_seasons_prior=7, chg90=-56.9,
+                chg180=-46.8, off_peak=-62.0, fam_decay_n=4,
+                ppg_decay_h=5.6, games_h=4, games_pri_h=4,
+                ppg_games=5, peak_bovr=65)
+    got = _classify(_fillers(151) + wrs + [_row(**base)])
+    assert got["Target"] == "Fading Asset"
+    # A 28-year-old with the same fall keeps the verdict's
+    # protection: his window is not closed, and a silent
+    # verdict means no fade label.
+    got = _classify(_fillers(151) + wrs + [_row(**dict(base,
+                                                       age=28.0))])
+    assert got["Target"] != "Fading Asset"
+    # And the path needs the peak: a never-was at 31 with a
+    # steep dip is Fringe, not a fading asset.
+    got = _classify(_fillers(151) + wrs + [_row(**dict(base,
+                                                       peak_bovr=90))])
+    assert got["Target"] != "Fading Asset"
