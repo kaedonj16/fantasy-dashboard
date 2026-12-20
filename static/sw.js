@@ -327,6 +327,38 @@ async function isPickerShell(response) {
   } catch (_) { return false; }
 }
 
+// nav-fresh addressing. A window's URL is not always the navigation
+// request's URL: a signed-in PWA launch requests "/", which the server
+// redirects to the league dashboard, so the window sits on the
+// dashboard URL while request.url stays "/". The page can also rewrite
+// its own URL after load (the weekly hub's ?tab= replaceState). The SW
+// therefore records where each navigation fetch actually landed and
+// delivers nav-fresh to the window showing THAT document, matched by
+// origin + pathname so query/hash drift (tab state, anchors) cannot
+// strand the swap. A reload re-requests the window's current URL, so
+// tolerating drift can never send the page somewhere else.
+const navFinalUrls = new Map();
+
+function noteNavFinalUrl(requestUrl, finalUrl) {
+  if (!requestUrl || !finalUrl || finalUrl === requestUrl) return;
+  try {
+    navFinalUrls.set(requestUrl, finalUrl);
+    while (navFinalUrls.size > 50) {
+      navFinalUrls.delete(navFinalUrls.keys().next().value);
+    }
+  } catch (_) {}
+}
+
+function sameNavDocument(a, b) {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  try {
+    const ua = new URL(a);
+    const ub = new URL(b);
+    return ua.origin === ub.origin && ua.pathname === ub.pathname;
+  } catch (_) { return false; }
+}
+
 function notifyNavFresh(request, networkFetch, cachedResponse) {
   // Cached / offline shell went to the screen; when the real page lands, tell
   // the client so it can swap the stale paint for fresh data (app.js and
@@ -364,9 +396,10 @@ function notifyNavFresh(request, networkFetch, cachedResponse) {
         dataChanged = !!(beforeTs && afterTs && afterTs > beforeTs);
       } catch (_) {}
     }
+    const targetUrl = navFinalUrls.get(request.url) || request.url;
     clients.matchAll({ type: 'window' }).then(wcs => {
       wcs.forEach(wc => {
-        if (wc.url === request.url) wc.postMessage({ type: 'nav-fresh', url: request.url, viewerChanged: viewerChanged, dataChanged: dataChanged });
+        if (sameNavDocument(wc.url, targetUrl)) wc.postMessage({ type: 'nav-fresh', url: targetUrl, viewerChanged: viewerChanged, dataChanged: dataChanged });
       });
     });
   });
@@ -450,6 +483,11 @@ async function handleNavigate(request) {
   // page -- not the "You're offline" shell.
   let networkError = null;
   const networkFetch = fetch(request).then(async response => {
+    // Remember where the fetch actually landed (a signed-in launch's
+    // "/" request redirects to the league dashboard) so nav-fresh can
+    // address the window that painted the shell; unredirect() rebuilds
+    // the response and drops response.url.
+    noteNavFinalUrl(request.url, response && response.url);
     const clean = await unredirect(response);
     if (clean && clean.ok) {
       // Never let a stale-served response overwrite a NEWER cached

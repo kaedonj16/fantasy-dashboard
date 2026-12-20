@@ -19826,17 +19826,24 @@ def api_dashboard_section():
 
 @app.route("/<platform>/<int:season>/<league_id>/dashboard")
 def page_dashboard(platform: str, season: int, league_id: str):
+    _dash_t0 = time.monotonic()
     ctx = get_league_ctx_from_cache(platform, league_id, season)
+    _dash_ctx_ms = int((time.monotonic() - _dash_t0) * 1000)
 
+    _dash_weekly_ms = 0
     if ctx.get("offseason_mode"):
         body = build_offseason_dashboard_body(ctx)
     else:
+        _dash_tw = time.monotonic()
         ensure_weekly_bits(ctx)
+        _dash_weekly_ms = int((time.monotonic() - _dash_tw) * 1000)
         # Shell-first: Injury Watch is a pending mount filled from
         # /api/dashboard-section, so the page load no longer pays the
         # injury sweep inline. The body itself is NOT cached (Dashboard
         # stays Option C only: its personalized sections are the product).
         body = build_dashboard_body(ctx, defer_injury=True)
+    _dash_body_ms = int((time.monotonic() - _dash_t0) * 1000) \
+        - _dash_ctx_ms - _dash_weekly_ms
 
     if str(request.args.get("league_pro") or "") == "1":
         body = (
@@ -19850,7 +19857,20 @@ def page_dashboard(platform: str, season: int, league_id: str):
             'if(el)el.remove();">Dismiss</button></div></div>'
         ) + body
 
-    return render_page("BR Fantasy Dashboard", league_id, "dashboard", body, platform, season)
+    _dash_tr = time.monotonic()
+    _dash_resp = render_page("BR Fantasy Dashboard", league_id, "dashboard", body, platform, season)
+    _dash_render_ms = int((time.monotonic() - _dash_tr) * 1000)
+    logger.info(
+        "dashboard_shell platform=%s league=%s season=%s "
+        "ctx_state=%s ctx_ms=%d weekly_ms=%d body_ms=%d render_ms=%d "
+        "total_ms=%d",
+        platform, league_id, season,
+        "stale" if ctx.get("_cache_stale") else (
+            "empty" if not ctx else "fresh"),
+        _dash_ctx_ms, _dash_weekly_ms, _dash_body_ms, _dash_render_ms,
+        int((time.monotonic() - _dash_t0) * 1000),
+    )
+    return _dash_resp
 
 
 # ── League info pages (standings / waivers / scout) ───────────────────────────
