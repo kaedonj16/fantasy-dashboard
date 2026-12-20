@@ -327,7 +327,7 @@ def test_board_rows_shrunk_on_mobile_only():
     css = _css()
     # Kaedon's shrink (2026-11-02), past the mock's 14.5px / 19px:
     # 13.5px names, 18px scores including the .mb-final variant
-    # (its 20px base would otherwise win over the plain .mb-a rule),
+    # (its 24px base would otherwise win over the plain .mb-a rule),
     # ~6px cell padding, 10.5px sub / game / stat / projection lines.
     assert ".weekly-hub .mb-info > .pname { font-size: 13.5px; }" in css
     assert ".weekly-hub .mb-a { font-size: 18px; }" in css

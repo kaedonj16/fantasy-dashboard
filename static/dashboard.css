@@ -47205,15 +47205,20 @@ a.rz-demo-link:hover {
     padding: 16px 20px;
 }
 
-/* ── Weekly: ScoreZone CTA banner ──────── */
+/* ── Weekly: ScoreZone CTA banner ────────
+   Slim one-row strip (40px): green live treatment on the shared
+   --dot-live token, amber pregame. At the 640px phone breakpoint the
+   markup's short message/CTA variants swap in so the row never
+   truncates (the full strings stay in the DOM for assistive tech). */
 .weekly-rz-cta {
     display: flex;
     align-items: center;
-    gap: 10px;
-    padding: 10px 16px;
+    gap: 8px;
+    height: 40px;
+    padding: 8px 12px;
     margin-bottom: 12px;
-    background: rgba(220, 38, 38, .07);
-    border: 1px solid rgba(220, 38, 38, .2);
+    background: color-mix(in srgb, var(--dot-live) 8%, transparent);
+    border: 1px solid color-mix(in srgb, var(--dot-live) 30%, transparent);
     border-radius: var(--radius);
     font-size: 13px;
 }
@@ -47222,26 +47227,51 @@ a.rz-demo-link:hover {
     width: 8px;
     height: 8px;
     border-radius: 50%;
-    background: var(--rz-red, #dc2626);
-    animation: rz-pulse 1.8s ease-in-out infinite;
+    background: var(--dot-live);
+    animation: br-live-pulse 1.6s ease-out infinite;
+    flex-shrink: 0;
+}
+
+.weekly-rz-cta-label {
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: .08em;
+    color: var(--dot-live);
     flex-shrink: 0;
 }
 
 .weekly-rz-cta-text {
     flex: 1;
+    min-width: 0;
     color: var(--text);
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.weekly-rz-cta-short {
+    display: none;
 }
 
 .weekly-rz-cta-link {
     font-size: 13px;
     font-weight: 700;
-    color: var(--rz-red, #dc2626);
+    line-height: 1;
+    color: var(--on-accent, #fff);
+    background: var(--accent);
     text-decoration: none;
     white-space: nowrap;
     padding: 4px 10px;
-    border: 1px solid rgba(220, 38, 38, .3);
-    border-radius: var(--radius);
+    border: 1px solid transparent;
+    border-radius: var(--radius-sm);
     transition: background .15s;
+    flex-shrink: 0;
+}
+
+:root[data-theme="dark"] .weekly-rz-cta-link {
+    color: #122d4b;
+    background: #fff;
 }
 
 /* Tapped state for ScoreZone entry buttons (app.js adds .rz-opening on
@@ -47272,13 +47302,19 @@ a.rz-demo-link:hover {
 }
 
 .weekly-rz-cta-link:hover {
-    background: rgba(220, 38, 38, .1);
+    background: var(--accent-strong);
 }
 
-/* Live state keeps the red pulsing dot (base .weekly-rz-cta-dot animation). */
+:root[data-theme="dark"] .weekly-rz-cta-link:hover {
+    background: #e2e8f0;
+}
 
-/* Pregame state: calm, no pulse. Shows only within the hour before kickoff,
-   so it reads as "coming up" rather than "happening now". Amber, not red. */
+/* Live state keeps the green pulsing dot (base .weekly-rz-cta-dot
+   animation, held under prefers-reduced-motion by the global rule). */
+
+/* Pregame state: same slim template in amber, calm, no pulse. Shows only
+   within the hour before kickoff, so it reads as "coming up" rather than
+   "happening now". The CTA button matches the live state's. */
 .weekly-rz-cta-pregame {
     background: rgba(245, 158, 11, .08);
     border-color: rgba(245, 158, 11, .28);
@@ -47289,17 +47325,24 @@ a.rz-demo-link:hover {
     animation: none;
 }
 
-.weekly-rz-cta-pregame .weekly-rz-cta-link {
+.weekly-rz-cta-pregame .weekly-rz-cta-label {
     color: #b45309;
-    border-color: rgba(245, 158, 11, .38);
 }
 
-.weekly-rz-cta-pregame .weekly-rz-cta-link:hover {
-    background: rgba(245, 158, 11, .12);
-}
-
-:root[data-theme="dark"] .weekly-rz-cta-pregame .weekly-rz-cta-link {
+:root[data-theme="dark"] .weekly-rz-cta-pregame .weekly-rz-cta-label {
     color: #fbbf24;
+}
+
+/* Phone: swap in the short message/CTA variants so the one slim row
+   fits in full with no truncation. */
+@media (max-width: 640px) {
+    .weekly-rz-cta-full {
+        display: none;
+    }
+
+    .weekly-rz-cta-short {
+        display: inline;
+    }
 }
 
 /* ── Weekly Hub: ScoreZone entry button (by the week selector) ─────────────
@@ -47390,7 +47433,7 @@ a.rz-demo-link:hover {
     font-size: 11px;
     font-weight: 800;
     letter-spacing: .06em;
-    color: var(--rz-red, #dc2626);
+    color: var(--dot-live);
     vertical-align: middle;
     margin-left: 8px;
 }
@@ -58554,7 +58597,7 @@ a, button, [role="button"], [role="tab"], summary, label,
 
 .mb-score { flex: 0 0 auto; align-self: start; text-align: center; font-variant-numeric: tabular-nums; line-height: 1.1; padding-top: 2px; }
 .mb-cell-r .mb-score { text-align: center; }
-/* A number wider than its 36px column (20px projections, 26px finals)
+/* A number wider than its 36px column (20px projections, 30px finals)
    overflows toward the centre chip on the left side: centred lines spill
    right in LTR, eating the gap the right number keeps. RTL makes the left
    number spill toward its own name cell instead, so both numbers sit the
@@ -58562,14 +58605,18 @@ a, button, [role="button"], [role="tab"], summary, label,
    only the overflow direction changes. */
 .mb-score-l { direction: rtl; }
 .mb-a { display: block; font-size: 15px; font-weight: 800; color: var(--accent); }
-.mb-a.mb-win { color: var(--win); }
+/* The higher scorer's number is NOT greened: actual scores read in the
+   plain text color like the team totals; green lives on the win% bar. */
+.mb-a.mb-win { color: var(--text); }
 .mb-a.mb-bye, .mb-a.mb-na, .mb-a.mb-proj-only { color: var(--text-subtle); font-weight: 700; }
 /* BYE in the score column is a label, not a number: smaller than the
    score/projection figures beside it, letter-spaced like the game slot. */
 .mb-a.mb-bye { font-size: 13px; letter-spacing: .08em; }
-/* Final games: larger centered score, no projection underneath. */
-.mb-a.mb-final { font-size: 20px; color: var(--text); }
-.mb-a.mb-final.mb-win { color: var(--win); }
+/* Final games: larger centered score, no projection underneath. The
+   final number grows to fill the space the projection stack (number +
+   PROJ label) takes on live/pre-game rows. */
+.mb-a.mb-final { font-size: 24px; color: var(--text); }
+.mb-a.mb-final.mb-win { color: var(--text); }
 /* Pre-game: projection muted at 65% opacity so it reads as a projection. */
 .mb-a.mb-preproj { color: var(--text-subtle); opacity: 0.65; }
 .mb-preproj-label { display: block; font-size: 8px; font-weight: 700; color: var(--text-subtle); opacity: 0.6; letter-spacing: 0.06em; text-transform: uppercase; margin-top: 1px; }
@@ -58577,7 +58624,7 @@ a, button, [role="button"], [role="tab"], summary, label,
 /* Small FINAL tag in the game line for finished games. */
 .mb-final-tag { display: inline-block; font-size: 8px; font-weight: 800; letter-spacing: 0.06em; color: var(--text-subtle); text-transform: uppercase; }
 @media (min-width: 769px) {
-  .mb-a.mb-final { font-size: 26px; }
+  .mb-a.mb-final { font-size: 30px; }
   .mb-a.mb-preproj { font-size: 20px; }
   .mb-preproj-label { font-size: 9px; }
 }
@@ -65725,7 +65772,7 @@ body.otc-sticky-on { padding-bottom: 72px; }
     .weekly-hub .card-header-row > div { flex: none; }
     .weekly-hub .weekly-live-badge {
         font-size: 9.5px;
-        margin-left: 0;
+        margin-left: 8px;
     }
     .weekly-hub .week-selector {
         gap: 3px;

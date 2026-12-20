@@ -1652,16 +1652,32 @@ def build_dashboard_body(ctx: dict, defer_injury: bool = False) -> str:
         except Exception:
             _rz_href = "./scorezone"
         if _rz_cta_state == "live":
+            _rz_label = "LIVE"
             _rz_msg = "NFL games are live right now, track your players in real time."
+            _rz_msg_short = "NFL games are live right now."
             _rz_link = "Watch on ScoreZone"
+            _rz_link_short = "Watch"
         else:  # pregame
+            _rz_label = "PREGAME"
             _rz_msg = "Kickoff is coming up. Get set to track your players live."
+            _rz_msg_short = "Kickoff soon. Track your players live."
             _rz_link = "Open ScoreZone"
+            _rz_link_short = "Open"
+        # Short variants are phone-only visual duplicates (CSS swaps them in
+        # at the 640px breakpoint so the slim row never truncates); they are
+        # aria-hidden so assistive tech always reads the full strings.
         _rz_cta_html = (
             f'<div class="weekly-rz-cta weekly-rz-cta-{_rz_cta_state}">'
             '<span class="weekly-rz-cta-dot"></span>'
-            f'<span class="weekly-rz-cta-text">{_rz_msg}</span>'
-            f'<a href="{html.escape(str(_rz_href), quote=True)}" class="weekly-rz-cta-link">{_rz_link} &rarr;</a>'
+            f'<span class="weekly-rz-cta-label">{_rz_label}</span>'
+            '<span class="weekly-rz-cta-text">'
+            f'<span class="weekly-rz-cta-full">{_rz_msg}</span>'
+            f'<span class="weekly-rz-cta-short" aria-hidden="true">{_rz_msg_short}</span>'
+            '</span>'
+            f'<a href="{html.escape(str(_rz_href), quote=True)}" class="weekly-rz-cta-link">'
+            f'<span class="weekly-rz-cta-full">{_rz_link}</span>'
+            f'<span class="weekly-rz-cta-short" aria-hidden="true">{_rz_link_short}</span>'
+            ' &rarr;</a>'
             '</div>'
         )
 
