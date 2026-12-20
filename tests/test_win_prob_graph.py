@@ -486,7 +486,7 @@ def test_live_week_slide_bar_carries_graph_affordance(monkeypatch):
                   league_id="L1", platform="sleeper")
     assert "m-win-bar" in html
     assert "data-wpg" in html
-    assert "Win % graph" in html
+    assert "Win % Graph" in html
     assert 'data-left-rid="1"' in html and 'data-right-rid="2"' in html
 
 
@@ -495,8 +495,20 @@ def test_pregame_slide_hides_win_graph_until_available(monkeypatch):
     # slide keeps the plain win bar with no graph hint or component.
     html = _slide(monkeypatch, 5, 4, league_id="L1", platform="sleeper")
     assert "m-win-bar" in html
-    assert "Win % graph" not in html
+    assert "Win % Graph" not in html
     assert "data-wpg" not in html
+
+
+def test_wpg_chevron_uses_theme_colour_not_navy():
+    # Kaedon (2026-12-19): the chevron was hardcoded navy #122d4b and
+    # invisible in dark mode. It takes the theme muted text colour,
+    # same as the hint label beside it.
+    import os
+    css = open(os.path.join(os.path.dirname(__file__), "..", "static",
+                            "dashboard.css"), encoding="utf-8").read()
+    block = css[css.index(".m-wpg-chev {"):][:500]
+    assert "color: var(--text-muted);" in block
+    assert "color: #122d4b" not in block
 
 
 def test_slide_without_platform_keeps_plain_bar(monkeypatch):

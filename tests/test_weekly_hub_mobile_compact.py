@@ -326,12 +326,13 @@ def test_slide_renders_h2h_under_copy(monkeypatch):
 def test_board_rows_shrunk_on_mobile_only():
     css = _css()
     # Kaedon's shrink (2026-11-02), past the mock's 14.5px / 19px:
-    # 13.5px names, 18px scores including the .mb-final variant
-    # (its 24px base would otherwise win over the plain .mb-a rule),
-    # ~6px cell padding, 10.5px sub / game / stat / projection lines.
+    # 13.5px names, 18px projection scores, ~6px cell padding,
+    # 10.5px sub / game / stat / projection lines. Real points grow
+    # past the projection size (2026-12-20): live 22px, final 24px.
     assert ".weekly-hub .mb-info > .pname { font-size: 13.5px; }" in css
     assert ".weekly-hub .mb-a { font-size: 18px; }" in css
-    assert ".weekly-hub .mb-a.mb-final { font-size: 18px; }" in css
+    assert ".weekly-hub .mb-a.mb-live-pts { font-size: 22px; }" in css
+    assert ".weekly-hub .mb-a.mb-final { font-size: 24px; }" in css
     assert ".weekly-hub .m-combo .mb-cell {" in css
     assert "padding-top: 6px;" in css
     assert ".weekly-hub .mb-team { font-size: 10.5px; }" in css

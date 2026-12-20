@@ -203,6 +203,15 @@ def test_solo_stat_row_extends_across_centre_column(monkeypatch):
 
     assert ".mb-stat-span-l-solo { grid-column: 1 / 4; }" in CSS
     assert ".mb-stat-span-r-solo { grid-column: 3 / 6; }" in CSS
+    # The chevron anchors to the inner edge of the player's segment,
+    # pointing in at the position pill (Kaedon, 2026-12-19, stated as
+    # a layout rule after two text-relative attempts): the glyph
+    # aligns to the tap target's segment-side edge, and solo rows
+    # offset the button by the 44px pill column their text spans.
+    assert ".mb-stat-row.mb-cell-r[data-gs-team] .mb-gs-btn { justify-content: flex-start; }" in CSS
+    assert ".mb-stat-row:not(.mb-cell-r)[data-gs-team] .mb-gs-btn { justify-content: flex-end; }" in CSS
+    assert ".mb-stat-row.mb-stat-span-r-solo[data-gs-team] .mb-gs-btn { margin-left: 44px; }" in CSS
+    assert ".mb-stat-row.mb-stat-span-l-solo[data-gs-team] .mb-gs-btn { margin-right: 44px; }" in CSS
 
 
 def test_scorezone_moments_titles_flip_in_dark_mode():
@@ -210,6 +219,46 @@ def test_scorezone_moments_titles_flip_in_dark_mode():
     # dark mode. Every navy Moments title gets a dark override.
     for cls in (".rzm-row-title", ".rzm-modal-title", ".rzm-tl-who", ".rzm-foot-num"):
         assert f':root[data-theme="dark"] {cls}' in CSS
+
+
+def test_live_points_grow_beyond_projection_size(monkeypatch):
+    # Kaedon (2026-12-19): once the points are real (game in progress,
+    # live projection still under them), the number grows a bit --
+    # bigger than the projection-only figure, short of the final size.
+    pytest.importorskip("pandas")
+    from dashboard_services import matchups as mmod
+
+    monkeypatch.setattr(mmod, "load_teams_index", lambda: {})
+    monkeypatch.setattr(mmod, "build_offense_rankings", lambda *_: {})
+    weekly = {"SF": {"QB": {"b. purdy": {"pass_yds": 200}}}}
+    monkeypatch.setattr(mmod, "load_week_stats", lambda *_: weekly)
+    monkeypatch.setattr(mmod, "load_week_schedule", lambda *_: [])
+    monkeypatch.setattr(mmod, "build_team_schedule_lookup", lambda rows: {})
+    monkeypatch.setattr(mmod, "_sleeper_skill_stat_line", lambda *a, **k: None)
+    matchup = {
+        "left": {"name": "Left", "roster_id": "1", "pts_total": 0.0,
+                 "starters": [{"pid": "2", "name": "G. Smith", "pos": "QB",
+                               "nfl": "NYJ", "pts": 0}], "bench": []},
+        "right": {"name": "Right", "roster_id": "2", "pts_total": 22.6,
+                  "starters": [{"pid": "1", "name": "B. Purdy", "pos": "QB",
+                                "nfl": "SF", "pts": 22.6}], "bench": []},
+    }
+    html = mmod.render_matchup_slide(
+        "2026", matchup, 15, 15, {"1": "in_progress"}, {"1": 25.0}, {}, {}, {})
+    # Purdy: real points with a live projection under them -> grown.
+    assert "mb-a mb-live-pts" in html
+    assert "<span class='mb-pj'>" in html
+    # The growth is scoped to the live state only: the projection-only
+    # and final sizes are untouched (their own rules, asserted in
+    # test_live_badge_and_mb_final.py).
+    assert CSS.count(".mb-a.mb-live-pts { font-size: 19px; }") == 1
+    assert ".mb-a.mb-live-pts { font-size: 24px; }" in CSS
+    # The Weekly Hub density block must not flatten the ladder back
+    # to its 18px base (it had final pinned at 18px, which is why
+    # points never grew on the hub).
+    assert ".weekly-hub .mb-a.mb-live-pts { font-size: 22px; }" in CSS
+    assert ".weekly-hub .mb-a.mb-final { font-size: 24px; }" in CSS
+    assert ".weekly-hub .mb-a.mb-final { font-size: 18px; }" not in CSS
 
 
 def test_carousel_view_preserved_across_repaints():
@@ -230,3 +279,9 @@ def test_carousel_view_preserved_across_repaints():
     )
     assert page.count("brCaptureCarouselView(matchupsContainer)") == 2
     assert page.count("brRestoreCarouselView(matchupsContainer,") == 2
+    # An open Win % Graph survives both repaints too (Kaedon,
+    # 2026-12-19: the poll wiped his open graph): the live panel is
+    # stashed before the swap and transplanted after, the same
+    # helpers the page-root swap uses, so only numbers change.
+    assert page.count("brWinGraphStash(matchupsContainer)") == 2
+    assert page.count("brWinGraphRestore(matchupsContainer,") == 2
