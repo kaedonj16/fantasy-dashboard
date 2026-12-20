@@ -66705,80 +66705,45 @@ button.mb-fld-link {
 /* ── ScoreZone TD clips ─────────────────────────────────────────────
    A TD card with a matched official X clip wraps so the embed panel
    takes a full-width line under the play row. The Watch button itself
-   sits in the body row (see .rz-clip-col), not on a row of its own.
+   sits in the points rail (see .rz-clip-spot), not on a row of its own.
    Cards without a clip are untouched (no flex-wrap, no extra height). */
 .rz-event.has-clip {
     flex-wrap: wrap;
 }
-/* Watch column in the feed card's body row (2026-12-17): on the
-   headline side of the fantasy-points rail, button on top with the
-   source credit under it, vertically centred in the row. */
-.rz-clip-col {
-    flex: none;
+/* Watch spot in the feed card's points rail (2026-12-19, Kaedon's
+   approved mock): the spot takes whatever rail space is left under
+   TOTAL and centres the compact button vertically in it, so the
+   gaps above and below the button are equal. The button itself is
+   never stretched, in width or height, and there is no source
+   credit anywhere on the card. Scoped to the rail so the shared
+   .rz-clip-btn in the player modal / Moments rows keeps its own
+   treatment. */
+/* A clip card's rail stretches to the card's full height (its
+   hairline already runs the card's height in the live screenshot),
+   which is what gives the spot a space below TOTAL to centre in.
+   Cards without a clip keep the centred rail they have today. */
+.rz-event.has-clip .rz-event-delta {
+    align-self: stretch;
+}
+.rz-clip-spot {
+    flex: 1;
     display: flex;
-    flex-direction: column;
     align-items: center;
-    justify-content: center;
-    gap: 5px;
+    justify-content: flex-end;
+    width: 100%;
+    min-height: 27px;
 }
-.rz-clip-col .rz-clip-card-src { white-space: nowrap; }
-/* The clip column lives inside the body as a grid cell (2026-12-17):
-   the body text stacks in column 1 and the Watch column spans those
-   rows in column 2, vertically centred -- the old separate column in
-   the card row, without the card row knowing about it. */
-.rz-event.has-clip .rz-event-body {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    column-gap: 10px;
+.rz-event-delta .rz-clip-btn {
+    min-height: 27px;
+    padding: 4px 10px;
+    background: rgba(56, 189, 248, .05);
+    border: 1px solid rgba(56, 189, 248, .38);
+    border-radius: 8px;
+    color: #38bdf8;
+    font-size: 12.5px;
+    font-weight: 600;
 }
-.rz-event.has-clip .rz-event-body > * { grid-column: 1; min-width: 0; }
-.rz-event.has-clip .rz-clip-col { grid-column: 2; grid-row: 1 / span 20; align-self: center; }
-/* Rail credit: hidden except at <=400px, where it takes the column
-   credit's place under TOTAL (see the phone blocks below). */
-.rz-clip-rail-src { display: none; }
-@media (max-width: 640px) {
-    /* Phone (Kaedon's approved mock fix, 2026-12-17): Watch never
-       gets its own row. The body grid pairs the compact Watch pill
-       with the stat/contributor block -- its bottom sits on the XP
-       scorer line -- button and credit side by side on that line,
-       while the headline lines above keep the body's full width and
-       the points rail stays at the right. */
-    .rz-event.has-clip .rz-event-body > * { grid-column: 1 / -1; }
-    .rz-event.has-clip .rz-event-cume { grid-column: 1; }
-    .rz-event.has-clip .rz-clip-col {
-        grid-column: 2;
-        grid-row: auto;
-        align-self: end;
-        flex-direction: row;
-        gap: 7px;
-    }
-    .rz-clip-col .rz-clip-btn { padding: 5px 11px; font-size: 11.5px; min-height: 28px; }
-    /* The credit cannot share the scorer line at phone widths: as a
-       grid item it would size the Watch column and squeeze every
-       headline line with it (the breakage in Kaedon's screenshot).
-       So at phone widths the credit moves under the rail's TOTAL
-       instead -- the spec's own fallback -- and the scorer line
-       carries the compact Watch pill alone. */
-    .rz-clip-col .rz-clip-card-src { display: none; }
-    .rz-clip-rail-src {
-        display: block;
-        margin-top: 2px;
-        font-size: 9.5px;
-        font-weight: 600;
-        color: var(--rz-muted, var(--text-muted));
-        text-align: right;
-        white-space: nowrap;
-    }
-}
-@media (max-width: 375px) {
-    /* At 360 the contributor line is one nowrap unit wider than the
-       paired column, so it overflowed under the pill. Let it wrap
-       inside its own cell instead (and shrink the pill one step):
-       the name and points stack within the stat block, the pill
-       stays on the block's last line, nothing overlaps. */
-    .rz-clip-col .rz-clip-btn { padding: 4px 8px; font-size: 10.5px; min-height: 26px; }
-    .rz-event.has-clip .rz-event-contributor { white-space: normal; max-width: 100%; min-width: 0; }
-}
+.rz-event-delta .rz-clip-btn:active { background: rgba(56, 189, 248, .14); }
 .rz-clip-row {
     flex: 1 1 100%;
     display: flex;
@@ -66907,6 +66872,10 @@ button.mb-fld-link {
 [data-theme="dark"] .rz-clip-btn {
     border-color: #38bdf8;
     color: #38bdf8;
+}
+/* The rail Watch button keeps its muted sky border in dark too. */
+[data-theme="dark"] .rz-event-delta .rz-clip-btn {
+    border-color: rgba(56, 189, 248, .38);
 }
 
 /* Nav dropdown group headers (Weekly Play / Review) and the matching

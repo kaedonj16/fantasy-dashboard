@@ -5948,27 +5948,18 @@
     // it, the feed card for the same play renders closed (and vice
     // versa) so the clip never plays twice at once.
     var clipOpen = hasClip && _openClipKey === ev.playId && _openClipSurface !== 'rail';
-    // The source is the posting account's handle parsed from the tweet URL.
-    var clipHandle = '';
-    if (hasClip && ev.clipUrl) {
-      var _hm = /x\.com\/([A-Za-z0-9_]+)\/status\//.exec(ev.clipUrl);
-      if (_hm) clipHandle = _hm[1];
-    }
-    // Watch lives in the card's body row now (2026-12-17): inside the
-    // body grid on the headline side of the fantasy-points rail, button
-    // on top with the source credit under it, instead of a full-width
-    // row of its own under the play. At phone widths the grid pairs it
-    // with the stat/contributor block's last line (the XP scorer line),
-    // and at <=400px the credit moves under the rail's TOTAL instead
-    // (the rz-clip-rail-src span in the delta). The embed panel stays a
-    // full-width row below (it only takes space once opened).
-    var clipCol = hasClip
-      ? '<div class="rz-clip-col"><button type="button" class="rz-clip-btn" data-clip-toggle="'
+    // Watch lives in the card's points rail now (2026-12-19, Kaedon's
+    // approved mock): a compact pill under the rail's TOTAL, centred
+    // vertically in the rail space below it, with NO source credit
+    // anywhere on the card. It never gets a row of its own at any
+    // width, and the body text keeps the body's full width. The embed
+    // panel stays a full-width row below (it only takes space once
+    // opened).
+    var clipSpot = hasClip
+      ? '<div class="rz-clip-spot"><button type="button" class="rz-clip-btn" data-clip-toggle="'
         + _esc(ev.playId) + '" data-tweet="' + _esc(ev.clipTweetId) + '" data-clip-url="' + _esc(ev.clipUrl || '')
         + '" data-clip-video="' + _esc(ev.clipVideoUrl || '') + '" data-clip-poster="' + _esc(ev.clipPosterUrl || '') + '">'
-        + _clipBtnLabel(clipOpen) + '</button>'
-        + (clipHandle ? '<span class="rz-clip-card-src">@' + _esc(clipHandle) + ' · clip from X</span>' : '')
-        + '</div>'
+        + _clipBtnLabel(clipOpen) + '</button></div>'
       : '';
     var clipHtml = hasClip
       ? '<div class="rz-clip-panel' + (clipOpen ? ' is-open' : '') + '" data-clip-panel="'
@@ -5985,7 +5976,6 @@
       + '<div class="rz-event-desc">' + ev.desc + ydChip + '</div>'
       + penaltyHtml
       + cumeHtml
-      + clipCol
       + '</div>'
       + '<div class="rz-event-delta ' + deltaCls + '">'
       + ((scoreStr || clockStr) ? '<div class="rz-event-delta-game">'
@@ -5994,7 +5984,7 @@
         + '</div>' : '')
       + '<div class="rz-event-delta-pts">' + (deltaPrimary || '') + '</div>'
       + (deltaSecondary ? '<div class="rz-event-total"><span>' + deltaSecondary + '</span> total</div>' : '')
-      + (clipHandle ? '<div class="rz-clip-rail-src">@' + _esc(clipHandle) + ' · clip from X</div>' : '')
+      + clipSpot
       + '</div>'
       + clipHtml
       + '</div>'
