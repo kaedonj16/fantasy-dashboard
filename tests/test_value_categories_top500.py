@@ -123,7 +123,7 @@ def test_production_rows_classify_only_the_top_500(monkeypatch):
     monkeypatch.setattr(vp, "build_production_inputs", fake_inputs)
     monkeypatch.setattr(vp, "run_pool", fake_run_pool)
     monkeypatch.setattr(vp, "_sf_current_values", lambda: {})
-    monkeypatch.setattr(vc, "_career_starter_seasons", lambda *a: {})
+    monkeypatch.setattr(vc, "_career_starter_detail", lambda *a: ({}, {}))
 
     rows, season_key, skipped = vc._production_rows()
     assert season_key == "2026"
@@ -171,7 +171,7 @@ def test_production_rows_apply_the_displayed_value_floor(monkeypatch):
     # d is sub-floor in 1QB but carries a real SF value: he stays.
     monkeypatch.setattr(vp, "_sf_current_values",
                         lambda: {"d": {"value_sf": 50.0}})
-    monkeypatch.setattr(vc, "_career_starter_seasons", lambda *a: {})
+    monkeypatch.setattr(vc, "_career_starter_detail", lambda *a: ({}, {}))
 
     rows, _season_key, _skipped = vc._production_rows()
     assert [r["id"] for r in captured["pool"]] == ["a", "b", "d"]

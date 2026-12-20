@@ -1537,3 +1537,183 @@ def test_insulation_stability_leg_is_unknown_on_a_short_history():
     # At the full window the leg reads normally again.
     full = _ins_of(_row(hist_days=180, **base))
     assert full == pytest.approx(_ins_core() + 0.15 * 40.8, abs=0.11)
+
+
+# --------------------------------------- Dec 2026 error-hunt finds 1+2
+# Find 1: the career starter-season count erased committee-lead
+# seasons (a flat 55% snap line vs the modern lead back's
+# 46-54%), and the sustained-print corroboration judged a
+# split-lead prior season on the raw percentile alone. Find 2:
+# an empty healthy sample read as decline through the prototype
+# fallback. Each leg pinned separately below.
+
+def _adv(pid, season, pos, share, games, touches=None, targets=None):
+    return {"player_id": pid, "season": season, "position": pos,
+            "snap_share": share, "games": games,
+            "total_touches": touches, "total_targets": targets}
+
+
+def _teamrow(pid, season, team):
+    return {"player_id": pid, "season": season, "team": team}
+
+
+def test_group_lead_counts_split_lead_seasons_walker_shape():
+    # The Walker shape: four Seattle seasons at .536 / .521 /
+    # .572 / .462 -- the outright engine counts only the .572;
+    # the group-lead path adds the other three (he was the
+    # group's opportunity lead in all of them: in 2025
+    # Charbonnet out-snapped him on pass-pro downs while
+    # Walker took the touches) and flags the prior season
+    # split-lead. Total with the outright season: 4.
+    adv = [
+        _adv("w1", 2025, "RB", 0.462, 17, touches=252),
+        _adv("w1", 2024, "RB", 0.572, 11, touches=190),
+        _adv("w1", 2023, "RB", 0.521, 15, touches=248),
+        _adv("w1", 2022, "RB", 0.536, 15, touches=255),
+        _adv("c2", 2025, "RB", 0.484, 16, touches=205),
+        _adv("c2", 2024, "RB", 0.527, 17, touches=190),
+        _adv("c2", 2023, "RB", 0.487, 16, touches=141),
+        _adv("p3", 2022, "RB", 0.379, 5, touches=61),
+    ]
+    teams = ([_teamrow(p, s, "SEA")
+              for p in ("w1", "c2", "p3")
+              for s in (2022, 2023, 2024, 2025)])
+    extra, split = vc._group_lead_seasons(
+        adv, teams, {"w1": "RB"}, 2026, {("w1", 2024)})
+    assert extra == {"w1": 3}
+    assert split == {"w1": True}
+
+
+def test_group_lead_lost_lead_is_not_a_split_lead_hubbard_shape():
+    # The Hubbard shape: in the prior season a teammate beat
+    # him for the lead on snaps AND touches (Dowdle .514 / 275
+    # vs Hubbard .458 / 164). The season counts by neither
+    # path and earns no split-lead flag; his outright 2024
+    # workhorse season is the outright engine's, untouched.
+    adv = [
+        _adv("h1", 2025, "RB", 0.458, 15, touches=164),
+        _adv("h1", 2024, "RB", 0.773, 15, touches=290),
+        _adv("d2", 2025, "RB", 0.514, 17, touches=275),
+        _adv("d2", 2024, "RB", 0.110, 3, touches=20),
+    ]
+    teams = [_teamrow(p, s, "CAR") for p in ("h1", "d2")
+             for s in (2024, 2025)]
+    extra, split = vc._group_lead_seasons(
+        adv, teams, {"h1": "RB"}, 2026, {("h1", 2024)})
+    assert extra == {}
+    assert split == {}
+
+
+def test_group_lead_needs_a_real_season_and_a_contest():
+    # A group lead in a 7-game season is not a starter season
+    # of record, however clean the lead.
+    adv = [_adv("s1", 2025, "RB", 0.50, 7, touches=120),
+           _adv("s2", 2025, "RB", 0.30, 16, touches=110)]
+    teams = [_teamrow(p, 2025, "BUF") for p in ("s1", "s2")]
+    extra, split = vc._group_lead_seasons(
+        adv, teams, {"s1": "RB"}, 2026, set())
+    assert extra == {}
+    # And a 1-game teammate cannot contest the lead away: the
+    # QB takeover season (Maye shape: .805 in 13 games, the
+    # veteran at .546 in 8, a 1-game cameo at .90) is a
+    # group-lead season at the helper level. (In production
+    # the outright engine's primary-games arm counts that
+    # season first, the group path then skips it as already
+    # counted -- exactly one count either way, pinned by the
+    # second assertion.)
+    adv = [_adv("q1", 2024, "QB", 0.805, 13),
+           _adv("q2", 2024, "QB", 0.546, 8),
+           _adv("q3", 2024, "QB", 0.90, 1)]
+    teams = [_teamrow(p, 2024, "NE") for p in ("q1", "q2", "q3")]
+    extra, split = vc._group_lead_seasons(
+        adv, teams, {"q1": "QB"}, 2025, set())
+    assert extra == {"q1": 1}
+    assert split == {"q1": True}
+    extra, split = vc._group_lead_seasons(
+        adv, teams, {"q1": "QB"}, 2025, {("q1", 2024)})
+    assert extra == {}
+    assert split == {}
+    # A dead-even split is a co-lead: both count (the
+    # Javonte / Gordon 2021 shape, .460 apiece).
+    adv = [_adv("j1", 2021, "RB", 0.460, 17, touches=246),
+           _adv("g2", 2021, "RB", 0.460, 16, touches=231)]
+    teams = [_teamrow(p, 2021, "DEN") for p in ("j1", "g2")]
+    extra, _split = vc._group_lead_seasons(
+        adv, teams, {"j1": "RB", "g2": "RB"}, 2026, set())
+    assert extra == {"j1": 1, "g2": 1}
+
+
+def test_centerpiece_split_lead_prior_reads_relative_to_role():
+    # Kaedon ruling (Dec 2026): Walker was in a split, Chuba
+    # was not -- a split-lead prior season is judged relative
+    # to the role. The pool below puts the target's raw prior
+    # percentile at 70 (12 of 40 above him) and his role read
+    # at 92.5 (his PPG scaled 55/47 to the starter line passes
+    # all but the 3 elites). Same player, same numbers: the
+    # flag alone decides whether the corroboration is met.
+    pri_vals = ([16.0, 17.0, 18.0]
+                + [11.6 + 0.15 * i for i in range(9)]
+                + [4.0 + 0.23 * i for i in range(28)])
+    pool = [_row(id=f"p{i}", name=f"P{i}", position="RB", age=28.0,
+                 value=50.0, value_sf=50.0, value_rank=90, ppg=8.0,
+                 ppg_rank=90, ppg_pri_h=v)
+            for i, v in enumerate(pri_vals)]
+    base = dict(position="RB", age=27.0, value=600.0,
+                value_sf=600.0, value_rank=10, ppg=24.0,
+                ppg_rank=10, ppg26_h=23.0, roleq_pct=90.0,
+                starter_seasons_prior=2, ppg_games=14,
+                ppg_pri_h=11.3, snap_pri_h=47.0)
+    got = _classify(pool + [_row(pri_split_lead=True, **base)])
+    assert got["Target"] == "Centerpiece"
+    # Without the split-lead season behind it, the identical
+    # print is the Hubbard shape: one spike year on a modest
+    # record, and he is a Locked-In Starter instead.
+    got = _classify(pool + [_row(**base)])
+    assert got["Target"] == "Locked-In Starter"
+
+
+def test_perf_declining_unmeasured_decay_is_unknown_not_decline():
+    # Find 2: a production row (ppg_decay_h present) whose
+    # decay could not be measured -- empty healthy sample --
+    # reads UNKNOWN. The prototype fallback (no key at all)
+    # still fires, and the injury-explained guard covers it.
+    brown = {"ppg": 6.0, "ppg26_h": None, "_ppg_pct": 10.0,
+             "fam_decay_n": 7}
+    assert vc._perf_declining({**brown, "ppg_decay_h": None}) is False
+    assert vc._perf_declining(dict(brown)) is True
+    assert vc._perf_declining(
+        {**brown, "val_inj_explained": True}) is False
+    # The measured primary read is untouched either way.
+    assert vc._perf_declining({"ppg_decay_h": -20.0}) is True
+    assert vc._perf_declining({"ppg_decay_h": -5.0}) is False
+
+
+def test_fading_star_cannot_stand_on_an_empty_healthy_sample():
+    # The A.J. Brown shape as a full row: every Fading Star
+    # leg priced in (peak, price slide, family decay 7), but
+    # his 4 appearances were all Exit/Return weeks -- zero
+    # healthy games, decay unmeasured, the slide flagged
+    # injury-explained by the injury layer.
+    base = dict(position="WR", age=28.0, value=299.0,
+                value_rank=32, ppg=6.0, ppg_rank=90,
+                ppg26_h=None, roleq_pct=70.0, off_peak=-55.0,
+                chg180=-40.0, chg90=-40.0, fam_decay_n=7,
+                starter_seasons_prior=6, ppg_games=4)
+    # WR ballast so the target's raw PPG percentile is the
+    # bottom-of-pool read his 6.0 PPG earns (alone at his
+    # position he would percentile at 100 by default).
+    wr_pool = [_row(id=f"w{i}", name=f"W{i}", position="WR",
+                    age=28.0, value=10.0, value_sf=10.0,
+                    value_rank=90, ppg=15.0 + i * 0.1, ppg_rank=90,
+                    ppg26_h=14.0) for i in range(20)]
+    got = _classify(_fillers() + wr_pool
+                    + [_row(ppg_decay_h=None,
+                            val_inj_explained=True, **base)])
+    assert got["Target"] not in ("Fading Star", "Fading Asset")
+    # The identical row as a prototype row (no ppg_decay_h
+    # field at all) keeps the verified fallback read: the
+    # percentile path judges the healthy sample it carries,
+    # and with none carried the raw read stands -- Fading
+    # Star, exactly as the Dec 11 reproduction has it.
+    got = _classify(_fillers() + wr_pool + [_row(**base)])
+    assert got["Target"] == "Fading Star"
