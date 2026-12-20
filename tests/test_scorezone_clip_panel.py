@@ -148,57 +148,68 @@ def test_video_error_retries_stream_before_embed_fallback():
     assert seg.index("data-clip-retried") < seg.index("_clipFallbackToEmbed(panel);", seg.index("data-clip-retried"))
 
 
-def test_watch_lives_in_the_body_row_not_its_own_row():
-    # 2026-12-17: the feed card's Watch button moved off its full-width
-    # bottom row into the body itself, on the headline side of the
-    # points rail: the clip column is the body's last child (a grid
-    # cell beside the text stack on desktop), then the delta rail. The
-    # embed panel stays a full-width row after the rail.
+def test_watch_lives_in_the_points_rail_under_total():
+    # 2026-12-19 (Kaedon's approved mock): Watch moved out of the body
+    # into the points rail, under TOTAL, inside a spot that centres it
+    # vertically in the rail space below TOTAL. It never gets a row of
+    # its own at any width, the body carries no clip markup, and there
+    # is no source credit anywhere on the card. The embed panel stays
+    # a full-width row after the rail.
     js = _js()
     seg = js.split("function _eventHtml(")[1].split("\n  var _PAGE_SIZE")[0]
-    assert "rz-clip-col" in seg
+    assert "rz-clip-spot" in seg
+    assert "rz-clip-col" not in seg
     assert "rz-clip-row" not in seg
-    assert seg.index("rz-event-body") < seg.index("+ clipCol")
-    assert seg.index("+ clipCol") < seg.index("rz-event-delta")
-    # The narrow-width credit fallback lives in the rail, under TOTAL.
-    assert "rz-clip-rail-src" in seg
-    assert seg.index("+ (deltaSecondary") < seg.index("rz-clip-rail-src", seg.index("+ (deltaSecondary"))
+    assert "clip from X" not in seg
+    assert seg.index("+ cumeHtml") < seg.index("rz-event-delta")
+    assert seg.index("rz-event-delta") < seg.index("+ clipSpot")
+    # The spot is emitted after the TOTAL line, inside the rail.
+    assert seg.index("+ (deltaSecondary") < seg.index("+ clipSpot")
     # The panel markup is unchanged and still emitted after the rail.
     assert "data-clip-panel" in seg
     assert seg.index("data-clip-panel") < seg.index("+ clipHtml")
 
 
-def test_clip_col_phone_layout_keeps_headline_readable():
-    # Phone (Kaedon's approved mock fix, 2026-12-17): Watch never gets
-    # its own row at phone widths. The body is a grid: headline lines
-    # span the full body width, the stat/contributor block shares its
-    # row with the compact Watch pill (bottom-aligned onto the XP
-    # scorer line), and the credit moves under the rail's TOTAL
-    # because as a grid item it sized the Watch column and squeezed
-    # every headline line (the breakage in his screenshot). At <=400px
-    # the contributor unit may wrap inside its own cell rather than
-    # overflow under the pill.
+def test_no_clip_credit_anywhere_in_the_feed_surface():
+    # The "@handle · clip from X" credit is gone from scorezone.js
+    # entirely: not in the body, not in the rail, not at any width.
+    # (The brClip helper in app.js serves the player modal / Moments
+    # and is a different surface.)
+    js = _js()
+    assert "clip from X" not in js
+    assert "rz-clip-rail-src" not in js
+    assert "rz-clip-card-src" not in js
+
+
+def test_clip_spot_css_centres_the_button_vertically():
+    # The spot flexes to fill the rail space left under TOTAL and
+    # centres the compact button in it (equal gaps above and below);
+    # the button itself is never stretched.
     css = CSS.read_text(encoding="utf-8")
-    assert ".rz-event.has-clip .rz-event-body > * { grid-column: 1 / -1; }" in css
-    assert ".rz-event.has-clip .rz-event-cume { grid-column: 1; }" in css
-    assert "grid-column: 2;" in css and "align-self: end;" in css
-    assert ".rz-clip-col .rz-clip-card-src { display: none; }" in css
-    assert ".rz-clip-rail-src {" in css and "display: block;" in css
-    assert ".rz-event.has-clip .rz-event-contributor { white-space: normal;" in css
+    block = css.split(".rz-clip-spot {", 1)[1].split("}", 1)[0]
+    assert "flex: 1" in block
+    assert "align-items: center" in block
+    assert "justify-content: flex-end" in block
+    # The spot only has a space to centre in because a clip card's
+    # rail stretches to the card's full height.
+    rail = css.split(".rz-event.has-clip .rz-event-delta {", 1)[1].split("}", 1)[0]
+    assert "align-self: stretch" in rail
 
 
-def test_clip_col_desktop_grid_places_watch_beside_the_text():
-    # Desktop: the body grid puts the text stack in column 1 and the
-    # Watch column spanning those rows in column 2, centred -- the
-    # approved desktop placement is unchanged by the phone fix.
+def test_rail_watch_button_is_the_refined_compact_pill():
+    # Approved spec: ~27px tall, 8px radius (never the banned 999px),
+    # soft sky tint fill, muted sky border, 12.5px semibold sky label.
+    # Scoped to the rail so the modal / Moments button is untouched.
     css = CSS.read_text(encoding="utf-8")
-    assert "grid-template-columns: minmax(0, 1fr) auto;" in css
-    assert ".rz-event.has-clip .rz-clip-col { grid-column: 2; grid-row: 1 / span 20; align-self: center; }" in css
-    assert ".rz-clip-rail-src { display: none; }" in css
-
-
-def test_clip_col_css_exists():
-    css = CSS.read_text(encoding="utf-8")
-    block = css.split(".rz-clip-col {", 1)[1].split("}", 1)[0]
-    assert "flex-direction: column" in block
-    assert "justify-content: center" in block
+    block = css.split(".rz-event-delta .rz-clip-btn {", 1)[1].split("}", 1)[0]
+    assert "min-height: 27px" in block
+    assert "border-radius: 8px" in block
+    assert "999px" not in block
+    assert "rgba(56, 189, 248, .05)" in block
+    assert "rgba(56, 189, 248, .38)" in block
+    assert "font-size: 12.5px" in block
+    assert "font-weight: 600" in block
+    assert "color: #38bdf8" in block
+    # The old body-column placement CSS is gone.
+    assert "rz-clip-col" not in css
+    assert "rz-clip-rail-src" not in css
