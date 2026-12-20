@@ -42952,6 +42952,18 @@ window.brWinGraph = (function () {
   // or lows, and markers/hover stay on the raw points.
   function smoothPath(pts, h) {
     if (!pts || pts.length < 2) return '';
+    // Defence in depth (Kaedon 2026-12-20, loop fix): never draw a
+    // backtracking path. The server guarantees an x-monotonic series,
+    // but a stale or mixed series must still not loop: drop any point
+    // whose x falls behind the last kept point before smoothing (the
+    // Catmull-Rom clamp below degenerates when p2.x < p1.x and draws
+    // the segment straight backwards).
+    var clean = [pts[0]];
+    for (var ci = 1; ci < pts.length; ci++) {
+      if (pts[ci].x >= clean[clean.length - 1].x) clean.push(pts[ci]);
+    }
+    pts = clean;
+    if (pts.length < 2) return '';
     var base = (h || H) - PADB;
     function n2(v) { return Math.round(v * 100) / 100; }
     function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
@@ -43011,6 +43023,9 @@ window.brWinGraph = (function () {
     var pts = [];
     st.data.points.forEach(function (p) {
       var px = { x: xPix(p.x, dispUnits), y: yPix(p.left_prob, h), src: p };
+      // Never backtrack (Kaedon 2026-12-20, loop fix): a point behind
+      // the last kept point is dropped, not drawn to.
+      if (pts.length && px.x < pts[pts.length - 1].x - 0.01) return;
       if (pts.length && Math.abs(pts[pts.length - 1].x - px.x) < 0.01) {
         pts[pts.length - 1] = px;
       } else {
@@ -43505,25 +43520,52 @@ window.brWinGraph = (function () {
     }
   }
 
-  // Numbers-only refresh for a transplanted graph: refetch the series
-  // and update the legend percentages (and the hover point data) in
-  // place. The painted line is deliberately NOT redrawn -- on a data
-  // refresh the only visible change is numbers (Kaedon 2026-12-17:
-  // "I shouldn't see a visual refresh for anything but numbers").
+  // Refresh for a transplanted graph: refetch the series and bring
+  // the panel current. When the fetched series ends where the painted
+  // one does, this stays numbers-only -- the legend percentages (and
+  // the hover point data) update in place and the painted line is NOT
+  // redrawn (Kaedon 2026-12-17: "I shouldn't see a visual refresh for
+  // anything but numbers"). But when the fetch's last point DIFFERS
+  // from the painted series' last point, the line MUST be redrawn
+  // from that same fetch (Kaedon 2026-12-20, loop fix): corners,
+  // line and hover data always come from ONE series, never three
+  // states at once (the screenshot's 70/30 corners over a stale line
+  // under a 60/40 header). The redraw is instant (no draw-in): a
+  // refresh is not an open.
   function refreshNumbers(el, st) {
     var key = compKey(el);
     delete _fetchCache[key];
     fetchGraph(el).then(function (body) {
       if (!body || !body.available || !body.points || !body.points.length) return;
       if (el._wpg !== st || !el.classList.contains('is-open')) return;
+      var paintedPts = (st.data && st.data.points) || [];
+      var paintedLast = paintedPts.length ? paintedPts[paintedPts.length - 1] : null;
+      var freshLast = body.points[body.points.length - 1];
+      var seriesMoved = !paintedLast
+        || paintedLast.left_prob !== freshLast.left_prob
+        || paintedLast.ts !== freshLast.ts
+        || paintedLast.x !== freshLast.x
+        || paintedPts.length !== body.points.length;
       st.data = body;
       st.units = body.axis_units || st.units || 6;
+      if (seriesMoved) {
+        el.classList.add('m-wpg--noanim');
+        renderChart(el, st);
+        st.rendered = true;
+        var dropNoanim = function () { el.classList.remove('m-wpg--noanim'); };
+        if (typeof requestAnimationFrame === 'function') {
+          requestAnimationFrame(function () { requestAnimationFrame(dropNoanim); });
+        }
+        setTimeout(dropNoanim, 150);
+        return;
+      }
       var pts = [];
       body.points.forEach(function (p) {
         // Same span the painted chart uses (st.dispUnits): a numbers
         // refresh never redraws the line, so the hover points must
         // stay on the span the line was drawn with.
         var px = { x: xPix(p.x, st.dispUnits || st.units), y: yPix(p.left_prob, st.H || H), src: p };
+        if (pts.length && px.x < pts[pts.length - 1].x - 0.01) return;
         if (pts.length && Math.abs(pts[pts.length - 1].x - px.x) < 0.01) {
           pts[pts.length - 1] = px;
         } else {
