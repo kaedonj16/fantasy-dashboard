@@ -553,6 +553,100 @@ console.log(JSON.stringify(o));
 
 
 @needs_node
+def test_td_landing_is_inside_the_end_zone_not_on_the_goal_line():
+    """Kaedon, 2026-12-19 (video, SEA@PHI Kupp TD): the pointer stopped
+    AT the goal line. The ball, pin and last trail dot now land 5 yards
+    past it, in the middle of the end zone attacked (both directions),
+    while the drive's points stay goal-line truth and the flag still
+    reads the goal line ("LAC 0" / "NE 0")."""
+    out = _run("""
+var o = {};
+var meta = function(row) { return {pid: row.pid, name: row.name}; };
+var tdRight = [R(1, 1, 'NE', 'LAC 6', '', '11564', 'Drake Maye', {pass_att: 1, pass_yds: 6, pass_td: 1},
+    'D.Maye pass short middle to S.Diggs for 6 yards, TOUCHDOWN.'),
+  R(1, 1, 'NE', 'LAC 6', '', '2449', 'Stefon Diggs', {rec: 1, rec_yds: 6, targets: 1, rec_td: 1},
+    'D.Maye pass short middle to S.Diggs for 6 yards, TOUCHDOWN.')];
+var tdLeft = [R(1, 1, 'LAC', 'NE 6', '', '99', 'Justin Herbert', {pass_att: 1, pass_yds: 6, pass_td: 1},
+    'J.Herbert pass short middle to L.McConkey for 6 yards, TOUCHDOWN.'),
+  R(1, 1, 'LAC', 'NE 6', '', '98', 'Ladd McConkey', {rec: 1, rec_yds: 6, targets: 1, rec_td: 1},
+    'J.Herbert pass short middle to L.McConkey for 6 yards, TOUCHDOWN.')];
+function anchors(html) {
+  var ball = /rz-fb-ball" style="left:([0-9.]+)%/.exec(html);
+  var pin = /rz-fb-pin[^"]*" style="left:([0-9.]+)%/.exec(html);
+  var flag = /rz-fb-flag">([^<]+)</.exec(html);
+  var dots = [...html.matchAll(/rz-fb-dot[^"]*" cx="([0-9.]+)"/g)].map(function(m) { return parseFloat(m[1]); });
+  return {ball: parseFloat(ball[1]), pin: parseFloat(pin[1]), flag: flag[1],
+    dotPct: Math.round(dots[dots.length - 1] / window._rzFbGeom.W * 10000) / 100};
+}
+o.right = anchors(board(G('NE', 'LAC 6', 3, '5'), tdRight, meta));
+o.left = anchors(board(G('LAC', 'NE 6', 3, '5'), tdLeft, meta));
+// With the TD box up (live arrival), the scorer tag stacks centred
+// under the box; without it, the tag stays at the ball.
+function boardAnim(game, plays) {
+  var fp = window._rzFieldPosition(game);
+  var d = window._rzDeriveDrive(game, fp, plays);
+  return window._rzFieldBoardHtml(game, fp, d, colors, {type: 'td', fromAbs: 94, fd: false},
+    {latest: window._rzLatestPlay(game, plays), meta: meta, groups: window._rzPlayGroups(plays),
+     ended: null, key: 'k'});
+}
+o.animTag = boardAnim(G('NE', 'LAC 6', 3, '5'), tdRight);
+o.settledTag = board(G('NE', 'LAC 6', 3, '5'), tdRight, meta);
+o.rightGoalPct = Math.round(314.8 / window._rzFbGeom.W * 10000) / 100;
+o.leftGoalPct = Math.round(43.2 / window._rzFbGeom.W * 10000) / 100;
+console.log(JSON.stringify(o));
+""")
+    # Right attack: past the goal line, ball == pin == last dot.
+    assert out["right"]["flag"] == "LAC 0"
+    assert out["right"]["ball"] == out["right"]["pin"] == out["right"]["dotPct"]
+    assert out["right"]["ball"] > out["rightGoalPct"]
+    # Left attack: mirrored, short of the left goal line.
+    assert out["left"]["flag"] == "NE 0"
+    assert out["left"]["ball"] == out["left"]["pin"] == out["left"]["dotPct"]
+    assert out["left"]["ball"] < out["leftGoalPct"]
+    # Stacked tag under the TD box on the arrival board only, with
+    # the ball tag rendered alongside for the crossfade handoff.
+    assert 'class="rz-fb-tag rz-fb-tag-td" style="left:50%;' in out["animTag"]
+    assert 'class="rz-fb-tag rz-fb-tag-ball"' in out["animTag"]
+    assert "rz-fb-tag-td" not in out["settledTag"]
+    assert "rz-fb-tag-ball" not in out["settledTag"]
+    # Both boards keep the TD marks: chip in the tag, ring on the pin.
+    assert "rz-fb-tdmark" in out["animTag"] and "rz-fb-tdmark" in out["settledTag"]
+    assert "is-td" in out["animTag"] and "--rz-td-ring:" in out["settledTag"]
+
+
+def test_td_pill_sits_over_the_field_and_holds_longer():
+    # Over the field, centred just above the midline (48%, clearing
+    # the scorer tag stacked under it), not the strip above the
+    # field; the turnover callout keeps the top spot.
+    assert ".rz-fb-td { top: 48%; transform: translate(-50%, -50%); padding: 8px 18px; border-radius: var(--radius-sm); font-size: 14px; }" in CSS
+    assert ".rz-fb-to { top: 2%; transform: translateX(-50%); }" in CSS
+    pill = CSS.split("@keyframes rz-fb-td-pill", 1)[1].split("@keyframes rz-fb-score-pop", 1)[0]
+    assert "88% { opacity: 1;" in pill
+    # The box's glow must not wash over the stacked tag: the tag
+    # stacks above the box and the shadow itself is tightened.
+    assert ".rz-fb-tag-td { z-index: 7; }" in CSS
+    assert "box-shadow:0 3px 12px " in APP_JS
+    assert "box-shadow:0 6px 22px" not in APP_JS
+    # The stack is one flow: the tag pops with the box's own motion
+    # staggered 0.25s behind it, holds, dissolves out with the box,
+    # and the ball tag crossfades in at the pin over the same beat
+    # (5.3s -> 5.6s). No glide: nothing travels across the field.
+    assert ".rz-fb-anim-td .rz-fb-tag-td { animation: rz-fb-td-tag 4.55s cubic-bezier(.34, 1.45, .64, 1) 1.05s both; }" in CSS
+    assert "@keyframes rz-fb-td-tag" in CSS
+    assert ".rz-fb-anim-td .rz-fb-tag-ball { animation: rz-fb-settle .5s ease-out 4.95s backwards; }" in CSS
+    # The outro is a designed sink, not a pop: both elements fade,
+    # shrink to .94 and drop 5px over the last 12%.
+    assert "100% { opacity: 0; visibility: hidden; transform: translate(-50%, calc(-50% + 5px)) scale(.94); }" in CSS
+    assert "100% { opacity: 0; visibility: hidden; transform: translate(-50%, 5px) scale(.94); }" in CSS
+    assert "--rz-tag-x" not in CSS and "--rz-tag-x" not in APP_JS
+    pill_kf = CSS.split("@keyframes rz-fb-td-pill", 1)[1].split("@keyframes rz-fb-td-tag", 1)[0]
+    assert "calc(-50% - 3px)" not in pill_kf
+    # The TD marks that stay on the settled board.
+    assert ".rz-fb-pin.is-td .rz-fb-pin-head { box-shadow: 0 0 0 2px var(--rz-td-ring, #122d4b)" in CSS
+    assert ".rz-fb-tdmark {" in CSS
+
+
+@needs_node
 def test_credited_pin_anchors_on_the_trail_end_when_feeds_disagree():
     """The trail's dots sit on each play's own reported end spot while the
     ball and pin anchored on the scoreboard spot, so when the feeds

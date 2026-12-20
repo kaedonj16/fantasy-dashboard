@@ -48548,9 +48548,21 @@ a.rz-demo-link:hover {
     border: 1px dashed var(--text-muted); color: var(--text-muted);
 }
 .rz-fb-to, .rz-fb-td {
-    position: absolute; top: 2%; left: 50%; transform: translateX(-50%); z-index: 6;
+    position: absolute; left: 50%; z-index: 6;
     padding: 3px 10px; border-radius: 99px; font-size: 10px; font-weight: 900; letter-spacing: .1em; white-space: nowrap;
 }
+.rz-fb-to { top: 2%; transform: translateX(-50%); }
+/* TOUCHDOWN sits OVER the field, centred just above its midline
+   (48%, so the bigger box clears the scorer tag under the ball),
+   not in the strip above the field (Kaedon, 2026-12-19) -- and
+   bigger and boxier than the turnover pill: 14px type, roomy
+   padding, the site's small radius instead of the 99px pill shape. */
+.rz-fb-td { top: 48%; transform: translate(-50%, -50%); padding: 8px 18px; border-radius: var(--radius-sm); font-size: 14px; }
+/* The stacked scorer tag rides ABOVE the TD box's glow: the box's
+   box-shadow paints over anything lower in the stack, and it was
+   washing over the stat line under the box (Kaedon, 2026-12-19).
+   The box's shadow is also tightened at the source (0 3px 12px). */
+.rz-fb-tag-td { z-index: 7; }
 .rz-fb-to { background: var(--loss); color: #fff; box-shadow: 0 6px 14px color-mix(in srgb, var(--loss) 35%, transparent); }
 .rz-fb-fg {
     position: absolute; top: 4%; z-index: 6; padding: 3px 9px; border-radius: 99px;
@@ -48703,7 +48715,10 @@ a.rz-demo-link:hover {
    scale pulse, the TOUCHDOWN pill pops in oversized and settles with
    a soft glow in the team's colour (inline box-shadow), and the
    score pops once, synced to the flash. The pill is still the only
-   TD announcement. */
+   TD announcement. 2026-12-19 (Kaedon): the pin now lands 5 yards
+   INTO the end zone (renderer), the pill sits over the field centre
+   and holds for 4.8s (3.2s at first, lengthened the same day) before
+   dissolving out cleanly. */
 .rz-fb-anim-td .rz-fb-ball, .rz-fb-anim-td .rz-fb-pin, .rz-fb-anim-td .rz-fb-pin.is-fly,
 .rz-fb-anim-td .rz-fb2-line.is-new, .rz-fb-anim-td .rz-fb2-glow.is-new { animation-duration: .8s; animation-timing-function: cubic-bezier(.25, 1, .5, 1); }
 .rz-fb-anim-td .rz-fb-pin.is-fly .rz-fb-pin-fly, .rz-fb-anim-td .rz-fb-pin.is-run .rz-fb-pin-fly { animation-duration: .8s; }
@@ -48717,14 +48732,40 @@ a.rz-demo-link:hover {
 @keyframes rz-fb-tdflash { 0% { opacity: 0; } 18% { opacity: .95; } 100% { opacity: 0; } }
 .rz-fb-anim-td .rz-fb-stage { animation: rz-fb-board-pulse .45s ease-out .8s backwards; }
 @keyframes rz-fb-board-pulse { 0% { transform: scale(1); } 35% { transform: scale(1.022); } 100% { transform: scale(1); } }
-.rz-fb-anim-td .rz-fb-td { animation: rz-fb-td-pill 1.7s cubic-bezier(.34, 1.45, .64, 1) .8s both; }
+.rz-fb-anim-td .rz-fb-td { animation: rz-fb-td-pill 4.8s cubic-bezier(.34, 1.45, .64, 1) .8s both; }
 @keyframes rz-fb-td-pill {
-    0% { opacity: 0; visibility: visible; transform: translate(-50%, 0) scale(1.6); }
-    16% { opacity: 1; transform: translate(-50%, 0) scale(1.42); }
-    34% { opacity: 1; transform: translate(-50%, 0) scale(1); }
-    78% { opacity: 1; transform: translate(-50%, 0) scale(1); }
-    100% { opacity: 0; visibility: hidden; transform: translate(-50%, -3px) scale(.99); }
+    0% { opacity: 0; visibility: visible; transform: translate(-50%, -50%) scale(1.6); }
+    6% { opacity: 1; transform: translate(-50%, -50%) scale(1.42); }
+    12% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+    88% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+    100% { opacity: 0; visibility: hidden; transform: translate(-50%, calc(-50% + 5px)) scale(.94); }
 }
+/* The stacked scorer tag runs the SAME pop as the box, staggered
+   0.25s behind it (pin lands 0.8s -> box pops -> tag pops), holds
+   with it, and leaves with it in a shared sink outro (fade +
+   shrink + 5px drop, 88% -> 100%) instead of popping away; the
+   regular ball tag fades in at the pin UNDER the outro, starting
+   4.95s and fully in by 5.45s, so it is already there when the
+   centre clears at 5.6s -- no gap, no pop-up after, and no element
+   travelling across the field (Kaedon, 2026-12-19). */
+.rz-fb-anim-td .rz-fb-tag-td { animation: rz-fb-td-tag 4.55s cubic-bezier(.34, 1.45, .64, 1) 1.05s both; }
+@keyframes rz-fb-td-tag {
+    0% { opacity: 0; visibility: visible; transform: translate(-50%, 8px) scale(1.35); }
+    7% { opacity: 1; transform: translate(-50%, 0) scale(1.08); }
+    13% { opacity: 1; transform: translate(-50%, 0) scale(1); }
+    88% { opacity: 1; transform: translate(-50%, 0) scale(1); }
+    100% { opacity: 0; visibility: hidden; transform: translate(-50%, 5px) scale(.94); }
+}
+.rz-fb-anim-td .rz-fb-tag-ball { animation: rz-fb-settle .5s ease-out 4.95s backwards; }
+/* Drive-end replay: the same stagger rides the settle moment.
+   (Class-qualified so they beat the generic .rz-fb-seq .rz-fb-tag
+   settle rule further down.) */
+.rz-fb-seq .rz-fb-tag.rz-fb-tag-td { animation: rz-fb-td-tag 4.55s cubic-bezier(.34, 1.45, .64, 1) calc(var(--rz-fb-seq-settle, 4.9s) + .25s) both; }
+.rz-fb-seq .rz-fb-tag.rz-fb-tag-ball { animation: rz-fb-settle .5s ease-out calc(var(--rz-fb-seq-settle, 4.9s) + 4.15s) backwards; }
+/* TD keeps its mark after the celebration: a team-colour ring on
+   the pin head and a TD chip in the tag. */
+.rz-fb-pin.is-td .rz-fb-pin-head { box-shadow: 0 0 0 2px var(--rz-td-ring, #122d4b), 0 6px 14px rgba(2, 6, 23, .45); }
+.rz-fb-tdmark { display: inline-block; font-weight: 900; font-size: 8.5px; letter-spacing: .05em; padding: 1px 4px; border-radius: 4px; margin-right: 4px; vertical-align: 1px; }
 .rz-nfl-score.rz-fb-score-pop { display: inline-block; animation: rz-fb-score-pop .9s ease-out .8s both; }
 @keyframes rz-fb-score-pop { 0% { transform: scale(1); } 30% { transform: scale(1.35); } 60% { transform: scale(1.1); } 100% { transform: scale(1); } }
 /* Event arrivals. */
@@ -48834,6 +48875,9 @@ a.rz-demo-link:hover {
     .rz-fb-ev-punt .rz-fb-kick-start, .rz-fb-ev-kickoff .rz-fb-kick-start,
     .rz-fb-ev-punt .rz-fb-kick-end, .rz-fb-ev-kickoff .rz-fb-kick-end { animation: none; }
     .rz-fb2-ghost, .rz-fb-ghost-pin, .rz-fb-ghost-tag { display: none; }
+    /* No crossfade under reduced motion: the stacked tag shows
+       statically, the ball tag never joins it. */
+    .rz-fb-tag-ball { display: none; }
     .rz-fb2-line.is-new, .rz-fb2-glow.is-new, .rz-fb-ev-punt .rz-fb2-kick, .rz-fb-ev-kickoff .rz-fb2-kick, .rz-fb-ev-fg .rz-fb2-kick,
     .rz-fb-seq .rz-fb2-ghost-draw, .rz-fb-seq .rz-fb2-ghost .rz-fb2-kick { stroke-dasharray: none; }
 }
