@@ -28,6 +28,7 @@ from utils.paths import DATA_DIR, CACHE_DIR, ROOT_DIR
 # _run_lane_group) whose within-lane order matches this list.
 CRON_STEPS = (
     "refresh_current_nfl_teams",
+    "publish_players_index_snapshot",
     "build_daily_data",
     "fetch_weekly_projections",
     "save_pregame_snapshot",
@@ -883,6 +884,31 @@ print(
     )
 )
 """, "refresh_current_nfl_teams")
+
+        # ------------------------------------------------------------------ #
+        # Step 0b: Full players-index merge -> DB snapshot                    #
+        # The refresh above only patches index files on this cron disk,     #
+        # which the web service never reads. This step merges the full       #
+        # Sleeper payload into the curated index (existing entries kept      #
+        # verbatim, new players appended identity-only) and publishes it to  #
+        # players_index_snapshot, the web's primary source for player names  #
+        # (file fallback only when the snapshot is missing or >4 days old).  #
+        # ------------------------------------------------------------------ #
+        _run_step("""
+from dotenv import load_dotenv; load_dotenv()
+from data_building.updates.update_players import publish_players_index_snapshot
+summary = publish_players_index_snapshot()
+print(
+    "[cron] Players index snapshot: %d existing + %d added = %d total, db=%s, file=%s"
+    % (
+        summary.get("existing", 0),
+        summary.get("added", 0),
+        summary.get("total", 0),
+        summary.get("db_saved", False),
+        summary.get("file_written", False),
+    )
+)
+""", "publish_players_index_snapshot")
 
         # ------------------------------------------------------------------ #
         # Step 1: Vendor data + usage table                                   #

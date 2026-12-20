@@ -50,8 +50,9 @@ _warmup_thread: threading.Thread | None = None
 # They are committed in the repo and ship inside the Docker image; if a
 # deploy path ever drops them again (the 2026-12-20 Hetzner flip did, via
 # .dockerignore), player names silently degrade to raw provider IDs
-# site-wide with no other symptom, so the warmup pass checks for them and
-# logs loudly. The check never raises and never blocks boot.
+# site-wide with no other symptom, so the warmup pass checks for them,
+# logs loudly, and emails an ops alert. The check never raises and never
+# blocks boot.
 _RUNTIME_INDEX_FILES = (
     "players_index.json",
     "players_index_relevant.json",
@@ -59,6 +60,10 @@ _RUNTIME_INDEX_FILES = (
     "teams_index.json",
     "value_scale_1qb.json",
 )
+
+# One alert per process boot: warmup runs once per worker, and a missing
+# index is a deploy-level fact, not a per-request event.
+_INDEX_ALERT_ATTEMPTED = False
 
 
 def missing_runtime_index_files(cache_dir=None) -> list[str]:
@@ -85,8 +90,93 @@ def missing_runtime_index_files(cache_dir=None) -> list[str]:
     return missing
 
 
+def _index_alert_recipient() -> str:
+    """Ops alert recipient: OPS_ALERT_EMAIL, else the report/owner chain
+    the weekly breakout report already uses."""
+    for key in ("OPS_ALERT_EMAIL", "BREAKOUT_REPORT_EMAIL", "EMAIL_USER"):
+        value = (os.environ.get(key) or "").strip()
+        if value:
+            return value
+    return ""
+
+
+def _players_index_covered_by_db() -> bool:
+    """True when a fresh players_index_snapshot makes the missing
+    players_index.json file harmless (the web reads the DB first)."""
+    try:
+        from dashboard_services.players_index_store import (
+            load_players_index_snapshot,
+        )
+
+        return bool(load_players_index_snapshot())
+    except Exception:  # noqa: BLE001 - fail-soft: treat as uncovered
+        return False
+
+
+def _send_missing_index_alert(missing: list[str]) -> bool:
+    """Email one ops alert about missing runtime index files.
+
+    At most one attempt per process boot. Fail-soft: no recipient or an
+    unconfigured mailer just logs. Returns True only when a send was
+    accepted by the provider.
+    """
+    global _INDEX_ALERT_ATTEMPTED
+    if _INDEX_ALERT_ATTEMPTED:
+        return False
+    _INDEX_ALERT_ATTEMPTED = True
+    recipient = _index_alert_recipient()
+    if not recipient:
+        logger.warning(
+            "[startup-warmup] no ops alert recipient configured "
+            "(OPS_ALERT_EMAIL / BREAKOUT_REPORT_EMAIL / EMAIL_USER); "
+            "missing-index alert not sent for: %s",
+            ", ".join(missing),
+        )
+        return False
+    try:
+        from utils.email import send_email
+
+        names = ", ".join(f"cache/{name}" for name in missing)
+        text = (
+            "BR Fantasy boot check found runtime index file(s) missing "
+            f"from the web container: {names}.\n\n"
+            "Player names and values degrade (raw provider IDs) until "
+            "the files are restored. They are committed in the repo and "
+            "ship in the Docker image; check .dockerignore and the "
+            "/app/cache persistent storage. A fresh players_index_snapshot "
+            "in the DB covers players_index.json only."
+        )
+        result = send_email(
+            to=recipient,
+            subject="[BR Fantasy] Missing runtime index file(s) at boot",
+            html="<p>" + text.replace("\n", "<br>") + "</p>",
+            text=text,
+            tags=["ops-alert", "missing-runtime-index"],
+        )
+        if result is not None and getattr(result, "ok", False):
+            logger.warning(
+                "[startup-warmup] missing-index alert emailed to %s",
+                recipient,
+            )
+            return True
+        logger.warning(
+            "[startup-warmup] missing-index alert send not accepted: %s",
+            getattr(result, "error", result),
+        )
+    except Exception:  # noqa: BLE001 - the alert must never break warmup
+        logger.warning(
+            "[startup-warmup] missing-index alert failed", exc_info=True
+        )
+    return False
+
+
 def check_runtime_index_files() -> list[str]:
-    """Warn loudly for each missing runtime index file. Never raises."""
+    """Warn loudly (and alert once) for each missing runtime index file.
+
+    players_index.json is exempt from the email when a fresh DB snapshot
+    covers it -- the web reads the snapshot first, so names do not
+    degrade. The log warnings fire regardless. Never raises.
+    """
     try:
         missing = missing_runtime_index_files()
     except Exception:  # noqa: BLE001 - the tripwire must never break warmup
@@ -107,6 +197,14 @@ def check_runtime_index_files() -> list[str]:
             "[startup-warmup] runtime index files present (%d checked)",
             len(_RUNTIME_INDEX_FILES),
         )
+        return missing
+    alertable = [
+        name
+        for name in missing
+        if name != "players_index.json" or not _players_index_covered_by_db()
+    ]
+    if alertable:
+        _send_missing_index_alert(alertable)
     return missing
 
 
