@@ -314,3 +314,20 @@ def test_stage_js_mirror_present():
     assert "'Playing for the title in '" in APP_JS
     assert "pf-stage-chip--navy" in APP_JS
     assert "pf-summary-head--champ" in APP_JS
+
+
+def test_playoffs_accent_bar_is_clipped_to_card_corners():
+    # Kaedon, Dec 20: the navy top bar poked square corners past the
+    # card's rounded top edge. A 4px-tall ::before cannot carry the
+    # card's 12px radius (radii scale down to the bar's own height),
+    # so the bar must sit flush inside the card and the card must
+    # clip it: overflow:hidden on .pf-summary-card, no -1px offsets,
+    # no border-radius on the bar itself.
+    assert ".pf-summary-card{position:relative;overflow:hidden;}" in APP_PY
+    bar = re.search(
+        r"\.pf-summary-card--playoffs::before(.*?)linear-gradient",
+        APP_PY, re.S)
+    assert bar, "playoffs accent bar rule missing"
+    assert "top:0;left:0;right:0;height:4px;" in bar.group(1)
+    assert "-1px" not in bar.group(1)
+    assert "border-radius" not in bar.group(1)
