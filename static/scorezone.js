@@ -952,7 +952,9 @@
     pts += _fgPts(L, s) + _fgMissPts(L, s) + _n(L.xpm) * _n(s.xpm || s.xp);
     var sacks = _n(L.sacks != null ? L.sacks : L.sack);
     pts += sacks * _n(s.sack) + _n(L.def_int) * _n(s.int || s.def_int)
-      + _n(L.fum_rec) * _n(s.fum_rec) + _n(L.def_td) * _n(s.def_td || s.td);
+      + _n(L.fum_rec) * _n(s.fum_rec) + _n(L.def_td) * _n(s.def_td || s.td)
+      // Safety: Sleeper calls the rate "safety", the modal default "safe".
+      + _n(L.def_safety) * _n(s.safety != null ? s.safety : s.safe);
     return pts;
   }
 
@@ -1702,7 +1704,7 @@
                 'pass_yds', 'pass_td', 'int', 'pass_2pt', 'rush_2pt', 'rec_2pt',
                 'fgm', 'fg_yds', 'fg_long',
                 'fgm_0_19', 'fgm_20_29', 'fgm_30_39', 'fgm_0_39', 'fgm_40_49',
-                'fgm_50_59', 'fgm_50p', 'fgm_60p', 'xpm', 'sacks', 'def_int', 'fum_rec', 'def_td', 'fum_lost', 'sack_yds', 'fg_blocked'];
+                'fgm_50_59', 'fgm_50p', 'fgm_60p', 'xpm', 'sacks', 'def_int', 'fum_rec', 'def_td', 'fum_lost', 'sack_yds', 'fg_blocked', 'def_safety'];
     
     for (var i = 0; i < keys.length; i++) {
       var k = keys[i];
@@ -1787,7 +1789,7 @@
     if (pass) return pass;
     var defTD = contributions.find(function(c) { return c.line.def_td > 0; });
     if (defTD) return defTD;
-    var defPlay = contributions.find(function(c) { return c.line.sacks || c.line.def_int || c.line.fum_rec; });
+    var defPlay = contributions.find(function(c) { return c.line.sacks || c.line.def_int || c.line.fum_rec || c.line.def_safety; });
     if (defPlay) return defPlay;
     var kick = contributions.find(function(c) { return c.line.fgm || c.line.xpm || c.line.fgmiss; });
     if (kick) return kick;
@@ -1842,6 +1844,7 @@
     // C.Williams sacked at BUF 25 for -8 yards (sack split by ...)").
     // Name the loss only -- no formation, no spot, no sacker credit.
     if (pos === 'QB' && (line.sack_yds || /sacked/i.test(rawText || ''))) {
+      if (/\bsafety\b/i.test(rawText || '')) return 'Sacked in the end zone · Safety';
       var sackYds = Math.round(line.sack_yds || _sackYdsFromText(rawText));
       if (sackYds < 0) {
         return 'Sacked for a loss of ' + Math.abs(sackYds) + (Math.abs(sackYds) === 1 ? ' yard' : ' yards');
@@ -1886,6 +1889,7 @@
     }
     // Rush
     if (line.carries > 0) {
+      if (yds < 0 && /\bsafety\b/i.test(rawText || '')) return 'Tackled in the end zone · Safety';
       if (yds < 0) {
         var lossAbs = Math.abs(yds);
         var lossYds = lossAbs + (lossAbs === 1 ? ' yard' : ' yards');
@@ -1945,6 +1949,7 @@
     }
     if (line.def_int > 0) return 'Interception';
     if (line.fum_rec > 0) return 'Fumble recovery';
+    if (line.def_safety > 0) return 'Safety';
     if (line.def_td > 0) return 'Defensive TD';
     // Fallback to raw or generic
     if (rawText) return rawText;
@@ -1980,7 +1985,7 @@
       fgmiss: 0, fgmiss_yds: 0,
       fgmiss_0_19: 0, fgmiss_20_29: 0, fgmiss_30_39: 0, fgmiss_0_39: 0,
       fgmiss_40_49: 0, fgmiss_50_59: 0, fgmiss_50p: 0, fgmiss_60p: 0,
-      sacks: 0, def_int: 0, fum_rec: 0, def_td: 0, fum_lost: 0, sack_yds: 0, fg_blocked: 0
+      sacks: 0, def_int: 0, fum_rec: 0, def_td: 0, fum_lost: 0, sack_yds: 0, fg_blocked: 0, def_safety: 0
     };
     
     validContribs.forEach(function(c) {
@@ -2086,6 +2091,21 @@
         return false;
       });
     }
+    // Clean card text synthesized from the kick classification -- never
+    // the raw booth line, which drags in the punt distance, the landing
+    // spot and the tackler credit ("T.Taylor punts 50 yards to BUF 10.
+    // K.Shakir to BUF 35 for 25 yards (T.Taylor).").
+    var kickLabel = kick.kind === 'punt' ? 'Punt' : 'Kickoff';
+    var retYds = kick.return_yards != null ? Math.round(kick.return_yards) : null;
+    var specialDesc = kick.special === 'blocked'
+      ? (kick.kind === 'punt' ? 'Blocked punt' : 'Blocked kick')
+      : kick.special === 'return_td'
+        ? kickLabel + ' return TD' + (retYds ? ' · ' + retYds + ' yards' : '')
+        : kick.special === 'turnover'
+          ? kickLabel + ' return · fumble lost'
+          : kick.special === 'onside'
+            ? 'Onside kick recovered' + (headlineTeam ? ' by ' + headlineTeam : '')
+            : kickLabel + ' return' + (retYds != null ? ' · ' + retYds + ' yards' : '');
     var rid = headlinePid ? (tags.pidToRoster[headlinePid] || '') : '';
     // Headline name: _name() falls back to the raw pid when the returner
     // is missing from player_info (a returner on no viewable roster, e.g.
@@ -2112,7 +2132,7 @@
       stats: [], pts: 0,
       totalPts: headlinePid
         ? parseFloat(_totalPtsForPid(headlinePid, scFor(headlinePid), newData).toFixed(2)) : 0,
-      desc: play.play_text || ''
+      desc: specialDesc
     });
   }
 
@@ -5291,14 +5311,14 @@
   //      NFL scoring per team (TD 6, FG 3, PAT 1, successful 2PT 2) from the
   //      modeled stat lines. The walk is trusted ONLY when its final totals
   //      reconcile exactly with the game's known current score: a scoring
-  //      play the stat model cannot see (a safety is not modeled) breaks the
-  //      reconciliation, and that game's cards fall back to stamped-only
-  //      rather than printing a wrong running score.
+  //      play the stat model cannot see breaks the reconciliation, and
+  //      that game's cards fall back to stamped-only rather than printing
+  //      a wrong running score.
   //   3. Neither available: no score line on the card. Silent beats wrong.
   var _asOfCache = {}; // gid -> {sig, map|null}
   function _playNflPoints(rows) {
     var pts = {};
-    var td = {}, fg = {}, xp = {}, conv = {};
+    var td = {}, fg = {}, xp = {}, conv = {}, saf = {};
     (rows || []).forEach(function(r) {
       if (!r) return;
       var st = r.play_state || 'VALID';
@@ -5310,9 +5330,12 @@
       if (_n(line.fgm)) fg[t] = true;
       if (_n(line.xpm)) xp[t] = true;
       if (_n(line.pass_2pt) || _n(line.rush_2pt) || _n(line.rec_2pt)) conv[t] = true;
+      // A safety's row carries the DEFENDING team's abbreviation, so the
+      // 2 points land on the right side of the walk.
+      if (_n(line.def_safety)) saf[t] = true;
     });
-    [td, fg, xp, conv].forEach(function(set, i) {
-      var val = [6, 3, 1, 2][i];
+    [td, fg, xp, conv, saf].forEach(function(set, i) {
+      var val = [6, 3, 1, 2, 2][i];
       Object.keys(set).forEach(function(t) { pts[t] = (pts[t] || 0) + val; });
     });
     return pts;
