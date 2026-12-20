@@ -44953,6 +44953,7 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
       try { if (typeof window.__pfRefreshBoard === 'function') window.__pfRefreshBoard(); } catch (e) {}
       try { if (typeof window.__pfRefreshInsights === 'function') window.__pfRefreshInsights(); } catch (e) {}
       try { if (typeof window.__pfRefreshBye === 'function') window.__pfRefreshBye(); } catch (e) {}
+      try { if (typeof window.__pfRefreshHoldings === 'function') window.__pfRefreshHoldings(); } catch (e) {}
       var anyStale = Object.keys(staleIds).length > 0;
       var success = successes === cards.length && failures === 0 && pending === 0 && !anyStale;
       return { success: success, partial: !success && successes > 0, refreshedAt: stamp, failures: failures, pending: pending };
@@ -46567,6 +46568,185 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
         bb.innerHTML = '<div class="pf-ins-empty">Could not check byes right now.</div>';
       });
   }
+  // Player Holdings hydration: normally server-rendered, but when the
+  // shell's holdings compute misses its budget (a cold value-table or
+  // players-index rebuild stalling the page) the section renders as
+  // this placeholder instead, and the rows land from
+  // /api/portfolio-holdings -- the same list the server would have
+  // embedded, computed by the same helper over the same summaries.
+  var holdingsLoaded = false;
+  function pfHoldingsRow(p, i, numLeagues) {
+    var pos = p.position || '';
+    var pc = ({ QB: 1, RB: 1, WR: 1, TE: 1 })[pos] ? pos : 'K';
+    var name = p.name || '';
+    var cnt = p.shares || 1;
+    var bw = (p.bye_week === null || typeof p.bye_week === 'undefined') ? null : parseInt(p.bye_week, 10);
+    if (bw !== null && isNaN(bw)) bw = null;
+    var byeS = bw ? ('Wk ' + bw) : '—';
+    var status = (p.status || '').toString().trim();
+    var statusS;
+    if (status) {
+      var stCls = ['out', 'ir', 'pup', 'sus'].indexOf(status.toLowerCase()) >= 0 ? 'bad' : 'warn';
+      statusS = '<span class="pf-hstatus ' + stCls + '">' + esc(status) + '</span>';
+    } else {
+      statusS = '<span style="color:var(--text-subtle);">—</span>';
+    }
+    var rc = parseInt(p.rank_change_7d, 10) || 0;
+    var trendS = rc > 0
+      ? '<span class="pf-trend up">▲' + rc + '</span>'
+      : (rc < 0 ? '<span class="pf-trend down">▼' + Math.abs(rc) + '</span>'
+                : '<span class="pf-trend flat">=</span>');
+    var concS = (cnt && cnt >= 3) ? '<span class="pf-conc">' + cnt + ' leagues</span>' : '';
+    var lgs = (p.in_leagues || []).join(', ');
+    var rankDigits = (String(p.pos_rank || '').match(/\d+/) || [''])[0];
+    var rankKey = rankDigits ? parseInt(rankDigits, 10) : 99999;
+    var extra = i >= 25 ? ' pf-row-extra' : '';
+    var hidden = i >= 25 ? ' hidden' : '';
+    return '<tr class="pf-row' + extra + '"' + hidden +
+      ' data-pos="' + esc(pos) + '" data-name="' + esc(name.toLowerCase()) + '"' +
+      ' data-value="' + (p.value || 0) + '" data-shares="' + cnt + '"' +
+      ' data-bye="' + (bw || 999) + '" data-rank="' + rankKey + '"' +
+      ' data-status="' + esc(status.toLowerCase()) + '" data-trend="' + rc + '">' +
+      '<td><span class="pos-badge ' + pc + '">' + esc(pos) + '</span></td>' +
+      '<td class="team"><div class="player-clickable" data-player-id="' + esc(p.pid || '') +
+      '" data-player-name="' + esc(name) + '" style="cursor:pointer;font-weight:600;">' +
+      esc(name) + concS + '</div>' +
+      '<div style="font-size:11px;color:var(--text-subtle);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:160px;">' +
+      esc(lgs) + '</div></td>' +
+      '<td>' + esc(p.pos_rank || '') + '</td>' +
+      '<td>' + cnt + '<span style="color:var(--text-muted);font-weight:400;">/' + numLeagues + '</span></td>' +
+      '<td>' + byeS + '</td><td>' + statusS + '</td><td>' + trendS + '</td>' +
+      '<td style="font-weight:700;color:var(--accent);">' + Math.round(p.value || 0) + '</td></tr>';
+  }
+  function bindHoldings(section) {
+    // Port of the server-rendered holdings script (same behavior,
+    // scoped to the section): position pills, player search, sortable
+    // headers with the top-25 re-deal, Show all.
+    var fp = 'ALL', fn = '', expanded = false;
+    var rows = function () { return Array.prototype.slice.call(section.querySelectorAll('.pf-row')); };
+    function render() {
+      var filtered = rows().filter(function (r) {
+        return (fp === 'ALL' || r.dataset.pos === fp) &&
+          (!fn || (typeof brScorePlayerName === 'function'
+            ? brScorePlayerName(r.dataset.name, fn) > 0
+            : r.dataset.name.indexOf(fn) >= 0));
+      });
+      rows().forEach(function (r) { r.style.display = 'none'; });
+      filtered.forEach(function (r) {
+        r.style.display = '';
+        if (expanded || fp !== 'ALL' || fn || !r.classList.contains('pf-row-extra')) r.removeAttribute('hidden');
+        else r.setAttribute('hidden', '');
+      });
+      var c = section.querySelector('#pfCount');
+      if (c) c.textContent = filtered.length + ' players';
+    }
+    section.querySelectorAll('.pf-pill[data-pos]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        section.querySelectorAll('.pf-pill[data-pos]').forEach(function (x) { x.classList.remove('on'); });
+        b.classList.add('on'); fp = b.getAttribute('data-pos'); render();
+      });
+    });
+    var s = section.querySelector('#pfSearch');
+    if (s) s.addEventListener('input', function () { fn = this.value.toLowerCase(); render(); });
+    var sa = section.querySelector('#pfShowAll');
+    if (sa) sa.addEventListener('click', function () { expanded = true; sa.style.display = 'none'; render(); });
+    var sortKey = 'value', sortDir = -1;
+    var POSORD = { QB: 0, RB: 1, WR: 2, TE: 3, K: 4, DEF: 5, IDP: 6 };
+    function posOrd(p) { return Object.prototype.hasOwnProperty.call(POSORD, p) ? POSORD[p] : 50; }
+    function nameCmp(a, b) { var x = a.dataset.name || '', y = b.dataset.name || ''; return x < y ? -1 : (x > y ? 1 : 0); }
+    function cmpRows(a, b) {
+      var c = 0;
+      if (sortKey === 'rank') { c = (parseFloat(a.dataset.rank) || 0) - (parseFloat(b.dataset.rank) || 0); if (!c) c = posOrd(a.dataset.pos || '') - posOrd(b.dataset.pos || ''); if (!c) c = nameCmp(a, b); }
+      else if (sortKey === 'pos') { c = posOrd(a.dataset.pos || '') - posOrd(b.dataset.pos || ''); if (!c) c = (parseFloat(b.dataset.value) || 0) - (parseFloat(a.dataset.value) || 0); if (!c) c = nameCmp(a, b); }
+      else if (sortKey === 'name') { c = nameCmp(a, b); }
+      else if (sortKey === 'status') { var s1 = a.dataset.status || '~~~~', s2 = b.dataset.status || '~~~~'; c = s1 < s2 ? -1 : (s1 > s2 ? 1 : 0); if (!c) c = nameCmp(a, b); }
+      else { c = (parseFloat(a.dataset[sortKey]) || 0) - (parseFloat(b.dataset[sortKey]) || 0); if (!c) c = nameCmp(a, b); }
+      return c * sortDir;
+    }
+    section.querySelectorAll('#pfTable th[data-sort]').forEach(function (th) {
+      th.addEventListener('click', function () {
+        var k = th.getAttribute('data-sort');
+        if (sortKey === k) { sortDir = -sortDir; } else { sortKey = k; sortDir = (k === 'shares' || k === 'trend' || k === 'value') ? -1 : 1; }
+        section.querySelectorAll('#pfTable th[data-sort]').forEach(function (x) {
+          var on = x === th;
+          x.classList.toggle('pf-sorted', on);
+          x.setAttribute('aria-sort', on ? (sortDir === 1 ? 'ascending' : 'descending') : 'none');
+          var ar = x.querySelector('.pf-arrow');
+          if (ar) ar.textContent = on ? (sortDir === 1 ? '▲' : '▼') : '';
+        });
+        var body = section.querySelector('#pfBody');
+        if (!body) return;
+        var srows = rows();
+        srows.sort(cmpRows);
+        srows.forEach(function (r) { body.appendChild(r); });
+        srows.forEach(function (r, i) { r.classList.toggle('pf-row-extra', i >= 25); });
+        render();
+      });
+    });
+    render();
+  }
+  function renderHoldings(d) {
+    var body = document.getElementById('pfHoldingsBody');
+    if (!body) return;
+    var holdings = (d && d.holdings) || [];
+    var section = document.getElementById('pfSecHoldings');
+    if (!holdings.length) {
+      // The server renders no section at all for an empty portfolio;
+      // match it once the deferred answer says the same.
+      if (section) section.remove();
+      var tab = document.querySelector('#pfPhoneTabs button[data-t="pfSecHoldings"]');
+      if (tab) tab.remove();
+      return;
+    }
+    var numLeagues = d.num_leagues || 0;
+    var rowsHtml = holdings.map(function (p, i) { return pfHoldingsRow(p, i, numLeagues); }).join('');
+    body.innerHTML =
+      '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:10px;">' +
+      '<button class="pf-pill on" data-pos="ALL">All</button>' +
+      '<button class="pf-pill" data-pos="QB">QB</button>' +
+      '<button class="pf-pill" data-pos="RB">RB</button>' +
+      '<button class="pf-pill" data-pos="WR">WR</button>' +
+      '<button class="pf-pill" data-pos="TE">TE</button>' +
+      '<input class="pf-fsearch" type="text" placeholder="Search player…" id="pfSearch" style="margin-left:4px;">' +
+      '<span style="font-size:13px;color:var(--text-subtle);margin-left:auto;" id="pfCount"></span></div>' +
+      '<div style="overflow-x:auto;"><table class="standings-table" id="pfTable"><thead><tr>' +
+      '<th data-sort="pos" aria-sort="none">Pos<span class="pf-arrow"></span></th>' +
+      '<th data-sort="name" aria-sort="none" style="text-align:left;">Player<span class="pf-arrow"></span></th>' +
+      '<th data-sort="rank" aria-sort="none">Rank<span class="pf-arrow"></span></th>' +
+      '<th data-sort="shares" aria-sort="none">Shares<span class="pf-arrow"></span></th>' +
+      '<th data-sort="bye" aria-sort="none">Bye<span class="pf-arrow"></span></th>' +
+      '<th data-sort="status" aria-sort="none">Status<span class="pf-arrow"></span></th>' +
+      '<th data-sort="trend" aria-sort="none">7d<span class="pf-arrow"></span></th>' +
+      '<th data-sort="value" class="pf-sorted" aria-sort="descending">Value<span class="pf-arrow">▼</span></th>' +
+      '</tr></thead><tbody id="pfBody">' + rowsHtml + '</tbody></table></div>' +
+      (holdings.length > 25
+        ? '<button type="button" class="pf-pill" id="pfShowAll" style="margin-top:10px;">Show all ' + holdings.length + ' players</button>'
+        : '');
+    if (section) bindHoldings(section);
+  }
+  function loadHoldings(attempt) {
+    var body = document.getElementById('pfHoldingsBody');
+    if (!body) return;
+    attempt = (typeof attempt === 'number' && attempt > 0) ? Math.floor(attempt) : 0;
+    var HOLD_RETRY = [3000, 10000, 20000, 30000];
+    var fetcher = window.brFetchWithTimeout || window.fetch;
+    function scheduleRetry() {
+      setTimeout(function () {
+        if (body.isConnected) loadHoldings(attempt + 1);
+      }, HOLD_RETRY[attempt]);
+    }
+    fetcher('/api/portfolio-holdings', { cache: 'no-store', credentials: 'same-origin' }, 45000)
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (d && d.ok) { renderHoldings(d); return; }
+        if (attempt < HOLD_RETRY.length) { scheduleRetry(); return; }
+        body.innerHTML = '<div class="pf-ins-empty">Could not load your players right now.</div>';
+      })
+      .catch(function () {
+        if (attempt < HOLD_RETRY.length) { scheduleRetry(); return; }
+        body.innerHTML = '<div class="pf-ins-empty">Could not load your players right now.</div>';
+      });
+  }
   // Direction C lazy hydration: the Rooting Guide and Bye Watch rows
   // sit collapsed inside the one insights accordion card, so NOTHING
   // in this section fetches on page load. The accordion wiring in the
@@ -46574,8 +46754,10 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
   // section loads exactly once per page instance, painting from its
   // server-embedded payload when the build provided one (no fetch at
   // all) and only then falling back to its endpoint. Re-opening a row
-  // never refetches. Heatmap and Holdings are server-rendered and
-  // need no loader.
+  // never refetches. Heatmap is server-rendered and needs no loader;
+  // Holdings is server-rendered too, except on the shell's deferred
+  // path (see loadHoldings above), where the placeholder row hydrates
+  // on first open like the others.
   var insightsLoaded = false;
   var byeLoaded = false;
   window.__pfLoadSection = function (id) {
@@ -46587,6 +46769,10 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
       if (byeLoaded || !document.getElementById('pfByeBody')) return;
       byeLoaded = true;
       loadBye();
+    } else if (id === 'pfSecHoldings') {
+      if (holdingsLoaded || !document.getElementById('pfHoldingsBody')) return;
+      holdingsLoaded = true;
+      loadHoldings();
     }
   };
   // Whole-page refresh hooks (B5): loadInsights/loadBye are scoped in
@@ -46596,6 +46782,7 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
   // stays unloaded, keeping the lazy contract.
   window.__pfRefreshInsights = function () { if (insightsLoaded) loadInsights(); };
   window.__pfRefreshBye = function () { if (byeLoaded) loadBye(); };
+  window.__pfRefreshHoldings = function () { if (holdingsLoaded) loadHoldings(); };
 })();
 
 /* Weekly hub: League Scores tab (My Matchup | League Scores).
