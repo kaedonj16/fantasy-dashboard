@@ -81,6 +81,17 @@ const PRECACHE_URLS = [
 // Branded page shown when a navigation can't be served from network or cache.
 const OFFLINE_URL = '/static/offline.html';
 
+// Versioned /static/ URLs the CURRENT build serves, substituted into
+// the built worker by utils/sw_cache.py (the same build channel as
+// CACHE_NAME; the tracked template keeps this empty placeholder, so a
+// template-served fallback worker simply carries nothing over). The
+// activate handler copies an old cache's entry into the new cache only
+// when its exact URL -- version token included -- appears here. The
+// token is the content hash of the file it names, so an unchanged
+// asset's URL survives a deploy, while a changed asset's old URL
+// misses the set by construction and can never be carried over.
+const STATIC_ASSET_URLS = [];
+
 // ── Install: pre-cache static assets ─────────────────────────────────────────
 self.addEventListener('install', event => {
   event.waitUntil(
@@ -89,17 +100,53 @@ self.addEventListener('install', event => {
   self.skipWaiting();
 });
 
-// ── Activate: remove old caches ───────────────────────────────────────────────
+// ── Activate: carry over still-valid static assets, remove old caches ────────
+// The big versioned bundles (dashboard.min.css, public.min.js, ...) are
+// NOT precached -- they sit in the asset bucket via stale-while-revalidate
+// -- so purging the old bucket wholesale made the first post-deploy launch
+// re-download every one of them, even the byte-identical ones, before it
+// could paint styled. Before the purge, copy each outgoing bucket's
+// entries whose exact versioned URL belongs to the NEW build
+// (STATIC_ASSET_URLS) into the new cache. Only /static/ URLs carrying a
+// ?v= token are eligible: unversioned entries (the offline shell, plain
+// source files) are never carried -- install re-precaches what the new
+// build needs. The page bucket is never read or touched here; page HTML
+// keeps surviving in PAGE_CACHE_NAME exactly as before.
+async function carryOverStaticAssets() {
+  const valid = new Set(STATIC_ASSET_URLS);
+  if (!valid.size) return;
+  const target = await caches.open(CACHE_NAME);
+  const keys = await caches.keys();
+  for (const key of keys) {
+    if (key === CACHE_NAME || key === PAGE_CACHE_NAME) continue;
+    const old = await caches.open(key);
+    const requests = await old.keys();
+    for (const req of requests) {
+      try {
+        const u = new URL(req.url);
+        if (!u.pathname.startsWith('/static/')) continue;
+        if (!/[?&]v=/.test(u.search)) continue;
+        if (!valid.has(u.pathname + u.search)) continue;
+        const res = await old.match(req);
+        if (res) await target.put(req, res);
+      } catch (_) {}
+    }
+  }
+}
+
 // Both live buckets survive: the current asset cache (CACHE_NAME) and the
 // stable page cache (PAGE_CACHE_NAME). Everything else -- older derived
 // asset caches, legacy br-fantasy-vNNN buckets -- is deleted.
 self.addEventListener('activate', event => {
   event.waitUntil(
-    caches.keys().then(keys =>
-      Promise.all(
-        keys.filter(k => k !== CACHE_NAME && k !== PAGE_CACHE_NAME).map(k => caches.delete(k))
+    carryOverStaticAssets()
+      .catch(() => {})
+      .then(() => caches.keys())
+      .then(keys =>
+        Promise.all(
+          keys.filter(k => k !== CACHE_NAME && k !== PAGE_CACHE_NAME).map(k => caches.delete(k))
+        )
       )
-    )
   );
   self.clients.claim();
 });
