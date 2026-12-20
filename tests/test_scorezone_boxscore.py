@@ -88,13 +88,16 @@ def test_boxscore_pill_css_at_the_drive_wrap():
     assert "width: auto" in block
     assert "999px" not in block
     # Phone reserve so the pill never overlaps the drive text.
-    assert ".rz-fb-drive-wrap .rz-fb-drive { font-size: 11px; padding-right: 54px; }" in DASHBOARD_CSS
+    assert ".rz-fb-drive-wrap .rz-fb-drive { font-size: 11px; padding-right: 44px; }" in DASHBOARD_CSS
     # Phone: the pill is icon-only (label text hidden, table icon stays);
     # desktop keeps icon + text. The button carries an aria-label so the
-    # icon-only state stays named. Approved 2026-12-19: 26px table SVG,
-    # tight padding, 48px-wide button with a 40px tap height.
-    assert ".rz-fb-drive-wrap .rz-boxscore-btn { font-size: 0; padding: 4px; width: 48px; min-height: 40px; }" in DASHBOARD_CSS
-    assert ".rz-fb-drive-wrap .rz-boxscore-btn .rz-boxscore-ico svg { width: 26px; height: 26px; }" in DASHBOARD_CSS
+    # icon-only state stays named. Refined 2026-12-19: minuscule 19px
+    # table SVG, thin lines, 38px-wide button with a 40px tap height.
+    # gap: 0 keeps the icon centred: the base button's 8px flex gap would
+    # otherwise sit between the icon and the hidden label text and push
+    # the icon left, leaving a wide empty flank on its right.
+    assert ".rz-fb-drive-wrap .rz-boxscore-btn { font-size: 0; gap: 0; padding: 2px; width: 38px; min-height: 40px; }" in DASHBOARD_CSS
+    assert ".rz-fb-drive-wrap .rz-boxscore-btn .rz-boxscore-ico svg { width: 19px; height: 19px; }" in DASHBOARD_CSS
     assert 'aria-label="Box score"' in _boxscore_button_fn()
     # The old grid/waffle glyph is gone; the icon is an inline table SVG
     # (outer frame, filled header row, name column, row divider).
@@ -102,6 +105,12 @@ def test_boxscore_pill_css_at_the_drive_wrap():
     assert "▦" not in button
     assert '<svg viewBox="0 0 24 24"' in button
     assert 'fill="currentColor"' in button
+    # Thin lines (about half the original 1.7/1.5 stroke weight) and a
+    # symmetric frame: x=2 + width=20 centres the artwork in the 24-wide
+    # viewBox with equal 2-unit padding on both sides.
+    assert 'stroke-width="0.9"' in button
+    assert 'stroke-width="0.8"' in button
+    assert '<rect x="2" y="3" width="20" height="18"' in button
 
 
 def test_boxscore_button_carries_the_filtered_game_id():
