@@ -389,27 +389,27 @@ def page_trade_database(platform: str, season: int, league_id: str):
         <div class="tdb-toolbar">
           <div class="tdb-sides-row tdb-search-card">
             <div class="tdb-side-wrap">
-              <div class="tdb-side-label">Side A</div>
+              <div class="tdb-side-label">Side A<span id="tdbSideACount" class="tdb-side-count" style="display:none;"></span></div>
+              <div id="tdbSideAChip" class="tdb-chip-area" style="display:none;"></div>
               <div class="tdb-search-outer">
                 <input id="tdbSideASearch" type="text" placeholder="Search player or pick…" class="tdb-search" autocomplete="off">
                 <div id="tdbSideADropdown" class="tdb-dropdown" style="display:none;"></div>
               </div>
-              <div id="tdbSideAChip" class="tdb-chip-area" style="display:none;"></div>
             </div>
-            <div class="tdb-side-sep">&#8646;</div>
+            <button type="button" class="tdb-side-sep" onclick="tdbSwapSides()" aria-label="Swap sides" title="Swap sides">&#8646;</button>
             <div class="tdb-side-wrap">
-              <div class="tdb-side-label">Side B</div>
+              <div class="tdb-side-label">Side B<span id="tdbSideBCount" class="tdb-side-count" style="display:none;"></span></div>
+              <div id="tdbSideBChip" class="tdb-chip-area" style="display:none;"></div>
               <div class="tdb-search-outer">
                 <input id="tdbSideBSearch" type="text" placeholder="Search player or pick…" class="tdb-search" autocomplete="off">
                 <div id="tdbSideBDropdown" class="tdb-dropdown" style="display:none;"></div>
               </div>
-              <div id="tdbSideBChip" class="tdb-chip-area" style="display:none;"></div>
             </div>
           </div>
           <div class="tdb-filter-row">
             <div class="tdb-fgroup">
               <div class="tdb-fgroup-label">Format</div>
-              <div class="otc-day-filters tdb-lt-filters">
+              <div class="otc-day-filters tdb-seg tdb-lt-filters">
                 <button class="otc-day-filter tdb-lt active" data-lt="all" onclick="tdbFilter('all')">All</button>
                 <button class="otc-day-filter tdb-lt" data-lt="1qb" onclick="tdbFilter('1qb')">1QB</button>
                 <button class="otc-day-filter tdb-lt" data-lt="sf"  onclick="tdbFilter('sf')">SF</button>
@@ -417,7 +417,7 @@ def page_trade_database(platform: str, season: int, league_id: str):
             </div>
             <div class="tdb-fgroup">
               <div class="tdb-fgroup-label">League type</div>
-              <div class="otc-day-filters tdb-lf-filters">
+              <div class="otc-day-filters tdb-seg tdb-lf-filters">
                 <button class="otc-day-filter tdb-lf{_tdb_all}" data-lf="all" onclick="tdbFormatFilter('all')">All</button>
                 <button class="otc-day-filter tdb-lf{_tdb_dyn}" data-lf="dynasty" onclick="tdbFormatFilter('dynasty')">Dynasty</button>
                 <button class="otc-day-filter tdb-lf{_tdb_rd}" data-lf="redraft" onclick="tdbFormatFilter('redraft')">Redraft</button>
@@ -426,29 +426,29 @@ def page_trade_database(platform: str, season: int, league_id: str):
             </div>
             <div class="tdb-fgroup">
               <div class="tdb-fgroup-label">Trades within</div>
-              <div class="otc-day-filters tdb-tr-filters">
+              <div class="otc-day-filters tdb-seg tdb-tr-filters">
                 <button class="otc-day-filter tdb-tr active" data-tr="all" onclick="tdbRangeFilter('all')">All season</button>
                 <button class="otc-day-filter tdb-tr" data-tr="7d" onclick="tdbRangeFilter('7d')">7D</button>
                 <button class="otc-day-filter tdb-tr" data-tr="30d" onclick="tdbRangeFilter('30d')">30D</button>
                 <button class="otc-day-filter tdb-tr" data-tr="90d" onclick="tdbRangeFilter('90d')">90D</button>
               </div>
             </div>
-            <div class="tdb-fgroup tdb-fgroup-sort">
-              <label class="tdb-fgroup-label" for="tdbSort">Sort</label>
-              <div class="tdb-sort-wrap">
-                <select id="tdbSort" class="tdb-sort" onchange="tdbSortChange(this.value)">
-                  <option value="date_desc">Newest first</option>
-                  <option value="date_asc">Oldest first</option>
-                  <option value="value_desc">Value: high to low</option>
-                  <option value="value_asc">Value: low to high</option>
-                </select>
-              </div>
-            </div>
           </div>
         </div>
 
         <div id="tdbStatus" class="tdb-status"></div>
-        <div id="tdbSummary" class="tdb-summary"></div>
+        <div class="tdb-results-line">
+          <div id="tdbSummary" class="tdb-summary"></div>
+          <div class="tdb-sort-inline">
+            <label class="tdb-fgroup-label" for="tdbSort">Sort</label>
+            <select id="tdbSort" class="tdb-sort" onchange="tdbSortChange(this.value)">
+              <option value="date_desc">Newest first</option>
+              <option value="date_asc">Oldest first</option>
+              <option value="value_desc">Value: high to low</option>
+              <option value="value_asc">Value: low to high</option>
+            </select>
+          </div>
+        </div>
         <div id="tdbList"   class="tdb-list"></div>
 
         <div id="tdbLoading" class="tdb-loading" style="display:none;">
@@ -483,7 +483,14 @@ def page_trade_database(platform: str, season: int, league_id: str):
       }}
       .tdb-page-header h2 {{ margin: 0 0 4px; font-size: 22px; }}
       .tdb-page-sub {{ margin: 0; }}
-      .tdb-summary {{ font-size: 13px; color: var(--text-muted); margin: 0 0 10px; }}
+      .tdb-summary {{ font-size: 13px; color: var(--text-muted); margin: 0; }}
+      /* Results line: the count on the left, Sort as a compact inline
+         control on the right (moved out of the filter panel). */
+      .tdb-results-line {{
+        display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+        margin: 0 0 10px;
+      }}
+      .tdb-sort-inline {{ margin-left: auto; display: flex; align-items: center; gap: 8px; }}
       .tdb-page-body {{ padding-top: 20px; }}
       /* Skeleton loading for trade cards */
       .tdb-loading {{ padding: 8px 0; }}
@@ -512,19 +519,22 @@ def page_trade_database(platform: str, season: int, league_id: str):
         0% {{ background-position: 200% 0; }}
         100% {{ background-position: -200% 0; }}
       }}
-      /* One unified toolbar card: search row on top, a hairline divider,
-         then one row of labeled filter groups with Sort pinned right.
-         (Replaces the old two-block layout: a flex:1 search card beside a
-         bottom-aligned filter column of ragged, unlabeled chip rows.) */
+      /* One unified toolbar card (cleaned-up control panel, 2026-12-20):
+         the two sides form ONE joined unit with the swap button centered
+         on the divider between them, then a hairline divider and one row
+         of labeled filter groups that all share the single .tdb-seg
+         segmented template. Sort no longer lives in the panel; it sits
+         on the results line above the trade grid. Padding and gaps are
+         tightened throughout so the panel stays compact on phones. */
       .tdb-toolbar {{
         display: block; margin-bottom: 16px;
         background: var(--card); border: 1px solid var(--border);
-        border-radius: 14px; padding: 14px;
+        border-radius: 14px; padding: 12px;
         box-shadow: 0 1px 3px rgba(18,45,75,.05);
       }}
       .tdb-sides-row {{
-        display: flex; gap: 12px; flex: 1; min-width: 0; flex-wrap: wrap;
-        align-items: flex-start;
+        display: flex; gap: 0; flex: 1; min-width: 0; flex-wrap: nowrap;
+        align-items: stretch;
       }}
       /* Two-sided search row: lives inside the toolbar card, so it carries
          no card chrome of its own. */
@@ -539,10 +549,22 @@ def page_trade_database(platform: str, season: int, league_id: str):
         font-size: 11px; font-weight: 700; text-transform: uppercase;
         letter-spacing: .05em; color: var(--text-muted);
       }}
-      .tdb-side-sep {{
-        align-self: center; flex-shrink: 0;
-        font-size: 20px; color: var(--text-faint, #cbd5e1);
+      .tdb-side-count {{
+        margin-left: 6px; font-weight: 600; text-transform: none;
+        letter-spacing: 0; color: var(--accent, #60a5fa);
       }}
+      /* Swap button: a real button centered on the divider between the
+         two sides. Its negative margins pull it to zero net width so it
+         overlaps both sides equally and sits ON the seam. */
+      .tdb-side-sep {{
+        align-self: center; flex-shrink: 0; position: relative; z-index: 2;
+        width: 30px; height: 30px; margin: 0 -15px; padding: 0;
+        display: flex; align-items: center; justify-content: center;
+        border: 1px solid var(--border); border-radius: 50%;
+        background: var(--card); color: var(--text-muted);
+        font-size: 15px; line-height: 1; cursor: pointer; font-family: inherit;
+      }}
+      .tdb-side-sep:hover {{ border-color: var(--accent, #60a5fa); color: var(--accent, #60a5fa); }}
       .tdb-search-outer {{
         position: relative;
         border: 1px solid var(--border); border-radius: 8px;
@@ -562,47 +584,62 @@ def page_trade_database(platform: str, season: int, league_id: str):
       }}
       .tdb-dropdown-item {{
         padding: 8px 12px; cursor: pointer; display: flex;
-        align-items: center; justify-content: space-between;
+        align-items: center; gap: 8px;
         border-bottom: 1px solid var(--border);
       }}
       .tdb-dropdown-item:last-child {{ border-bottom: none; }}
       .tdb-dropdown-item:hover {{ background: var(--bg-alt); }}
+      .tdb-di-hs {{ width: 26px; height: 26px; }}
+      .tdb-di-main {{ display: flex; flex-direction: column; min-width: 0; }}
       .tdb-di-name {{ font-size: 15px; font-weight: 600; color: var(--text); }}
-      .tdb-di-pos {{ font-size: 13px; color: var(--text-muted); flex-shrink: 0; }}
-      .tdb-chip-area {{ display: flex; gap: 6px; flex-wrap: wrap; }}
+      .tdb-di-pos {{ font-size: 11px; color: var(--text-muted); margin-top: 1px; }}
+      /* Selected assets: one full player row per asset (headshot, name,
+         position · team · age, remove x). No value and no side total:
+         a selection here is a search filter, not a trade offer. */
+      .tdb-chip-area {{ display: flex; flex-direction: column; gap: 6px; }}
       .tdb-chip {{
-        display: inline-flex; align-items: center; gap: 6px;
-        background: rgba(59,130,246,.12); color: var(--accent, #3b82f6);
-        border: 1px solid rgba(59,130,246,.3);
-        border-radius: 8px; padding: 4px 10px 4px 12px;
-        font-size: 13px; font-weight: 600;
+        display: flex; align-items: center; gap: 8px;
+        background: var(--bg-alt); color: var(--text);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-pill); padding: 5px 8px 5px 5px;
       }}
+      .tdb-sel-hs {{ width: 30px; height: 30px; }}
+      .tdb-chip-main {{ display: flex; flex-direction: column; min-width: 0; flex: 1; }}
+      .tdb-chip-name {{
+        font-size: 14px; font-weight: 700; color: var(--text); line-height: 1.15;
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      }}
+      .tdb-chip-sub {{ font-size: 11px; color: var(--text-muted); margin-top: 1px; letter-spacing: .02em; }}
       .tdb-chip-x {{
-        background: none; border: none; cursor: pointer;
-        color: var(--accent, #3b82f6); font-size: 15px; line-height: 1;
-        padding: 0; opacity: .7;
+        background: none; border: none; cursor: pointer; flex-shrink: 0;
+        color: var(--text-muted); font-size: 14px; line-height: 1;
+        padding: 4px; opacity: .7;
       }}
       .tdb-chip-x:hover {{ opacity: 1; }}
       .tdb-filter-row {{
-        display: flex; gap: 28px; align-items: flex-end; flex-wrap: wrap;
-        margin-top: 13px; padding-top: 13px;
+        display: flex; gap: 20px; align-items: flex-end; flex-wrap: wrap;
+        margin-top: 10px; padding-top: 10px;
         border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
       }}
-      .tdb-fgroup {{ display: flex; flex-direction: column; gap: 6px; }}
+      .tdb-fgroup {{ display: flex; flex-direction: column; gap: 5px; }}
       .tdb-fgroup-label {{
         font-size: 11px; font-weight: 700; text-transform: uppercase;
         letter-spacing: .05em; color: var(--text-muted);
       }}
-      .tdb-fgroup-sort {{ margin-left: auto; }}
-        .tdb-lt-filters, .tdb-lf-filters, .tdb-tr-filters {{ display: flex; gap: 6px; }}
-      .tdb-sort-wrap {{ display: flex; align-items: center; gap: 8px; }}
+      /* ONE shared segmented template for Format, League type and Trades
+         within: same height, same radius token, same gaps everywhere. */
+      .tdb-seg {{ display: flex; gap: 6px; }}
+      .tdb-seg > button {{
+        height: 38px; min-height: 38px; padding: 0 14px;
+        border-radius: var(--radius-pill); font-size: 13px;
+      }}
       .tdb-sort {{
-        padding: 7px 10px; border-radius: 8px; border: 1px solid var(--border);
+        padding: 5px 8px; border-radius: 8px; border: 1px solid var(--border);
         background: var(--card); color: var(--text); font-size: 13px; font-weight: 600;
-        cursor: pointer; outline: none; min-height: 32px;
+        cursor: pointer; outline: none; height: 32px;
       }}
       .tdb-sort:hover {{ border-color: var(--accent, #3b82f6); }}
-      .tdb-status {{ font-size: 13px; color: var(--text-muted); margin-bottom: 14px; min-height: 16px; }}
+      .tdb-status {{ font-size: 13px; color: var(--text-muted); margin-bottom: 8px; min-height: 16px; }}
       .tdb-list {{ display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }}
       @media(max-width: 600px) {{ .tdb-list {{ grid-template-columns: 1fr; }} }}
       .tdb-card {{
@@ -634,12 +671,15 @@ def page_trade_database(platform: str, season: int, league_id: str):
         font-size: 12px; display: flex; align-items: center; justify-content: center;
       }}
       .tdb-asset {{ display: flex; gap: 8px; align-items: center; min-width: 0; }}
+      /* Headshots everywhere on this page (trade rows, selected rows,
+         search suggestions): boxy rounded-square frame, NO background
+         fill behind the photo (transparent container), and a 1px border
+         in the theme line color, in light and dark mode alike. */
       .tdb-hs {{
-        position: relative; width: 31px; height: 31px; border-radius: 50%;
-        background: #dce7f2; flex-shrink: 0; overflow: hidden;
-        box-shadow: inset 0 0 0 1px rgba(18,45,75,.07);
+        position: relative; width: 31px; height: 31px; border-radius: var(--radius-pill);
+        background: transparent; flex-shrink: 0; overflow: hidden;
+        border: 1px solid var(--border); box-sizing: border-box;
       }}
-      [data-theme="dark"] .tdb-hs {{ background: #1e3a52; }}
       .tdb-hs-init {{
         position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
         font-size: 10px; font-weight: 800; color: #33526f;
@@ -655,7 +695,7 @@ def page_trade_database(platform: str, season: int, league_id: str):
       .tdb-asset.tdb-match .tdb-a-name {{ color: var(--accent, #3b82f6); font-weight: 800; }}
       .tdb-a-sub {{ font-size: 11px; color: var(--text-muted); margin-top: 1px; letter-spacing: .02em; }}
       .tdb-pick-ic {{
-        width: 31px; height: 31px; border-radius: 50%; background: #3c4f63; color: #fff;
+        width: 31px; height: 31px; border-radius: var(--radius-pill); background: #3c4f63; color: #fff;
         display: flex; align-items: center; justify-content: center;
         font-size: 13px; font-weight: 800; flex-shrink: 0;
       }}
@@ -675,20 +715,21 @@ def page_trade_database(platform: str, season: int, league_id: str):
       [data-theme="dark"] .tdb-analyze {{ background: #1e3a56; }}
       [data-theme="dark"] .tdb-analyze:hover {{ background: #274b70; }}
       @media(max-width: 600px) {{
-        .tdb-toolbar {{ padding: 12px; margin-bottom: 12px; }}
-        .tdb-sides-row {{ flex-direction: column; gap: 10px; width: 100%; }}
-        .tdb-sides-row.tdb-search-card .tdb-side-sep {{ transform: rotate(90deg); }}
+        .tdb-toolbar {{ padding: 10px; margin-bottom: 12px; }}
+        .tdb-sides-row {{ flex-direction: column; gap: 20px; width: 100%; flex-wrap: nowrap; }}
         .tdb-side-wrap {{ min-width: 0; width: 100%; flex: none; }}
         .tdb-search-outer {{ width: 100%; box-sizing: border-box; }}
-        .tdb-chip-area {{ flex-wrap: wrap; gap: 6px; min-height: 0; }}
-        .tdb-side-sep {{ align-self: flex-start; padding-top: 0; font-size: 13px; }}
-        .tdb-filter-row {{ gap: 14px; margin-top: 12px; padding-top: 12px; }}
+        .tdb-chip-area {{ gap: 6px; min-height: 0; }}
+        /* Stacked sides: the swap button sits in the 20px seam between
+           the two side blocks, overlapping each block's edge by 5px
+           (negative vertical margins cancel the seam back out, so the
+           button adds no net height and never covers input text). */
+        .tdb-side-sep {{ align-self: center; margin: -25px auto; font-size: 13px; }}
+        .tdb-filter-row {{ gap: 12px; margin-top: 10px; padding-top: 10px; }}
         .tdb-fgroup {{ width: 100%; }}
-        .tdb-fgroup-sort {{ margin-left: 0; }}
-        .tdb-sort-wrap {{ width: 100%; }}
-        .tdb-sort {{ flex: 1; min-width: 0; }}
-        .tdb-lt-filters, .tdb-lf-filters, .tdb-tr-filters {{ width: 100%; display: flex; }}
-        .tdb-lt, .tdb-lf, .tdb-tr {{ flex: 1; text-align: center; white-space: nowrap; }}
+        .tdb-seg {{ width: 100%; display: flex; }}
+        .tdb-seg > button {{ flex: 1; text-align: center; white-space: nowrap; padding: 0 6px; }}
+        .tdb-sort-inline {{ margin-left: auto; }}
       }}
       /* ── Pagination (matches site-wide style) ── */
       .ti-pagination {{
@@ -803,14 +844,55 @@ def page_trade_database(platform: str, season: int, league_id: str):
         return 0;
       }}
 
+      // Avatar for a selected asset: picks keep their round tile (in the
+      // shared boxy radius), players and defenses reuse the same boxy,
+      // background-free, bordered headshot frame as the trade rows.
+      function tdbSelAvatar(p) {{
+        if (p.pick) {{
+          const rnd = parseInt(p.pickRound, 10) || 0;
+          return `<span class="tdb-pick-ic${{rnd === 1 ? ' r1' : ''}}">${{rnd || '?'}}</span>`;
+        }}
+        const posU = String(p.position || '').toUpperCase();
+        const isDef = posU === 'DEF' || posU === 'DST';
+        const defTeam = isDef ? tdbCanonTeam(p.team || p.id) : '';
+        if (isDef && defTeam) {{
+          return `<span class="tdb-hs tdb-hs-def tdb-sel-hs"><img loading="lazy" alt="" src="/static/images/team_logos/${{encodeURIComponent(defTeam)}}.png" data-team="${{tdbEsc(defTeam)}}" data-init="${{tdbInitials(p.name)}}" onerror="tdbDefFallback(this)"></span>`;
+        }}
+        if (p.id) {{
+          return `<span class="tdb-hs tdb-sel-hs"><img loading="lazy" alt="" src="https://sleepercdn.com/content/nfl/players/thumb/${{encodeURIComponent(p.id)}}.jpg" data-init="${{tdbInitials(p.name)}}" onerror="tdbHsFallback(this)"></span>`;
+        }}
+        return `<span class="tdb-hs tdb-sel-hs"><span class="tdb-hs-init">${{tdbInitials(p.name)}}</span></span>`;
+      }}
+
       function renderTDBChips(side) {{
         const arr      = side === 'A' ? selectedA : selectedB;
         const chipArea = document.getElementById(side === 'A' ? 'tdbSideAChip' : 'tdbSideBChip');
+        const countEl  = document.getElementById(side === 'A' ? 'tdbSideACount' : 'tdbSideBCount');
+        const input    = document.getElementById(side === 'A' ? 'tdbSideASearch' : 'tdbSideBSearch');
         chipArea.style.display = arr.length ? 'flex' : 'none';
-        chipArea.innerHTML = arr.map(p =>
-          `<div class="tdb-chip">${{p.name}}<button class="tdb-chip-x" onclick="removeTDBPlayer('${{side}}','${{p.id}}')">&#x2715;</button></div>`
-        ).join('');
+        if (countEl) {{
+          countEl.style.display = arr.length ? '' : 'none';
+          countEl.textContent = arr.length ? `· ${{arr.length}} selected` : '';
+        }}
+        if (input) {{
+          input.placeholder = arr.length ? 'Add another player or pick…' : 'Search player or pick…';
+        }}
+        chipArea.innerHTML = arr.map(p => {{
+          const ageNum = Number(p.age);
+          const ageTxt = (p.age !== '' && p.age != null && !isNaN(ageNum)) ? 'Age ' + Math.floor(ageNum) : '';
+          const sub = [p.position, p.team, ageTxt].filter(Boolean).join(' · ');
+          return `<div class="tdb-chip">${{tdbSelAvatar(p)}}<span class="tdb-chip-main"><span class="tdb-chip-name">${{tdbEsc(p.name)}}</span>${{sub ? `<span class="tdb-chip-sub">${{tdbEsc(sub)}}</span>` : ''}}</span><button class="tdb-chip-x" onclick="removeTDBPlayer('${{side}}','${{p.id}}')" aria-label="Remove ${{tdbEsc(p.name)}}">&#x2715;</button></div>`;
+        }}).join('');
       }}
+
+      window.tdbSwapSides = function() {{
+        const tmp = selectedA;
+        selectedA = selectedB;
+        selectedB = tmp;
+        renderTDBChips('A');
+        renderTDBChips('B');
+        loadTDBPage(1);
+      }};
 
       window.removeTDBPlayer = function(side, id) {{
         if (side === 'A') selectedA = selectedA.filter(p => p.id !== id);
@@ -846,9 +928,12 @@ def page_trade_database(platform: str, season: int, league_id: str):
             const item = document.createElement('div');
             item.className = 'tdb-dropdown-item';
             const pos = [p.position, p.team].filter(Boolean).join(' · ');
-            item.innerHTML = `<span class="tdb-di-name">${{p.name}}</span><span class="tdb-di-pos">${{pos}}</span>`;
+            const hs = p.player_id
+              ? `<span class="tdb-hs tdb-di-hs"><img loading="lazy" alt="" src="https://sleepercdn.com/content/nfl/players/thumb/${{encodeURIComponent(String(p.player_id))}}.jpg" data-init="${{tdbInitials(p.name)}}" onerror="tdbHsFallback(this)"></span>`
+              : '';
+            item.innerHTML = `${{hs}}<span class="tdb-di-main"><span class="tdb-di-name">${{tdbEsc(p.name)}}</span>${{pos ? `<span class="tdb-di-pos">${{tdbEsc(pos)}}</span>` : ''}}</span>`;
             item.addEventListener('click', () => {{
-              const sel = {{ id: String(p.player_id), name: p.name }};
+              const sel = {{ id: String(p.player_id), name: p.name, position: p.position || '', team: p.team || '', age: (p.age == null ? '' : p.age) }};
               if (side === 'A') selectedA.push(sel);
               else              selectedB.push(sel);
               input.value = '';
@@ -891,7 +976,7 @@ def page_trade_database(platform: str, season: int, league_id: str):
           const q = initQ.toLowerCase();
           const match = players.find(p => p.name && p.name.toLowerCase().includes(q));
           if (match) {{
-            selectedA = [{{ id: String(match.player_id), name: match.name }}];
+            selectedA = [{{ id: String(match.player_id), name: match.name, position: match.position || '', team: match.team || '', age: (match.age == null ? '' : match.age) }}];
             renderTDBChips('A');
             loadTDBPage(1);
           }}
@@ -1034,6 +1119,11 @@ def page_trade_database(platform: str, season: int, league_id: str):
         }}
         tdbHsFallback(img);
       }}
+      // Inline onerror handlers can only reach globals, so the two
+      // headshot fallbacks must live on window (until now they were
+      // closure-only and a failed photo silently kept its broken img).
+      window.tdbHsFallback = tdbHsFallback;
+      window.tdbDefFallback = tdbDefFallback;
       function tdbWhen(t) {{
         if (t.created_at) {{
           const d = new Date(t.created_at);

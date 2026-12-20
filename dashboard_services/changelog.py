@@ -80,6 +80,12 @@ CHANGELOG = [
     {
         "date": "2026-12-20",
         "tag": "update",
+        "text": "The Trade Database filter panel is cleaned up: both sides sit in one joined box with a swap button, the filter groups share one compact style, and sort now sits next to the results count. Selected players show as full rows with boxy headshots, which the trade rows now use too.",
+        "link": "/trade-database"
+    },
+    {
+        "date": "2026-12-20",
+        "tag": "update",
         "title": "Live points in the Playoff Picture",
         "text": "The Playoff Picture bracket now shows live points while games are being played, with the leader in bold, and the phone bracket cards are more compact.",
         "link": "/standings"
