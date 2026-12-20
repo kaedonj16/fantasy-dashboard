@@ -10975,6 +10975,20 @@ def refresh_league_ctx_section(platform: str, league_id: str, page: str, season:
                 weeks=_nonfinal_matchup_weeks(ctx))
         except Exception:
             logger.debug("suppressed exception", exc_info=True)
+    if platform == "yahoo":
+        try:
+            from dashboard_services.providers.yahoo_api import clear_yahoo_league_caches
+            clear_yahoo_league_caches(resolved_league_id)
+        except Exception:
+            logger.debug("suppressed exception", exc_info=True)
+    if platform == "fleaflicker":
+        try:
+            from dashboard_services.providers.fleaflicker_api import (
+                clear_fleaflicker_league_caches,
+            )
+            clear_fleaflicker_league_caches(resolved_league_id, viewed_season)
+        except Exception:
+            logger.debug("suppressed exception", exc_info=True)
 
     league = get_league(platform, resolved_league_id, viewed_season)
     users = get_users(platform, resolved_league_id, viewed_season)
@@ -19542,6 +19556,20 @@ def _get_league_ctx_from_cache_impl(
                     clear_espn_league_caches(league_id, season, weeks=_refetch_weeks)
                 except Exception:
                     logger.debug("[refresh] ESPN provider cache clear failed", exc_info=True)
+            elif platform == "yahoo":
+                try:
+                    from dashboard_services.providers.yahoo_api import clear_yahoo_league_caches
+                    clear_yahoo_league_caches(league_id)
+                except Exception:
+                    logger.debug("[refresh] Yahoo provider cache clear failed", exc_info=True)
+            elif platform == "fleaflicker":
+                try:
+                    from dashboard_services.providers.fleaflicker_api import (
+                        clear_fleaflicker_league_caches,
+                    )
+                    clear_fleaflicker_league_caches(league_id, season)
+                except Exception:
+                    logger.debug("[refresh] Fleaflicker provider cache clear failed", exc_info=True)
             rss_before = None
             try:
                 import psutil

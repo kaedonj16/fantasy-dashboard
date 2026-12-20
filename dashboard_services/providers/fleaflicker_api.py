@@ -212,6 +212,69 @@ def _remember_failure(key: tuple, exc: Exception) -> None:
                 _FAIL_CACHE.pop(stale, None)
 
 
+def clear_fleaflicker_league_caches(
+    league_id: Optional[str] = None, season: Optional[int] = None,
+) -> None:
+    """Drop cached Fleaflicker payloads so the next fetch is live.
+
+    Call from refresh-league / the ctx rebuild path: ``_call`` serves
+    league payloads from ``_CACHE`` for the per-method TTL (rosters /
+    trades 300s, scoreboard 600s default, standings 1800s, rules /
+    draft board 3600s) and nothing evicted them, so an explicit Refresh
+    Data could silently serve up-to-30-minute-old standings even though
+    the league context rebuilt around it.
+
+    Scoped: only entries keyed to THIS league are evicted -- ``_CACHE``
+    / ``_FAIL_CACHE`` keys are (method, league_id, season, ...) and
+    ``_TX_BY_WEEK`` keys are (league_id, season, ...) -- never a global
+    flush; unrelated leagues keep their cached payloads. Seasonless
+    ``_CACHE`` entries (season slot 0, the ``_NO_SEASON`` methods) are
+    the league's across seasons and are evicted with it. The player
+    crosswalk (``_XWALK``) is an ID mapping, not league payload data,
+    and is kept. ``league_id=None`` clears all three caches (tests /
+    ops only).
+    """
+    if league_id is None:
+        _CACHE.clear()
+        _FAIL_CACHE.clear()
+        _TX_BY_WEEK.clear()
+        return
+    lid = str(league_id)
+    season_i: Optional[int] = None
+    if season is not None:
+        try:
+            season_i = int(season)
+        except (TypeError, ValueError):
+            season_i = None
+    for cache in (_CACHE, _FAIL_CACHE):
+        drop = []
+        for key in list(cache):
+            if len(key) < 3 or str(key[1]) != lid:
+                continue
+            if season_i is not None:
+                try:
+                    if int(key[2]) not in (season_i, 0):
+                        continue
+                except (TypeError, ValueError):
+                    continue
+            drop.append(key)
+        for key in drop:
+            cache.pop(key, None)
+    drop = []
+    for key in list(_TX_BY_WEEK):
+        if len(key) < 2 or str(key[0]) != lid:
+            continue
+        if season_i is not None:
+            try:
+                if int(key[1]) != season_i:
+                    continue
+            except (TypeError, ValueError):
+                continue
+        drop.append(key)
+    for key in drop:
+        _TX_BY_WEEK.pop(key, None)
+
+
 def _optional_fail_key(auth: Optional[str]) -> str:
     return auth or ""
 

@@ -720,6 +720,38 @@ def _clear_yahoo_request_state() -> None:
         _season_key_map.clear()
 
 
+def clear_yahoo_league_caches(league_id: Optional[str] = None) -> None:
+    """Drop cached Yahoo API payloads so the next fetch is live.
+
+    Call from refresh-league / the ctx rebuild path: ``_yahoo_get`` serves
+    every league payload from the per-process ``_api_cache`` for up to
+    ``_API_CACHE_TTL`` (300s), and nothing evicted it, so an explicit
+    Refresh Data could silently serve up-to-5-minute-old Yahoo data even
+    though the league context rebuilt around it.
+
+    Scoped: only entries whose URL carries THIS league's key are evicted
+    (bare league ids are compared, so the room matches under any season's
+    game key) -- never a global flush; unrelated leagues keep their
+    cached payloads. The key-resolution maps (``_league_key_map`` /
+    ``_season_key_map``) and the not-a-member hint (``_yahoo_no_access``)
+    are not payload data and are kept, mirroring how the ESPN clearer
+    keeps its denied hints. ``league_id=None`` clears the whole payload
+    cache (tests / ops only).
+    """
+    with _api_cache_lock:
+        if league_id is None:
+            _api_cache.clear()
+            return
+        bare = _bare_yahoo_id(league_id)
+        drop = [
+            key for key in _api_cache
+            if _league_key_from_yahoo_path(key)
+            and _bare_yahoo_id(_league_key_from_yahoo_path(key)) == bare
+        ]
+        for key in drop:
+            _api_cache.pop(key, None)
+
+
 def _league_key_from_yahoo_path(path: str) -> str:
     hit = _LEAGUE_PATH_RE.search(path or "")
     return hit.group(1) if hit else ""
