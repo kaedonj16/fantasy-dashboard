@@ -13,7 +13,8 @@ The cross-positional rank is BEST-OF, not a blend (Kaedon ruling):
 the better of the player's 1QB and SF overall ranks, so a player who
 is super valuable in Superflex is still a valuable asset in 1QB.
 Under best-of, Caleb Williams and Brock Purdy are Blue Chip and
-C.J. Stroud and Jordan Love are Centerpiece.
+Jordan Love is Centerpiece; C.J. Stroud joined Blue Chip when
+the best-of cap widened to 26 (Dec 2026 error-hunt cleanup).
 
 Pick rules under test: a pick's category comes from the expected
 rookie at the slot; when the expected player is in the classified
@@ -246,9 +247,28 @@ def test_category_counts_match_the_settled_snapshot(classified):
     # WR is back-end starter production, not cornerstone
     # production; each lands on the starter / upside tier his
     # remaining profile earns.
+    # Sample floors + Blue Chip cap (error-hunt cleanup, Dec
+    # 2026): the healthy-rank floor, the decline sample floor
+    # and the missing-roleq reweight cannot move this fixture --
+    # the prototype rows carry no games_h / games_pri_h /
+    # ppg_decay_h, so every sample reads unmeasured and stands.
+    # Two movers, both traced:
+    # - C.J. Stroud Centerpiece -> Blue Chip on the widened
+    #   best-of cap (24 -> 26): on these Dec 11 inputs he is a
+    #   QB5 print with 94.2 insulation at best-of rank 26, the
+    #   exact shape the cap widening names. (On the live pool
+    #   the same widening admits Jordan Love only; the fixture
+    #   is a different, older pool where Stroud's print was
+    #   stronger.)
+    # - Terrance Ferguson Next Wave -> On the Rise on the
+    #   insulation PPG leg's healthy substitution: 10 missed
+    #   games, so his healthy percentile (not the raw one his
+    #   missed games depressed) carries the leg, 53.8 -> 58.6,
+    #   across On the Rise's 58 insulation line -- the find-8
+    #   shape, measured on the fixture itself.
     assert counts == {
-        "Blue Chip": 13, "Centerpiece": 30, "On the Rise": 13,
-        "Next Wave": 10, "Locked-In Starter": 14, "Final Window": 13,
+        "Blue Chip": 14, "Centerpiece": 29, "On the Rise": 14,
+        "Next Wave": 9, "Locked-In Starter": 14, "Final Window": 13,
         "Fading Star": 7, "Fading Asset": 31, "Reliable Depth": 45,
         "Next Man Up": 16, "Stash": 28, "Roster Fringe": 44,
     }
@@ -261,7 +281,12 @@ def test_best_of_rank_lands_the_superflex_qbs(classified):
     # ranks alone would leave them a tier lower under a 50/50 blend).
     assert got["Caleb Williams"] == "Blue Chip"
     assert got["Brock Purdy"] == "Blue Chip"
-    assert got["C.J. Stroud"] == "Centerpiece"
+    # Stroud is Blue Chip since the best-of cap widened to 26
+    # (Dec 2026 error-hunt cleanup): QB5 print, 94.2 insulation,
+    # best-of rank exactly 26 on these inputs. Love stays
+    # Centerpiece: his rank (23) was never the blocker -- his
+    # PPG rank (7) fails the top-6 production leg.
+    assert got["C.J. Stroud"] == "Blue Chip"
     assert got["Jordan Love"] == "Centerpiece"
 
 
@@ -1383,6 +1408,217 @@ def test_centerpiece_sustained_print_and_top_producer_band():
     assert got["Target"] == "Centerpiece"
 
 
+# --------------------------------------- error-hunt cleanup bundle
+# Sample floors, missing-as-unknown role quality, the insulation
+# PPG leg's healthy substitution, and the Blue Chip cap (Dec
+# 2026). The Dec 11 fixture rows carry no games fields, so these
+# legs are pinned on synthetic rows like the bundles above.
+
+def test_healthy_rank_needs_three_healthy_games():
+    # The Dart mirage: one healthy game at a huge PPG would top
+    # the healthy ranking and, through the LIS substitution,
+    # lock in a player whose raw rank is nowhere near the band.
+    # At 2 healthy games the healthy read does not exist; at 3
+    # it does (the Lamar preservation: his LIS rests on exactly
+    # a 3-game healthy sample).
+    rb_hi = [_row(id=f"h{i}", name=f"H{i}", position="RB", age=28.0,
+                  value=1000.0 + i, value_sf=1000.0 + i,
+                  value_rank=90, ppg=20.0, ppg_rank=90, ppg26_h=18.0,
+                  games_h=10)
+             for i in range(25)]
+    rb_lo = [_row(id=f"l{i}", name=f"L{i}", position="RB", age=28.0,
+                  value=900.0 + i, value_sf=900.0 + i, value_rank=90,
+                  ppg=4.0, ppg_rank=90, ppg26_h=5.0, games_h=10)
+             for i in range(20)]
+    base = dict(position="RB", age=25.0, value=300.0, value_sf=300.0,
+                value_rank=10, ppg=11.0, ppg_rank=46, ppg26_h=26.0,
+                starter_seasons_prior=2, ppg_games=7,
+                inj_detail={"2026": {"missed": list(range(1, 11))}})
+    # 26.0 healthy PPG would rank 1st of this ballast -- but on
+    # 2 healthy games there is no healthy rank to substitute,
+    # so the raw rank (46, outside the RB band of 30) is the
+    # read and he is depth.
+    got = _classify(rb_hi + rb_lo + [_row(games_h=2, **base)])
+    assert got["Target"] == "Reliable Depth"
+    # At exactly 3 healthy games the rank exists (his 26.0 tops
+    # the ballast, so it is 1st) and the substitution locks
+    # him in.
+    got = _classify(rb_hi + rb_lo + [_row(games_h=3, **base)])
+    assert got["Target"] == "Locked-In Starter"
+    # Unmeasured sample (no games_h on the row) reads as
+    # unknown, never as below the floor: the rank stands.
+    got = _classify(rb_hi + rb_lo + [_row(**base)])
+    assert got["Target"] == "Locked-In Starter"
+
+
+def test_decline_verdict_needs_four_healthy_games():
+    # The verdict is a ratio of two season means; below 4
+    # healthy games on a measured sample it reads unknown, not
+    # decline, on either side of the ratio.
+    assert vc._perf_declining({"ppg_decay_h": -30.0, "games_h": 3}) \
+        is False
+    assert vc._perf_declining({"ppg_decay_h": -30.0, "games_h": 4}) \
+        is True
+    assert vc._perf_declining({"ppg_decay_h": -30.0, "games_h": 9,
+                               "games_pri_h": 3}) is False
+    assert vc._perf_declining({"ppg_decay_h": -30.0, "games_h": 9,
+                               "games_pri_h": 4}) is True
+    # Unmeasured samples never void the verdict (prototype rows
+    # carry no games fields at all).
+    assert vc._perf_declining({"ppg_decay_h": -30.0}) is True
+    assert vc._perf_declining({"ppg_decay_h": -5.0, "games_h": 9}) \
+        is False
+
+
+def test_missing_role_quality_reweights_insulation_not_invents_40():
+    # One QB alone in his pool: _ppg_pct is 100 by construction,
+    # age score 96.875 at 25, stability 100 on flat inputs,
+    # tenure 45 on zero prior seasons.
+    base = dict(position="QB", age=25.0, value=100.0, value_sf=100.0,
+                value_rank=60, ppg=20.0, ppg_rank=10, ppg26_h=None,
+                starter_seasons_prior=0)
+    out = vc.compute_player_categories(
+        [_row(roleq_pct=None, **base)], season_key="2026")
+    # (0.30*96.875 + 0.25*100 + 0.15*100 + 0.10*45) / 0.80
+    assert out[0]["insulation"] == 92.0
+    # A measured role counts as itself -- even a 0, which the
+    # old `or 40` silently upgraded to the invented default.
+    out = vc.compute_player_categories(
+        [_row(roleq_pct=0.0, **base)], season_key="2026")
+    assert out[0]["insulation"] == 73.6
+    out = vc.compute_player_categories(
+        [_row(roleq_pct=40.0, **base)], season_key="2026")
+    assert out[0]["insulation"] == 81.6
+
+
+def test_insulation_ppg_leg_substitutes_the_healthy_sample():
+    # Five QBs: the target's raw PPG (15.0) sits 4th of 5 (raw
+    # percentile 25) while his healthy PPG (30.0) tops the pool
+    # (healthy percentile 100). The other legs are held equal,
+    # so the insulation gap between the variants is exactly the
+    # PPG leg's substitution: 0.25 * (100 - 25) = 18.75.
+    fillers = [_row(id=f"q{i}", name=f"Q{i}", position="QB",
+                    age=28.0, value=10.0, value_sf=10.0,
+                    value_rank=90, ppg=ppg, ppg_rank=90,
+                    ppg26_h=h, games_h=10)
+               for i, (ppg, h) in enumerate(
+                   [(20.0, 19.0), (18.0, 17.0), (16.0, 13.0),
+                    (14.0, 12.0)])]
+    base = dict(position="QB", age=28.0, value=100.0, value_sf=100.0,
+                value_rank=20, ppg=15.0, ppg_rank=20, ppg26_h=30.0,
+                roleq_pct=50.0, starter_seasons_prior=2,
+                inj_detail={"2026": {"missed": [1, 2, 3]}})
+
+    def _ins(**kw):
+        out = vc.compute_player_categories(
+            fillers + [_row(**{**base, **kw})], season_key="2026")
+        return {p["name"]: p["insulation"] for p in out}["Target"]
+
+    # Missed >= 3 with a real healthy sample: substitution.
+    assert abs(_ins(games_h=8) - _ins(games_h=1) - 18.75) < 0.2
+    # The Dart guard: on ONE healthy game there is no healthy
+    # percentile, so nothing substitutes -- his insulation is
+    # the raw-read number, identical to a no-healthy-PPG row.
+    out = vc.compute_player_categories(
+        fillers + [_row(**{**base, "games_h": 1, "ppg26_h": None})],
+        season_key="2026")
+    raw_only = {p["name"]: p["insulation"] for p in out}["Target"]
+    assert _ins(games_h=1) == raw_only
+    # And without the injury sample (missed < 3) the raw read
+    # stands however good the healthy sample is.
+    out = vc.compute_player_categories(
+        fillers + [_row(**{**base, "games_h": 8,
+                           "inj_detail": {"2026": {"missed": [1]}}})],
+        season_key="2026")
+    assert {p["name"]: p["insulation"] for p in out}["Target"] \
+        == raw_only
+
+
+def test_blue_chip_cap_admits_bovr_25_and_26_not_27():
+    # A top-6 producer with elite insulation: the only leg in
+    # question is the best-of overall-rank cap. Fillers above
+    # him set his best-of rank exactly.
+    def _target(n_above):
+        fillers = [_row(id=f"f{i}", name=f"F{i}", position="RB",
+                        age=30.0, value=200.0 + i, value_sf=200.0 + i,
+                        value_rank=90, ppg=5.0, ppg_rank=90)
+                   for i in range(n_above)]
+        t = _row(position="QB", age=28.0, value=100.0,
+                 value_sf=100.0, value_rank=5, ppg=24.0, ppg_rank=5,
+                 roleq_pct=90.0, starter_seasons_prior=3)
+        return _classify(fillers + [t])["Target"]
+
+    assert _target(24) == "Blue Chip"   # best-of rank 25
+    assert _target(25) == "Blue Chip"   # best-of rank 26
+    assert _target(26) == "Centerpiece"  # 27: the cap still binds
+
+
+def test_build_around_tiers_require_holding_the_job():
+    # The Kyler Murray shape (Kaedon ruling, Dec 2026): elite
+    # price / production / insulation reads, but the chart says
+    # he lost the job -- third QB on his team, active, no injury
+    # designation. Build-around tiers are closed to him; he
+    # falls through to the starter tier his profile earns.
+    fillers = [_row(id=f"f{i}", name=f"F{i}", position="RB",
+                    age=30.0, value=200.0 + i, value_sf=200.0 + i,
+                    value_rank=90, ppg=5.0, ppg_rank=90)
+               for i in range(24)]
+    base = dict(position="QB", age=28.0, value=100.0, value_sf=100.0,
+                value_rank=5, ppg=24.0, ppg_rank=5, roleq_pct=90.0,
+                starter_seasons_prior=3)
+
+    def _target(**depth):
+        return _classify(fillers + [_row(**{**base, **depth})])["Target"]
+
+    assert _target() == "Blue Chip"  # no chart data: gate silent
+    assert _target(depth_order=1) == "Blue Chip"  # he is the starter
+    # The Maye shape: demoted on the chart (QB3) but designated
+    # Out -- the job is waiting for him, the gate reads job
+    # loss, not availability, and does not fire.
+    assert _target(depth_order=3, depth_inj="Out") == "Blue Chip"
+    assert _target(depth_order=3, depth_inj="IR") == "Blue Chip"
+    # Healthy and third on the chart: blocked from Blue Chip
+    # AND Centerpiece, lands on his production.
+    assert _target(depth_order=3) == "Locked-In Starter"
+    assert _target(depth_order=2) == "Locked-In Starter"
+
+
+def test_starter_gate_covers_the_centerpiece_bands_and_redirect():
+    # The bands path: a QB priced into the ins >= 75 / bovr <= 35
+    # band with a top-12 print is a Centerpiece -- unless the
+    # chart says he is a healthy backup.
+    fillers = [_row(id=f"f{i}", name=f"F{i}", position="RB",
+                    age=30.0, value=200.0 + i, value_sf=200.0 + i,
+                    value_rank=90, ppg=5.0, ppg_rank=90)
+               for i in range(29)]
+    base = dict(position="QB", age=28.0, value=100.0, value_sf=100.0,
+                value_rank=20, ppg=22.0, ppg_rank=10, roleq_pct=90.0,
+                starter_seasons_prior=3)
+    got = _classify(fillers + [_row(**base)])
+    assert got["Target"] == "Centerpiece"  # best-of rank 30
+    got = _classify(fillers + [_row(depth_order=2, **base)])
+    assert got["Target"] not in ("Blue Chip", "Centerpiece")
+    # The On the Rise redirect path: a proven riser the redirect
+    # would promote to Centerpiece stays On the Rise when the
+    # chart says he is a healthy WR4.
+    wr_fill = [_row(id=f"w{i}", name=f"W{i}", position="WR",
+                    age=30.0, value=200.0 + i, value_sf=200.0 + i,
+                    value_rank=90, ppg=8.0, ppg_rank=90,
+                    ppg_pri_h=10.0)
+               for i in range(55)]
+    riser = dict(position="WR", age=26.0, value=100.0, value_sf=100.0,
+                 value_rank=20, ppg=15.0, ppg_rank=20, ppg_pri_h=20.0,
+                 chg90=20.0, roleq_pct=90.0, starter_seasons_prior=1)
+    got = _classify(wr_fill + [_row(**riser)])
+    assert got["Target"] == "Centerpiece"
+    got = _classify(wr_fill + [_row(depth_order=4, **riser)])
+    assert got["Target"] == "On the Rise"
+    # A WR3 is a starter (three-wide base): the gate's line is
+    # the starting slots, not the top of the chart.
+    got = _classify(wr_fill + [_row(depth_order=3, **riser)])
+    assert got["Target"] == "Centerpiece"
+
+
 # ------------------------------------------------------- storage / loader
 class _FakeCursor:
     def __init__(self, rows):
@@ -1717,3 +1953,104 @@ def test_fading_star_cannot_stand_on_an_empty_healthy_sample():
     # Star, exactly as the Dec 11 reproduction has it.
     got = _classify(_fillers() + wr_pool + [_row(**base)])
     assert got["Target"] == "Fading Star"
+    # With his peak plumbed (peak_bovr: a top-23 overall price
+    # at his best, 68 spots above where the heavier ballast
+    # now prices him), the peak floor returns the production
+    # row to Fading Star -- on the fall from the peak, not on
+    # the voided verdict (Kaedon ruling, Dec 2026: a player
+    # who held an elite peak and fell this far is a fading
+    # label, never Roster Fringe). The decline test itself is
+    # untouched: the verdict above still reads unknown.
+    got = _classify(_fillers(90) + wr_pool
+                    + [_row(ppg_decay_h=None, peak_bovr=23,
+                            val_inj_explained=True, **base)])
+    assert got["Target"] == "Fading Star"
+
+
+def test_peak_floor_routes_a_price_only_fall_to_fading_asset():
+    # The peak floor's other route: the price fell out of an
+    # elite peak (top-23 overall at his best, ~91st now) but
+    # the production still reads at a usable level (PPG rank
+    # 42, the edge of the WR starter band) -- a Fading Asset,
+    # not a Fading Star, and never Roster Fringe. The decline
+    # verdict is unmeasured (production row, decay None), so
+    # neither classic fading leg can fire; the positional
+    # value rank (60) keeps Reliable Depth's legs from
+    # reaching him first.
+    t = _row(position="WR", age=29.0, value=299.0, value_rank=60,
+             ppg=12.0, ppg_rank=42, ppg26_h=None, roleq_pct=70.0,
+             off_peak=-55.0, chg180=-40.0, chg90=-40.0,
+             fam_decay_n=7, starter_seasons_prior=6, ppg_games=4,
+             ppg_decay_h=None, val_inj_explained=True, peak_bovr=23)
+    got = _classify(_fillers(90) + [t])
+    assert got["Target"] == "Fading Asset"
+
+
+def test_peak_floor_spares_a_recovered_top_producer():
+    # The guard the other way: the same elite peak and the
+    # same price fall, but his CURRENT production is back
+    # inside the top-producer band (PPG rank 15 at WR).
+    # Reliable Depth's production override reaches him
+    # (top-55 PPG over 8 games) before the floor is ever
+    # consulted -- a tier earned on current evidence stands,
+    # and the floor only relabels the fall-through.
+    t = _row(position="WR", age=29.0, value=299.0, value_rank=60,
+             ppg=16.0, ppg_rank=15, ppg26_h=None, roleq_pct=70.0,
+             off_peak=-55.0, chg180=-40.0, chg90=-40.0,
+             fam_decay_n=7, starter_seasons_prior=6, ppg_games=8,
+             ppg_decay_h=None, val_inj_explained=True, peak_bovr=23)
+    got = _classify(_fillers(90) + [t])
+    assert got["Target"] == "Reliable Depth"
+
+
+def test_peak_floor_needs_a_peak():
+    # A player who never held an elite peak takes the plain
+    # fall-through: the same collapsed line as the Brown
+    # shape with a peak outside the elite band (90th at his
+    # best) is Roster Fringe -- Fringe is for players who
+    # never were anything, and he never was.
+    t = _row(position="WR", age=29.0, value=299.0, value_rank=32,
+             ppg=6.0, ppg_rank=90, ppg26_h=None, roleq_pct=70.0,
+             off_peak=-55.0, chg180=-40.0, chg90=-40.0,
+             fam_decay_n=7, starter_seasons_prior=6, ppg_games=4,
+             ppg_decay_h=None, val_inj_explained=True, peak_bovr=90)
+    got = _classify(_fillers(90) + [t])
+    assert got["Target"] == "Roster Fringe"
+
+
+def test_reliable_depth_history_only_track_needs_current_value():
+    # Kaedon ruling (Dec 2026): history cannot promote a
+    # player with no current value. The Garoppolo shape: 3
+    # counted starter seasons, zero current games, no
+    # measured production, priced 251st overall by the
+    # ballast -- the prior-starter track leg alone cannot
+    # lift him into Reliable Depth.
+    base = dict(position="QB", age=34.0, value=40.0, value_sf=40.0,
+                value_rank=45, ppg=None, ppg_rank=None,
+                roleq_pct=55.0, starter_seasons_prior=3,
+                ppg_games=0)
+    got = _classify(_fillers(250) + [_row(**base)])
+    assert got["Target"] == "Roster Fringe"
+    # The identical history priced like an asset (151st
+    # overall) keeps the promotion: the floor severs
+    # history-only promotions past the rosterable-value
+    # cliff, not the track leg itself.
+    got = _classify(_fillers(150) + [_row(**base)])
+    assert got["Target"] == "Reliable Depth"
+    # The Rush shape: a single prior season, 2 token games,
+    # no measured production, priced past the cliff.
+    rush = dict(base, age=33.0, value=74.0, value_sf=74.0,
+                value_rank=48, starter_seasons_prior=1, ppg_games=2)
+    got = _classify(_fillers(250) + [_row(**rush)])
+    assert got["Target"] == "Roster Fringe"
+    # The Pickett shape survives: his track is also history
+    # (3 games, a sub-150 price), but he is priced inside the
+    # cliff and carries a measured current PPG rank -- a
+    # backup with a pulse, which is what the track leg is
+    # for.
+    pickett = dict(position="QB", age=28.0, value=106.0,
+                   value_sf=106.0, value_rank=40, ppg=9.0,
+                   ppg_rank=53, roleq_pct=50.0,
+                   starter_seasons_prior=2, ppg_games=3)
+    got = _classify(_fillers(170) + [_row(**pickett)])
+    assert got["Target"] == "Reliable Depth"

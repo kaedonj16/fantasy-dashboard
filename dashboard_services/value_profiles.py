@@ -453,6 +453,58 @@ def build_features(pool, raw, payload_by_id, inj_data, *, value_key="value_1qb")
             for i, p in enumerate(ranked):
                 rank_at[p["id"]][d] = i + 1
 
+    # Best-of OVERALL value rank at each sampled date, both
+    # formats, LOCF: each player's peak standing over the stored
+    # history (peak_bovr), the input the value categories' peak
+    # floor reads. The series are built from the history rows'
+    # own format fields, not value_key -- the peak read is
+    # best-of by design, like the classifier's current rank, so
+    # it is the same whichever format this run is scoring.
+    # Ranks are computed over this run's pool, the universe
+    # every rank in this module is read against.
+    def _series_for(key, fallback=None):
+        out = {}
+        for p in pool:
+            hist = (raw[p["id"]].get("vh") or {}).get("history") or []
+            s = {}
+            for r in hist:
+                v = r.get(key)
+                if v is None and fallback:
+                    v = r.get(fallback)
+                if v is not None:
+                    s[r["as_of_date"]] = fnum(v)
+            out[p["id"]] = s
+        return out
+
+    def _locf_all(s):
+        out, last_v, keys, ki = {}, None, sorted(s.keys()), 0
+        for d in sampled:
+            while ki < len(keys) and keys[ki] <= d:
+                last_v = s[keys[ki]]
+                ki += 1
+            out[d] = last_v
+        return out
+
+    _peak_locf = [
+        {p["id"]: _locf_all(s[p["id"]]) for p in pool}
+        for s in (_series_for("value_1qb", "value"),
+                  _series_for("value_sf"))
+    ]
+    peak_bovr = {}
+    for d in sampled:
+        for vals in _peak_locf:
+            members = [p for p in pool if vals[p["id"]][d]]
+            ranked = sorted(
+                members,
+                key=lambda p: (vals[p["id"]][d],
+                               fnum(p.get("value")) or 0.0,
+                               str(p.get("name") or ""), str(p["id"])),
+                reverse=True)
+            for i, p in enumerate(ranked):
+                pid = p["id"]
+                if pid not in peak_bovr or i + 1 < peak_bovr[pid]:
+                    peak_bovr[pid] = i + 1
+
     y, m, dd = map(int, latest.split("-"))
     latest_date = date(y, m, dd)
 
@@ -571,6 +623,8 @@ def build_features(pool, raw, payload_by_id, inj_data, *, value_key="value_1qb")
 
         games = len([w for w in wk_h if fnum(w.get("ppr_pts")) is not None])
         games_raw = len([w for w in wk if fnum(w.get("ppr_pts")) is not None])
+        games_pri_h = len([w for w in wk25_h
+                           if fnum(w.get("ppr_pts")) is not None])
         pts = [fnum(w.get("ppr_pts")) for w in wk_h]
         ppg_w = mean(pts)
         cv = (std(pts) / ppg_w) if (std(pts) is not None and ppg_w) else None
@@ -820,7 +874,7 @@ def build_features(pool, raw, payload_by_id, inj_data, *, value_key="value_1qb")
             ppg_pct=ppg_pct.get(pid), ppg=fnum(p.get("ppg")),
             ppg_games=fnum(p.get("ppg_games")),
             hist_days=hist_days, chg30=chg(v30), chg90=chg(v90), chg180=chg(v180),
-            val_90d_ago=v90,
+            val_90d_ago=v90, peak_bovr=peak_bovr.get(pid),
             peak=peak, off_peak=(100.0 * (cur - peak) / peak) if (peak and cur is not None) else None,
             vol180=std(wpcts), best_rank=min(ranks180) if ranks180 else None,
             sustain_top6=(sum(1 for r in ranks180 if r <= 6) / len(ranks180)) if ranks180 else None,
@@ -833,7 +887,8 @@ def build_features(pool, raw, payload_by_id, inj_data, *, value_key="value_1qb")
             xfp_tr=xfp_tr, ppg_tr=ppg_tr, opp_tr=opp_tr,
             xfp_g=xfp_g, fpoe_g=fpoe_g, season_opp=season_opp, uay_g=uay,
             due_h1=due_h1, due_h2=due_h2,
-            games_raw=games_raw, season_opp_h=season_opp_h,
+            games_raw=games_raw, games_pri_h=games_pri_h,
+            season_opp_h=season_opp_h,
             ppg_cur_raw=agg_cur_raw["ppg"], ppg_cur_h=agg_cur_h["ppg"],
             tot_cur_raw=sum(v for v in (fnum(w.get("ppr_pts")) for w in wk) if v is not None),
             tot_cur_h=sum(v for v in (fnum(w.get("ppr_pts")) for w in wk_h) if v is not None),
@@ -2144,10 +2199,12 @@ def run_pool(pool, payload_by_id, raw, inj_data, *, value_key="value_1qb"):
             ppg_cur_h=f.get("ppg_cur_h"), ppg_pri_h=f.get("ppg_pri_h"), ppg_cur_raw=f.get("ppg_cur_raw"),
             ppg_decay_h=f.get("ppg_decay_h"), snap_h=f.get("snap_h"), snap_pri_h=f.get("snap_pri_h"),
             season_opp_h=f.get("season_opp_h"), games_h=f.get("games"),
+            games_pri_h=f.get("games_pri_h"),
             games_raw=f.get("games_raw"), tot_cur_raw=f.get("tot_cur_raw"), tot_cur_h=f.get("tot_cur_h"),
             val_inj_explained=f.get("val_inj_explained"), val_inj_note=f.get("val_inj_note"),
             val_inj_drop=f.get("val_inj_drop"), val_post_chg=f.get("val_post_chg"),
             val_inj_frac=f.get("val_inj_frac"), hist_days=f.get("hist_days"),
+            peak_bovr=f.get("peak_bovr"),
             prod_rank_h=f.get("prod_rank_h"), prod_pct_h=f.get("prod_pct_h"),
             recent_pct_h=f.get("recent_pct_h"), por_h=f.get("por_h"),
             prod_rank_raw=f.get("prod_rank_raw"), prod_pct_raw=f.get("prod_pct_raw"),

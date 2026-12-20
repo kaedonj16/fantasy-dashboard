@@ -235,6 +235,138 @@ _FS_VR_CAP = {"QB": 30, "TE": 30, "RB": 45, "WR": 45}
 # and TE (a TE13-QB14 value rank is a QB2/TE2 price, and the
 # old arms admitted it at vr <= 24 / vr <= 30).
 _LIS_STARTER_BAND = {"QB": 12, "RB": 30, "WR": 42, "TE": 12}
+# Blue Chip's best-of overall-rank cap (Dec 2026): the tier is
+# the untouchable core, so the price line is tight -- but a
+# top-6 producer with elite insulation sitting at overall 25-26
+# is indistinguishable from one at 24, and a cap there stranded
+# exactly that shape (the Jordan Love print: QB6, insulation
+# 88.9, best-of rank 25). The cap is 26: at the live pool it
+# admits Love and nobody else (the next name at the line,
+# London at 26, fails the production leg regardless).
+_BC_BOVR_CAP = 26
+# Healthy-sample floors (Dec 2026 error hunt): the classifier's
+# healthy-sample rank / percentile is computed over the rows
+# carrying a healthy PPG, and until now ANY sample counted --
+# one healthy game made Jaxson Dart the #1 healthy QB in the
+# pool, and a 2-game sample carried Terrance Ferguson's Next
+# Wave flash. A healthy rank exists only on a measured sample
+# of at least _HEALTHY_MIN_GAMES healthy games -- 3, matching
+# the payload raw rank's own >= 3 games floor, and set there
+# deliberately: Lamar Jackson's Locked-In Starter rests on a
+# healthy rank from exactly 3 healthy games, a label Kaedon
+# has ruled correct, so the floor voids the 1-2 game mirages
+# without touching it. Rows carrying no healthy-games evidence
+# at all (the Dec 11 prototype rows) read as unknown sample,
+# never as below the floor, as everywhere else in this file.
+_HEALTHY_MIN_GAMES = 3
+# The decline verdict's sample floor (same hunt): ppg_decay_h
+# is a ratio of two season means, and it fired on whatever
+# sample existed -- 27 verdicts in the live pool sit on <= 4
+# current healthy games, including an armed "declining" flag
+# on a 2-game sample (the Achane shape). Below
+# _DECLINE_MIN_GAMES_H healthy games on either sample (where
+# the plumbing exposes the count), the verdict reads unknown,
+# not decline: the test judges performance in games played,
+# and a sub-4-game sample is not evidence of anything. 4
+# mirrors run_pool's healthy floor for its own healthy rank.
+_DECLINE_MIN_GAMES_H = 4
+# The peak floor (Kaedon ruling, Dec 2026): Roster Fringe is
+# for players who never were anything. A player who once held
+# an elite peak -- a best-of overall value rank inside
+# _PEAK_FLOOR_BOVR over his stored history (peak_bovr, built
+# in value_profiles.build_features from the same value-history
+# series the stability leg reads) -- and has since fallen
+# materially (his current best-of rank at least
+# _PEAK_FLOOR_DROP spots below that peak) cannot classify
+# below the fading tiers: the label has to describe the fall
+# from the peak, and it must not depend on the healthy-sample
+# decline verdict being measurable -- the verdict judges the
+# current sample, and a star whose healthy sample is empty
+# (the A.J. Brown shape: every appearance an Exit/Return
+# week, the decline test reading unknown, the fall-through
+# landing him in Fringe at PPG rank 86 after a top-23 overall
+# peak) has no verdict for the fading legs to stand on, while
+# the fall itself is measured fact. The elite line is
+# Centerpiece's outer price band (50): a top-50 overall price
+# is a core asset, and a fall of 40+ ranks out of it is not a
+# dip. The floor sits late in the cascade (after Reliable
+# Depth): a former-peak player whose current read earns a
+# starter or depth tier on current evidence keeps it -- the
+# floor only rescues the fall-through to Stash / Roster
+# Fringe, and a price that actually recovered fails the fall
+# test itself, so a recovered dip is never relabeled.
+# Routing follows the evidence: a production
+# fall (current PPG rank beyond the starter band) is Fading
+# Star; a price fall with production still at a usable level
+# is Fading Asset. Rows carrying no peak_bovr (the Dec 11
+# prototype rows) read as never-peaked: unknown, not fallen.
+_PEAK_FLOOR_BOVR = 50
+_PEAK_FLOOR_DROP = 40
+# The current-value floor on history-only track records
+# (Kaedon ruling, Dec 2026): history cannot promote a player
+# with no current value. Reliable Depth's track leg accepts a
+# prior starter season as a standalone track record, which --
+# once the career tenure count read history honestly --
+# resurrected a zero-value backup who has barely played in
+# years (the Garoppolo shape: 3 counted starter seasons, 0
+# current games, best-of rank 368) into a depth label. When
+# the ONLY track evidence is that history (no current-season
+# games at the tier's own 4-game line, no current price /
+# production arm), the promotion additionally requires a
+# current best-of rank inside _RD_HIST_BOVR_CAP. The line is
+# where the pool's rosterable value actually ends: the
+# history-only depth population breaks cleanly there -- the
+# deepest survivor (Pickett, 175: three current games and a
+# measured PPG rank behind the history) sits inside it, the
+# pure names (Rush 260, Dalton 320, Garoppolo 368) sit past
+# it, and a best-of rank of 200 is roughly the last spot
+# whose best-format value still reads ~100 points. A player
+# with real current value or a real current role never sees
+# this floor; it severs history-only promotions only.
+_RD_HIST_BOVR_CAP = 200
+
+
+def _healthy_sample_ok(r):
+    """True when the row's healthy sample may carry a rank /
+    percentile: either the sample is unmeasured (no games_h on
+    the row -- unknown, not small) or it clears the floor."""
+    g = r.get("games_h")
+    return g is None or g >= _HEALTHY_MIN_GAMES
+
+
+# The build-around tiers' starter gate (Kaedon ruling, Dec
+# 2026): Blue Chip and Centerpiece are build-around labels,
+# and a player who is not currently a starter on his own
+# team's depth chart cannot hold one, whatever his price,
+# production or insulation says -- a build-around must
+# actually hold the job (the Kyler Murray shape: a former
+# QB1 now third on Minnesota's chart, active with no injury
+# designation; the job is gone, and an insulation rebound
+# cannot make him a cornerstone). The gate reads JOB LOSS,
+# never availability: Sleeper's chart demotes injured players
+# while they are out (Drake Maye reads QB3 on New England's
+# chart while designated Out, Puka Nacua WR8 while on IR --
+# their jobs are waiting for them), so ANY current injury
+# designation exempts the player outright, and the gate fires
+# only on a healthy player sitting beyond his position's
+# starting line (QB 1, RB 2, WR 3, TE 2: the slots that
+# actually start, so a committee co-lead or a WR2/WR3 is a
+# starter, not a catch). Unknown chart -- no Sleeper row, no
+# team, unplumbed rows -- reads as no evidence and never
+# fires, as everywhere else in this file.
+_STARTER_LINE = {"QB": 1, "RB": 2, "WR": 3, "TE": 2}
+
+
+def _lost_his_job(r):
+    """True when the depth chart says the player lost his job:
+    a measured depth order beyond his position's starting line
+    with no current injury designation to explain it."""
+    order = r.get("depth_order")
+    if order is None or r.get("depth_inj"):
+        return False
+    return order > _STARTER_LINE.get(r["position"], 1)
+
+
 # Final Window's production bar (Kaedon, Dec 2026): the label
 # means STILL producing at a high level, so production is a
 # hard bar on EVERY entry arm, not a percentile read with an
@@ -264,7 +396,13 @@ def _flash(r):
     h, p = r.get("ppg26_h"), r.get("ppg")
     if h is not None and p and h >= p * 1.25 and h >= 6:
         return True
-    if (r.get("roleq_pct") or 0) >= 60:
+    # Missing role quality is no evidence, not a zero: the leg
+    # simply does not speak for a player with no measured role
+    # (the same missing-as-unknown read the insulation composite
+    # makes -- the two used to invent different defaults, 0 here
+    # and a flat 40 there, for the one missing input).
+    rq = r.get("roleq_pct")
+    if rq is not None and rq >= 60:
         return True
     rc, pc = r.get("recent_cur_h"), r.get("ppg_cur_h")
     if rc is not None and pc and rc >= pc * 1.2 and rc >= 6:
@@ -303,9 +441,24 @@ def _perf_declining(r):
     injury-explained guard below covers the same doctrine on
     the fallback path itself: a slide the codebase's own injury
     layer attributes to a documented spell is a circumstance,
-    not a decline verdict."""
+    not a decline verdict.
+
+    Sample floor (Dec 2026 error hunt): the verdict needs a real
+    sample on the side it judges. A measured current healthy
+    sample under _DECLINE_MIN_GAMES_H games voids the verdict on
+    either path (both judge the current healthy sample), and a
+    measured prior healthy sample under the floor voids the
+    primary read, which is the one that consumes it. Unmeasured
+    samples (prototype rows, unplumbed counts) read as unknown,
+    never as below the floor."""
+    gh = r.get("games_h")
+    if gh is not None and gh < _DECLINE_MIN_GAMES_H:
+        return False
     d = r.get("ppg_decay_h")
     if d is not None:
+        gp = r.get("games_pri_h")
+        if gp is not None and gp < _DECLINE_MIN_GAMES_H:
+            return False
         return d <= -12
     if "ppg_decay_h" in r:
         return False
@@ -375,6 +528,10 @@ def _assign_category(r, season_key):
     missed = len((((r.get("inj_detail") or {}).get(season_key) or {})
                   .get("missed")) or [])
     games = _ppg_games(r)
+    # The starter gate (see _lost_his_job): a non-starter is
+    # blocked from the two build-around tiers and falls through
+    # to whatever his profile earns below them.
+    job_lost = _lost_his_job(r)
     # Final Window's production bar (see _FW_PR_CAP): the
     # rank that must sit inside the band is the raw PPG rank,
     # or the healthy-sample rank when the season was
@@ -395,8 +552,8 @@ def _assign_category(r, season_key):
     prod_ok = (pr_known and pr <= 6) or (
         r.get("_hppg_rank") is not None and r["_hppg_rank"] <= 6
         and missed >= 3)
-    if (ins >= 83 and r["_bovr"] <= 24 and age <= _AGE_CAP[pos]
-            and realized and prod_ok):
+    if (ins >= 83 and r["_bovr"] <= _BC_BOVR_CAP and age <= _AGE_CAP[pos]
+            and realized and prod_ok and not job_lost):
         return "Blue Chip"
     # Centerpiece's loosest band (best-of rank 36-45) carries the
     # highest insulation bar, 80: at 78 it admitted ~5 excess
@@ -540,7 +697,7 @@ def _assign_category(r, season_key):
     cp_floor = seasons == 0 or cp_current or cp_injury or (
         seasons == 1
         and (r.get("_pri_pct") or 0) >= _RISE_PRIOR_PCT)
-    if age <= _CP_AGE[pos] and (
+    if not job_lost and age <= _CP_AGE[pos] and (
             (((ins >= 80 and r["_bovr"] <= 45)
               or (ins >= 75 and r["_bovr"] <= 35)
               or (ins >= 72 and r["_bovr"] <= 25)
@@ -653,7 +810,7 @@ def _assign_category(r, season_key):
         if (ins >= 58 and vr <= 28 and age <= _CP_AGE[pos]
                 and (pr <= _CP_PR_CAP[pos]
                      or (seasons == 1 and pr <= 40))
-                and not declining
+                and not declining and not job_lost
                 and (r.get("_pri_pct") or 0) >= _RISE_PRIOR_PCT):
             return "Centerpiece"
         return "On the Rise"
@@ -752,10 +909,20 @@ def _assign_category(r, season_key):
     # prototype rows), a known PPG rank is itself the production
     # evidence. Young players failing the leg fall through to
     # Stash below instead.
-    track = ((games is not None and games >= 4) or seasons >= 1
-             or ((r.get("value") or 0) >= 150
-                 and (r.get("ppg") or 0) > 0)
-             or (games is None and pr_known))
+    # The track record's arms split by WHEN the evidence is
+    # from: current-season games, a current price corroborated
+    # by a measured production print, or (prototype rows, which
+    # carry no games at all) a known PPG rank -- against the
+    # one purely historical arm, a prior starter season. The
+    # current-value floor (see _RD_HIST_BOVR_CAP) binds only
+    # the historical arm: a track record that is history alone
+    # must still be priced like an asset.
+    track_current = ((games is not None and games >= 4)
+                     or ((r.get("value") or 0) >= 150
+                         and (r.get("ppg") or 0) > 0)
+                     or (games is None and pr_known))
+    track = (track_current
+             or (seasons >= 1 and r["_bovr"] <= _RD_HIST_BOVR_CAP))
     # The proven-producer rescue (Dec 2026 audit): the best-of
     # ceiling below keeps core-asset prices out of a depth
     # label, but it has no exception for a proven producer whose
@@ -820,6 +987,25 @@ def _assign_category(r, season_key):
         # falls this far out of a depth label.) Every other
         # member sits at 46 or deeper.
         return "Reliable Depth"
+    # The peak floor (see _PEAK_FLOOR_BOVR): nothing above
+    # claimed him, and what remains is Stash (a player whose
+    # value is all future) or Roster Fringe (a player who
+    # never was anything) -- neither can describe a former
+    # elite asset in a material fall. Route by the evidence
+    # that fell: production past the starter band is a Fading
+    # Star; price alone, with production still at a usable
+    # level, is a Fading Asset. A recovered player is safe
+    # without a guard here: a price that actually recovered
+    # fails the fall test above, and a player whose current
+    # production earns a tier (Locked-In Starter, Reliable
+    # Depth's production override) was claimed before this
+    # block -- the floor only ever relabels the fall-through.
+    pk_bovr = r.get("peak_bovr")
+    if (pk_bovr is not None and pk_bovr <= _PEAK_FLOOR_BOVR
+            and r["_bovr"] - pk_bovr >= _PEAK_FLOOR_DROP):
+        if pr_known and pr > _LIS_STARTER_BAND[pos]:
+            return "Fading Star"
+        return "Fading Asset"
     if age <= 25.5 and vr <= 75:
         return "Stash"
     return "Roster Fringe"
@@ -830,8 +1016,9 @@ def compute_player_categories(rows, *, season_key="2026"):
 
     Each row carries the feature fields the gates read (name, position,
     team, age, value, value_rank, ppg, ppg_rank, ppg26_h, ppg_pri_h,
-    roleq_pct, starter_seasons_prior, chg90, chg180, off_peak,
-    fam_decay_n, inj_detail) plus value_sf for the best-of rank. Returns one dict
+    games_h, games_pri_h, ppg_decay_h, roleq_pct, depth_order,
+    depth_inj, starter_seasons_prior, chg90, chg180, off_peak,
+    fam_decay_n, inj_detail, peak_bovr) plus value_sf for the best-of rank. Returns one dict
     per row: {id, name, position, team, category, insulation}.
     """
     rows = [dict(r) for r in rows]
@@ -850,7 +1037,12 @@ def compute_player_categories(rows, *, season_key="2026"):
         s = sorted(lst, key=lambda x: -(x.get("ppg") or 0))
         for i, r in enumerate(s):
             r["_ppg_pct"] = 100 * (1 - i / max(1, len(s) - 1))
-        sh = sorted([x for x in lst if x.get("ppg26_h")],
+        # The healthy rank / percentile exists only on a sample
+        # that clears the healthy floor (see _HEALTHY_MIN_GAMES):
+        # a 1-2 game healthy sample is a mirage, not a level, and
+        # every substitution the gates make reads this rank.
+        sh = sorted([x for x in lst if x.get("ppg26_h")
+                     and _healthy_sample_ok(x)],
                     key=lambda x: -x["ppg26_h"])
         for i, x in enumerate(sh):
             x["_hppg_rank"] = i + 1
@@ -917,45 +1109,79 @@ def compute_player_categories(rows, *, season_key="2026"):
     for r in rows:
         a = _age_score(r["position"], r["age"])
         ten = min(100, 45 + 18 * (r.get("starter_seasons_prior") or 0))
-        core = (0.30 * a + 0.25 * r["_ppg_pct"]
-                + 0.20 * (r.get("roleq_pct") or 40) + 0.10 * ten)
+        # The PPG leg makes the same healthy substitution every
+        # sibling gate makes (Dec 2026 error hunt): on an
+        # injury-shortened sample (missed >= 3) the healthy-sample
+        # percentile stands beside the raw one and the better
+        # read carries -- this leg was the one production read in
+        # the system that never substituted, charging a star's
+        # insulation for the games he missed (the Lamar shape:
+        # raw percentile 70.5, healthy 85.5). The substitution is
+        # safe against mirages because the healthy percentile
+        # itself now carries the _HEALTHY_MIN_GAMES floor: a
+        # 1-game healthy sample has no percentile to substitute.
+        ppg_leg = r["_ppg_pct"]
+        missed = len((((r.get("inj_detail") or {}).get(season_key) or {})
+                      .get("missed")) or [])
+        if missed >= 3 and r.get("_hppg_pct") is not None:
+            ppg_leg = max(ppg_leg, r["_hppg_pct"])
+        # The stability leg reads a 180-day window (chg180 and
+        # the off-peak peak). A value series shorter than the
+        # window cannot measure it: chg180 comes back None --
+        # which the raw formula reads as zero change -- and the
+        # peak is only the short series' peak, which manufactured
+        # the short-history cohort (a class of veterans re-added
+        # to the value model on 2026-10-20: ~25 of them sat at a
+        # flat stab 100 on < 180 days of history). Unknown is
+        # not perfect: on a measured short history the leg does
+        # not speak at all (stab stays None and the composite
+        # below excludes it).
         hist = r.get("hist_days")
-        if hist is not None and hist < 180:
-            # The stability leg reads a 180-day window (chg180 and
-            # the off-peak peak). A value series shorter than the
-            # window cannot measure it: chg180 comes back None --
-            # which the raw formula reads as zero change -- and the
-            # peak is only the short series' peak, which manufactured
-            # the short-history cohort (a class of veterans re-added
-            # to the value model on 2026-10-20: ~25 of them sat at a
-            # flat stab 100 on < 180 days of history). Unknown is
-            # not perfect: exclude the leg and renormalize the
-            # remaining weights onto what is actually measured.
-            r["_ins"] = core / 0.85
-            continue
-        off = r.get("off_peak") or 0
-        chg = r.get("chg180") or 0
-        # Injury adjustment: the fraction of a documented spell's
-        # value drop that the injury accounts for (val_inj_frac,
-        # graduated in build_features from the pre-spell picture)
-        # is not instability -- it is the absence, and security is
-        # judged on what he does when he plays. Undoing that
-        # fraction of the spell move from the current value
-        # measures both reads against the pre-spell level, rolled
-        # forward by his post-return performance. The adjustment
-        # can only relieve a penalty, never create a bonus: both
-        # reads cap at 0, and a positive read is left alone.
-        _inj = r.get("val_inj_drop")
-        _frac = r.get("val_inj_frac") or 0
-        if _inj is not None and _inj < 0 and _frac > 0:
-            _f = 1.0 + _inj * _frac / 100.0
-            if _f > 0:
-                if off < 0:
-                    off = min(0.0, 100.0 * ((1.0 + off / 100.0) / _f - 1.0))
-                if chg < 0:
-                    chg = min(0.0, 100.0 * ((1.0 + chg / 100.0) / _f - 1.0))
-        stab = max(0, min(100, 100 + off * 1.6 + chg * 0.15))
-        r["_ins"] = core + 0.15 * stab
+        stab = None
+        if hist is None or hist >= 180:
+            off = r.get("off_peak") or 0
+            chg = r.get("chg180") or 0
+            # Injury adjustment: the fraction of a documented
+            # spell's value drop that the injury accounts for
+            # (val_inj_frac, graduated in build_features from the
+            # pre-spell picture) is not instability -- it is the
+            # absence, and security is judged on what he does when
+            # he plays. Undoing that fraction of the spell move
+            # from the current value measures both reads against
+            # the pre-spell level, rolled forward by his
+            # post-return performance. The adjustment can only
+            # relieve a penalty, never create a bonus: both reads
+            # cap at 0, and a positive read is left alone.
+            _inj = r.get("val_inj_drop")
+            _frac = r.get("val_inj_frac") or 0
+            if _inj is not None and _inj < 0 and _frac > 0:
+                _f = 1.0 + _inj * _frac / 100.0
+                if _f > 0:
+                    if off < 0:
+                        off = min(0.0, 100.0 * ((1.0 + off / 100.0)
+                                                / _f - 1.0))
+                    if chg < 0:
+                        chg = min(0.0, 100.0 * ((1.0 + chg / 100.0)
+                                                / _f - 1.0))
+            stab = max(0, min(100, 100 + off * 1.6 + chg * 0.15))
+        # Missing role quality reads UNKNOWN, never a fabricated
+        # number (same hunt): the composite used to invent a flat
+        # 40 -- a below-median role score -- for every player with
+        # no measured role (95 players in the live pool), and a
+        # measured 0.0 was silently upgraded to that same 40 by
+        # the `or`. The composite is a weighted mean over the
+        # legs that can speak: an unmeasured leg (role quality
+        # here, stability on a short history above) is excluded
+        # and the remaining weights renormalize onto what is
+        # actually measured -- the short-history exclusion is
+        # exactly this pattern with only the stability leg
+        # missing (weights summing to 0.85). A measured role,
+        # even a 0, is data and counts as itself.
+        legs = [(0.30, a), (0.25, ppg_leg), (0.20, r.get("roleq_pct")),
+                (0.15, stab), (0.10, ten)]
+        known = [(w, v) for w, v in legs if v is not None]
+        r["_ins"] = (sum(w * v for w, v in known)
+                     / sum(w for w, _v in known))
     return [
         {"id": r.get("id"), "name": r["name"], "position": r["position"],
          "team": r.get("team"),
@@ -1438,6 +1664,11 @@ def _production_rows():
         row["ppg_decay_h"] = r.get("ppg_decay_h")
         row["ppg_pri_h"] = r.get("ppg_pri_h")
         row["est_level"] = r.get("est_level")
+        # The peak floor's input (see _PEAK_FLOOR_BOVR): the
+        # best-of overall value rank the player reached at any
+        # sampled date in his stored history, built by
+        # build_features alongside the positional rank windows.
+        row["peak_bovr"] = r.get("peak_bovr")
         # The insulation stability leg's inputs: the injury-spell
         # decomposition of his value path (spell-window drop,
         # post-return change, and the graduated fraction of the
@@ -1479,6 +1710,28 @@ def _production_rows():
                 fresh = age_from_bday(pdata["bDay"])
                 if fresh is not None:
                     row["age"] = fresh
+    except Exception:
+        pass
+    # Depth-chart standing for the build-around tiers' starter
+    # gate (see _lost_his_job): the Sleeper players feed behind
+    # get_nfl_players carries depth_chart_order and the current
+    # injury designation per player. Attached here, beside the
+    # age recompute, in the same fail-open shape: when the feed
+    # is unavailable the rows keep no depth fields and the gate
+    # reads unknown, never "benched".
+    try:
+        from dashboard_services.api import get_nfl_players
+
+        sleeper = get_nfl_players() or {}
+        for row in rows:
+            pdata = sleeper.get(str(row.get("id"))) or {}
+            order = pdata.get("depth_chart_order")
+            try:
+                order = int(order) if order is not None else None
+            except (TypeError, ValueError):
+                order = None
+            row["depth_order"] = order if order and order > 0 else None
+            row["depth_inj"] = pdata.get("injury_status") or None
     except Exception:
         pass
     return rows, str(seasons[1]), skipped
