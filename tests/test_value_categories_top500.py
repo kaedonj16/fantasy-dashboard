@@ -180,8 +180,10 @@ def test_production_rows_apply_the_displayed_value_floor(monkeypatch):
 
 # ------------------------------------------------------- career tenure
 class _FakeCursor:
-    def __init__(self, rows):
-        self._rows = rows
+    def __init__(self, weekly_rows, adv_rows):
+        self._weekly = weekly_rows
+        self._adv = adv_rows
+        self._sql = ""
 
     def __enter__(self):
         return self
@@ -189,16 +191,19 @@ class _FakeCursor:
     def __exit__(self, *exc):
         return False
 
-    def execute(self, *args, **kwargs):
-        pass
+    def execute(self, sql, *args, **kwargs):
+        self._sql = sql
 
     def fetchall(self):
-        return self._rows
+        if "player_weekly_metrics" in self._sql:
+            return self._weekly
+        return self._adv
 
 
 class _FakeConn:
-    def __init__(self, rows):
-        self._rows = rows
+    def __init__(self, weekly_rows, adv_rows):
+        self._weekly = weekly_rows
+        self._adv = adv_rows
 
     def __enter__(self):
         return self
@@ -207,7 +212,7 @@ class _FakeConn:
         return False
 
     def cursor(self):
-        return _FakeCursor(self._rows)
+        return _FakeCursor(self._weekly, self._adv)
 
     def commit(self):
         pass
@@ -216,26 +221,52 @@ class _FakeConn:
 def test_career_starter_seasons_counts_all_stored_seasons(monkeypatch):
     import dashboard_services.db as db
 
-    # Rows arrive newest-snapshot-first per (player, season); the
-    # first row for a season wins. CUR (2026) is excluded by the
-    # query; the count reads prior seasons only.
-    rows = [
-        # QB: 2024 share 0.90 (starter), 2023 first snapshot 0.50
-        # (below the QB 85 bar; a later row for 2023 must not win),
-        # 2022 share 88 (percent form, starter) -> 2 starter seasons.
-        {"player_id": "qb1", "season": 2024, "snap_share": 0.90},
-        {"player_id": "qb1", "season": 2023, "snap_share": 0.50},
-        {"player_id": "qb1", "season": 2023, "snap_share": 0.99},
-        {"player_id": "qb1", "season": 2022, "snap_share": 88},
-        # RB: 2024 share 62 (percent form, starter), 2023 share 0.40
-        # (40 < 55, not a starter season) -> 1.
-        {"player_id": "rb1", "season": 2024, "snap_share": 62},
-        {"player_id": "rb1", "season": 2023, "snap_share": 0.40},
+    # The count reads prior seasons on the games he played (weekly
+    # aggregates), with the advanced-metrics season share as the
+    # fallback for seasons without usable weekly snap data.
+    weekly = [
+        # qb1 2024 (the Maye shape): 13 games, share in played games
+        # 81.5 -- under the QB 85 bar -- but 12 primary games, so
+        # the takeover arm counts it. 2023: 16 games at 97, counts
+        # on the share arm.
+        {"player_id": "qb1", "season": 2024, "games": 13,
+         "snaps_sum": 815, "team_snaps_sum": 1000, "primary_games": 12},
+        {"player_id": "qb1", "season": 2023, "games": 16,
+         "snaps_sum": 970, "team_snaps_sum": 1000, "primary_games": 16},
+        # rb1 2024: 12 games at 62 (>= 55) counts; 2023: 15 games
+        # at 40 does not.
+        {"player_id": "rb1", "season": 2024, "games": 12,
+         "snaps_sum": 620, "team_snaps_sum": 1000, "primary_games": 0},
+        {"player_id": "rb1", "season": 2023, "games": 15,
+         "snaps_sum": 400, "team_snaps_sum": 1000, "primary_games": 0},
+        # qb2 2024: weekly rows exist but the snap columns are
+        # zero-filled (the 2018-19 shape) -- unusable, so the
+        # advanced fallback decides.
+        {"player_id": "qb2", "season": 2024, "games": 12,
+         "snaps_sum": 0, "team_snaps_sum": 900, "primary_games": 0},
+        # qb3 2024: a 3-game cameo at a 99 share -- under the
+        # quarter-season games floor, so the weekly read decides
+        # (no), and the advanced row for the same season must NOT
+        # resurrect it.
+        {"player_id": "qb3", "season": 2024, "games": 3,
+         "snaps_sum": 297, "team_snaps_sum": 300, "primary_games": 3},
     ]
-    monkeypatch.setattr(db, "get_conn", lambda: _FakeConn(rows))
+    adv = [
+        # qb1 2022 has no weekly rows: fallback share 88 (percent
+        # form) counts. qb2 2024 fallback share 0.90 counts.
+        {"player_id": "qb1", "season": 2022, "snap_share": 88},
+        {"player_id": "qb2", "season": 2024, "snap_share": 0.90},
+        {"player_id": "qb3", "season": 2024, "snap_share": 0.99},
+        # rb2 2022: newest snapshot wins the fallback -- 0.40
+        # arrives first, the later 0.99 must not win; 40 < 55, no.
+        {"player_id": "rb2", "season": 2022, "snap_share": 0.40},
+        {"player_id": "rb2", "season": 2022, "snap_share": 0.99},
+    ]
+    monkeypatch.setattr(db, "get_conn", lambda: _FakeConn(weekly, adv))
     counts = vc._career_starter_seasons(
-        2026, {"qb1": "QB", "rb1": "RB"})
-    assert counts == {"qb1": 2, "rb1": 1}
+        2026, {"qb1": "QB", "rb1": "RB", "qb2": "QB", "qb3": "QB",
+               "rb2": "RB"})
+    assert counts == {"qb1": 3, "rb1": 1, "qb2": 1}
 
 
 def test_career_starter_seasons_fails_open(monkeypatch):

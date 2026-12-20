@@ -825,12 +825,46 @@ def compute_player_categories(rows, *, season_key="2026"):
         r.setdefault("_nmu_behind_elite", False)
     for r in rows:
         a = _age_score(r["position"], r["age"])
-        stab = max(0, min(100, 100 + (r.get("off_peak") or 0) * 1.6
-                          + (r.get("chg180") or 0) * 0.15))
         ten = min(100, 45 + 18 * (r.get("starter_seasons_prior") or 0))
-        r["_ins"] = (0.30 * a + 0.25 * r["_ppg_pct"]
-                     + 0.20 * (r.get("roleq_pct") or 40)
-                     + 0.15 * stab + 0.10 * ten)
+        core = (0.30 * a + 0.25 * r["_ppg_pct"]
+                + 0.20 * (r.get("roleq_pct") or 40) + 0.10 * ten)
+        hist = r.get("hist_days")
+        if hist is not None and hist < 180:
+            # The stability leg reads a 180-day window (chg180 and
+            # the off-peak peak). A value series shorter than the
+            # window cannot measure it: chg180 comes back None --
+            # which the raw formula reads as zero change -- and the
+            # peak is only the short series' peak, which manufactured
+            # the short-history cohort (a class of veterans re-added
+            # to the value model on 2026-10-20: ~25 of them sat at a
+            # flat stab 100 on < 180 days of history). Unknown is
+            # not perfect: exclude the leg and renormalize the
+            # remaining weights onto what is actually measured.
+            r["_ins"] = core / 0.85
+            continue
+        off = r.get("off_peak") or 0
+        chg = r.get("chg180") or 0
+        # Injury adjustment: the fraction of a documented spell's
+        # value drop that the injury accounts for (val_inj_frac,
+        # graduated in build_features from the pre-spell picture)
+        # is not instability -- it is the absence, and security is
+        # judged on what he does when he plays. Undoing that
+        # fraction of the spell move from the current value
+        # measures both reads against the pre-spell level, rolled
+        # forward by his post-return performance. The adjustment
+        # can only relieve a penalty, never create a bonus: both
+        # reads cap at 0, and a positive read is left alone.
+        _inj = r.get("val_inj_drop")
+        _frac = r.get("val_inj_frac") or 0
+        if _inj is not None and _inj < 0 and _frac > 0:
+            _f = 1.0 + _inj * _frac / 100.0
+            if _f > 0:
+                if off < 0:
+                    off = min(0.0, 100.0 * ((1.0 + off / 100.0) / _f - 1.0))
+                if chg < 0:
+                    chg = min(0.0, 100.0 * ((1.0 + chg / 100.0) / _f - 1.0))
+        stab = max(0, min(100, 100 + off * 1.6 + chg * 0.15))
+        r["_ins"] = core + 0.15 * stab
     return [
         {"id": r.get("id"), "name": r["name"], "position": r["position"],
          "team": r.get("team"),
@@ -969,12 +1003,47 @@ POOL_SIZE = 500
 POOL_MIN_VALUE = 10.0
 
 
+def _is_starter_season(position, games, share_in_played, primary_games):
+    """One prior season's starter test, read on the games he played.
+
+    The bar is the established one (snap share >= 85 for QBs, >= 55
+    for everyone else) but the share is measured over the games he
+    appeared in: a season is not erased by the games he missed. The
+    games floor is low (4, a quarter season) and exists only to
+    keep a handful of fill-in appearances from counting -- a season
+    an injury cut to 5-7 games still counts when he was the starter
+    in the games he played (McCaffrey 2021/2024, Daniels 2025,
+    Wilson 2025). The QB arm is the takeover case: a QB who was his
+    team's primary (a majority of team snaps in a game -- the starts
+    proxy; no starts column is stored anywhere) in 8+ games was the
+    starter that season even when blowout rests and a relief debut
+    hold his share under 85 (Maye 2024: 12 primary games, share
+    81.5 -- the old full-season read counted that season as
+    nothing, permanently)."""
+    if not games or share_in_played is None:
+        return False
+    thr = 85 if position == "QB" else 55
+    if games >= 4 and share_in_played >= thr:
+        return True
+    return (position == "QB" and (primary_games or 0) >= 8
+            and share_in_played >= 65)
+
+
 def _career_starter_seasons(cur_season, positions_by_id):
-    """{player_id: prior starter seasons} counted with composites'
-    exact rule (snap_share >= 85 for QBs, >= 55 for everyone else,
-    fraction-or-percent normalized) over EVERY season stored in
-    player_advanced_metrics before cur_season, coalescing each
-    season to its newest snapshot like get_player_metrics_by_season.
+    """{player_id: prior starter seasons} over EVERY stored season
+    before cur_season, counted with _is_starter_season on
+    player_weekly_metrics aggregates (games played, share of team
+    snaps in those games, primary-QB games).
+
+    The previous read -- the newest advanced-metrics snapshot's
+    season snap_share against the same bar -- diluted the share by
+    every game he missed (and, for QBs, by the takeover stretch
+    itself), so injury and takeover seasons silently never counted:
+    a QB who missed 3+ games could not reach an 85 full-season
+    share at any per-game share, and Maye's 12-start rookie season
+    read 80.5 and counted for nothing. Seasons with no usable
+    weekly snap data (the 2018-19 snap columns are zero-filled)
+    keep the previous advanced-metrics read as a fallback.
 
     run_pool's own starter_seasons_prior cannot be used for the
     category gates: _production_raw loads trend metrics for the
@@ -990,9 +1059,26 @@ def _career_starter_seasons(cur_season, positions_by_id):
     out = {}
     if not positions_by_id:
         return out
+    pids = list(positions_by_id)
     try:
         with get_conn() as conn:
             with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT player_id, season, COUNT(*) AS games,
+                           SUM(snaps) AS snaps_sum,
+                           SUM(team_snaps) AS team_snaps_sum,
+                           SUM(CASE WHEN snap_pct >= 50 THEN 1 ELSE 0 END)
+                               AS primary_games
+                    FROM player_weekly_metrics
+                    WHERE player_id = ANY(%s)
+                      AND season IS NOT NULL AND season < %s
+                      AND team_snaps IS NOT NULL
+                    GROUP BY player_id, season
+                    """,
+                    (pids, int(cur_season)),
+                )
+                weekly = cur.fetchall()
                 cur.execute(
                     """
                     SELECT player_id, season, snap_share
@@ -1002,11 +1088,23 @@ def _career_starter_seasons(cur_season, positions_by_id):
                       AND snap_share IS NOT NULL
                     ORDER BY player_id, season, as_of_date DESC
                     """,
-                    (list(positions_by_id), int(cur_season)),
+                    (pids, int(cur_season)),
                 )
                 fetched = cur.fetchall()
     except Exception:
         return out
+    played = {}
+    for row in weekly:
+        row = dict(row)
+        pid = str(row.get("player_id") or "")
+        season = row.get("season")
+        sn = fnum(row.get("snaps_sum"))
+        ts = fnum(row.get("team_snaps_sum"))
+        if not pid or season is None or not ts or not sn:
+            continue  # zero-filled snap data: the fallback decides
+        played[(pid, season)] = (int(row.get("games") or 0),
+                                 100.0 * sn / ts,
+                                 int(row.get("primary_games") or 0))
     share = {}
     for row in fetched:
         row = dict(row)
@@ -1016,8 +1114,12 @@ def _career_starter_seasons(cur_season, positions_by_id):
             continue  # newest snapshot per (player, season) wins
         share[(pid, season)] = fnum(row.get("snap_share"))
     counts = {}
+    for (pid, _season), (games, share_played, primary) in played.items():
+        if _is_starter_season(positions_by_id.get(pid), games,
+                              share_played, primary):
+            counts[pid] = counts.get(pid, 0) + 1
     for (pid, _season), v in share.items():
-        if v is None:
+        if (pid, _season) in played or v is None:
             continue
         thr = 85 if positions_by_id.get(pid) == "QB" else 55
         if (v * 100 if v <= 1.5 else v) >= thr:
@@ -1072,6 +1174,16 @@ def _production_rows():
         row["ppg_decay_h"] = r.get("ppg_decay_h")
         row["ppg_pri_h"] = r.get("ppg_pri_h")
         row["est_level"] = r.get("est_level")
+        # The insulation stability leg's inputs: the injury-spell
+        # decomposition of his value path (spell-window drop,
+        # post-return change, and the graduated fraction of the
+        # spell drop the injury accounts for) and the length of
+        # his value history, which decides whether the leg's
+        # 180-day window is measurable at all.
+        row["val_inj_drop"] = r.get("val_inj_drop")
+        row["val_post_chg"] = r.get("val_post_chg")
+        row["val_inj_frac"] = r.get("val_inj_frac")
+        row["hist_days"] = r.get("hist_days")
         if str(r.get("id")) in career:
             row["starter_seasons_prior"] = career[str(r.get("id"))]
         rows.append(row)
