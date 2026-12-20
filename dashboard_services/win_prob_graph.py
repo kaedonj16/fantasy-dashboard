@@ -21,6 +21,11 @@ timestamped mark in ``sunday_drama``'s injury-marks store, and the
 rebuild zeroes his remaining projection from that observed moment,
 marking the step as a key moment ("Ruled Out") when its swing clears
 the same threshold. No mark, no step: the time is never invented.
+The step is plotted at its sweep position (clamped between the
+previous point and the next play), never at a window edge its prob
+did not happen at, and the returned series is guaranteed x-monotonic
+(see build_series) -- a step computed from a late sweep state can
+never send the drawn line backwards.
 
 Availability is Thursday through Tuesday of the matchup week only, which
 fits inside the play store's 7-day retention. Matchups with no captured
@@ -625,13 +630,36 @@ def build_series(
         lo, hi = spans.get(w, (ts, ts))
         spans[w] = (min(lo, ts), max(hi, ts))
 
-    def _emit_injury_steps(upto_idx: int, before_ts: float) -> None:
+    # Each placed play's axis x, computed once: an injury step emitted
+    # just before a play clamps into the sweep interval ending at this
+    # play's x (see _emit_injury_steps).
+    slot_x: List[float] = []
+    for slot in placed:
+        w = slot["window"]
+        lo, hi = spans[w]
+        fx = 0.5 if hi <= lo else (float(slot["ts"]) - lo) / (hi - lo)
+        slot_x.append(round(w + fx, 4))
+
+    def _emit_injury_steps(upto_idx: int, before_ts: float,
+                           next_x: Optional[float] = None) -> None:
         """Emit steps for pending injury events observed at or before
         ``before_ts`` whose player's game has started in the sweep.
         Events after the last captured play are never emitted: by
         then every captured game reads final in the sweep, the
         player's remaining is already zero, and a step would claim a
-        swing that did not happen."""
+        swing that did not happen.
+
+        Placement (Kaedon 2026-12-20, loop fix): the step's prob is
+        computed from the sweep state AT EMISSION, so its honest axis
+        position is where the sweep emits it -- between the previous
+        point and the next play. The in-window fraction is only a
+        first estimate: a mark observed after its game's last captured
+        play (capture lag, a later poll) used to clamp to the window's
+        right edge and land at the END of the point list with an early
+        x and a late prob, and the client drew the line backwards to
+        reach it (the lens/loop in Kaedon's screenshot). The step x is
+        therefore clamped into [previous point x, next play x], so an
+        injury step can never move the line backwards."""
         nonlocal prev_prob
         while events and events[0]["ts"] <= before_ts:
             ev = events[0]
@@ -648,9 +676,22 @@ def build_series(
             lo, hi = spans[w]
             frac_x = 0.5 if hi <= lo else (ev["ts"] - lo) / (hi - lo)
             frac_x = max(0.0, min(1.0, frac_x))
+            step_x = round(w + frac_x, 4)
+            if points:
+                prev_x = float(points[-1]["x"])
+                if next_x is not None and float(next_x) >= prev_x:
+                    # The sweep interval [prev point, next play] is
+                    # itself in axis order: keep the step inside it.
+                    step_x = min(max(step_x, prev_x), float(next_x))
+                else:
+                    # The next play itself sits behind the previous
+                    # point (window-boundary interleave): the step
+                    # still never goes backwards; the final sort in
+                    # build_series restores full axis order.
+                    step_x = max(step_x, prev_x)
             swing = prob - prev_prob
             points.append({
-                "x": round(w + frac_x, 4),
+                "x": step_x,
                 "window": w,
                 "ts": ev["ts"],
                 "left_prob": prob,
@@ -676,7 +717,7 @@ def build_series(
             prev_prob = prob
 
     for i, slot in enumerate(placed):
-        _emit_injury_steps(i - 1, float(slot["ts"]))
+        _emit_injury_steps(i - 1, float(slot["ts"]), slot_x[i])
         gid = slot["game_id"]
         game_started.add(gid)
         frac = game_frac_remaining(slot.get("quarter"), slot.get("clock"))
@@ -736,12 +777,9 @@ def build_series(
         prob = _prob(i)
         if prob is None:
             continue
-        w = slot["window"]
-        lo, hi = spans[w]
-        frac_x = 0.5 if hi <= lo else (float(slot["ts"]) - lo) / (hi - lo)
         points.append({
-            "x": round(w + frac_x, 4),
-            "window": w,
+            "x": slot_x[i],
+            "window": slot["window"],
             "ts": float(slot["ts"]),
             "left_prob": prob,
             "left_pts": round(sum(banked[p] for p in starters if side_of[p] == "left"), 2),
@@ -755,7 +793,32 @@ def build_series(
 
     if len(points) < 2:
         return None
-    last = points[-1]
+    # Final invariant (Kaedon 2026-12-20, loop fix): the returned
+    # series is x-monotonic. Points are emitted in sweep (timestamp)
+    # order, but a point's x is its GAME's window fraction, and
+    # concurrent games in neighbouring windows can interleave a few
+    # hundredths of a unit out of x order at a window boundary. A
+    # stable sort by x restores axis order without inventing or
+    # dropping any point (each point keeps its own computed prob and
+    # banked totals); swings are then recomputed against the displayed
+    # neighbour, so a key play's delta is exactly the jump the line
+    # shows into it -- never a delta inherited from a point the line
+    # no longer sits next to. Key selection runs on these recomputed
+    # swings below.
+    # The sweep's final state (the official final prob/totals) is the
+    # last point EMITTED, which after the sort is not necessarily the
+    # last point by x: the terminal flat point below must hold the
+    # sweep-final prob, not the max-x point's.
+    sweep_last = points[-1]
+    points.sort(key=lambda p: float(p["x"]))
+    _prev_prob: Optional[float] = None
+    for p in points:
+        if _prev_prob is None:
+            p["swing"] = 0.0
+        else:
+            p["swing"] = float(p["left_prob"]) - _prev_prob
+        _prev_prob = float(p["left_prob"])
+    last = sweep_last
     if not live_clip:
         # Terminal flat point: the line holds to the right edge at the
         # final probability (the official final, since plays are the
