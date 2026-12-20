@@ -211,6 +211,154 @@ def record_snapshot(
         return None
 
 
+# --- Injury-out marks (Win % graph key moments) -----------------------------
+# A starter ruled out mid-game is a win-probability event with no play
+# attached: ScoreZone stores only plays, so nothing in the play stream
+# says when he stopped. The slide poll that first observes the Out
+# designation in a live game records a mark here, timestamped with
+# that observation (never a reconstructed or guessed time), and the
+# Win % graph rebuild places its injury step at the mark. First
+# observation only: one row per (matchup, player), however many polls
+# follow. Declared in migrations/088_matchup_injury_marks.sql and
+# created idempotently here too, like matchup_moments above.
+_MARKS_TABLE_READY = False
+
+
+def ensure_injury_marks_table() -> None:
+    global _MARKS_TABLE_READY
+    if _MARKS_TABLE_READY:
+        return
+    with _get_conn() as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS matchup_injury_marks (
+                id BIGSERIAL PRIMARY KEY,
+                league_id TEXT NOT NULL,
+                season TEXT NOT NULL,
+                week INTEGER NOT NULL,
+                matchup_key TEXT NOT NULL,
+                pid TEXT NOT NULL,
+                side TEXT NOT NULL,
+                player_name TEXT,
+                observed_at TIMESTAMPTZ NOT NULL DEFAULT now()
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_matchup_injury_marks_unique
+                ON matchup_injury_marks (league_id, season, week, matchup_key, pid)
+            """
+        )
+    _MARKS_TABLE_READY = True
+
+
+def reset_injury_marks_cache() -> None:
+    """Test hook: forget the ensure-table memo for the marks table."""
+    global _MARKS_TABLE_READY
+    _MARKS_TABLE_READY = False
+
+
+def record_injury_marks(
+    *,
+    league_id: str,
+    season: str,
+    week: int,
+    matchup_key: str,
+    marks: List[Dict[str, Any]],
+) -> int:
+    """Record first observations of mid-game ruled-out starters.
+
+    ``marks`` are {pid, side, name} dicts for starters the current
+    poll sees with a ruled-out designation in a live game. A player
+    already marked for this matchup is not re-recorded, so the stored
+    observed_at stays the FIRST poll that saw him out. Returns the
+    number of new marks written; 0 on any failure (marks must never
+    break a matchup render)."""
+    try:
+        clean = [
+            m for m in (marks or [])
+            if isinstance(m, dict) and str(m.get("pid") or "")
+        ]
+        if not clean:
+            return 0
+        ensure_injury_marks_table()
+        written = 0
+        with _get_conn() as conn:
+            existing = {
+                str(r.get("pid"))
+                for r in conn.execute(
+                    """
+                    SELECT pid FROM matchup_injury_marks
+                    WHERE league_id = %s AND season = %s AND week = %s
+                      AND matchup_key = %s
+                    """,
+                    (league_id, season, int(week), matchup_key),
+                ).fetchall()
+            }
+            now = datetime.now(timezone.utc)
+            for m in clean:
+                pid = str(m["pid"])
+                if pid in existing:
+                    continue
+                conn.execute(
+                    """
+                    INSERT INTO matchup_injury_marks
+                        (league_id, season, week, matchup_key,
+                         pid, side, player_name, observed_at)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    (
+                        league_id, season, int(week), matchup_key,
+                        pid, str(m.get("side") or ""),
+                        str(m.get("name") or ""), now,
+                    ),
+                )
+                existing.add(pid)
+                written += 1
+        return written
+    except Exception:
+        log.debug("sunday drama injury marks failed", exc_info=True)
+        return 0
+
+
+def get_injury_marks(
+    *,
+    league_id: str,
+    season: str,
+    week: int,
+    matchup_key: str,
+) -> List[Dict[str, Any]]:
+    """Recorded injury-out marks for one matchup, oldest first, as
+    {pid, side, name, ts} with ``ts`` an epoch float. [] on failure."""
+    try:
+        ensure_injury_marks_table()
+        with _get_conn() as conn:
+            rows = conn.execute(
+                """
+                SELECT pid, side, player_name, observed_at
+                FROM matchup_injury_marks
+                WHERE league_id = %s AND season = %s AND week = %s
+                  AND matchup_key = %s
+                ORDER BY observed_at ASC, id ASC
+                """,
+                (league_id, season, int(week), matchup_key),
+            ).fetchall()
+        out: List[Dict[str, Any]] = []
+        for r in rows or []:
+            ts = _as_utc(r.get("observed_at"))
+            out.append({
+                "pid": str(r.get("pid") or ""),
+                "side": str(r.get("side") or ""),
+                "name": str(r.get("player_name") or ""),
+                "ts": ts.timestamp() if ts is not None else None,
+            })
+        return out
+    except Exception:
+        log.debug("sunday drama injury marks read failed", exc_info=True)
+        return []
+
+
 # TD counting-stat keys in a capture row's observed_raw (Sleeper stat
 # lines, the same keys live_projection_v2 scores from), with the cause
 # wording for each.

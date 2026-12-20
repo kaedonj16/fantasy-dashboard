@@ -43169,7 +43169,11 @@ window.brWinGraph = (function () {
     if (key) {
       var teamName = key.side === 'left' ? teams.left.name : teams.right.name;
       var text = String(key.text || '');
-      var suffix = ', +' + Number(key.pts).toFixed(2) + ' points for ' + teamName;
+      // An injury-out key moment scored no points: the hero line is
+      // just the player's name over "Ruled Out", no points suffix.
+      var suffix = key.kind === 'injury_out'
+        ? ''
+        : ', +' + Number(key.pts).toFixed(2) + ' points for ' + teamName;
       rows += '<div class="m-wpg-pop-hero">'
         + (key.headshot
           ? '<div class="m-wpg-pop-bust"><img src="' + esc(key.headshot) + '" alt="" '
