@@ -3135,7 +3135,7 @@
 
   function _boxScoreButtonHtml() {
     return '<button type="button" class="rz-boxscore-btn" aria-label="Box score" data-boxscore-game="' + _esc(_filters.nfl) + '">'
-      + '<span class="rz-boxscore-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" focusable="false"><rect x="2.6" y="3.4" width="18.8" height="17.2" rx="2" stroke="currentColor" stroke-width="1.7"/><path d="M2.6 5.4a2 2 0 0 1 2-2h14.8a2 2 0 0 1 2 2v3.1H2.6z" fill="currentColor"/><path d="M2.9 14.8h18.2M9.2 8.5v12.1" stroke="currentColor" stroke-width="1.5"/></svg></span>Box score</button>';
+      + '<span class="rz-boxscore-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" focusable="false"><rect x="2" y="3" width="20" height="18" rx="2" stroke="currentColor" stroke-width="0.9"/><path d="M2 5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v.8H2z" fill="currentColor"/><path d="M2.2 13.4h19.6M8.7 5.8V21" stroke="currentColor" stroke-width="0.8"/></svg></span>Box score</button>';
   }
 
   // ── ScoreZone Director ───────────────────────────────────────────────────

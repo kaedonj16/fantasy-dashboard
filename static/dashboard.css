@@ -48583,19 +48583,22 @@ a.rz-demo-link:hover {
     /* Phone: the drive text shrinks slightly and keeps a right reserve
        so the out-of-flow pill never overlaps it; the block stays
        exactly two rows. */
-    .rz-fb-drive-wrap .rz-fb-drive { font-size: 11px; padding-right: 54px; }
+    .rz-fb-drive-wrap .rz-fb-drive { font-size: 11px; padding-right: 44px; }
     .rz-fb-drive-wrap .rz-fb-drive-row { white-space: nowrap; }
     /* The labelled pill cannot share the row at phone width (the drive
        summary alone is ~300px), so the pill collapses to its table icon
-       (the button keeps its "Box score" aria-label). Approved 2026-12-19:
-       26px table icon, tight padding, 48px-wide button. */
-    .rz-fb-drive-wrap .rz-boxscore-btn { font-size: 0; padding: 4px; width: 48px; min-height: 40px; }
-    .rz-fb-drive-wrap .rz-boxscore-btn .rz-boxscore-ico svg { width: 26px; height: 26px; }
+       (the button keeps its "Box score" aria-label). Refined 2026-12-19:
+       minuscule 19px table icon, thin lines, 38px-wide button. gap: 0 is
+       load-bearing: the base button's 8px flex gap sits between the icon
+       and the (font-size: 0) label text, which pushed the icon left and
+       left a wide empty flank on its right. */
+    .rz-fb-drive-wrap .rz-boxscore-btn { font-size: 0; gap: 0; padding: 2px; width: 38px; min-height: 40px; }
+    .rz-fb-drive-wrap .rz-boxscore-btn .rz-boxscore-ico svg { width: 19px; height: 19px; }
 }
 @media (max-width: 375px) {
     /* Narrow phones: one more step down so the summary row still fits
        beside the icon pill on a single line. */
-    .rz-fb-drive-wrap .rz-fb-drive { font-size: 9.5px; padding-right: 54px; }
+    .rz-fb-drive-wrap .rz-fb-drive { font-size: 9.5px; padding-right: 44px; }
     .rz-fb-drive-wrap .rz-fb-live { letter-spacing: .02em; margin-right: 4px; }
 }
 
@@ -49521,7 +49524,7 @@ a.rz-demo-link:hover {
     outline-offset: 2px;
 }
 .rz-boxscore-ico { display: inline-flex; align-items: center; justify-content: center; color: var(--rz-muted); }
-.rz-boxscore-ico svg { width: 18px; height: 18px; display: block; }
+.rz-boxscore-ico svg { width: 16px; height: 16px; display: block; }
 /* Shared-renderer path: the button is the board card's next sibling (not
    nested inside it), so it takes the board's own 12px inset instead of
    spanning the main card edge to edge. The fallback renderer nests the
