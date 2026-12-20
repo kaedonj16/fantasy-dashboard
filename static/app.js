@@ -6542,8 +6542,70 @@ function showLoginGate(target, opts) {
       var data = JSON.parse(text);
       var ts = data ? parseInt(data.cache_ts != null ? data.cache_ts : data.cacheTs, 10) : NaN;
       if (!isFinite(ts)) throw new Error('league-freshness bad payload');
-      return { ts: ts, building: (data && typeof data.building === 'boolean') ? data.building : null };
+      return { ts: ts, building: (data && typeof data.building === 'boolean') ? data.building : null,
+               liveContext: (data && typeof data.live_context === 'boolean') ? data.live_context : null };
     });
+  }
+
+  // ── Live-context probe for the app-open gate ─────────────────────────
+  // The 15-minute away gate (below) is flat, but during live action it
+  // is too coarse: games live / kicking off within the hour, or a draft
+  // for this league drafting / starting within the hour, should refresh
+  // on open even inside 15 minutes. The server answers that boolean on
+  // the same cache-only freshness probe (``live=1``; games-only via
+  // ``live_only=1`` for home, which has no league), computed from cached
+  // schedule / draft sources and memoized server-side. Here it is
+  // cached ~60s in sessionStorage (per league, like the draft banner's
+  // drgbCache) so opens/resumes never spam it, and EVERY failure --
+  // timeout, non-200, bad payload, missing field -- resolves false:
+  // not-live keeps the exact pre-existing 15-minute behaviour.
+  var LIVE_PROBE_CACHE_MS = 60 * 1000;
+
+  function readLiveProbeCache(key) {
+    try {
+      var c = JSON.parse(sessionStorage.getItem(key) || 'null');
+      if (c && typeof c.live === 'boolean' && Date.now() - (c.ts || 0) < LIVE_PROBE_CACHE_MS) return c.live;
+    } catch (e) {}
+    return null;
+  }
+
+  function writeLiveProbeCache(key, live) {
+    try { sessionStorage.setItem(key, JSON.stringify({ ts: Date.now(), live: !!live })); } catch (e) {}
+  }
+
+  function fetchLiveContext(url, cacheKey) {
+    var cached = readLiveProbeCache(cacheKey);
+    if (cached !== null) return Promise.resolve(cached);
+    var opts = {
+      credentials: 'same-origin',
+      headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' }
+    };
+    var req = typeof window.brFetchWithTimeout === 'function'
+      ? window.brFetchWithTimeout(url, opts, 5000)
+      : fetch(url, opts);
+    return req.then(function (res) {
+      if (!res.ok) throw new Error('live-context ' + res.status);
+      return res.text();
+    }).then(function (text) {
+      var data = JSON.parse(text);
+      var live = !!(data && data.live_context === true);
+      writeLiveProbeCache(cacheKey, live);
+      return live;
+    }).catch(function () { return false; });
+  }
+
+  // League probe: parts are [platform, season, league_id] from the URL.
+  function probeLiveContext(parts) {
+    if (!parts || parts.length < 3) return Promise.resolve(false);
+    var url = '/api/league-freshness?live=1&platform=' + encodeURIComponent(parts[0])
+      + '&season=' + encodeURIComponent(parts[1])
+      + '&league_id=' + encodeURIComponent(parts[2]);
+    return fetchLiveContext(url, 'brLiveCtx:' + parts[0] + ':' + parts[1] + ':' + parts[2]);
+  }
+
+  // Home probe: no league, so games-live/imminent is the only signal.
+  function probeHomeLiveContext() {
+    return fetchLiveContext('/api/league-freshness?live_only=1', 'brLiveCtx:home');
   }
 
   // Stamp a proven-fresh build timestamp onto the live page root --
@@ -7171,9 +7233,17 @@ function showLoginGate(target, opts) {
   // a visibility resume measures the hidden time directly; a bfcache
   // restore measures from the hidden stamp when one exists. Manual
   // Refresh Data and pull-to-refresh never consult this gate.
+  //
+  // Live bypass (Kaedon, 2026-12-20): before the gate skips a refresh,
+  // a cheap live probe (probeLiveContext above) gets a say -- games
+  // live / kicking off within the hour, or a draft for this league
+  // drafting / starting within the hour, bypass the 15 minutes. A
+  // not-live answer, and every probe failure, keeps the gate exactly
+  // as it was; the bypass only ever ADDS a refresh the gate would
+  // have skipped, on a snapshot that exists at all.
   var AWAY_REFRESH_MS = 15 * 60 * 1000;
 
-  function autoRevalidateEligible() {
+  function autoRevalidateEligible(allowLive) {
     if (doRefresh._busy) return false;             // a manual/auto refresh is already running
     var root = document.getElementById('page-root');
     if (!root) return false;
@@ -7184,7 +7254,8 @@ function showLoginGate(target, opts) {
     var parts = location.pathname.split('/').filter(Boolean);
     if (parts.length < 3) return false;
     var ts = normalizeTimestamp(cacheTs());
-    if (!ts || Date.now() - ts < AWAY_REFRESH_MS) return false;  // snapshot younger than the away gate: fresh enough already
+    if (!ts) return false;
+    if (!allowLive && Date.now() - ts < AWAY_REFRESH_MS) return false;  // snapshot younger than the away gate: fresh enough already
     // Past seasons are frozen; only the current season's data still changes.
     var season = parseInt(root.dataset.season || '0', 10);
     if (season && season < new Date().getFullYear()) return false;
@@ -7208,7 +7279,28 @@ function showLoginGate(target, opts) {
   }
 
   async function autoRevalidate() {
-    if (!autoRevalidateEligible()) return;
+    var opts = arguments[0];
+    // opts.livePassed: a resume trigger already ran the live probe for
+    // this return, so the snapshot-age gate is lifted without probing
+    // again. Every other caller (fresh load, soft-nav, a resume whose
+    // away time already passed the gate) keeps the snapshot-age gate
+    // and only lifts it via the probe below.
+    var livePassed = !!(opts && opts.livePassed);
+    if (!livePassed && !autoRevalidateEligible(false)) {
+      // Inside the 15-minute gate (or no snapshot at all): the live
+      // probe gets the last word before standing down. Eligibility is
+      // re-checked with the bypass armed, so every other exclusion
+      // (busy, live surface, past season, backgrounded) still applies
+      // exactly as before -- live only lifts the snapshot-age gate.
+      if (autoRevalidateEligible(true)) {
+        var liveParts = location.pathname.split('/').filter(Boolean);
+        if (!(await probeLiveContext(liveParts))) return;
+        if (!autoRevalidateEligible(true)) return;
+      } else {
+        return;
+      }
+    }
+    if (livePassed && !autoRevalidateEligible(true)) return;
     doRefresh._busy = true;
     doRefresh._manual = false;
     var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -7400,13 +7492,38 @@ function showLoginGate(target, opts) {
   }
   window.brHomeResumeRefresh = homeResumeRefresh;
 
+  // Resume gate, shared by the visibility and bfcache triggers below.
+  // ``gatePassed`` is the pre-existing verdict (away >= 15 minutes, or a
+  // bfcache restore with no hidden stamp, whose league side was always
+  // left to the snapshot-age gate): those paths run exactly as before,
+  // synchronously and with no probe. A resume the gate would skip gets
+  // one cheap live probe first (league probe on league routes, the
+  // games-only probe on home): live action bypasses the gate, not-live
+  // and every probe failure resume as-is. A live resume tells the
+  // league pass the probe already passed (livePassed) so it does not
+  // probe twice; on home the probe result decides homeResumeRefresh
+  // alone.
+  function resumeGateCheck(awayMs, gatePassed) {
+    if (gatePassed) { autoRevalidate(); homeResumeRefresh(); return; }
+    var onHome = location.pathname === '/';
+    var parts = location.pathname.split('/').filter(Boolean);
+    var probe = onHome ? probeHomeLiveContext()
+      : (parts.length >= 3 ? probeLiveContext(parts) : Promise.resolve(false));
+    probe.then(function (live) {
+      if (!live) return;
+      if (document.visibilityState !== 'visible') return;
+      autoRevalidate({ livePassed: true });
+      homeResumeRefresh();
+    }).catch(function () {});
+  }
+
   if (typeof document.addEventListener === 'function') {
     document.addEventListener('visibilitychange', function () {
       if (document.visibilityState === 'hidden') { resumeHiddenAt = Date.now(); return; }
       if (document.visibilityState !== 'visible') return;
       var awayMs = resumeHiddenAt ? Date.now() - resumeHiddenAt : 0;
       resumeHiddenAt = 0;
-      if (awayMs >= AWAY_REFRESH_MS) { autoRevalidate(); homeResumeRefresh(); }
+      resumeGateCheck(awayMs, awayMs >= AWAY_REFRESH_MS);
     });
   }
   if (typeof window.addEventListener === 'function') {
@@ -7421,7 +7538,7 @@ function showLoginGate(target, opts) {
       if (e && e.persisted) {
         var awayMs = resumeHiddenAt ? Date.now() - resumeHiddenAt : null;
         resumeHiddenAt = 0;
-        if (awayMs === null || awayMs >= AWAY_REFRESH_MS) { autoRevalidate(); homeResumeRefresh(); }
+        resumeGateCheck(awayMs, awayMs === null || awayMs >= AWAY_REFRESH_MS);
       }
     });
   }

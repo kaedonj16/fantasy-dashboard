@@ -5394,6 +5394,93 @@ def _scorezone_cta_state(season, week, *, lead_minutes=60) -> str:
         return ""
 
 
+# ── Live context for the app-open refresh gate ─────────────────────────────
+# The auto-refresh on app open / resume is gated by a flat 15-minute away
+# timer (AWAY_REFRESH_MS in static/app.js, Kaedon 2026-12-01), but during
+# live action 15 minutes is a quarter of football / a round of a draft.
+# The freshness probe can therefore ask for ``live_context``: True when
+# NFL games are live or kick off within the hour, or when this league has
+# a draft drafting / starting within the hour. Computed ONLY from cached
+# sources (the TTL-cached NFL state + memoized week schedule, and the
+# provider draft list, itself TTL-cached for Sleeper) and memoized here
+# for 60s per league, so the probe never builds a league context and
+# never pays an uncached provider fetch per poll. Any failure resolves
+# to False: the client then keeps the exact pre-existing 15-minute
+# behaviour (fail-closed to the old gate, never to a spurious refresh).
+_LIVE_CONTEXT_TTL_S = 60.0
+_LIVE_CONTEXT_CACHE: dict = {}
+_DRAFT_LIVE_STATUSES = ("drafting", "in_progress", "live", "paused")
+_DRAFT_DONE_STATUSES = ("complete", "completed", "cancelled", "canceled")
+
+
+def _games_live_or_imminent_now() -> bool:
+    """Games live / imminent for the CURRENT NFL week (cached state only)."""
+    try:
+        state = get_nfl_state() or {}
+        season = state.get("season")
+        week = state.get("week") or state.get("display_week")
+        if not season or not week:
+            return False
+        return bool(_games_live_or_imminent(season, week))
+    except Exception:
+        return False
+
+
+def _draft_live_or_soon(platform, season, league_id, now_ms=None) -> bool:
+    """True if this league has a draft drafting now or starting <=60 min.
+
+    Reads the same provider draft list /api/draft/detect serves (status +
+    start_time in epoch ms). A completed draft never counts, however
+    recent its start was; a scheduled draft counts only inside the hour
+    before its start, so a stale past start_time cannot pin the gate open.
+    """
+    try:
+        drafts = get_drafts(str(platform), str(league_id), int(season)) or []
+    except Exception:
+        return False
+    now = float(now_ms if now_ms is not None else time.time() * 1000)
+    soon_ms = 60 * 60 * 1000
+    for d in drafts:
+        if not isinstance(d, dict):
+            continue
+        status = str(d.get("status") or "").strip().lower()
+        if status in _DRAFT_DONE_STATUSES:
+            continue
+        if status in _DRAFT_LIVE_STATUSES:
+            return True
+        try:
+            start = float(d.get("start_time") or 0)
+        except (TypeError, ValueError):
+            start = 0
+        if start > 0 and 0 <= (start - now) <= soon_ms:
+            return True
+    return False
+
+
+def _live_context(platform=None, season=None, league_id=None, *, include_draft=True) -> bool:
+    """Live-context boolean for the freshness probe (see block comment).
+
+    ``include_draft=False`` (or no league) answers the games-only signal,
+    which is all the home page -- no league of its own -- can use.
+    """
+    key = (str(platform or ""), str(season or ""), str(league_id or ""), bool(include_draft))
+    now_mono = time.monotonic()
+    hit = _LIVE_CONTEXT_CACHE.get(key)
+    if hit and now_mono - hit[0] < _LIVE_CONTEXT_TTL_S:
+        return hit[1]
+    live = False
+    try:
+        live = _games_live_or_imminent_now()
+        if not live and include_draft and platform and league_id:
+            live = _draft_live_or_soon(platform, season or datetime.now().year, league_id)
+    except Exception:
+        live = False
+    if len(_LIVE_CONTEXT_CACHE) > 256:
+        _LIVE_CONTEXT_CACHE.clear()
+    _LIVE_CONTEXT_CACHE[key] = (now_mono, bool(live))
+    return bool(live)
+
+
 def _parse_schedule_game_date(value) -> Optional[date]:
     """Parse a schedule ``gameDate`` (YYYYMMDD, int or str) to a date."""
     raw = str(value or "").strip()

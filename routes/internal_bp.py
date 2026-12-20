@@ -78,6 +78,10 @@ def _league_freshness_snapshot(*a, **k):
     from app import _league_freshness_snapshot as _fn
     return _fn(*a, **k)
 
+def _live_context(*a, **k):
+    from app import _live_context as _fn
+    return _fn(*a, **k)
+
 def _revalidate_league_sections(*a, **k):
     from app import _revalidate_league_sections as _fn
     return _fn(*a, **k)
@@ -430,6 +434,17 @@ def api_league_freshness():
         season = int(request.args.get("season") or datetime.now().year)
     except (TypeError, ValueError):
         season = datetime.now().year
+    # Home has no league, so it can only ask the games-only question:
+    # ``live_only=1`` answers just the (public, schedule-derived) live
+    # boolean and needs no league authorization. The league probe below
+    # is unchanged unless the caller passes ``live=1``.
+    if (request.args.get("live_only") or "").strip() in ("1", "true", "yes"):
+        live = False
+        try:
+            live = bool(_live_context(include_draft=False))
+        except Exception:
+            live = False
+        return jsonify({"ok": True, "live_context": live})
     if not league_id:
         return jsonify({"error": "league_id required"}), 400
 
@@ -457,10 +472,22 @@ def api_league_freshness():
         snap = _league_freshness_snapshot(platform, season, league_id) or snap
     except Exception:
         logger.debug("[league-freshness] snapshot read failed", exc_info=True)
+    # Live context is opt-in (``live=1``): only the app-open gate probe
+    # asks, so the wait-loop polls that share this endpoint never pay
+    # for it. Server-side it is cached-source only and memoized (see
+    # app._live_context); any failure answers False, which leaves the
+    # client's 15-minute gate exactly as it was.
+    live_context = False
+    if (request.args.get("live") or "").strip() in ("1", "true", "yes"):
+        try:
+            live_context = bool(_live_context(platform, season, league_id))
+        except Exception:
+            live_context = False
     return jsonify({
         "ok": True,
         "cache_ts": int(snap.get("ts_ms") or 0),
         "building": bool(snap.get("building")),
+        "live_context": live_context,
         "generation": int(snap.get("generation") or 0),
         # Phase 2: per-section build stamps (ms since epoch) when this
         # worker holds the entry. Additive only -- the auto-refresh
