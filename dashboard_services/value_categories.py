@@ -145,9 +145,13 @@ _FA_STEEP_INS_CAP = 72.0
 # starter seasons each, all at a low per-game level).
 _RISE_PRIOR_PCT = 75.0
 # Centerpiece's production floor for proven players (Kaedon,
-# Dec 2026): the starter-pool PPG line at each position (the
-# 12-team QB1 / TE1 line, the RB1/RB2 and WR1/WR2 line). A
-# Centerpiece is a cornerstone you build a roster around: a
+# Dec 2026): the top-producer PPG line at each position (the
+# 12-team QB1 / TE1 line, top-18 at RB / WR). A build-around
+# is a top producer, not a back-end starter: the RB / WR line
+# was the RB1/RB2 and WR1/WR2 boundary (24) until the Dec 2026
+# tightening, which moved it to 18 -- a low-end RB2 / WR2
+# season is starter production, not cornerstone production.
+# A Centerpiece is a cornerstone you build a roster around: a
 # proven player who produces near the top of his position
 # RIGHT NOW, or a premium-capital prospect the market already
 # prices like one (the pedigree leg). A proven player's price
@@ -158,7 +162,15 @@ _RISE_PRIOR_PCT = 75.0
 # injury-shortened sample (missed >= 3, the condition every
 # healthy substitution in this classifier carries) -- for the
 # price / insulation bands or the youth leg to make him a
-# Centerpiece. One exception, same principle: when injury ate
+# Centerpiece. And a current print alone is not enough for an
+# older veteran either (the sustained-print corroboration,
+# same ruling): past his position's young-breakout age line
+# (_CP_SUSTAIN_AGE), a 2+-season player whose prior season was
+# NOT top-quartile has one spike year, not a track record --
+# his current print satisfies the floor only alongside a
+# top-quartile prior season (the _RISE_PRIOR_PCT bar) or while
+# he is still young enough for the year to read as a breakout.
+# One exception, same principle: when injury ate
 # the current season (missed >= 3 and at least as many games
 # missed as played), a top-quartile prior season IS the
 # production read, at any prior-season count -- the classifier
@@ -171,7 +183,13 @@ _RISE_PRIOR_PCT = 75.0
 # First-season players are exempt: the pedigree leg (and the
 # bands, for a rookie whose price IS the credential) still
 # read value and capital alone, per the pedigree ruling.
-_CP_PR_CAP = {"QB": 12, "RB": 24, "WR": 24, "TE": 12}
+_CP_PR_CAP = {"QB": 12, "RB": 18, "WR": 18, "TE": 12}
+# The young-breakout age lines for the sustained-print
+# corroboration (see the floor comment above): at or past
+# these ages a veteran's current-season print needs a
+# top-quartile prior season behind it; below them the same
+# print can still be a young player breaking out.
+_CP_SUSTAIN_AGE = {"QB": 29, "RB": 25, "WR": 26, "TE": 27}
 # Fading Star's positional value-rank ceiling, scaled like Fading
 # Asset's: a flat 30 was reachable only at QB/TE.
 _FS_VR_CAP = {"QB": 30, "TE": 30, "RB": 45, "WR": 45}
@@ -411,6 +429,29 @@ def _assign_category(r, season_key):
     cp_current = pr_known and (
         pr <= _CP_PR_CAP[pos]
         or (cp_healthy and (seasons == 1 or missed >= 3)))
+    # Sustained-print corroboration (Kaedon, Dec 2026): a
+    # veteran past his position's young-breakout age line whose
+    # prior season was not top-quartile has a spike year, not a
+    # track record, and a spike does not make a cornerstone --
+    # his current print (raw or healthy-sample) cannot satisfy
+    # the floor by itself. Below the age line the same print
+    # reads as a young breakout and stands; with a top-quartile
+    # prior season the print is corroborated and stands. The
+    # leg judges MEASURED track records only: a prior season
+    # with no healthy sample on record (the Dec 11 prototype
+    # rows carry none) is unmeasured, not weak, and the current
+    # print stands -- the classifier does not judge missing
+    # samples anywhere else either. The injury arm below is
+    # untouched: it already requires the top-quartile prior
+    # season it substitutes for the current one. (The Hubbard
+    # shape: age 27.5 at RB, prior season measured at the 56th
+    # percentile, one RB2 season -- a career year on a modest
+    # record, priced into the loosest band on insulation
+    # alone.)
+    if (seasons >= 2 and age >= _CP_SUSTAIN_AGE[pos]
+            and r.get("_pri_pct") is not None
+            and r["_pri_pct"] < _RISE_PRIOR_PCT):
+        cp_current = False
     # The injury arm (Kaedon ruling, Dec 2026): prior season
     # counts when injury ate the year. A proven player whose
     # current season is injury-dominated -- missed >= 3 and at
@@ -675,7 +716,7 @@ def _assign_category(r, season_key):
     # Locked-In Starter by a decline read his current level
     # does not justify (the Wilson shape: a top-quartile prior
     # season, current PPG rank 25 at WR -- inside the starter
-    # band of 42, outside Centerpiece's 24 -- a top-20 overall
+    # band of 42, outside Centerpiece's 18 -- a top-20 overall
     # price, and the decline veto active at that rank). A
     # top-quartile prior season plus current starter-band
     # production is a track record at a usable level, which is
