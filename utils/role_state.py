@@ -215,6 +215,21 @@ def _week_projections(ctx: dict, week: int) -> dict:
     return {}
 
 
+def _week_projections_memo(ctx: dict, week: int, cache: dict) -> dict:
+    """``_week_projections`` through a per-build cache.
+
+    ``_week_projections`` rebuilds a full string-keyed copy of the
+    week's bundle on every call (~1.4k entries). The "had the job"
+    probe in ``_derive_state`` used to call it once per zero-projection
+    player per prior week -- tens of thousands of full copies per
+    dashboard render. Within one build the ctx cannot change, so one
+    copy per distinct week is enough.
+    """
+    if week not in cache:
+        cache[week] = _week_projections(ctx, week)
+    return cache[week]
+
+
 def _proj_value(projections: dict, pid: str) -> Optional[float]:
     raw = projections.get(pid)
     if raw is None:
@@ -333,6 +348,7 @@ def build_role_states(ctx: dict, week: int) -> dict:
     if not players:
         return {}
     projections = _week_projections(ctx, week)
+    proj_cache = {week: projections}
     try:
         depth_index = build_depth_index(players)
     except Exception:
@@ -350,14 +366,14 @@ def build_role_states(ctx: dict, week: int) -> dict:
     for pid, player in players.items():
         out[pid] = _derive_state(
             pid, player, ctx, week, players, depth_index, projections,
-            roster_starters,
+            roster_starters, proj_cache=proj_cache,
         )
     return out
 
 
 def _derive_state(pid: str, player: dict, ctx: dict, week: int,
                   players: dict, depth_index: dict, projections: dict,
-                  roster_starters: set) -> dict:
+                  roster_starters: set, proj_cache: dict = None) -> dict:
     def entry(state: str, reason: str, signal: str) -> dict:
         return {"state": state, "reason": reason, "signal": signal,
                 "week": week}
@@ -450,8 +466,11 @@ def _derive_state(pid: str, player: dict, ctx: dict, week: int,
     if (status not in _OUT_STATUSES and not is_bye
             and proj_label in (WEEK_ZERO, "missing")
             and team and pos):
+        if proj_cache is None:
+            proj_cache = {}
         had_job = any(
-            (_proj_value(_week_projections(ctx, prior), pid) or 0) >= bar
+            (_proj_value(_week_projections_memo(ctx, prior, proj_cache),
+                         pid) or 0) >= bar
             for prior in range(max(1, week - 3), week)
         ) if week > 1 else False
         teammate_projects = False
@@ -486,12 +505,24 @@ def _derive_state(pid: str, player: dict, ctx: dict, week: int,
     return entry("unknown", "", "none")
 
 
+_ROLE_STATES_MEMO_WEEKS = 4
+
+
 def get_role_states(ctx: dict, week: int) -> dict:
     """Memoized serve-time role states for ``ctx`` + ``week``.
 
-    The memo lives on the ctx dict itself (``ctx["_role_states"]``) and
-    is computed at serve time only: it is never written into the ctx at
-    build/cache time, so a pickled ctx can never resurrect stale states.
+    The memo lives on the ctx dict itself and is computed at serve
+    time only: it is never written into the ctx at build/cache time,
+    so a pickled ctx can never resurrect stale states.
+
+    States are kept per week (``ctx["_role_states_by_week"]``, bounded
+    to the most recent few weeks): a single-slot memo forced a full
+    ~12k-player rebuild on every week switch, and the dashboard's
+    collectors alternate between the current week and the last final
+    week within one render -- five full builds per page. The legacy
+    ``ctx["_role_states"]`` slot is still written on every call,
+    mirroring the most recently served week, for readers that unwrap
+    it directly (utils.waiver_role.resolve_role_states).
     """
     if not isinstance(ctx, dict):
         return build_role_states(ctx, week)
@@ -499,12 +530,27 @@ def get_role_states(ctx: dict, week: int) -> dict:
         week = int(week)
     except (TypeError, ValueError):
         week = 0
-    memo = ctx.get("_role_states")
-    if isinstance(memo, dict) and memo.get("week") == week \
-            and isinstance(memo.get("states"), dict):
-        return memo["states"]
-    states = build_role_states(ctx, week)
-    _snapshot_hook(ctx, week, states)
+    store = ctx.get("_role_states_by_week")
+    if not isinstance(store, dict):
+        store = {}
+        # Adopt a pre-existing single-slot memo rather than rebuilding
+        # the week it already holds.
+        legacy = ctx.get("_role_states")
+        if isinstance(legacy, dict) \
+                and isinstance(legacy.get("states"), dict) \
+                and isinstance(legacy.get("week"), int):
+            store[legacy["week"]] = legacy["states"]
+        try:
+            ctx["_role_states_by_week"] = store
+        except Exception:
+            store = {}
+    states = store.get(week)
+    if not isinstance(states, dict):
+        states = build_role_states(ctx, week)
+        _snapshot_hook(ctx, week, states)
+        store[week] = states
+        while len(store) > _ROLE_STATES_MEMO_WEEKS:
+            store.pop(next(iter(store)))
     try:
         ctx["_role_states"] = {"week": week, "states": states}
     except Exception:

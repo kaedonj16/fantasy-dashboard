@@ -544,10 +544,26 @@ if (navigator.serviceWorker) {
     addEventListener('wheel', brMarkInteracted, { passive: true });
     addEventListener('keydown', brMarkInteracted);
   }
+  // Same-document check for nav-fresh: the SW addresses the message to
+  // the fetch's final URL (a signed-in launch's "/" request lands on the
+  // league dashboard), and this page may have rewritten its own URL
+  // since load (the weekly hub's ?tab= replaceState), so an exact href
+  // match silently drops legitimate swap nudges. Origin + pathname is
+  // the document's identity; a reload re-requests the current URL, so
+  // tolerating query/hash drift can never send the page elsewhere.
+  function brSameNavDocument(a, b) {
+    if (!a || !b) return false;
+    if (a === b) return true;
+    try {
+      var ua = new URL(a);
+      var ub = new URL(b);
+      return ua.origin === ub.origin && ua.pathname === ub.pathname;
+    } catch (e) { return false; }
+  }
   navigator.serviceWorker.addEventListener('message', function (e) {
     var d = e.data || {};
     if (d.type !== 'nav-fresh') return;
-    if (d.url && d.url !== location.href) return;
+    if (d.url && !brSameNavDocument(d.url, location.href)) return;
     if (document.visibilityState !== 'visible') return;
     var userRefresh = false;
     try { userRefresh = sessionStorage.getItem('brUserRefresh') === '1'; } catch (e) {}
