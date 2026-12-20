@@ -715,16 +715,19 @@ def build_dashboard_body(ctx: dict, defer_injury: bool = False) -> str:
                             _wp_proj = (proj_by_week.get(matchup_week) or {}).get("projections") or {}
                             _wp_status = (statuses.get(matchup_week) or {}).get("statuses", {})
                             from dashboard_services.matchups import (
+                                _live_injury_map,
                                 make_frac_lookup, make_margin_lookup,
                                 simulate_matchup_line,
                             )
                             _wp_frac = make_frac_lookup(team_game_lookup)
                             _wp_margin = make_margin_lookup(team_game_lookup)
+                            _wp_injury = _live_injury_map()
                             _line = simulate_matchup_line(
                                 _l0, _r0, _wp_status, _wp_proj,
                                 season=season, week=matchup_week,
                                 league_id=str(league_id),
                                 frac_lookup=_wp_frac, margin_lookup=_wp_margin,
+                                injury_by_pid=_wp_injury,
                             )
                             if _line is not None:
                                 _wp = float(_line["win_prob"])
@@ -732,6 +735,7 @@ def build_dashboard_body(ctx: dict, defer_injury: bool = False) -> str:
                                 _wp = compute_win_prob(
                                     _l0, _r0, _wp_status, _wp_proj,
                                     frac_lookup=_wp_frac, margin_lookup=_wp_margin,
+                                    injury_by_pid=_wp_injury,
                                 )
                         if _wp is not None:
                             if str(_r0.get("roster_id", "")) == _dash_vid:

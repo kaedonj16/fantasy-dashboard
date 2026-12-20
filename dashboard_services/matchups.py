@@ -46,6 +46,48 @@ STATUS_NOT_STARTED = "not_started"
 STATUS_IN_PROGRESS = "in_progress"
 STATUS_FINAL = "final"
 
+# Injury designations (Sleeper players feed ``injury_status`` values,
+# compared upper-cased) that mean the player is done for THIS game.
+# Only "OUT" qualifies: Questionable / Doubtful players can still
+# return, and IR / PUP / NFI are week-level designations a player
+# carries into the game, not a mid-game exit. A starter ruled out
+# mid-game banks the points he has and carries ZERO remaining
+# projection from that moment (Kaedon, 2026-12-20): before this, the
+# win-probability model kept his shrinking remaining slice until his
+# NFL game went final, pricing points he would never score.
+RULED_OUT_INJURY_STATUSES = frozenset({"OUT"})
+
+
+def is_ruled_out(injury_by_pid, pid) -> bool:
+    """True when ``pid`` carries a ruled-out-for-the-game designation
+    in an injury-status map ({pid: injury_status}, Sleeper feed shape).
+    Tolerant of int/str pid key drift, like the status lookups below."""
+    if not injury_by_pid or pid is None:
+        return False
+    raw = injury_by_pid.get(pid)
+    if raw is None:
+        raw = injury_by_pid.get(str(pid))
+    if raw is None:
+        return False
+    return str(raw).strip().upper() in RULED_OUT_INJURY_STATUSES
+
+
+def _live_injury_map() -> dict:
+    """Best-effort live {pid: injury_status} from the Sleeper players
+    feed, via the shared accessor in utils.ros_rankings (which reads
+    app._live_injury_status_map; the slim players index carries no
+    injury_status). {} on any failure: surfaces degrade to the
+    pre-injury behaviour, never to a crash. Sleeper pids key the feed;
+    starters on other platforms are keyed by their Sleeper pid in the
+    matchup payloads, and a starter with no feed entry simply has no
+    designation, so platforms/feeds without a mid-game Out signal
+    degrade to no change for that player."""
+    try:
+        from utils.ros_rankings import live_injury_status_map
+        return live_injury_status_map() or {}
+    except Exception:
+        return {}
+
 logger = logging.getLogger(__name__)
 
 
@@ -1710,6 +1752,7 @@ def team_live_totals(
         *,
         proj_lookup=None,
         frac_lookup=None,
+        injury_by_pid=None,
 ) -> tuple[float, float]:
     """
     actual_total:
@@ -1767,6 +1810,11 @@ def team_live_totals(
             live_proj_total += actual
         elif status == STATUS_IN_PROGRESS:
             any_locked = True
+            if is_ruled_out(injury_by_pid, pid):
+                # Ruled out mid-game: he banks what he scored and
+                # projects no more, however much of the game is left.
+                live_proj_total += actual
+                continue
             frac = frac_lookup(p) if frac_lookup else None
             if frac is None:
                 live_proj_total += actual
@@ -2093,6 +2141,7 @@ def compute_win_prob(
         *,
         frac_lookup=None,
         margin_lookup=None,
+        injury_by_pid=None,
 ) -> float:
     """
     Returns left team win probability (0.0–1.0) based on locked scores
@@ -2131,6 +2180,15 @@ def compute_win_prob(
     game-script adjustment in _script_mean_factor (the live projections
     themselves carry no margin input; see its comment). Without it, no
     script adjustment is applied, the prior behaviour.
+
+    ``injury_by_pid`` is an optional {pid: injury_status} map (Sleeper
+    feed shape). An IN-PROGRESS starter whose designation is a
+    ruled-out-for-the-game status (see is_ruled_out) banks his actual
+    points and carries no remaining projection or variance: he will
+    not play again in this game. Questionable / Doubtful designations
+    change nothing, and neither do designations on not-yet-started
+    players (a pregame Out starter's projection already prices him
+    at ~0 in the pending branch, so there is nothing to double-count).
 
     Small-pool tail: when the total pending pool across both teams is
     <= _SMALL_POOL_MAX players (and the matchup carries a full slate of
@@ -2175,6 +2233,10 @@ def compute_win_prob(
             proj = _proj_value_for_pid(proj_map, pid)
             pos = p.get("pos") or ""
             if status == STATUS_FINAL:
+                locked += actual
+            elif status == STATUS_IN_PROGRESS and is_ruled_out(injury_by_pid, pid):
+                # Ruled out mid-game: banked points only, no remaining
+                # slice and no variance (see the docstring note).
                 locked += actual
             elif status == STATUS_IN_PROGRESS:
                 frac = frac_lookup(p) if frac_lookup else None
@@ -2361,7 +2423,8 @@ def _american_odds(prob: float) -> int:
     return int(round(100.0 * (1.0 - p) / p))
 
 
-def _line_pending_slices(team, status_by_pid, proj_map, frac_lookup, margin_lookup):
+def _line_pending_slices(team, status_by_pid, proj_map, frac_lookup, margin_lookup,
+                         injury_by_pid=None):
     """Split one team into (locked points, pending player slices).
 
     Mirrors the decomposition in compute_win_prob._stats: final players
@@ -2370,6 +2433,9 @@ def _line_pending_slices(team, status_by_pid, proj_map, frac_lookup, margin_look
     full projection. Each pending entry also carries the full pregame
     projection (the Lab profile is fit on the full game, then scaled
     down to the remaining slice) and the fraction of the game left.
+    An in-progress starter ruled out for the game (injury_by_pid, see
+    is_ruled_out) banks his score and carries NO slice, exactly as in
+    compute_win_prob, so the sim and the analytic fallback agree.
     """
     locked = 0.0
     pending = []
@@ -2390,6 +2456,8 @@ def _line_pending_slices(team, status_by_pid, proj_map, frac_lookup, margin_look
         proj = _proj_value_for_pid(proj_map, pid)
         pos = p.get("pos") or ""
         if status == STATUS_FINAL:
+            locked += actual
+        elif status == STATUS_IN_PROGRESS and is_ruled_out(injury_by_pid, pid):
             locked += actual
         elif status == STATUS_IN_PROGRESS:
             frac = frac_lookup(p) if frac_lookup else None
@@ -2430,6 +2498,7 @@ def simulate_matchup_line(
         league_id=None,
         frac_lookup=None,
         margin_lookup=None,
+        injury_by_pid=None,
         n_sims: int = _LINE_SIMS,
         seed: Optional[int] = None,
 ) -> Optional[dict]:
@@ -2446,14 +2515,22 @@ def simulate_matchup_line(
     pending slice and no banked points), when the profiles cannot be
     built, or on any engine failure: the caller then falls back to
     compute_win_prob for the win bar and renders no line.
+
+    ``injury_by_pid`` ({pid: injury_status}) zeroes the remaining
+    slice of an in-progress starter ruled out for the game, exactly
+    as compute_win_prob does; the sim's cache key is built from the
+    resulting locked/pending split, so an Out designation re-sims
+    instead of serving the pre-injury line.
     """
     try:
         import numpy as np
 
         l_lock, l_pending = _line_pending_slices(
-            left, status_by_pid, proj_map, frac_lookup, margin_lookup)
+            left, status_by_pid, proj_map, frac_lookup, margin_lookup,
+            injury_by_pid)
         r_lock, r_pending = _line_pending_slices(
-            right, status_by_pid, proj_map, frac_lookup, margin_lookup)
+            right, status_by_pid, proj_map, frac_lookup, margin_lookup,
+            injury_by_pid)
 
         def _usable(lock, pending):
             return lock > 0.0 or any(e["mean"] > 0.0 for e in pending)
@@ -3349,6 +3426,12 @@ def render_matchup_slide(
         _slide_game_lookup = team_game_lookup
     _frac_lookup = make_frac_lookup(_slide_game_lookup, team_schedule_lookup)
     _margin_lookup = make_margin_lookup(_slide_game_lookup, team_schedule_lookup)
+    # Live injury designations (Sleeper feed) for the win-probability
+    # paths below: a starter ruled out mid-game banks his points and
+    # carries no remaining projection. Only live/upcoming-week slides
+    # resolve the feed -- a completed week's numbers must never be
+    # repriced by today's designation. Fail-soft {} (no change).
+    _injury_by_pid = _live_injury_map() if proj else {}
 
     # Live-status correction: status_by_pid is built from the on-disk week
     # schedule, whose row for a game can stay "pre" while the game is being
@@ -3484,6 +3567,7 @@ def render_matchup_slide(
         lineup_actual, live_proj_total = team_live_totals(
             t, _status_by_pid, week_proj_map,
             proj_lookup=_pid_proj, frac_lookup=_frac_lookup,
+            injury_by_pid=_injury_by_pid,
         )
 
         def _trend_arrow(live) -> str:
@@ -4333,6 +4417,7 @@ def render_matchup_slide(
             m["left"], m["right"], _status_by_pid, week_proj_map,
             season=season, week=w, league_id=league_id,
             frac_lookup=_frac_lookup, margin_lookup=_margin_lookup,
+            injury_by_pid=_injury_by_pid,
         )
         if _line is not None:
             l_prob = _line["win_prob"]
@@ -4343,6 +4428,7 @@ def render_matchup_slide(
             l_prob = compute_win_prob(
                 m["left"], m["right"], _status_by_pid, week_proj_map,
                 frac_lookup=_frac_lookup, margin_lookup=_margin_lookup,
+                injury_by_pid=_injury_by_pid,
             )
         if l_prob is not None:
             if win_prob_out is not None:
@@ -4407,11 +4493,44 @@ def render_matchup_slide(
                     _l_live = team_live_totals(
                         m["left"], _status_by_pid, week_proj_map,
                         proj_lookup=_pid_proj, frac_lookup=_frac_lookup,
+                        injury_by_pid=_injury_by_pid,
                     )[1]
                     _r_live = team_live_totals(
                         m["right"], _status_by_pid, week_proj_map,
                         proj_lookup=_pid_proj, frac_lookup=_frac_lookup,
+                        injury_by_pid=_injury_by_pid,
                     )[1]
+                    # First-observation injury marks for the Win %
+                    # graph: a starter this poll sees ruled out in a
+                    # live game is timestamped NOW (the poll that
+                    # first observed the designation), so the graph
+                    # rebuild can place the moment honestly instead of
+                    # inventing a time. First observation only; the
+                    # store dedupes per (matchup, player).
+                    _marks = []
+                    for _side_name in ("left", "right"):
+                        for _p in ((m.get(_side_name) or {}).get("starters") or []):
+                            if not _p:
+                                continue
+                            _mpid = _p.get("pid")
+                            _mstatus = _status_by_pid.get(_mpid)
+                            if _mstatus is None and _mpid is not None:
+                                _mstatus = _status_by_pid.get(str(_mpid))
+                            if (
+                                _mstatus == STATUS_IN_PROGRESS
+                                and is_ruled_out(_injury_by_pid, _mpid)
+                            ):
+                                _marks.append({
+                                    "pid": str(_mpid), "side": _side_name,
+                                    "name": str(_p.get("name") or ""),
+                                })
+                    if _marks:
+                        _drama.record_injury_marks(
+                            league_id=str(league_id), season=str(season),
+                            week=int(w),
+                            matchup_key=_drama.matchup_key_for(m),
+                            marks=_marks,
+                        )
                     _drama_res = _drama.record_snapshot(
                         league_id=str(league_id), season=str(season), week=int(w),
                         matchup_key=_drama.matchup_key_for(m),
@@ -4760,7 +4879,7 @@ def league_scores_seed_map(rosters, div_by_rid=None, div_records=None):
     return {rid: int(seed) for rid, seed in zip(rids, seeds) if seed}
 
 
-def build_league_scores_list(matchups, viewer_rid, status_by_pid, proj_map, proj_lookup=None, frac_lookup=None, margin_lookup=None, league_id=None, season=None, week=None, gotw_flags=None, div_by_rid=None, seed_by_rid=None):
+def build_league_scores_list(matchups, viewer_rid, status_by_pid, proj_map, proj_lookup=None, frac_lookup=None, margin_lookup=None, league_id=None, season=None, week=None, gotw_flags=None, div_by_rid=None, seed_by_rid=None, injury_by_pid=None):
     """Build the League Scores payload from already-computed matchup data.
 
     The Weekly Hub carousel and the League Scores tab show the same numbers
@@ -4774,11 +4893,21 @@ def build_league_scores_list(matchups, viewer_rid, status_by_pid, proj_map, proj
     fallback, schedule-backed live-game fraction). Passing them keeps the
     tab's totals identical to the carousel's; without them bundle misses
     and in-progress players undercount.
+
+    ``injury_by_pid`` ({pid: injury_status}) zeroes a mid-game
+    ruled-out starter's remaining projection in both the totals and
+    the win probability, matching the slides; when omitted it is
+    resolved from the live Sleeper feed (this payload is by
+    construction the live week), fail-soft to no change.
     """
+    if injury_by_pid is None:
+        injury_by_pid = _live_injury_map()
+
     def _side(team):
         actual, proj = team_live_totals(
             team, status_by_pid, proj_map,
             proj_lookup=proj_lookup, frac_lookup=frac_lookup,
+            injury_by_pid=injury_by_pid,
         )
         rid = str(team.get("roster_id") or "")
         seed = None
@@ -4835,6 +4964,7 @@ def build_league_scores_list(matchups, viewer_rid, status_by_pid, proj_map, proj
                 _line = simulate_matchup_line(
                     left, right, status_by_pid, proj_map,
                     frac_lookup=frac_lookup, margin_lookup=margin_lookup,
+                    injury_by_pid=injury_by_pid,
                     league_id=league_id, season=season, week=week,
                 ) if week is not None else None
                 if _line is not None:
@@ -4842,7 +4972,7 @@ def build_league_scores_list(matchups, viewer_rid, status_by_pid, proj_map, proj
                 else:
                     win_prob = round(compute_win_prob(
                         left, right, status_by_pid, proj_map, frac_lookup=frac_lookup,
-                        margin_lookup=margin_lookup,
+                        margin_lookup=margin_lookup, injury_by_pid=injury_by_pid,
                     ) * 100.0, 1)
             except Exception:
                 win_prob = None

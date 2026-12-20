@@ -15,6 +15,13 @@ whose swing clears the site's turning-point threshold
 eight biggest. Because the rebuild always reads the current (corrected)
 play rows, the line ends at the official final score: nothing is frozen.
 
+A starter ruled out mid-game (Kaedon 2026-12-20) is a step of its own:
+the live slide poll that first observes the Out designation records a
+timestamped mark in ``sunday_drama``'s injury-marks store, and the
+rebuild zeroes his remaining projection from that observed moment,
+marking the step as a key moment ("Ruled Out") when its swing clears
+the same threshold. No mark, no step: the time is never invented.
+
 Availability is Thursday through Tuesday of the matchup week only, which
 fits inside the play store's 7-day retention. Matchups with no captured
 plays get no graph: every public entry point fails soft to "unavailable"
@@ -366,6 +373,7 @@ def build_series(
     win_prob_fn: Optional[Callable] = None,
     now_ts: Optional[float] = None,
     is_final: bool = False,
+    injury_events: Optional[List[dict]] = None,
 ) -> Optional[dict]:
     """Rebuild the win-probability series for one matchup.
 
@@ -386,6 +394,19 @@ def build_series(
     line at the last elapsed point, labels only the shown windows,
     and leaves the next window standing empty for the line to grow
     into. A final matchup (``is_final``) always renders the full week.
+
+    ``injury_events`` are {pid, ts} first-observation marks for
+    starters ruled out mid-game (recorded by sunday_drama from the
+    live slide poll that first saw the Out designation; ScoreZone's
+    play stream carries no injury timestamp, and no time is ever
+    invented here). Each event becomes its own step in the sweep at
+    its observed ts: from that point on the player's remaining
+    projection is zero in every recompute (via compute_win_prob's
+    injury_by_pid), and the step's swing is eligible for key-play
+    selection like any other point, labelled "Ruled Out". An event
+    whose player's game has no captured plays cannot be placed
+    honestly and is skipped. When events are given, ``win_prob_fn``
+    must accept the ``injury_by_pid`` kwarg (the default does).
     """
     live_clip = now_ts is not None and not is_final
     from dashboard_services import matchups as _m
@@ -493,6 +514,33 @@ def build_series(
         if pid not in game_of_pid and meta["nfl"] in team_game:
             game_of_pid[pid] = team_game[meta["nfl"]]
 
+    # Injury-out events that can be placed honestly: the player is a
+    # starter, his game is one of the captured games (so the sweep has
+    # a started/final state for him), the observed ts lands in that
+    # game's window, and (live) it is not in the future. Anything else
+    # is dropped rather than misplaced.
+    events: List[dict] = []
+    for ev in injury_events or []:
+        if not isinstance(ev, dict):
+            continue
+        pid = str(ev.get("pid") or "")
+        if pid not in starters:
+            continue
+        gid = game_of_pid.get(pid)
+        if gid is None or gid not in game_window:
+            continue
+        try:
+            ts = float(ev.get("ts") or 0)
+        except (TypeError, ValueError):
+            continue
+        if ts <= 0:
+            continue
+        if live_clip and ts > float(now_ts):
+            continue
+        events.append({"pid": pid, "ts": ts, "game_id": gid,
+                       "window": game_window[gid]})
+    events.sort(key=lambda e: e["ts"])
+
     # Last stream index per game (a game is final once its last play has
     # been processed).
     games: Dict[str, dict] = {}
@@ -535,13 +583,21 @@ def build_series(
                 fracs[pid] = game_frac.get(gid, 1.0)
         return status, fracs
 
+    # Ruled-out starters (injury_events): once an event's step is
+    # processed, the player is in this set for every later recompute.
+    out_pids: set = set()
+
     def _prob(upto_idx: int) -> Optional[float]:
         status, fracs = _status_frac(upto_idx)
+        extra = {}
+        if out_pids:
+            extra["injury_by_pid"] = {pid: "Out" for pid in out_pids}
         try:
             prob = win_prob_fn(
                 _team_block("left", upto_idx), _team_block("right", upto_idx),
                 status, proj_map,
                 frac_lookup=lambda p: fracs.get(str((p or {}).get("pid") or "")),
+                **extra,
             )
         except Exception:
             log.debug("win graph compute_win_prob failed", exc_info=True)
@@ -569,7 +625,58 @@ def build_series(
         lo, hi = spans.get(w, (ts, ts))
         spans[w] = (min(lo, ts), max(hi, ts))
 
+    def _emit_injury_steps(upto_idx: int, before_ts: float) -> None:
+        """Emit steps for pending injury events observed at or before
+        ``before_ts`` whose player's game has started in the sweep.
+        Events after the last captured play are never emitted: by
+        then every captured game reads final in the sweep, the
+        player's remaining is already zero, and a step would claim a
+        swing that did not happen."""
+        nonlocal prev_prob
+        while events and events[0]["ts"] <= before_ts:
+            ev = events[0]
+            if ev["game_id"] not in game_started:
+                break  # his game has not started yet in the sweep; defer
+            events.pop(0)
+            if ev["pid"] in out_pids:
+                continue
+            out_pids.add(ev["pid"])
+            prob = _prob(upto_idx)
+            if prob is None:
+                continue
+            w = ev["window"]
+            lo, hi = spans[w]
+            frac_x = 0.5 if hi <= lo else (ev["ts"] - lo) / (hi - lo)
+            frac_x = max(0.0, min(1.0, frac_x))
+            swing = prob - prev_prob
+            points.append({
+                "x": round(w + frac_x, 4),
+                "window": w,
+                "ts": ev["ts"],
+                "left_prob": prob,
+                "left_pts": round(sum(banked[p] for p in starters if side_of[p] == "left"), 2),
+                "right_pts": round(sum(banked[p] for p in starters if side_of[p] == "right"), 2),
+                "swing": swing,
+                "seq_no": upto_idx,
+                "key": None,
+                # Key candidate (selected later only at >= KEY_MIN_SWING
+                # like any play): the injured player is the hero, the
+                # "side" is the team the swing BENEFITS, so the popover
+                # delta lands on the right team; kind tells the client
+                # to render "Ruled Out" without the points suffix.
+                "_key_info": {
+                    "pid": ev["pid"],
+                    "name": starters[ev["pid"]]["name"],
+                    "side": "right" if swing < 0 else "left",
+                    "pts": 0.0,
+                    "text": "Ruled Out",
+                    "kind": "injury_out",
+                },
+            })
+            prev_prob = prob
+
     for i, slot in enumerate(placed):
+        _emit_injury_steps(i - 1, float(slot["ts"]))
         gid = slot["game_id"]
         game_started.add(gid)
         frac = game_frac_remaining(slot.get("quarter"), slot.get("clock"))
@@ -714,9 +821,11 @@ def build_matchup_graph(
     plays_fetcher: Optional[Callable] = None,
     now_ts: Optional[float] = None,
     is_final: bool = False,
+    injury_events: Optional[List[dict]] = None,
 ) -> Optional[dict]:
     """Store-backed series: pull the starters' plays for the week and
-    rebuild. None when nothing was captured."""
+    rebuild. None when nothing was captured. ``injury_events`` are
+    sunday_drama injury-out marks ({pid, ts}) for this matchup."""
     pids = []
     for rows in (left_starters, right_starters):
         for p in rows or []:
@@ -734,5 +843,5 @@ def build_matchup_graph(
     return build_series(
         left_starters=left_starters, right_starters=right_starters,
         proj_map=proj_map, scoring_settings=scoring_settings, plays=plays,
-        now_ts=now_ts, is_final=is_final,
+        now_ts=now_ts, is_final=is_final, injury_events=injury_events,
     )

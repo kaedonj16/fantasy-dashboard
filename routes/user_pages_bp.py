@@ -6666,6 +6666,22 @@ def api_matchup_win_graph():
     # the series is clipped at "now" so future windows never draw.
     _status_vals = [str(v or "") for v in (_status_by_pid or {}).values()]
     _is_final = bool(_status_vals) and all(v == "final" for v in _status_vals)
+    # Injury-out marks for this matchup (first-observation timestamps
+    # recorded by live slide polls; see sunday_drama). No marks -> the
+    # rebuild simply has no injury step; a time is never invented.
+    _injury_events = None
+    try:
+        from dashboard_services import sunday_drama as _drama
+        _marks = _drama.get_injury_marks(
+            league_id=str(resolved_league_id), season=str(season),
+            week=int(week), matchup_key=_drama.matchup_key_for(target),
+        )
+        _injury_events = [
+            {"pid": mk["pid"], "ts": mk["ts"]}
+            for mk in (_marks or []) if mk.get("pid") and mk.get("ts")
+        ] or None
+    except Exception:
+        logger.debug("[win-graph] injury marks fetch failed", exc_info=True)
     try:
         series = _wpg.build_matchup_graph(
             season=season, week=week,
@@ -6673,6 +6689,7 @@ def api_matchup_win_graph():
             proj_map=proj_map or {},
             scoring_settings=ctx.get("raw_scoring_settings") or ctx.get("scoring_settings"),
             now_ts=_time.time(), is_final=_is_final,
+            injury_events=_injury_events,
         )
     except Exception:
         logger.debug("[win-graph] series build failed", exc_info=True)
@@ -6710,6 +6727,8 @@ def api_matchup_win_graph():
                 "pts": key["pts"], "text": key["text"],
                 "headshot": _headshot(key["pid"]),
             }
+            if key.get("kind"):
+                point["key"]["kind"] = key["kind"]
             if key.get("sub_text"):
                 point["key"]["sub_text"] = key["sub_text"]
         points.append(point)
