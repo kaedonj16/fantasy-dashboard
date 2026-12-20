@@ -38,6 +38,16 @@ HTML survives asset-only deploys instead of being wiped with them.
 When no cached asset changes, the name is
 byte-stable, so backend-only deploys do not roll users' caches.
 
+The built worker also carries STATIC_ASSET_URLS (substituted by
+:func:`build_sw_text` through the same channel as CACHE_NAME): the
+versioned /static/ URLs the new build serves, derived by
+:func:`static_asset_urls` from the same asset set. Before purging,
+activate copies an old cache's entry into the new cache when its exact
+URL -- version token included -- is in that set, so the runtime-cached
+minified bundles (which are not precached) survive a deploy that only
+changed some other asset, while a changed asset's old URL misses the
+set by construction and is never carried over.
+
 Escape hatch: set the ``SW_CACHE_NAME`` env var to force a specific
 cache name (any ``[A-Za-z0-9._-]`` string up to 80 chars). The served
 worker then carries that name verbatim until the var is removed. This
@@ -47,6 +57,7 @@ not part of any routine workflow.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 import re
@@ -63,6 +74,7 @@ SIDECAR_FILENAME = "sw.built.js.src"
 CACHE_NAME_ENV = "SW_CACHE_NAME"
 _NAME_SAFE_RE = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
 _CACHE_NAME_DEF_RE = re.compile(r"const CACHE_NAME = '([^']+)';")
+_STATIC_URLS_DEF_RE = re.compile(r"const STATIC_ASSET_URLS = \[.*?\];", re.DOTALL)
 _PRECACHE_BLOCK_RE = re.compile(r"PRECACHE_URLS\s*=\s*\[(.*?)\]", re.DOTALL)
 _PRECACHE_ENTRY_RE = re.compile(r"'(/static/[^']+)'")
 
@@ -140,6 +152,106 @@ def _asset_set(template_text: str) -> list[str]:
     return ordered
 
 
+def _precache_urls(template_text: str) -> list[str]:
+    """The template's PRECACHE_URLS entries, verbatim (queries kept)."""
+    block = _PRECACHE_BLOCK_RE.search(template_text)
+    if not block:
+        return []
+    return _PRECACHE_ENTRY_RE.findall(block.group(1))
+
+
+def _version_url(static_dir: Path, name: str) -> str | None:
+    """``/static/<name>?v=<token>`` for a file on disk, else None.
+
+    The token is the first 8 hex of the file's MD5 -- the exact rule
+    every emitter of versioned asset URLs bottoms out in (app.py's
+    ``_static_hash`` / ``_min_asset`` and the page modules' helpers),
+    so a URL built here can only ever name the bytes actually in the
+    file: if the file's bytes change, its URL here changes with them.
+    """
+    try:
+        data = (static_dir / name).read_bytes()
+    except OSError:
+        return None
+    return f"/static/{name}?v={hashlib.md5(data).hexdigest()[:8]}"
+
+
+# Bundles app.py builds from ASSET_FILES sources with bespoke builders:
+# _ensure_public_js splits app.js at the @public-js marker and
+# _ensure_features_js takes the other half plus player_modal.js. They
+# are not served_name() of any single asset, so their served filenames
+# are listed explicitly. Both builders run BEFORE _ensure_sw_js() at
+# boot, so the bytes are on disk when this runs and are hashed from
+# disk like everything else; a file that is absent is simply skipped.
+_DERIVED_BUNDLE_FILES = (
+    "public.js",
+    "public.min.js",
+    "app-features.js",
+    "app-features.min.js",
+)
+
+
+def static_asset_urls(static_dir: Path = STATIC_DIR) -> list[str]:
+    """The versioned /static/ URLs the NEW build serves (path+query).
+
+    Substituted into the built worker as STATIC_ASSET_URLS through the
+    same build channel as CACHE_NAME. Activate carries an old cache's
+    entry into the new cache only when its exact URL -- version token
+    included -- is in this set, so an unchanged asset survives a deploy
+    while a changed asset can never be carried over.
+
+    The set is derived from the same inputs as the cache name: the
+    template's precache entries verbatim (already versioned), then for
+    every file in the derived asset set both the source file's URL and
+    the URL of the file the minify pipeline serves for it (pages emit
+    one or the other depending on the page and on whether minification
+    declined; both URLs are content-addressed, so including both can
+    never name wrong bytes), plus the app.js-derived bundles above.
+    """
+    template = _template_text(static_dir)
+    urls: list[str] = []
+
+    def _add(url: str | None) -> None:
+        if url and url not in urls:
+            urls.append(url)
+
+    for entry in _precache_urls(template):
+        _add(entry)
+
+    # The served name for a source is decided by utils.static_minify's
+    # served_name -- the same function the page renderers use -- but it
+    # resolves against its own module-level STATIC_DIR, so consult it
+    # only when it would look at THIS tree; otherwise fall back to the
+    # mechanical minified-sibling name.
+    served_name = None
+    try:
+        from utils import static_minify
+
+        if static_minify.STATIC_DIR.resolve() == static_dir.resolve():
+            served_name = static_minify.served_name
+    except Exception:
+        served_name = None
+
+    for name in _asset_set(template):
+        _add(_version_url(static_dir, name))
+        served = None
+        if served_name is not None:
+            try:
+                served = served_name(name)
+            except Exception:
+                served = None
+        if served and served != name:
+            _add(_version_url(static_dir, served))
+        elif name.endswith((".js", ".css")):
+            stem, _, ext = name.rpartition(".")
+            _add(_version_url(static_dir, f"{stem}.min.{ext}"))
+
+    for name in _DERIVED_BUNDLE_FILES:
+        _add(_version_url(static_dir, name))
+
+    return urls
+
+
 def compute_cache_name(static_dir: Path = STATIC_DIR) -> str:
     """Derive the cache name from the template + cached asset bytes.
 
@@ -172,9 +284,11 @@ def effective_cache_name(static_dir: Path = STATIC_DIR) -> str:
 def build_sw_text(static_dir: Path = STATIC_DIR, name: str | None = None) -> str:
     """The template text with CACHE_NAME replaced by the effective name.
 
-    Raises ValueError unless the template carries exactly one
-    CACHE_NAME definition, so a stray second version string can never
-    silently diverge from the one the handlers actually use.
+    STATIC_ASSET_URLS is substituted the same way, with the new build's
+    versioned asset URL set (see :func:`static_asset_urls`). Raises
+    ValueError unless the template carries exactly one definition of
+    each, so a stray second string can never silently diverge from the
+    one the handlers actually use.
     """
     template = _template_text(static_dir)
     matches = _CACHE_NAME_DEF_RE.findall(template)
@@ -183,9 +297,22 @@ def build_sw_text(static_dir: Path = STATIC_DIR, name: str | None = None) -> str
             f"expected exactly one CACHE_NAME definition in static/sw.js, "
             f"found {len(matches)}"
         )
-    return _CACHE_NAME_DEF_RE.sub(
+    url_matches = _STATIC_URLS_DEF_RE.findall(template)
+    if len(url_matches) != 1:
+        raise ValueError(
+            f"expected exactly one STATIC_ASSET_URLS definition in "
+            f"static/sw.js, found {len(url_matches)}"
+        )
+    text = _CACHE_NAME_DEF_RE.sub(
         f"const CACHE_NAME = '{name or effective_cache_name(static_dir)}';",
         template,
+        count=1,
+    )
+    return _STATIC_URLS_DEF_RE.sub(
+        lambda _m: "const STATIC_ASSET_URLS = "
+        + json.dumps(static_asset_urls(static_dir))
+        + ";",
+        text,
         count=1,
     )
 
