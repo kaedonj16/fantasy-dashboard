@@ -1,7 +1,10 @@
-# Keep caches, local databases, and dev artifacts out of the image.
+# Keep local databases and dev artifacts out of the image.
+# NOTE: cache/ and data/ are deliberately NOT ignored. The app reads
+# committed runtime files from them at request time (cache/players_index.json,
+# cache/player_history/, cache/sleeper_stats/, data/model_values.json, ...).
+# They total ~80 MB tracked (46 MB cache/, 33 MB data/). Coolify builds from
+# a fresh clone, so the build context only ever contains tracked files.
 .git
-cache/
-data/
 *.db
 *.sqlite3
 __pycache__/

@@ -55,7 +55,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 # downloads Chromium itself).
 RUN python -m playwright install chromium
 
-# Copy the app. .dockerignore keeps caches, local DBs, and venvs out.
+# Copy the app. .dockerignore keeps local DBs and venvs out; the committed
+# cache/ and data/ runtime files DO ship (the app reads them at request time).
 COPY . ./
 
 EXPOSE 5000
