@@ -650,3 +650,67 @@ def test_profile_panel_styled_and_playoff_always_lands_under_it():
     assert "_railEl.insertAdjacentHTML('afterbegin', _pcHtml)" in patch
     assert patch.find("_profEl.insertAdjacentHTML('afterend'") < patch.find(
         "_railEl.insertAdjacentHTML('afterbegin'")
+
+
+# --------------------------------------- role quality on the healthy
+# sample (Dec 2026): the season share aggregates dilute every share
+# by games missed, so roleq taxed availability at every position.
+# composites now percentiles the healthy-sample values (roleq_h,
+# built in build_features from the weekly rows), and reads a QB's
+# snap share raw -- the share IS the role quality on a 0-100 scale
+# for a position where every starter sits at 0.95-1.00 -- shrunk
+# toward neutral by healthy opportunity volume like eff_pct.
+
+def _synth_feat(name, position, **kw):
+    f = {"id": name, "name": name, "position": position, "team": "NE",
+         "age": 25.0, "value": 100.0, "pri_season": 2025,
+         "cur_season": 2026, "tm": {}, "uay_g": None,
+         "season_opp": None, "season_opp_h": None,
+         "fam_h": {2025: {}, 2026: {}}, "games": None,
+         "games_raw": None, "ppg_cur_raw": None, "ppg_cur_h": None,
+         "recent_cur_raw": None, "recent_cur_h": None,
+         "vol180": None, "chg90": None, "xfp_g": None,
+         "snap_h": None, "roleq_h": {}, "ppg_pri_h": None}
+    f.update(kw)
+    return f
+
+
+def test_qb_roleq_reads_the_healthy_share_not_the_season_percentile():
+    # The Maye shape: an entrenched starter whose season snap share
+    # (0.879, the 38th percentile) taxes his 4 missed games. His
+    # healthy share is 95.8; shrunk by his healthy volume
+    # (350 / (350 + 200)) the role reads ~79, not 38.
+    maye = _synth_feat("Maye", "QB", snap_h=95.8, season_opp_h=350)
+    maye["tm"][("snap_share", 2026)] = 0.879
+    maye["tm"][("snap_share", 2026, "pct")] = 38.0
+    # A timeshare QB: half the snaps when he plays reads ~53.
+    share = _synth_feat("Share", "QB", snap_h=55.0, season_opp_h=300)
+    # A one-game cameo at a perfect share is shrunk toward neutral:
+    # the share is real but the sample is one game.
+    cameo = _synth_feat("Cameo", "QB", snap_h=100.0, season_opp_h=35)
+    feats = {f["name"]: f for f in (maye, share, cameo)}
+    vp.composites(feats)
+    assert maye["roleq_pct"] == pytest.approx(50 + 45.8 * 350 / 550, abs=0.2)
+    assert share["roleq_pct"] == pytest.approx(53.0, abs=0.2)
+    assert cameo["roleq_pct"] < 60
+    assert maye["roleq_pct"] > cameo["roleq_pct"]
+
+
+def test_roleq_percentiles_the_healthy_share_not_the_season_aggregate():
+    # The Adams shape: season target_share 11.2% (his total over
+    # EVERY team game) percentiled at 20, while his share in the
+    # weeks he played is ~24%. The healthy percentile decides.
+    def wr(name, healthy, season_pct):
+        f = _synth_feat(name, "WR", roleq_h={"target_share": healthy})
+        f["tm"][("target_share", 2026)] = 0.11
+        f["tm"][("target_share", 2026, "pct")] = season_pct
+        return f
+    a = wr("A", 24.0, 20.0)   # diluted season read, elite healthy share
+    b = wr("B", 10.0, 95.0)   # flattering season read, thin healthy share
+    c = wr("C", 17.0, 50.0)
+    feats = {f["name"]: f for f in (a, b, c)}
+    vp.composites(feats)
+    # Healthy values 24 / 10 / 17 percentile to 83.3 / 16.7 / 50.
+    assert a["roleq_pct"] == pytest.approx(83.3, abs=0.2)
+    assert b["roleq_pct"] == pytest.approx(16.7, abs=0.2)
+    assert c["roleq_pct"] == pytest.approx(50.0, abs=0.2)

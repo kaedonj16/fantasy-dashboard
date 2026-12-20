@@ -1453,3 +1453,87 @@ def test_loader_returns_the_snapshot(monkeypatch):
     assert snap["categories"] == {"9221": "Blue Chip",
                                   "2027_1_early": "Blue Chip"}
     _reset_cache()
+
+
+# --------------------------------------- insulation availability legs
+# (Dec 2026): the stability leg taxed the same missed games three
+# ways -- the role leg read season-aggregate shares (fixed upstream
+# in composites), the tenure leg erased takeover/injury seasons
+# (fixed in _career_starter_seasons), and the stability leg charged
+# an injury spell's value slide raw while reading a too-short value
+# history as perfect stability. The two stability halves are pinned
+# here on synthetic rows; rows carry the plumbed spell decomposition
+# (val_inj_drop / val_inj_frac) and history length (hist_days) the
+# production rows carry.
+
+_INS_BASE = dict(roleq_pct=80.0, starter_seasons_prior=2)
+
+
+def _ins_of(row):
+    out = vc.compute_player_categories(_fillers() + [row],
+                                       season_key="2026")
+    return {p["name"]: p for p in out}["Target"]["insulation"]
+
+
+def _ins_core():
+    # The four non-stability legs for the _INS_BASE target: the lone
+    # WR in his pool (ppg percentile 100), roleq 80, two starter
+    # seasons (tenure 45 + 2*18 = 81).
+    return (0.30 * vc._age_score("WR", 26.0) + 0.25 * 100.0
+            + 0.20 * 80.0 + 0.10 * 81)
+
+
+def test_insulation_stability_undoes_the_injury_fraction_of_a_spell_drop():
+    # The Maye shape: off_peak -34, chg180 -32, with a documented
+    # spell whose -21.1% window drop the injury accounts for 68.4%
+    # of (graduated pre-spell read at pre_drop -16.3).
+    base = dict(off_peak=-34.0, chg180=-32.0, **_INS_BASE)
+    plain = _ins_of(_row(**base))
+    # Raw: stab = 100 - 34*1.6 - 32*0.15 = 40.8.
+    assert plain == pytest.approx(_ins_core() + 0.15 * 40.8, abs=0.11)
+    adj = _ins_of(_row(val_inj_drop=-21.11, val_inj_frac=0.684, **base))
+    # Undo factor 1 - 21.11*0.684/100 = 0.8556: off -34 -> -22.9,
+    # chg -32 -> -20.5, stab 40.8 -> 60.3.
+    assert adj == pytest.approx(_ins_core() + 0.15 * 60.34, abs=0.15)
+    assert adj > plain + 2.5
+
+
+def test_insulation_stability_charges_an_unexplained_slide_in_full():
+    base = dict(off_peak=-34.0, chg180=-32.0, **_INS_BASE)
+    # No spell on record, a spell the injury accounts for none of,
+    # and a value RISE across the spell window all read exactly
+    # like the raw formula: the adjustment only ever relieves an
+    # injury-explained penalty.
+    for kw in (dict(), dict(val_inj_drop=-21.11, val_inj_frac=0.0),
+               dict(val_inj_drop=12.0, val_inj_frac=1.0)):
+        got = _ins_of(_row(**{**base, **kw}))
+        assert got == pytest.approx(_ins_core() + 0.15 * 40.8, abs=0.11)
+
+
+def test_insulation_stability_adjustment_never_creates_a_bonus():
+    # off_peak -5 with a fully explained -40 spell drop: undoing
+    # the whole spell move would push the off-peak read ABOVE his
+    # peak (+58). It caps at 0 -- the penalty is relieved, no
+    # credit is manufactured -- while the still-negative chg180
+    # read keeps its (relieved) charge: stab = 100 - 83.3*0.15.
+    got = _ins_of(_row(off_peak=-5.0, chg180=-90.0,
+                       val_inj_drop=-40.0, val_inj_frac=1.0, **_INS_BASE))
+    assert got == pytest.approx(_ins_core() + 0.15 * 87.5, abs=0.15)
+
+
+def test_insulation_stability_leg_is_unknown_on_a_short_history():
+    base = dict(off_peak=-34.0, chg180=-32.0, **_INS_BASE)
+    # A value series shorter than the leg's own 180-day window:
+    # chg180 is unmeasurable and the peak is a short-series peak.
+    # The leg is excluded -- not zeroed, not perfected -- and the
+    # remaining weights renormalize (they sum to 0.85).
+    short = _ins_of(_row(hist_days=100, **base))
+    assert short == pytest.approx(_ins_core() / 0.85, abs=0.11)
+    # A spotless short series reads identically: absent data
+    # manufactures neither a penalty nor a perfect score.
+    short_clean = _ins_of(_row(hist_days=100, off_peak=0.0,
+                               chg180=None, **_INS_BASE))
+    assert short_clean == pytest.approx(_ins_core() / 0.85, abs=0.11)
+    # At the full window the leg reads normally again.
+    full = _ins_of(_row(hist_days=180, **base))
+    assert full == pytest.approx(_ins_core() + 0.15 * 40.8, abs=0.11)

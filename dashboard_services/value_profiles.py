@@ -627,6 +627,58 @@ def build_features(pool, raw, payload_by_id, inj_data, *, value_key="value_1qb")
                         recent=mean([fnum(w.get("ppr_pts")) for w in rows[-8:]]) if rows else None)
         agg_cur_raw, agg_cur_h = season_agg(wk), season_agg(wk_h)
         agg_pri_raw, agg_pri_h = season_agg(wk25), season_agg(wk25_h)
+        # ---- role quality on the healthy sample ----
+        # The season share metrics in the trend data are full-season
+        # aggregates (his total / team total over EVERY team game), so
+        # a player who missed games is read on a denominator that
+        # includes games he never played in: the role leg taxes
+        # availability, not role (Davante Adams: season target_share
+        # 11.2% vs ~21-24% in the weeks he actually played; his role
+        # never changed). Rebuild each role metric over the healthy
+        # weekly sample -- the same sample the production legs read:
+        # ratio-of-sums where the weekly rows carry both sides of the
+        # share, volume-weighted mean of the weekly rate otherwise.
+        # Percent scale, matching the season metrics. Red-zone shares
+        # have no weekly source and keep the season read downstream.
+        def _rsum(rows, key):
+            vals = [fnum(w.get(key)) for w in rows]
+            return (sum(v for v in vals if v is not None)
+                    if any(v is not None for v in vals) else None)
+
+        def _wmean(rows, key, wkey):
+            num = den = 0.0
+            for w in rows:
+                v, wt = fnum(w.get(key)), fnum(w.get(wkey))
+                if v is not None and wt:
+                    num += v * wt
+                    den += wt
+            if den > 0:
+                return num / den
+            return mean([fnum(w.get(key)) for w in rows])
+
+        _tg_h = _rsum(wk_h, "targets")
+        _car_h = _rsum(wk_h, "carries")
+        _tpa_h = _rsum(wk_h, "w_team_pass_att")
+        _snaps_h = _rsum(wk_h, "snaps")
+        _tsnaps_h = _rsum(wk_h, "team_snaps")
+        roleq_h = {
+            "snap_share": (100.0 * _snaps_h / _tsnaps_h
+                           if (_snaps_h is not None and _tsnaps_h) else None),
+            "target_share": (100.0 * _tg_h / _tpa_h
+                             if (_tg_h is not None and _tpa_h) else
+                             mean([fnum(w.get("target_share")) for w in wk_h])),
+            "opportunity_share": (100.0 * (_car_h + _tg_h) / _tsnaps_h
+                                  if (_car_h is not None and _tg_h is not None
+                                      and _tsnaps_h) else None),
+            "weighted_target_share": _wmean(wk_h, "weighted_target_share",
+                                            "w_league_pass_att"),
+            "first_read_share": _wmean(wk_h, "first_read_share", "w_targets"),
+            "goal_line_opp_share": _wmean(wk_h, "goal_line_opp_share",
+                                          "w_team_gl_opps"),
+            "end_zone_target_rate": _wmean(wk_h, "end_zone_target_rate",
+                                           "w_targets"),
+            "deep_target_rate": _wmean(wk_h, "deep_target_rate", "w_targets"),
+        }
         # opportunity-weighted weekly efficiency-family means per sample
         FAMW = {"rushing_epa_per_att": "carries", "rushing_success_rate": "carries",
                 "rush_first_down_rate": "carries", "breakaway_percentage": "carries",
@@ -679,12 +731,17 @@ def build_features(pool, raw, payload_by_id, inj_data, *, value_key="value_1qb")
                         post = 100.0 * (cur - ve) / ve
                 val_inj["inj_drop"] = min(drops) if drops else None
                 val_inj["post_chg"] = post
-                # An injury only explains a decline if the asset was
-                # roughly stable BEFORE the spell. A player already down
-                # >= 15% from his prior peak when the spell started was
-                # falling for other reasons; the spell does not excuse
-                # the whole move.
-                pre_ok = True
+                # An injury only explains a decline to the extent the
+                # asset was stable BEFORE the spell. The old read was a
+                # hard cliff at -15% pre-spell: an asset 14.9% off its
+                # peak when the spell started was excused in full, one
+                # at -16.3% (Maye) not at all, though the two pictures
+                # are the same. The graduated read: the fraction of
+                # the spell drop the injury can account for is full at
+                # -10% pre-spell, fades linearly to none at -30%, and
+                # the boolean "explained" now means the injury
+                # accounts for at least half of it.
+                pre_frac = 1.0
                 if wins and wins[0][0] is not None:
                     st0 = wins[0][0].isoformat()
                     prior = [s[d] for d in dates_sorted if d < st0 and s[d] is not None]
@@ -692,9 +749,15 @@ def build_features(pool, raw, payload_by_id, inj_data, *, value_key="value_1qb")
                     if prior and v_start:
                         pre_drop = 100.0 * (v_start - max(prior)) / max(prior)
                         val_inj["pre_drop"] = pre_drop
-                        pre_ok = pre_drop >= -15
-                if val_inj["inj_drop"] is not None and val_inj["inj_drop"] <= -12 \
-                        and (post is None or post >= -10) and pre_ok:
+                        if pre_drop <= -30:
+                            pre_frac = 0.0
+                        elif pre_drop < -10:
+                            pre_frac = (pre_drop + 30.0) / 20.0
+                _material = (val_inj["inj_drop"] is not None
+                             and val_inj["inj_drop"] <= -12
+                             and (post is None or post >= -10))
+                val_inj["explained_frac"] = pre_frac if _material else 0.0
+                if _material and pre_frac >= 0.5:
                     val_inj["explained"] = True
                     val_inj["note"] = (f"value {val_inj['inj_drop']:.0f}% across a documented injury spell"
                                        + (f"; post-return {post:+.0f}%" if post is not None
@@ -782,6 +845,8 @@ def build_features(pool, raw, payload_by_id, inj_data, *, value_key="value_1qb")
             fam_h=fam_h, fam_raw=fam_raw,
             val_inj_explained=val_inj["explained"], val_inj_note=val_inj["note"],
             val_inj_drop=val_inj["inj_drop"], val_post_chg=val_inj["post_chg"],
+            val_inj_frac=val_inj.get("explained_frac") or 0.0,
+            roleq_h=roleq_h,
             val_pre_drop=val_inj.get("pre_drop"),
             inj=inj_sum, inj_detail=inj_detail, snap_ws_drop=snap_ws_drop,
             snap_last4_h=snap_last4_h, snap_cv_h=snap_cv_h,
@@ -905,6 +970,45 @@ def composites(feats):
             rq = [f["tm"].get((m, CUR, "pct")) for m in ROLEQ_METRICS[pos]]
             f["roleq_pct"] = mean([x for x in rq if x is not None])
             f["eff_decay"] = (f["eff_pct"] - f["eff_pct_pri"]) if (f.get("eff_pct") is not None and f.get("eff_pct_pri") is not None) else None
+        # ---- role quality re-read on the healthy sample ----
+        # The season aggregates above dilute every share by games
+        # missed (see build_features' roleq_h), so the percentile
+        # read taxes availability at every position, not just QB
+        # (pool-wide at RB/WR/TE, median roleq falls 76 -> 64 -> 55
+        # across the 0 / 3-5 / 6+ missed-games buckets on identical
+        # per-game roles). Percentile the healthy-sample values
+        # instead, per metric, falling back to the season percentile
+        # for metrics with no weekly source (red-zone shares) and
+        # for players with no healthy value.
+        for metric in ROLEQ_METRICS[pos]:
+            hvals = [(f.get("roleq_h") or {}).get(metric) for f in grp]
+            for f in grp:
+                hv = (f.get("roleq_h") or {}).get(metric)
+                f.setdefault("roleq_h_pct", {})[metric] = (
+                    pct_rank(hvals, hv) if hv is not None else None)
+        for f in grp:
+            if pos == "QB" and f.get("snap_h") is not None:
+                # A QB's snap share needs no percentile: the share
+                # itself IS the role quality on a 0-100 scale (100 =
+                # every snap when he plays, ~55 = timeshare, ~50 =
+                # cameo). Percentiling it manufactures spread among
+                # equals -- entrenched starters compress into
+                # 0.95-1.00, so blowout rests and one-game cameos at
+                # 1.00 scattered them from the 26th to the 100th
+                # percentile on identical roles. Read the healthy
+                # share raw, shrunk toward neutral 50 by healthy
+                # opportunity volume exactly like eff_pct (k=200).
+                w = (f["season_opp_h"] or 0) / ((f["season_opp_h"] or 0) + 200)
+                f["roleq_pct"] = 50 + (f["snap_h"] - 50) * w
+                continue
+            pcts = []
+            for m in ROLEQ_METRICS[pos]:
+                hp = (f.get("roleq_h_pct") or {}).get(m)
+                pcts.append(hp if hp is not None
+                            else f["tm"].get((m, CUR, "pct")))
+            hmean = mean([x for x in pcts if x is not None])
+            if hmean is not None:
+                f["roleq_pct"] = hmean
     # ---- healthy efficiency composites (weekly, opportunity-weighted)
     # + production flavors (rank / percentile / recent percentile /
     # points over replacement) computed separately on the raw and
@@ -2042,6 +2146,8 @@ def run_pool(pool, payload_by_id, raw, inj_data, *, value_key="value_1qb"):
             season_opp_h=f.get("season_opp_h"), games_h=f.get("games"),
             games_raw=f.get("games_raw"), tot_cur_raw=f.get("tot_cur_raw"), tot_cur_h=f.get("tot_cur_h"),
             val_inj_explained=f.get("val_inj_explained"), val_inj_note=f.get("val_inj_note"),
+            val_inj_drop=f.get("val_inj_drop"), val_post_chg=f.get("val_post_chg"),
+            val_inj_frac=f.get("val_inj_frac"), hist_days=f.get("hist_days"),
             prod_rank_h=f.get("prod_rank_h"), prod_pct_h=f.get("prod_pct_h"),
             recent_pct_h=f.get("recent_pct_h"), por_h=f.get("por_h"),
             prod_rank_raw=f.get("prod_rank_raw"), prod_pct_raw=f.get("prod_pct_raw"),
