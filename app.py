@@ -33945,6 +33945,7 @@ def api_players():
                 "name": meta.get("name", ""),
                 "position": meta.get("pos", ""),
                 "team": meta.get("team", ""),
+                "age": meta.get("age") if meta.get("age") not in (None, "") else v.get("age", ""),
                 "value": v.get("value", 0),
                 "sf_value": v.get("sf_value", 0),
                 "pos_rank_label": v.get("pos_rank_label", ""),

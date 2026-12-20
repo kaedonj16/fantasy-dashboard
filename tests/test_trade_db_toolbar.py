@@ -1,15 +1,17 @@
-"""Focused tests for the trade-database unified toolbar (2026-10-22).
+"""Focused tests for the trade-database unified toolbar.
 
-Kaedon's screenshot of the live desktop toolbar: a flex:1 search card
-beside a bottom-aligned filter column of three unlabeled, unequal-width
-chip rows (3/4/4) with ragged right edges, dead space above the chips and
-inside the search card, and Sort dangling on its own row.
+History: the 2026-10-22 rework replaced a flex:1 search card beside a
+ragged filter column with ONE toolbar card (search row on top, hairline
+divider, one row of labeled groups, Sort as a fourth group pinned
+right).
 
-The approved mock replaces the two blocks with ONE toolbar card: the
-search row on top (now chrome-less), a hairline divider, then a single
-row of labeled groups (Format / League type / Trades within) with Sort
-as a fourth labeled group pinned right. All filter behavior (classes,
-data attrs, onclick handlers, the tdbSort select) is unchanged.
+The 2026-12-20 cleanup (approved mock) keeps that one-card structure
+and tightens it: the two sides form one joined unit with a real swap
+button centered on the divider, Format / League type / Trades within
+all share ONE compact segmented template (.tdb-seg), and Sort moves
+OUT of the panel onto the results-count line as a compact inline
+control. All filter behavior (classes, data attrs, onclick handlers,
+the tdbSort select) is unchanged.
 """
 from __future__ import annotations
 
@@ -43,6 +45,9 @@ def test_search_row_carries_no_card_chrome_of_its_own():
 def test_old_filter_column_is_gone():
     assert "tdb-filter-col" not in PAGE_SRC
     assert "tdb-sort-label" not in PAGE_SRC
+    # The sort group no longer lives inside the filter panel.
+    assert "tdb-fgroup-sort" not in PAGE_SRC
+    assert "tdb-sort-wrap" not in PAGE_SRC
 
 
 def test_filter_row_is_labeled_groups_with_hairline_divider():
@@ -50,12 +55,21 @@ def test_filter_row_is_labeled_groups_with_hairline_divider():
     assert "display: flex" in rule
     assert "border-top: 1px solid" in rule
     assert "align-items: flex-end" in rule
-    for label in ("Format", "League type", "Trades within", "Sort"):
+    for label in ("Format", "League type", "Trades within"):
         assert f">{label}<" in PAGE_SRC
-    # Sort is a labeled group pinned to the right edge of the row.
-    sort_rule = _rule(".tdb-fgroup-sort")
-    assert "margin-left: auto" in sort_rule
+
+
+def test_sort_lives_on_the_results_line():
+    # Sort is a compact labeled control on the results-count line,
+    # after the summary and before the trade grid.
+    assert '<div class="tdb-results-line">' in PAGE_SRC
     assert '<label class="tdb-fgroup-label" for="tdbSort">Sort</label>' in PAGE_SRC
+    line_rule = _rule(".tdb-results-line")
+    assert "display: flex" in line_rule
+    sort_rule = _rule(".tdb-sort-inline")
+    assert "margin-left: auto" in sort_rule
+    assert PAGE_SRC.index('id="tdbSummary"') < PAGE_SRC.index('id="tdbSort"')
+    assert PAGE_SRC.index('id="tdbSort"') < PAGE_SRC.index('id="tdbList"')
 
 
 def test_filter_behavior_is_unchanged():
@@ -80,4 +94,8 @@ def test_phone_stacks_groups_full_width():
     assert start != -1, "toolbar phone media block not found"
     block = PAGE_SRC[start:start + 1600]
     assert ".tdb-fgroup {{ width: 100%; }}" in block
-    assert ".tdb-fgroup-sort {{ margin-left: 0; }}" in block
+    # Segmented groups go full width and their buttons share the row.
+    assert ".tdb-seg {{ width: 100%;" in block
+    assert ".tdb-seg > button {{ flex: 1;" in block
+    # The stacked sides stay joined: the swap button overlaps the seam.
+    assert ".tdb-side-sep {{ align-self: center; margin: -25px auto;" in block

@@ -248,7 +248,9 @@ def test_trade_database_q_resolves_via_interactive_search():
     assert "tdbSearchPlayers(initQ)" in block
     # The limit=100 starter pool is only the empty-search fallback now.
     assert block.index("tdbSearchPlayers(initQ)") < block.index("ensureTDBPlayers()")
-    # Registration + recalc match the interactive dropdown pick.
-    assert "selectedA = [{{ id: String(match.player_id), name: match.name }}]" in block
+    # Registration + recalc match the interactive dropdown pick (the
+    # selection now also carries position/team/age for the player row,
+    # exactly like a dropdown pick does).
+    assert "selectedA = [{{ id: String(match.player_id), name: match.name, position: match.position || '', team: match.team || '', age: (match.age == null ? '' : match.age) }}]" in block
     assert "renderTDBChips('A')" in block
     assert "loadTDBPage(1)" in block
