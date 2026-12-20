@@ -2823,68 +2823,57 @@ def format_player_stats(
         if v:
             parts.append(phrase(v, singular, plural if plural is not None else singular))
 
-    # Grouped box-score shorthand for QB/RB/WR/TE: the group label carries
-    # the stat type, so yards/TDs inside a group need no qualifier, TDs show
-    # only when scored, and groups join with a bullet:
-    #   RUSH 15 75 yds, 1 TD • REC 4/5 41 yds
-    #   PASS 30/55 390 yds, 2 TD, 2 INT • RUSH 2 13 yds
-    def pass_group(cmp_v, att_v, py_v, ptd_v, ints_v) -> str | None:
+    # Flat box-score shorthand for QB/RB/WR/TE: no group labels and no
+    # bullet separator, one comma-separated line where each stat carries
+    # its own unit word, TDs/INTs show only when they happened, and a lost
+    # fumble appends at the very end:
+    #   15 car, 75 yds, 1 TD, 4/5 rec, 41 yds
+    #   24/33, 327 yds, 3 TD, 1 INT, 2 car, 15 yds, 1 fum lost
+    def pass_group(cmp_v, att_v, py_v, ptd_v, ints_v) -> list[str] | None:
         if not (att_v or cmp_v or py_v or ptd_v or ints_v):
             return None
         bits: list[str] = []
         if att_v or cmp_v:
-            core = f"{int(cmp_v)}/{int(att_v)}"
+            bits.append(f"{int(cmp_v)}/{int(att_v)}")
             if py_v:
-                core += f" {int(py_v)} yds"
-            bits.append(core)
+                bits.append(f"{int(py_v)} yds")
         elif py_v:
             bits.append(f"{int(py_v)} yds")
         if ptd_v:
             bits.append(f"{int(ptd_v)} TD")
         if ints_v:
             bits.append(f"{int(ints_v)} INT")
-        return "PASS " + ", ".join(bits)
+        return bits
 
-    def rush_group(ra_v, ry_v, rtd_v) -> str | None:
+    def rush_group(ra_v, ry_v, rtd_v) -> list[str] | None:
         if not (ra_v or ry_v or rtd_v):
             return None
+        bits: list[str] = []
         if ra_v:
-            core = (
-                f"{int(ra_v)} {int(ry_v)} yds"
-                if ry_v >= 0
-                else f"{int(ra_v)} car, {int(ry_v)} yds"
-            )
+            bits.append(f"{int(ra_v)} car")
+            bits.append(f"{int(ry_v)} yds")
         elif ry_v:
-            core = f"{int(ry_v)} yds"
-        else:
-            core = ""
+            bits.append(f"{int(ry_v)} yds")
         if rtd_v:
-            core = f"{core}, {int(rtd_v)} TD" if core else f"{int(rtd_v)} TD"
-        return f"RUSH {core}"
+            bits.append(f"{int(rtd_v)} TD")
+        return bits
 
-    def rec_group(rec_v, tgt_v, rec_yds_v, rec_td_v) -> str | None:
+    def rec_group(rec_v, tgt_v, rec_yds_v, rec_td_v) -> list[str] | None:
         if not (rec_v or tgt_v or rec_yds_v or rec_td_v):
             return None
+        bits: list[str] = []
         if tgt_v:
-            # rec/tgt keeps a real 0-catch game visible: REC 0/3 0 yds.
-            core = (
-                f"{int(rec_v)}/{int(tgt_v)} {int(rec_yds_v)} yds"
-                if rec_yds_v >= 0
-                else f"{int(rec_v)}/{int(tgt_v)}, {int(rec_yds_v)} yds"
-            )
+            # rec/tgt keeps a real 0-catch game visible: 0/3 rec, 0 yds.
+            bits.append(f"{int(rec_v)}/{int(tgt_v)} rec")
+            bits.append(f"{int(rec_yds_v)} yds")
         elif rec_v:
-            core = (
-                f"{int(rec_v)} {int(rec_yds_v)} yds"
-                if rec_yds_v >= 0
-                else f"{int(rec_v)}, {int(rec_yds_v)} yds"
-            )
+            bits.append(f"{int(rec_v)} rec")
+            bits.append(f"{int(rec_yds_v)} yds")
         elif rec_yds_v:
-            core = f"{int(rec_yds_v)} yds"
-        else:
-            core = ""
+            bits.append(f"{int(rec_yds_v)} yds")
         if rec_td_v:
-            core = f"{core}, {int(rec_td_v)} TD" if core else f"{int(rec_td_v)} TD"
-        return f"REC {core}"
+            bits.append(f"{int(rec_td_v)} TD")
+        return bits
 
     # ---------- DEF/DST combined branch ----------
     if lookup_pos == "DEF":
@@ -2924,17 +2913,16 @@ def format_player_stats(
         ra = player_stats.get("rush_att", 0)
         ry = player_stats.get("rush_yds", 0)
         rtd = player_stats.get("rush_td", 0)
+        fum_lost = first_key(player_stats, "fum_lost", "fumbles_lost", "fumble_lost", default=0)
 
-        groups = [
-            g
-            for g in (
-                pass_group(cmp, att, py, ptd, ints),
-                rush_group(ra, ry, rtd),
-            )
-            if g
-        ]
-        if groups:
-            parts.append(" • ".join(groups))
+        for g in (
+            pass_group(cmp, att, py, ptd, ints),
+            rush_group(ra, ry, rtd),
+        ):
+            if g:
+                parts.extend(g)
+        if fum_lost:
+            parts.append(f"{int(fum_lost)} fum lost")
 
     elif lookup_pos in {"RB", "WR", "TE"}:
         ra = player_stats.get("rush_att", 0)
@@ -2944,18 +2932,17 @@ def format_player_stats(
         tgt = first_key(player_stats, "tgt", "targets", "rec_tgt", default=0)
         rec_yds = player_stats.get("rec_yds", 0)
         rec_td = player_stats.get("rec_td", 0)
+        fum_lost = first_key(player_stats, "fum_lost", "fumbles_lost", "fumble_lost", default=0)
 
-        # Fixed order for every position: RUSH before REC.
-        groups = [
-            g
-            for g in (
-                rush_group(ra, ry, rtd),
-                rec_group(rec, tgt, rec_yds, rec_td),
-            )
-            if g
-        ]
-        if groups:
-            parts.append(" • ".join(groups))
+        # Fixed order for every position: rush before rec, fum lost last.
+        for g in (
+            rush_group(ra, ry, rtd),
+            rec_group(rec, tgt, rec_yds, rec_td),
+        ):
+            if g:
+                parts.extend(g)
+        if fum_lost:
+            parts.append(f"{int(fum_lost)} fum lost")
 
     # ---------------- K / PK ----------------
     elif lookup_pos == "K":
@@ -3015,7 +3002,7 @@ def format_player_stats(
 
 # Sleeper's per-player feed keys differ slightly from the Footballguys weekly
 # scrape that format_player_stats reads. Map them so a Sleeper line can reuse
-# the exact same formatter (grouped shorthand, zero-TD suppression, and all).
+# the exact same formatter (flat shorthand, zero-TD suppression, and all).
 _SLEEPER_TO_WEEKSTATS = {
     "pass_cmp": "pass_cmp", "pass_att": "pass_att", "pass_yd": "pass_yds",
     "pass_td": "pass_td", "pass_int": "int",

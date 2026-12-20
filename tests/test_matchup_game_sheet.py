@@ -362,7 +362,7 @@ def test_stat_rows_with_real_stats_carry_gs_team_both_sides(monkeypatch):
                                 "nfl": "MIA", "pts": 9.0}], "bench": []},
     }
     html = _render_slide(monkeypatch, weekly, matchup)
-    assert "PASS 200 yds" in html and "RUSH 12 80 yds" in html
+    assert "200 yds" in html and "12 car, 80 yds" in html
     # Both sides' real stat rows are game-sheet entry points.
     assert html.count("data-gs-team=") == 2
     assert "data-gs-team='BUF'" in html

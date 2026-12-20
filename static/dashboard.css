@@ -58960,7 +58960,7 @@ a, button, [role="button"], [role="tab"], summary, label,
    inset, the game line extends across the score column (36px column +
    7px grid gap = 43px; the space under the score is empty by the time
    the game line renders), and the stat row takes the bar's inset instead
-   of its old 9px, so a line like "PASS 15/20 189 yds, 1 INT" fits on one
+   of its old 9px, so a line like "15/20, 189 yds, 1 INT" fits on one
    line at the same width as the bar above it. ---- */
 .m-combo .mb-cell { padding-inline: 1px; }
 .m-combo .mb-stat-row { padding-inline: 1px; }
