@@ -293,6 +293,26 @@ def api_refresh_league():
             clear_espn_league_caches(league_id, season, weeks=_refetch_weeks)
         except Exception:
             logger.debug("suppressed exception", exc_info=True)
+    # Yahoo: drop this worker's cached API payloads for THIS league only.
+    # _yahoo_get serves every payload from its per-process cache for up
+    # to 300s and nothing evicted it, so Refresh Data could rebuild the
+    # context around up-to-5-minute-old Yahoo data.
+    if platform == "yahoo":
+        try:
+            from dashboard_services.providers.yahoo_api import clear_yahoo_league_caches
+            clear_yahoo_league_caches(league_id)
+        except Exception:
+            logger.debug("suppressed exception", exc_info=True)
+    # Fleaflicker: same story, worse TTLs -- standings ride a 1800s
+    # payload cache, so a refresh could serve 30-minute-old standings.
+    if platform == "fleaflicker":
+        try:
+            from dashboard_services.providers.fleaflicker_api import (
+                clear_fleaflicker_league_caches,
+            )
+            clear_fleaflicker_league_caches(league_id, season)
+        except Exception:
+            logger.debug("suppressed exception", exc_info=True)
     # Draft grades are peer-relative to this league. Drop cached grade payloads
     # so a switch into this room rebuilds Value/Starters against its teams.
     try:
