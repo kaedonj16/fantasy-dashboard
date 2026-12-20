@@ -39870,10 +39870,15 @@ button:disabled {
     position: fixed;
     top: 68px; /* below the nav */
     left: 50%;
+    /* The copy is nowrap, so without a cap a long username pushes the
+       banner off both edges of a phone screen (verified at 390px). */
+    max-width: calc(100vw - 24px);
+    box-sizing: border-box;
     transform: translateX(-50%) translateY(-8px);
     z-index: var(--z-banner-session);
     background: var(--card);
-    border: 1px solid rgba(251, 191, 36, .35);
+    border: 1px solid var(--border);
+    border-top: 3px solid var(--accent);
     border-radius: var(--radius);
     box-shadow: 0 8px 24px rgba(0, 0, 0, .3);
     padding: 10px 14px;
@@ -39896,19 +39901,23 @@ button:disabled {
 }
 
 .se-btn {
-    background: rgba(251, 191, 36, .15);
-    border: 1px solid rgba(251, 191, 36, .3);
-    color: #fbbf24;
+    background: var(--accent-soft);
+    border: 1px solid var(--accent);
+    color: var(--accent);
     border-radius: var(--radius-sm);
     padding: 4px 10px;
     font-size: 13px;
     font-weight: 600;
     cursor: pointer;
     white-space: nowrap;
+    /* Truncate the username, never the banner (see the max-width above). */
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .se-btn:hover {
-    background: rgba(251, 191, 36, .25);
+    background: var(--accent-soft-2);
 }
 
 .se-close {
@@ -39973,6 +39982,27 @@ button:disabled {
 #push-reprompt-banner.pwa-banner-visible {
     opacity: 1;
     transform: translateX(-50%) translateY(0);
+}
+
+/* The re-prompt's copy and button labels are longer than the first ask's,
+   so in the shared single row its text column squeezed to a few words
+   per line at both desktop and phone widths (verified by render). Let it
+   wrap instead: copy on its own row, the two actions sharing the row
+   below, each taking half. */
+#push-reprompt-banner {
+    flex-wrap: wrap;
+}
+
+#push-reprompt-banner .pwa-banner-left {
+    flex: 1 1 100%;
+}
+
+#push-reprompt-banner .pwa-banner-actions {
+    flex: 1 1 100%;
+}
+
+#push-reprompt-banner .pwa-banner-actions .pwa-btn {
+    flex: 1;
 }
 
 /* On phones the fixed bottom dock (.br-mnav, 56px + safe-area) owns the bottom

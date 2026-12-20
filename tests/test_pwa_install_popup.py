@@ -116,10 +116,13 @@ def test_timing_scoped_to_install_popup():
     # ~4s post-eligibility delay; the old fixed 8s delay is gone.
     assert "4000" in block
     assert "8000" not in block
-    # The install popup no longer uses the shared promo gate, and the
-    # only remaining _brPromoEligible() calls in app.js are push's two.
+    # The install popup no longer uses the shared promo gate. Push's first
+    # ask later dropped the same gate for its moment-based arming (PR
+    # #3844), so no _brPromoEligible() call sites remain; the shared gate
+    # itself is still defined.
     assert "_brPromoEligible()" not in block
-    assert js.count("_brPromoEligible()") == 2
+    assert js.count("_brPromoEligible()") == 0
+    assert "window._brPromoEligible = function" in js
 
 
 def test_never_stacks_over_launch_popup():
@@ -137,8 +140,14 @@ def test_slim_banner_reuses_banner_shell():
 
 def test_push_banners_defer_to_install_popup():
     js = _read("static/app.js")
-    # showNotifBanner + _maybeShowReprompt mutual-exclusion checks.
-    assert js.count("document.getElementById('pwa-install-popup')") >= 3
+    # The install popup's own guard still checks for itself by id.
+    assert "document.getElementById('pwa-install-popup')" in js
+    # Push asks and the toast defer through the shared promo queue (PR
+    # #3844): the busy helper's surface list covers the install popup,
+    # and all three show paths consult it before rendering.
+    assert "window._brPromoBusy = function" in js
+    assert "', #pwa-install-popup'" in js
+    assert js.count("window._brPromoBusy()") >= 3
 
 
 def test_step_template_css():

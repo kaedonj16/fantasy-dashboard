@@ -4183,6 +4183,28 @@ window._brPromoEligible = function () {
   } catch (_) { return false; }
 };
 
+// ── Promo arbitration ─────────────────────────────────────────────────────────
+// The push asks, the install popup and the changelog toast each used to
+// decide on their own, so two could land on screen in the same moment.
+// A promo may only show when no other promo surface is up. Priority when
+// several are pending in the same view: launch popup (always wins --
+// nothing else shows while it is up) > install popup > push ask >
+// changelog toast (the toast is the lowest priority, so it always yields;
+// the push asks yield to the install popup and the launch popup). Each
+// show path checks this helper and defers/retries instead of stacking.
+window._brPromoBusy = function () {
+  try {
+    return !!document.querySelector(
+      '.launch-popup-scrim' +
+      ', #pwa-install-popup' +
+      ', #pwa-install-banner.pwa-banner-visible' +
+      ', #push-notif-banner.pwa-banner-visible' +
+      ', #push-reprompt-banner.pwa-banner-visible' +
+      ', .notif-toast.notif-toast-visible'
+    );
+  } catch (_) { return false; }
+};
+
 // ── PWA install prompt ────────────────────────────────────────────────────────
 // Center-screen popup reusing the launch popup template (.launch-popup-*):
 // navy hero, numbered step rows, one primary CTA, "Maybe later". Dismissing
@@ -4453,6 +4475,15 @@ window._brPromoEligible = function () {
   if (!('serviceWorker' in navigator) || !('PushManager' in window)) return;
 
   var NOTIF_KEY = 'push-notif-v1';
+
+  // iOS only delivers web push to sites saved to the Home Screen
+  // (standalone mode). In Safari the subscription can never succeed, so
+  // the push asks (first opt-in + re-prompt) are never offered there --
+  // the install popup has to land first. Android/desktop are unaffected.
+  var _pushIsIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  var _pushStandalone = (navigator.standalone === true) ||
+                        window.matchMedia('(display-mode: standalone)').matches;
+  var _pushIOSBrowser = _pushIsIOS && !_pushStandalone;
 
   function urlBase64ToUint8Array(b64) {
     var padding = '='.repeat((4 - b64.length % 4) % 4);
@@ -5029,17 +5060,25 @@ window._brPromoEligible = function () {
     });
   };
 
+  var _notifShowAttempts = 0;
   function showNotifBanner() {
     if (document.getElementById('push-notif-banner')) return;
+    // iOS: push only works from the Home Screen app -- never offer in Safari.
+    if (_pushIOSBrowser) return;
     // The user may have subscribed (or been re-prompted) since page load.
     try { if (localStorage.getItem(NOTIF_KEY) === 'subscribed') return; } catch (_) {}
-    // Don't stack two asks: if the install banner or the push re-prompt is
-    // still on screen, wait and retry rather than popping a second promo over
-    // it in the same moment.
-    if (document.getElementById('pwa-install-banner') || document.getElementById('pwa-install-popup') || document.getElementById('push-reprompt-banner')) {
-      setTimeout(showNotifBanner, 20000);
+    // Promo queue (window._brPromoBusy): one promo at a time. If the
+    // install popup, the push re-prompt, the changelog toast or a launch
+    // popup is up, wait and retry for a few minutes rather than stacking
+    // a second promo over it; if the slot never frees up, skip this view.
+    if (window._brPromoBusy && window._brPromoBusy()) {
+      if (_notifShowAttempts < 6) {
+        _notifShowAttempts++;
+        setTimeout(showNotifBanner, 25000);
+      }
       return;
     }
+    _notifShowAttempts = 0;
     var banner = document.createElement('div');
     banner.id = 'push-notif-banner';
     banner.innerHTML =
@@ -5135,6 +5174,22 @@ window._brPromoEligible = function () {
     }).catch(function () {});
   }
 
+  // High-value moment detection, shared by the re-prompt and the first
+  // push ask: ScoreZone (live games) or the weekly hub, which carries the
+  // matchup board, on NFL game days. Both surfaces imply a league is
+  // loaded -- the moment is the trigger, not a flat clock.
+  function _pushMomentActive() {
+    var shell = document.querySelector('.page-shell');
+    if (!shell) return false;
+    var page = shell.getAttribute('data-page');
+    if (page === 'scorezone') return true;
+    if (page === 'weekly') {
+      var wd = new Date().getUTCDay(); // 0 = Sunday
+      return wd === 0 || wd === 3 || wd === 4 || wd === 5 || wd === 6;
+    }
+    return false;
+  }
+
   function _repromptEligible() {
     if (_rpGet(RP_DISMISSED_KEY) === '1') return false;
     // A "No thanks" on the legacy banner is also a permanent opt-out of push
@@ -5147,17 +5202,9 @@ window._brPromoEligible = function () {
     var count = parseInt(_rpGet(RP_COUNT_KEY) || '0', 10) || 0;
     if (count >= RP_MAX_SHOWS) return false;              // auto-quiet after N total
     if (_rpGet(RP_LAST_KEY) === _rpToday()) return false; // max once per day
-    // High-value moments only: ScoreZone (live games) or the weekly hub, which
-    // carries the matchup board, on NFL game days.
-    var shell = document.querySelector('.page-shell');
-    if (!shell) return false;
-    var page = shell.getAttribute('data-page');
-    if (page === 'scorezone') return true;
-    if (page === 'weekly') {
-      var wd = new Date().getUTCDay(); // 0 = Sunday
-      return wd === 0 || wd === 3 || wd === 4 || wd === 5 || wd === 6;
-    }
-    return false;
+    if (_pushIOSBrowser) return false; // iOS push needs the Home Screen app
+    // High-value moments only (shared with the first push ask).
+    return _pushMomentActive();
   }
 
   function _hideReprompt() {
@@ -5167,13 +5214,22 @@ window._brPromoEligible = function () {
     b.addEventListener('transitionend', function () { b.remove(); }, { once: true });
   }
 
+  var _rpShowAttempts = 0;
   async function _maybeShowReprompt() {
     if (document.getElementById('push-reprompt-banner')) return;
-    // Don't stack asks: wait if the install or legacy push banner is up.
-    if (document.getElementById('pwa-install-banner') || document.getElementById('pwa-install-popup') || document.getElementById('push-notif-banner')) {
-      setTimeout(_maybeShowReprompt, 20000);
+    // Promo queue (window._brPromoBusy): one promo at a time -- wait
+    // while the install popup, the first push ask, the changelog toast
+    // or a launch popup is up, retrying for a few minutes before
+    // skipping this view. The show is only recorded once the banner
+    // actually renders (below), so deferring never burns a capped show.
+    if (window._brPromoBusy && window._brPromoBusy()) {
+      if (_rpShowAttempts < 6) {
+        _rpShowAttempts++;
+        setTimeout(_maybeShowReprompt, 25000);
+      }
       return;
     }
+    _rpShowAttempts = 0;
     if (!_repromptEligible()) return;
     try {
       var reg = await _swReadyOrTimeout();
@@ -5258,6 +5314,29 @@ window._brPromoEligible = function () {
     }
   } catch (_) {}
 
+  // ── First push ask: moment-based, not clock-based ─────────────────────
+  // The first opt-in used to wait on the flat 24h _brPromoEligible clock.
+  // It now arms here and fires at the same high-value moments the
+  // re-prompt uses (_pushMomentActive: ScoreZone live, or the weekly hub
+  // on a game day -- both imply a league is loaded), re-checking every
+  // 30s for up to ~5 minutes as the user moves around. If no moment
+  // arrives it stays unasked and a later visit can arm it again;
+  // NOTIF_KEY is only written when the user actually answers the banner,
+  // so an unanswered ask is never consumed.
+  var _firstAskArmed = false;
+  function _armFirstAsk() {
+    if (_firstAskArmed) return;
+    _firstAskArmed = true;
+    var attempts = 0;
+    (function _checkFirstAsk() {
+      if (_pushMomentActive()) {
+        setTimeout(showNotifBanner, 15000);
+        return;
+      }
+      if (++attempts <= 10) setTimeout(_checkFirstAsk, 30000);
+    })();
+  }
+
   var asked = localStorage.getItem(NOTIF_KEY);
 
   // Only prompt signed-in users
@@ -5283,20 +5362,15 @@ window._brPromoEligible = function () {
         subscribePush().catch(function () {});
         return;
       }
-      // Permission is 'default' and no active subscription -- show banner once,
-      // and never on a visitor's first session (only a later visit; see
-      // _brPromoEligible). Leaving `asked` untouched here means the prompt simply
-      // waits for the next eligible visit rather than being consumed now.
-      if (!asked && window._brPromoEligible && window._brPromoEligible()) {
-        setTimeout(showNotifBanner, 45000);
-      }
+      // Permission is 'default' and no active subscription -- arm the
+      // first push ask (moment-based; see _armFirstAsk). Leaving `asked`
+      // untouched here means the prompt simply waits for the next
+      // high-value moment rather than being consumed now.
+      if (!asked) _armFirstAsk();
     });
   }).catch(function () {
-    // Service worker unavailable -- fall back to simple check
-    if (!asked && Notification.permission === 'default' &&
-        window._brPromoEligible && window._brPromoEligible()) {
-      setTimeout(showNotifBanner, 45000);
-    }
+    // Service worker unavailable -- fall back to the same moment-based arm
+    if (!asked && Notification.permission === 'default') _armFirstAsk();
   });
 })();
 
@@ -22665,8 +22739,20 @@ document.addEventListener("DOMContentLoaded", () => {
 let hasNewNotifications = false;
 
 // Show a rich notification toast for a new changelog entry
-function _showNotifToast(entry) {
+function _showNotifToast(entry, _attempt) {
   if (!entry) return;
+
+  // Promo queue (window._brPromoBusy): the toast is the lowest-priority
+  // promo, so it never lands on top of the launch popup, the install
+  // popup or a push ask. Defer and re-check for a few minutes; if the
+  // slot never frees up, drop it for this view (the caller has already
+  // marked the entry consumed, so it will not nag again on a later page).
+  if (window._brPromoBusy && window._brPromoBusy()) {
+    if ((_attempt || 0) < 6) {
+      setTimeout(function () { _showNotifToast(entry, (_attempt || 0) + 1); }, 25000);
+    }
+    return;
+  }
 
   // Build a richer popup than a plain text toast
   var popup = document.createElement('div');
