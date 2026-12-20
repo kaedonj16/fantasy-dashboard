@@ -6737,7 +6737,9 @@ def _wrapped_bracket_slide(ctx: dict, week: int):
         # 0.00. An unplayed game shows no score on the slide (a game
         # with any points keeps its scores, and every other surface
         # keeps the renderer's output untouched).
-        _html = _re.sub(r"<span class='pb-tscore'>0\.00</span>", "", _html)
+        _html = _re.sub(
+            r"<span class='pb-tscore'>0\.00"
+            r"(?:<span class='pb-live-dot'></span>)?</span>", "", _html)
         _rounds = [int(m["r"]) for m in (_bracket.get("matches") or [])
                    if isinstance(m, dict) and m.get("r") is not None]
         _eyebrow = "PLAYOFFS"

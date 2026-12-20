@@ -78,6 +78,13 @@ CHANGELOG = [
         "image_still": "/static/images/win-graph-launch-poster.png"
     },
     {
+        "date": "2026-12-20",
+        "tag": "update",
+        "title": "Live points in the Playoff Picture",
+        "text": "The Playoff Picture bracket now shows live points while games are being played, with the leader in bold, and the phone bracket cards are more compact.",
+        "link": "/standings"
+    },
+    {
         "date": "2026-12-19",
         "tag": "update",
         "text": "Target share now means the same thing everywhere on a player's card: his targets divided by his team's targets in the weeks he actually played, so the Team tab and his role label always agree and missed games no longer drag the number down.",
