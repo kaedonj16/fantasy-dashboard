@@ -42681,6 +42681,12 @@ window.brWinGraph = (function () {
     var labels = st.data && st.data.windows;
     var row = el.querySelector('.m-wpg-windows');
     if (!row || !labels || !labels.length) return;
+    // Live graphs show only the spanned windows (elapsed + the next
+    // upcoming one, see renderChart): the label row is sliced to the
+    // same span, so a window beyond the next one never even labels.
+    if (st.data.live && st.dispUnits && st.dispUnits < labels.length) {
+      labels = labels.slice(0, st.dispUnits);
+    }
     var stamp = labels.join('|');
     if (row.dataset.wpgLabels === stamp) return;
     row.dataset.wpgLabels = stamp;
@@ -42745,10 +42751,25 @@ window.brWinGraph = (function () {
     st.H = h;
     var units = (st.data && st.data.axis_units) || 6;
     st.units = units;
+    // Display span (Kaedon 2026-12-20): a LIVE graph's plot spans the
+    // elapsed windows plus the next upcoming window only -- the server
+    // reports that set as elapsed_windows (its last entry is the next
+    // window, which stands empty). Spanning the full week squeezed
+    // elapsed play into the left of the plot and stacked the most
+    // recent key plays on top of each other, unreachable by scrub.
+    // Points keep their full-week x coordinates; mapping them through
+    // the smaller span stretches elapsed play across the plot. Final
+    // graphs span the full week exactly as before.
+    var elapsed = (st.data && st.data.elapsed_windows)
+      || [0, 1, 2, 3, 4, 5].slice(0, units);
+    var maxElapsed = elapsed.length ? elapsed[elapsed.length - 1] : units - 1;
+    var dispUnits = st.data && st.data.live
+      ? Math.max(1, Math.min(units, maxElapsed + 1)) : units;
+    st.dispUnits = dispUnits;
     syncWindowLabels(el, st);
     var pts = [];
     st.data.points.forEach(function (p) {
-      var px = { x: xPix(p.x, units), y: yPix(p.left_prob, h), src: p };
+      var px = { x: xPix(p.x, dispUnits), y: yPix(p.left_prob, h), src: p };
       if (pts.length && Math.abs(pts[pts.length - 1].x - px.x) < 0.01) {
         pts[pts.length - 1] = px;
       } else {
@@ -42763,17 +42784,16 @@ window.brWinGraph = (function () {
         + '" stroke="' + SKY + '" stroke-opacity="' + (g === 0.5 ? 0.45 : 0.3)
         + '" stroke-width="1" stroke-dasharray="3 5"/>');
     });
-    // Live graphs cover elapsed time only: no divider or fill past
-    // the last elapsed window (the server clips the points and
-    // reports elapsed_windows; final graphs report every window).
-    // The window LABELS are axis only and always all render, future
-    // windows included (Kaedon 2026-12-17 reversed the label hiding);
-    // only the data stops at the current point.
-    var elapsed = (st.data && st.data.elapsed_windows) || [0, 1, 2, 3, 4, 5];
-    var maxElapsed = elapsed.length ? elapsed[elapsed.length - 1] : 5;
-    for (var wI = 1; wI < units; wI++) {
+    // Live graphs cover elapsed time plus the next window: no
+    // divider or fill past the last shown window (the server clips
+    // the points and reports elapsed_windows including the next
+    // window; final graphs report every window). The window labels
+    // render for the shown span only (syncWindowLabels slices them;
+    // Kaedon 2026-12-20 supersedes the 2026-12-17 all-labels rule
+    // for live graphs); only the data stops at the current point.
+    for (var wI = 1; wI < dispUnits; wI++) {
       if (wI > maxElapsed) break;
-      var vx = xPix(wI, units);
+      var vx = xPix(wI, dispUnits);
       parts.push('<line x1="' + vx + '" x2="' + vx + '" y1="' + PADT + '" y2="' + (h - PADB)
         + '" stroke="rgba(100,116,139,0.16)" stroke-width="1"/>');
     }
@@ -42985,6 +43005,42 @@ window.brWinGraph = (function () {
     return best;
   }
 
+  // Magnetic key-play snap (Kaedon 2026-12-20): within KEY_SNAP_PX
+  // screen pixels of a key play marker, a scrub lands ON that key
+  // play, so a marker sitting between two ordinary points is actually
+  // reachable. The radius is deliberately narrow: outside it the
+  // scrub keeps the ordinary nearest point (and its percentages-only
+  // popover), so intermediate points stay reachable too. Screen
+  // pixels, converted through the chart's rendered width, so the
+  // radius means the same thing at phone and desktop widths.
+  var KEY_SNAP_PX = 10;
+  function keySnapPix(st, clientX) {
+    if (!st.svg || !st.pix || !st.pix.length) return null;
+    var rect = st.svg.getBoundingClientRect();
+    if (!rect.width) return null;
+    var x = (clientX - rect.left) / rect.width * W;
+    var snap = KEY_SNAP_PX * W / rect.width;
+    var best = null, bestD = Infinity;
+    st.pix.forEach(function (p) {
+      if (!p.src.key) return;
+      var d = Math.abs(p.x - x);
+      if (d < bestD) { bestD = d; best = p; }
+    });
+    return (best && bestD <= snap) ? best : null;
+  }
+
+  function scrubPix(st, clientX) {
+    return keySnapPix(st, clientX) || nearestPix(st, clientX);
+  }
+
+  function latestKeyPix(st) {
+    if (!st.pix || !st.pix.length) return null;
+    for (var i = st.pix.length - 1; i >= 0; i--) {
+      if (st.pix[i].src.key) return st.pix[i];
+    }
+    return null;
+  }
+
   function wireScrub(el, st) {
     var svg = st.svg;
     if (!svg || svg.dataset.wpgWired) return;
@@ -42995,14 +43051,14 @@ window.brWinGraph = (function () {
     hit.addEventListener('pointerdown', function (ev) {
       scrubbing = true; moved = false; downX = ev.clientX;
       try { hit.setPointerCapture(ev.pointerId); } catch (e) { /* noop */ }
-      var p = nearestPix(st, ev.clientX);
+      var p = scrubPix(st, ev.clientX);
       if (p) showPop(el, st, p);
       ev.preventDefault();
     });
     hit.addEventListener('pointermove', function (ev) {
       if (!scrubbing) return;
       if (Math.abs(ev.clientX - downX) > 4) moved = true;
-      var p = nearestPix(st, ev.clientX);
+      var p = scrubPix(st, ev.clientX);
       if (p) showPop(el, st, p);
     });
     hit.addEventListener('pointerleave', function (ev) {
@@ -43033,13 +43089,20 @@ window.brWinGraph = (function () {
         if (!hp) return;
         var onMark = ev.target && ev.target.closest
           && ev.target.closest('.m-wpg-keymark');
+        // The key snap applies on hover too, but the line-only gate
+        // still decides first: the pointer must be on the line (at
+        // the nearest point OR at the snapped key point, whose y is
+        // the swing's landing spot) or on a marker, else nothing.
+        var sel = keySnapPix(st, ev.clientX);
         if (!onMark) {
           var rect = st.svg.getBoundingClientRect();
           if (!rect.height) return;
           var y = (ev.clientY - rect.top) / rect.height * (st.H || H);
-          if (Math.abs(y - hp.y) > 11) { hidePop(el, st); return; }
+          var nearLine = Math.abs(y - hp.y) <= 11;
+          var nearKey = !!sel && Math.abs(y - sel.y) <= 11;
+          if (!nearLine && !nearKey) { hidePop(el, st); return; }
         }
-        showPop(el, st, hp);
+        showPop(el, st, sel || hp);
       });
       chart.addEventListener('pointerleave', function (ev) {
         if (ev.pointerType === 'touch') return;
@@ -43125,6 +43188,16 @@ window.brWinGraph = (function () {
       setTimeout(drop, 150);
       return;
     }
+    // A user open lands on the most recent key play (Kaedon
+    // 2026-12-20): its popover is already up, in the existing popover
+    // style, instead of making him scrub a clustered line end to find
+    // it. Only on a user open: the instant restore paths above never
+    // resurrect a popover. A popover already pinned (re-open of a
+    // transplanted panel) is left exactly as it was.
+    if (!st.pinned) {
+      var latestKey = latestKeyPix(st);
+      if (latestKey) showPop(el, st, latestKey);
+    }
     // Once the expand settles, the popover may overflow the panel: a key
     // popover is taller than the chart stage, and the panel inner's
     // overflow:hidden (which the grid-rows expand animation needs) would
@@ -43202,7 +43275,10 @@ window.brWinGraph = (function () {
       st.units = body.axis_units || st.units || 6;
       var pts = [];
       body.points.forEach(function (p) {
-        var px = { x: xPix(p.x, st.units), y: yPix(p.left_prob), src: p };
+        // Same span the painted chart uses (st.dispUnits): a numbers
+        // refresh never redraws the line, so the hover points must
+        // stay on the span the line was drawn with.
+        var px = { x: xPix(p.x, st.dispUnits || st.units), y: yPix(p.left_prob, st.H || H), src: p };
         if (pts.length && Math.abs(pts[pts.length - 1].x - px.x) < 0.01) {
           pts[pts.length - 1] = px;
         } else {

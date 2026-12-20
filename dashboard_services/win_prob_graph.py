@@ -381,9 +381,11 @@ def build_series(
     matchup is not final, the series covers elapsed time only. Plays
     observed after ``now_ts`` are dropped, no terminal point is carried
     flat across future windows, and the result carries ``live: True``
-    plus ``elapsed_windows`` (Pregame + windows that have begun) so the
-    client ends the line at the last elapsed point and labels only those
-    windows. A final matchup (``is_final``) always renders the full week.
+    plus ``elapsed_windows`` (Pregame + windows that have begun + the
+    NEXT upcoming window, Kaedon 2026-12-20) so the client ends the
+    line at the last elapsed point, labels only the shown windows,
+    and leaves the next window standing empty for the line to grow
+    into. A final matchup (``is_final``) always renders the full week.
     """
     live_clip = now_ts is not None and not is_final
     from dashboard_services import matchups as _m
@@ -670,6 +672,17 @@ def build_series(
         cur_window = window_for_ts(now_ts, has_sat)
         if cur_window is not None:
             elapsed.add(int(cur_window))
+        # The NEXT upcoming window rides along, empty (Kaedon
+        # 2026-12-20: "if it's sun 1 pm, I wanna see the sun 4 pm
+        # window but empty"): the client spans its axis across the
+        # shown windows only, so elapsed play is no longer squeezed
+        # into the left of a full-week axis, but the line still has
+        # the next window's room standing ahead of it. Windows beyond
+        # the next one are never shown; once Mon night is current
+        # there is no next window and the shown span is the full week.
+        nxt = max(elapsed) + 1
+        if nxt < len(windows_labels):
+            elapsed.add(nxt)
         elapsed_windows = sorted(elapsed)
     else:
         elapsed_windows = list(range(len(windows_labels)))

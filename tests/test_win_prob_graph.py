@@ -230,7 +230,9 @@ def test_series_live_clip_drops_future_windows():
     out = _series(_thu_sun_plays(), now_ts=now, is_final=False)
     assert out is not None
     assert out["live"] is True
-    assert out["elapsed_windows"] == [0, 1]
+    # Elapsed windows PLUS the next upcoming one (Sun 1 PM, index 2),
+    # which stands empty: no points land in it (Kaedon 2026-12-20).
+    assert out["elapsed_windows"] == [0, 1, 2]
     pts = out["points"]
     assert all(p["window"] in (0, 1) for p in pts)
     assert all(p["ts"] is None or p["ts"] <= now for p in pts)
@@ -239,6 +241,54 @@ def test_series_live_clip_drops_future_windows():
     # The large end percentages are the CURRENT ones: the last point is
     # the last elapsed (Thursday) point, not a Sunday result.
     assert pts[-1]["left_pts"] == pytest.approx(2.68)
+
+
+def test_series_live_sun_1pm_shows_sun_4pm_window_empty():
+    # Kaedon 2026-12-20, verbatim: "if it's sun 1 pm, I wanna see the
+    # sun 4 pm window but empty." Now is Sunday 2 PM: the Sun 1 PM
+    # game has begun, Sun 4 PM (index 3) is the next window and must
+    # be in the shown span with NO points in it, and nothing beyond
+    # it (no Sun night / Mon night) is shown.
+    now = _ts(27, 14, 0)
+    out = _series(_comeback_plays(), now_ts=now, is_final=False)
+    assert out is not None
+    assert out["live"] is True
+    assert out["elapsed_windows"] == [0, 2, 3]
+    assert out["windows"][3] == "Sun 4 PM"
+    assert all(p["window"] in (0, 2) for p in out["points"])
+    assert all(p["ts"] is None or p["ts"] <= now for p in out["points"])
+
+
+def test_series_live_saturday_next_window_is_sun_1pm():
+    # Saturday slate (has_sat axis): during Saturday the shown span
+    # ends at the next window, Sun 1 PM (index 3 on the shifted axis),
+    # standing empty; the Saturday label rule is untouched (the
+    # window exists only because this slate has a Saturday game).
+    sat_game = "20260926_KC@BUF"  # Saturday 2026-09-26
+    plays = [
+        _play("s1", 1, _ts(26, 17, 2), "1", "13:00", "LRB", "Left RB", "KC",
+              {"carries": 1, "rush_yds": 10, "rush_td": 1}, is_td=True),
+        _play("s2", 2, _ts(26, 18, 30), "2", "5:00", "LRB", "Left RB", "KC",
+              {"carries": 1, "rush_yds": 4}),
+    ]
+    for p in plays:
+        p["game_id"] = sat_game
+    out = _series(plays, now_ts=_ts(26, 19, 0), is_final=False)
+    assert out is not None
+    assert out["windows"] == wpg.WINDOWS_SAT
+    assert out["elapsed_windows"] == [0, 2, 3]
+    assert out["windows"][3] == "Sun 1 PM"
+    assert all(p["window"] in (0, 2) for p in out["points"])
+
+
+def test_series_live_mon_night_has_no_next_window():
+    # Once Mon night is the current window there is no next window:
+    # the shown span tops out at the last window (full-week span).
+    out = _series(_comeback_plays(), now_ts=_ts(28, 21, 0), is_final=False)
+    assert out is not None
+    assert out["live"] is True
+    assert out["elapsed_windows"][-1] == 5
+    assert all(w <= 5 for w in out["elapsed_windows"])
 
 
 def test_series_final_with_now_keeps_full_graph():
@@ -787,10 +837,14 @@ def test_hover_popover_only_when_pointer_is_on_the_line():
     # nothing; a key marker (which sits on the line) always counts.
     hover = wpg[wpg.index("chart.addEventListener('pointermove'"):]
     hover = hover[:hover.index("chart.addEventListener('pointerleave'")]
-    assert "Math.abs(y - hp.y) > 11" in hover
+    assert "Math.abs(y - hp.y) <= 11" in hover
     assert "hidePop(el, st); return;" in hover
     assert "closest('.m-wpg-keymark')" in hover
-    assert "showPop(el, st, hp)" in hover
+    # The key snap may substitute the snapped key point for the
+    # nearest point, but only after the same line-only gate passes
+    # (near the line at either point's height).
+    assert "keySnapPix(st, ev.clientX)" in hover
+    assert "showPop(el, st, sel || hp)" in hover
 
 
 def test_open_state_survives_dom_swap_rerender():
@@ -808,10 +862,12 @@ def test_open_state_survives_dom_swap_rerender():
 def test_client_clips_fill_to_elapsed_but_all_window_labels_render():
     js = (_ROOT / "static" / "app.js").read_text(encoding="utf-8")
     assert "elapsed_windows" in js
-    # Labels are axis only: future window labels are NOT hidden any
-    # more (Kaedon 2026-12-17 reversed the hiding) -- only the data
-    # (points, line, fill, percentages) stops at the current point,
-    # which test_series_live_clip_drops_future_windows pins server-side.
+    # The panel MARKUP still carries every label and no label is ever
+    # greyed out (the 2026-12-17 m-wpg-win-off hiding stays dead).
+    # Since 2026-12-20 the live label ROW is sliced client-side to
+    # the shown span (elapsed + next window; see
+    # test_client_live_axis_spans_elapsed_plus_next_only) -- a span
+    # slice, not a per-label off state.
     assert "m-wpg-win-off" not in js
     css = (_ROOT / "static" / "dashboard.css").read_text(encoding="utf-8")
     assert "m-wpg-win-off" not in css
@@ -1540,12 +1596,115 @@ def test_series_without_saturday_keeps_six_window_axis():
 
 def test_client_uses_series_axis_and_labels():
     wpg_js = _wpg_js()
-    # The x scale comes from the series' axis_units, not a fixed 6.
+    # The x scale comes from the series' axis_units, not a fixed 6;
+    # a live render maps points through the display span derived
+    # from it (elapsed + next window), never a hardcoded span.
     assert "function xPix(x, units)" in wpg_js
-    assert "xPix(p.x, units)" in wpg_js
+    assert "xPix(p.x, dispUnits)" in wpg_js
     assert "st.data.axis_units" in wpg_js
     # The label row is rewritten from the series' own labels, so the
     # Saturday label appears only when the series carries it.
     assert "function syncWindowLabels(el, st)" in wpg_js
     assert "st.data.windows" in wpg_js
     assert "row.dataset.wpgLabels" in wpg_js
+
+
+# ── axis span = elapsed + next window, key snap, open-on-latest ──
+# Kaedon 2026-12-20: the full-week axis squeezed elapsed play into
+# the left ~40% and stacked the newest key plays within ~20px, so
+# the latest key moment could not be scrubbed to. Approved fix: the
+# live plot spans elapsed windows plus the NEXT upcoming window
+# (empty), scrubbing snaps to a key play only within a narrow
+# radius, and a user open lands on the most recent key play's
+# popover. A key play stepper was explicitly rejected: none exists.
+
+def test_client_live_axis_spans_elapsed_plus_next_only():
+    wpg_js = _wpg_js()
+    # The display span derives from the server's elapsed_windows
+    # (whose last entry is the next window) for live graphs only;
+    # final graphs keep the full axis_units span.
+    assert "var dispUnits = st.data && st.data.live" in wpg_js
+    assert "Math.min(units, maxElapsed + 1)" in wpg_js
+    assert "st.dispUnits = dispUnits;" in wpg_js
+    # Labels slice to the same span: windows beyond the next one do
+    # not even label on a live graph.
+    assert "labels.slice(0, st.dispUnits)" in wpg_js
+    # A numbers refresh maps its hover points through the SAME span
+    # the painted line uses, so scrub stays registered to the line.
+    assert "xPix(p.x, st.dispUnits || st.units)" in wpg_js
+
+
+def test_no_key_play_stepper_anywhere():
+    wpg_js = _wpg_js()
+    assert "stepper" not in wpg_js.lower()
+    assert "Key play 3 of 3" not in wpg_js
+
+
+def test_open_lands_on_latest_key_play_popover():
+    wpg_js = _wpg_js()
+    assert "function latestKeyPix(st)" in wpg_js
+    open_fn = wpg_js[wpg_js.index("function openGraph(el, st, instant)"):]
+    open_fn = open_fn[:open_fn.index("function clearSettle")]
+    # The auto-pop sits AFTER the instant-restore early return, so a
+    # swap restore never resurrects a popover; only a user open (the
+    # non-instant path) shows the latest key play, and only when no
+    # popover is already pinned.
+    auto = open_fn.index("latestKeyPix(st)")
+    assert open_fn.index("if (instant)") < auto
+    assert "if (!st.pinned)" in open_fn
+    assert "showPop(el, st, latestKey)" in open_fn
+
+
+def test_key_snap_node_behavior():
+    """Behavioral (node): the real scrubPix/keySnapPix. A touch
+    within 10 screen px of a key marker lands on the key play even
+    when an ordinary point is nearer; outside the radius the
+    ordinary nearest point wins, so intermediate points (and their
+    percentages-only popover) stay reachable."""
+    import os
+    import shutil
+    import subprocess
+    import tempfile
+
+    if shutil.which("node") is None:
+        pytest.skip("Node.js not available")
+    if os.environ.get("SKIP_NODE") == "1":
+        pytest.skip("node skipped")
+    wpg_js = _wpg_js()
+    fns = wpg_js[wpg_js.index("function nearestPix"):]
+    fns = fns[:fns.index("function wireScrub")]
+    harness = "var W = 640, H = 400;\n" + fns + r"""
+// Chart renders 320 screen px wide: 1 screen px = 2 viewBox units,
+// so the 10px snap radius is 20 viewBox units.
+var st = {
+  svg: { getBoundingClientRect: function () { return { left: 0, width: 320 }; } },
+  pix: [
+    { x: 100, y: 200, src: { key: null } },
+    { x: 190, y: 160, src: { key: { text: 'TD' } } },
+    { x: 205, y: 150, src: { key: null } },
+    { x: 420, y: 220, src: { key: null } },
+  ],
+};
+// clientX 100 -> viewBox x 200: the ordinary point at 205 is nearer
+// than the key at 190, but 10 units is inside the snap radius.
+if (scrubPix(st, 100) !== st.pix[1]) process.exit(2);
+// clientX 30 -> x 60: far from the key (130 > 20), nearest ordinary.
+if (scrubPix(st, 30) !== st.pix[0]) process.exit(3);
+// clientX 108 -> x 216: the ordinary point at 205 is nearer, and the
+// key at 190 is 26 units = 13 screen px away, outside the narrowed
+// 10px radius (it would have snapped under the old 24px radius).
+if (scrubPix(st, 108) !== st.pix[2]) process.exit(7);
+// clientX 210 -> x 420: an intermediate ordinary point far from any
+// key marker stays exactly itself.
+if (scrubPix(st, 210) !== st.pix[3]) process.exit(4);
+// The latest key helper finds the only key point.
+if (latestKeyPix(st) !== st.pix[1]) process.exit(5);
+if (KEY_SNAP_PX !== 10) process.exit(6);
+process.exit(0);
+"""
+    with tempfile.TemporaryDirectory() as td:
+        fp = os.path.join(td, "key_snap_check.js")
+        with open(fp, "w", encoding="utf-8") as fh:
+            fh.write(harness)
+        res = subprocess.run(["node", fp], capture_output=True, text=True, timeout=25)
+    assert res.returncode == 0, res.stderr or res.stdout
