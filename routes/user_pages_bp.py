@@ -26,7 +26,10 @@ from datetime import datetime, timezone
 
 from flask import Blueprint, g, jsonify, redirect, request, session, url_for
 
-from dashboard_services.portfolio_summary import get_cached_summary
+from dashboard_services.portfolio_summary import (
+    get_cached_summaries,
+    get_cached_summary,
+)
 
 import json
 from extensions import limiter
@@ -150,11 +153,15 @@ def _portfolio_refresh_pool():
     global _refresh_pool
     with _refresh_pool_lock:
         if _refresh_pool is None:
-            # 2, not 3: each summary build walks a full league context, and
-            # this pool runs alongside the request threads on a 2GB box
-            # (the 2026-10-25/26 My Leagues OOMs).
+            # Each summary build walks a full league context, and this
+            # pool runs alongside the request threads. 2 workers was the
+            # 2GB-box setting (the 2026-10-25/26 My Leagues OOMs); on the
+            # 8GB / 4 vCPU Hetzner box (2026-12-20) 4 workers drain a
+            # multi-league portfolio's stale-summary refreshes ~2x
+            # faster, and the aggregate _BG_HEAVY_SEM gate inside each
+            # build still bounds total concurrent heavy work.
             _refresh_pool = ThreadPoolExecutor(
-                max_workers=2, thread_name_prefix="pf-refresh")
+                max_workers=4, thread_name_prefix="pf-refresh")
         return _refresh_pool
 
 
@@ -614,6 +621,26 @@ def page_portfolio():
     week = int(nfl_state.get("week") or 0)
     _swr_ttl_s = _portfolio_swr_ttl_s(season, week)
 
+    # One bulk read for every league's cached summary, instead of one
+    # pooled-connection round trip per league inside _league_card. None
+    # means the bulk read was unavailable and cards fall back to the
+    # per-league read; a dict (even empty) is authoritative -- a key
+    # absent from it is a cache miss, exactly like a per-league None.
+    _summary_prefetch = None
+    if account_id and league_inputs:
+        try:
+            _summary_prefetch = get_cached_summaries(
+                account_id,
+                [((lg.get("platform") or "sleeper").lower(),
+                  str(lg.get("league_id") or ""),
+                  int(lg.get("season") or season))
+                 for lg in league_inputs if lg.get("league_id")],
+            )
+        except Exception:
+            logger.debug("portfolio summary bulk prefetch failed",
+                         exc_info=True)
+            _summary_prefetch = None
+
     def _league_card(lg):
         if not account_id:
             return _league_summary(lg)
@@ -640,12 +667,18 @@ def page_portfolio():
                     "platform": lg_platform, "season": lg_season,
                     "is_favorite": is_fav, "error": True}
 
-        try:
-            cached = get_cached_summary(account_id, lg_platform, lid, lg_season)
-        except Exception:
-            logger.debug("portfolio summary cache read failed league=%s", lid,
-                         exc_info=True)
-            cached = None
+        if _summary_prefetch is not None:
+            cached = _summary_prefetch.get(
+                (int(account_id), lg_platform, lid, lg_season))
+        else:
+            try:
+                cached = get_cached_summary(
+                    account_id, lg_platform, lid, lg_season)
+            except Exception:
+                logger.debug(
+                    "portfolio summary cache read failed league=%s", lid,
+                    exc_info=True)
+                cached = None
         if isinstance(cached, dict) and cached:
             state = cached.get("state")
             fresh = _cached_summary_fresh(cached, _swr_ttl_s)
@@ -807,13 +840,24 @@ def page_portfolio():
     # shared NFL players index. Best-effort: missing data renders a dash.
     # The raw Sleeper rows carry no bye_week (see _pf_players_with_byes),
     # so attach byes from the team map first or the column is all dashes.
+    # Only the holdings pids are ever read back, so resolve the bye per
+    # holding from the (per-season cached) team bye map -- the same
+    # semantics portfolio_light._bye_week computes per player -- instead
+    # of _pf_players_with_byes copying the entire players index on every
+    # page load just to look up a few hundred ids.
     try:
         from dashboard_services.api import get_nfl_players as _gnp_hold
-        _nfl_hold = _pf_players_with_byes(_gnp_hold() or {}, season)
+        from utils.nfl import norm_sched_team as _norm_team_hold
+        _nfl_hold = _gnp_hold() or {}
+        _bye_map_hold = _team_bye_map(season) or {}
         for _h in holdings:
             _pl = _nfl_hold.get(str(_h.get("pid"))) or {}
-            if _pl.get("bye_week") is not None:
-                _h["bye_week"] = _pl.get("bye_week")
+            _bw = _pl.get("bye_week")
+            if _bw is None and _bye_map_hold:
+                _bw = _bye_map_hold.get(
+                    _norm_team_hold(_pl.get("team") or ""))
+            if _bw is not None:
+                _h["bye_week"] = _bw
             _st = str(_pl.get("injury_status") or "").strip()
             if _st and _st.lower() not in ("active", "act"):
                 _h["status"] = _st
