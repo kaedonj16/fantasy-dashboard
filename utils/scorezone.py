@@ -915,8 +915,7 @@ def extract_pbp_plays(
             # Fumble-lost fallback: per-play playerStats often omit the
             # fumble, but the booth line spells it out ("D.Maye sacked ...
             # FUMBLES ..., RECOVERED by BUF-G.Gaines"). Credit the fumbler
-            # when the ball went to the opponent. Sacks stay unscored:
-            # standard rules do not penalize QBs for sack yardage.
+            # when the ball went to the opponent.
             if not line.get("fum_lost"):
                 fumbler = _fumble_lost_fumbler(text, team)
                 if fumbler and long_name and (
@@ -924,6 +923,20 @@ def extract_pbp_plays(
                     == _extract_first_initial_last(fumbler)
                 ):
                     line["fum_lost"] = 1.0
+
+            # Sack fallback: per-play playerStats carry no sack line for the
+            # QB, but the booth line spells out the yards lost. Credit them
+            # on sack_yds (negative) when this row is the sacked QB and his
+            # line does not already carry the play some other way.
+            if not line.get("sack_yds") and not line.get("rush_yds"):
+                sack_m = _RE_SACK.search(main_text)
+                if sack_m and long_name and (
+                    _extract_first_initial_last(long_name)
+                    == _extract_first_initial_last(sack_m.group(1))
+                ):
+                    line["sack_yds"] = float(
+                        _yards_or_loss(sack_m.group(2), sack_m.group(3))
+                    )
 
             role = ("passer" if line.get("pass_yds") or line.get("pass_td") or line.get("int")
                     else "receiver" if line.get("rec") or line.get("rec_yds")
@@ -1507,7 +1520,8 @@ _ABBREV_RE = re.compile(
 _NAME_TOK = r"[A-Z][A-Za-z'\-]*\.[A-Za-z][A-Za-z'\-]*" + _SURNAME_EXTRA
 _RE_PASS = re.compile(
     rf"({_NAME_TOK})\s+pass\s+.*?\bto\s+({_NAME_TOK}).*?"
-    r"for\s+(-?\d+|no gain)(?:\s*(?:yard|yd)s?)?"
+    r"(?:for\s+(-?\d+|no gain)(?:\s*(?:yard|yd)s?)?"
+    r"|for\s+a\s+loss\s+of\s+(\d+)(?:\s*(?:yard|yd)s?)?)"
 )
 _RE_INT = re.compile(rf"({_NAME_TOK})\s+pass\b.*?INTERCEPTED")
 _RE_INCOMP = re.compile(rf"({_NAME_TOK})\s+pass\s+incomplete")
@@ -1529,13 +1543,27 @@ _RUSH_ACTION = (
     r"|scrambles?|rushe[sd]?|kneels?|sneaks?|rush(?:es|ed)?)"
 )
 _RE_RUSH = re.compile(
-    rf"({_NAME_TOK})\s+{_RUSH_ACTION}\b.*?for\s+(-?\d+|no gain)(?:\s*(?:yard|yd)s?)?"
+    rf"({_NAME_TOK})\s+{_RUSH_ACTION}\b.*?(?:for\s+(-?\d+|no gain)(?:\s*(?:yard|yd)s?)?"
+    rf"|for\s+a\s+loss\s+of\s+(\d+)(?:\s*(?:yard|yd)s?)?)"
+)
+# Sack: "(Shotgun) C.Williams sacked at BUF 25 for -8 yards (sack split by
+# D.Walker and T.Parker)." The lost yards are the QB's own negative play --
+# credited on their own sack_yds key (negative), never as a rush, so his
+# rushing totals stay clean. Also accepts "for a loss of 8 yards".
+_RE_SACK = re.compile(
+    rf"({_NAME_TOK})\s+sacked\b.*?(?:for\s+(-?\d+|no gain)(?:\s*(?:yard|yd)s?)?"
+    rf"|for\s+a\s+loss\s+of\s+(\d+)(?:\s*(?:yard|yd)s?)?)"
 )
 _RE_FG = re.compile(rf"({_NAME_TOK})\s+(\d+)\s+yard field goal is GOOD")
 # Missed FG: ESPN writes "is No Good" (also "is NO GOOD" / "is no good"),
 # sometimes with the attempt spelled out ("field goal attempt is NO GOOD").
 _RE_FG_MISS = re.compile(
     rf"({_NAME_TOK})\s+(\d+)\s+yard field goal(?: attempt)? is (?i:NO GOOD)")
+# Blocked FG: "C.Santos 47 yard field goal is BLOCKED (D.Walker)." Scores as
+# a miss (fgmiss) where the league penalizes one, flagged fg_blocked so the
+# card says "blocked", not "misses".
+_RE_FG_BLOCKED = re.compile(
+    rf"({_NAME_TOK})\s+(\d+)\s+yard field goal(?: attempt)? is (?i:BLOCKED)")
 _RE_XP = re.compile(rf"({_NAME_TOK})\s+extra point is GOOD")
 # A combined scoring line packs the touchdown and the ensuing kick into one
 # booth string ("T.Bigsby up the middle for 2 yards, TOUCHDOWN. J.Elliott extra
@@ -1571,6 +1599,14 @@ def _scored_offensive_td(text: str) -> bool:
 
 def _yards(raw: str) -> int:
     return 0 if _s(raw).lower() == "no gain" else int(raw)
+
+
+def _yards_or_loss(num_raw: str | None, loss_raw: str | None) -> int:
+    """Yards from a booth line's two wordings: "for -3 yards" / "for no
+    gain" (num_raw) or "for a loss of 3 yards" (loss_raw, positive)."""
+    if loss_raw:
+        return -int(loss_raw)
+    return _yards(num_raw or "no gain")
 
 
 def _accum(dest: dict, name: str, **fields) -> None:
@@ -1672,7 +1708,7 @@ def parse_pbp_play_stats(text: str, team: str = "") -> dict[str, dict]:
     # them. Every pass — complete, incomplete, or picked — is one attempt.
     m = _RE_PASS.search(main)
     if m:
-        passer, receiver, yds = m.group(1), m.group(2), _yards(m.group(3))
+        passer, receiver, yds = m.group(1), m.group(2), _yards_or_loss(m.group(3), m.group(4))
         # A completion overturned on review ("the pass completion ... was
         # REVERSED - incomplete pass") officially never happened: score it as
         # an incompletion (attempt + target, no catch or yards).
@@ -1718,10 +1754,18 @@ def parse_pbp_play_stats(text: str, team: str = "") -> dict[str, dict]:
     ):
         mr = _RE_RUSH.search(scrimmage)
         if mr:
-            rusher, yds = mr.group(1), _yards(mr.group(2))
+            rusher, yds = mr.group(1), _yards_or_loss(mr.group(2), mr.group(3))
             _accum(out, rusher, rush_yds=yds, carries=1)
             if scored:
                 _accum(out, rusher, rush_td=1)
+
+    # Sack: credit the QB the yards he lost (sack_yds, negative). The rush
+    # parse above deliberately excludes sacks so this never lands in
+    # rush_yds/carries; the client scores sack_yds at the league's rush_yd
+    # rate (Kaedon 2026-12-20: a sack is negative because he lost yards).
+    ms = _RE_SACK.search(main)
+    if ms:
+        _accum(out, ms.group(1), sack_yds=_yards_or_loss(ms.group(2), ms.group(3)))
 
     mf = _RE_FG.search(main)
     if mf:
@@ -1738,13 +1782,21 @@ def parse_pbp_play_stats(text: str, team: str = "") -> dict[str, dict]:
         distance = int(mm.group(2))
         _accum(out, mm.group(1), fgmiss=1, fga=1, fgmiss_yds=distance,
                **{_fgmiss_bucket(distance): 1})
+    mb = _RE_FG_BLOCKED.search(main)
+    if mb:
+        # A blocked kick is a miss for scoring (the league's fgmiss rate
+        # decides whether it costs anything), flagged so the card reads
+        # "blocked" instead of "misses".
+        distance = int(mb.group(2))
+        _accum(out, mb.group(1), fgmiss=1, fga=1, fgmiss_yds=distance,
+               fg_blocked=1, **{_fgmiss_bucket(distance): 1})
     mx = _RE_XP.search(main)
     if mx:
         _accum(out, mx.group(1), xpm=1)
 
     # Fumble lost: credit the fumbler (his yards on the play, parsed above,
-    # stay his; this adds only the turnover). A sack-fumble's QB has no other
-    # line — sacks are unscored — so this may be his only entry.
+    # stay his; this adds only the turnover). A sack-fumble's QB also carries
+    # the sack_yds parsed above, so the two negatives stack.
     if fumble_lost_name:
         _accum(out, fumble_lost_name, fum_lost=1)
 

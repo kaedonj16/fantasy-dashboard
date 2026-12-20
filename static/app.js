@@ -41216,7 +41216,8 @@ var _RZ_LINE_SCORE_MAP = {
   rush_yds: 'rush_yd', rush_td: 'rush_td', rec: 'rec', rec_yds: 'rec_yd', rec_td: 'rec_td',
   pass_yds: 'pass_yd', pass_td: 'pass_td', int: 'pass_int', pass_int: 'pass_int',
   xpm: 'xpm', rush_2pt: 'rush_2pt', rec_2pt: 'rec_2pt', pass_2pt: 'pass_2pt',
-  fum_lost: 'fum_lost', sacks: 'sack', def_int: 'int', fum_rec: 'fum_rec', def_td: 'def_td'
+  fum_lost: 'fum_lost', sacks: 'sack', def_int: 'int', fum_rec: 'fum_rec', def_td: 'def_td',
+  sack_yds: 'rush_yd'
 };
 function _rzStubLinePts(line, sc) {
   var total = 0;

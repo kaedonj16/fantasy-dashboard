@@ -396,9 +396,12 @@ def test_parse_pbp_interception_only_credits_passer_pick():
 
 
 def test_parse_pbp_sack_is_not_scored_as_a_rush():
+    # A sack is never a rush (no carries/rush_yds), but the yards the QB
+    # lost are his own negative play: they land on sack_yds (Kaedon
+    # 2026-12-20) and the client scores them at the rush_yd rate.
     assert parse_pbp_play_stats(
         "(Shotgun) D.Maye sacked at SEA 28 for -7 yards (D.Hall)."
-    ) == {}
+    ) == {"d.maye": {"sack_yds": -7}}
 
 
 def test_parse_pbp_rush_with_and_without_td():

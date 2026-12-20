@@ -934,7 +934,11 @@
     var pts = _n(L.pass_yds) * _n(s.pass_yd) + _n(L.pass_td) * _n(s.pass_td) + _n(L.int) * _n(s.pass_int)
       + _n(L.rush_yds) * _n(s.rush_yd) + _n(L.rush_td) * _n(s.rush_td)
       + _n(L.rec) * _n(s.rec) + _n(L.rec_yds) * _n(s.rec_yd) + _n(L.rec_td) * _n(s.rec_td)
-      + _n(L.fum_lost) * _n(s.fum_lost);
+      + _n(L.fum_lost) * _n(s.fum_lost)
+      // Sack yards lost (sack_yds is negative, QB only): the yards a QB
+      // loses on a sack score at the league's rush_yd rate, on their own
+      // key so passing/rushing totals are never polluted by them.
+      + _n(L.sack_yds) * _n(s.rush_yd);
     // Two-point conversions (passing / rushing / receiving) resolve through the
     // same league scoring dictionary as every other stat -- never a hard-coded 2.
     // A league that omits or customizes these keys is respected exactly.
@@ -1698,7 +1702,7 @@
                 'pass_yds', 'pass_td', 'int', 'pass_2pt', 'rush_2pt', 'rec_2pt',
                 'fgm', 'fg_yds', 'fg_long',
                 'fgm_0_19', 'fgm_20_29', 'fgm_30_39', 'fgm_0_39', 'fgm_40_49',
-                'fgm_50_59', 'fgm_50p', 'fgm_60p', 'xpm', 'sacks', 'def_int', 'fum_rec', 'def_td', 'fum_lost'];
+                'fgm_50_59', 'fgm_50p', 'fgm_60p', 'xpm', 'sacks', 'def_int', 'fum_rec', 'def_td', 'fum_lost', 'sack_yds', 'fg_blocked'];
     
     for (var i = 0; i < keys.length; i++) {
       var k = keys[i];
@@ -1790,6 +1794,19 @@
     return contributions[0];
   }
 
+  // Yards a QB lost on a sack, read off the booth line ("... sacked at
+  // BUF 25 for -8 yards", "... for a loss of 8 yards"). Used for stored
+  // plays extracted before sack_yds existed, whose stat line is empty.
+  function _sackYdsFromText(text) {
+    var t = String(text || '');
+    if (!/sacked/i.test(t)) return 0;
+    var loss = t.match(/for\s+a\s+loss\s+of\s+(\d+)/i);
+    if (loss) return -parseInt(loss[1], 10);
+    var yds = t.match(/sacked\b[^.]*?for\s+(-?\d+|no gain)/i);
+    if (!yds) return 0;
+    return yds[1].toLowerCase() === 'no gain' ? 0 : parseInt(yds[1], 10);
+  }
+
   // Improve play description with fantasy-focused copy
   // Helper to check if play is nullified
   function _isPlayNullified(event) {
@@ -1818,7 +1835,18 @@
     if (line.fum_lost > 0) {
       if (line.rec > 0) return 'Fumble lost on reception';
       if (line.carries > 0) return yds !== 0 ? Math.abs(yds) + '-yard run · fumble lost' : 'Fumble lost';
+      if (line.sack_yds) return 'Sacked · fumble lost';
       return 'Fumble lost';
+    }
+    // Sack (QB primary): never show the raw booth line ("(Shotgun)
+    // C.Williams sacked at BUF 25 for -8 yards (sack split by ...)").
+    // Name the loss only -- no formation, no spot, no sacker credit.
+    if (pos === 'QB' && (line.sack_yds || /sacked/i.test(rawText || ''))) {
+      var sackYds = Math.round(line.sack_yds || _sackYdsFromText(rawText));
+      if (sackYds < 0) {
+        return 'Sacked for a loss of ' + Math.abs(sackYds) + (Math.abs(sackYds) === 1 ? ' yard' : ' yards');
+      }
+      return 'Sacked for no gain';
     }
     // Receiving TD
     if (line.rec_td > 0 && line.rec > 0) {
@@ -1858,19 +1886,48 @@
     }
     // Rush
     if (line.carries > 0) {
-      if (pos === 'QB') return yds > 0 ? yds + '-yard scramble' : 'Scramble';
-      return yds > 0 ? yds + '-yard run' : 'Run';
+      if (yds < 0) {
+        var lossAbs = Math.abs(yds);
+        var lossYds = lossAbs + (lossAbs === 1 ? ' yard' : ' yards');
+        if (pos === 'QB') {
+          return /kneel/i.test(rawText || '')
+            ? 'Kneels for a loss of ' + lossYds
+            : 'Scramble for a loss of ' + lossYds;
+        }
+        return 'Is stuffed for a loss of ' + lossYds;
+      }
+      if (pos === 'QB') return yds > 0 ? yds + '-yard scramble' : 'Scramble for no gain';
+      return yds > 0 ? yds + '-yard run' : 'Run for no gain';
     }
     // Interception
     if (line.int > 0) return 'Pass intercepted';
     // Passing TD (QB primary - rare, only when no receiver mapped)
     if (line.pass_td > 0) return yds > 0 ? yds + '-yard TD pass' : 'TD pass';
+    // Completed pass (QB primary -- the receiver did not resolve, so no
+    // receiver branch above could name the play)
+    if (line.pass_yds < 0) {
+      var passLoss = Math.abs(Math.round(line.pass_yds));
+      return 'Completed pass for a loss of ' + passLoss + (passLoss === 1 ? ' yard' : ' yards');
+    }
+    if (line.pass_yds > 0) return 'Completes a pass for ' + yds + (yds === 1 ? ' yard' : ' yards');
+    // Spike (an incompletion by the book, but not a failed throw)
+    if (pos === 'QB' && /spiked?\b/i.test(rawText || '')) return 'Spiked to stop the clock';
+    // Incomplete pass with no resolved target: the QB's line is pass_att
+    // only. Name it instead of leaking the raw booth line.
+    if (line.pass_att > 0) return 'Pass incomplete';
     // Kicker
     if (line.fgm > 0) {
       var dist = Math.round(line.fg_long || line.fg_yds || 0);
       return dist > 0 ? dist + '-yard field goal' : 'Field goal';
     }
     if (line.xpm > 0) return 'Extra point';
+    if (pos === 'K' && /extra point is blocked/i.test(rawText || '')) return 'Extra point blocked';
+    if (line.fg_blocked > 0 || (line.fgmiss > 0 && /blocked/i.test(rawText || ''))
+        || (pos === 'K' && /field goal is blocked/i.test(rawText || ''))) {
+      var blkMatch = /(\d+)\s*yard field goal/i.exec(rawText || '');
+      var blkDist = Math.round(line.fgmiss_yds || (blkMatch ? blkMatch[1] : 0));
+      return blkDist > 0 ? (blkDist + '-yard field goal blocked') : 'Field goal blocked';
+    }
     if (line.fgmiss > 0) {
       var missDist = Math.round(line.fgmiss_yds || 0);
       return missDist > 0 ? ('Misses a ' + missDist + '-yard field goal') : 'Misses a field goal';
@@ -1923,7 +1980,7 @@
       fgmiss: 0, fgmiss_yds: 0,
       fgmiss_0_19: 0, fgmiss_20_29: 0, fgmiss_30_39: 0, fgmiss_0_39: 0,
       fgmiss_40_49: 0, fgmiss_50_59: 0, fgmiss_50p: 0, fgmiss_60p: 0,
-      sacks: 0, def_int: 0, fum_rec: 0, def_td: 0, fum_lost: 0
+      sacks: 0, def_int: 0, fum_rec: 0, def_td: 0, fum_lost: 0, sack_yds: 0, fg_blocked: 0
     };
     
     validContribs.forEach(function(c) {
@@ -2116,6 +2173,13 @@
         var line = play.stat_line || {};
         var scoring = scFor(pid);
         var pos = _pos(pid);
+        // Stored plays extracted before sack_yds existed carry an empty
+        // line for the sacked QB; recover the lost yards from the booth
+        // text so the card scores and describes the sack, not a raw 0.
+        if (pos === 'QB' && !line.sack_yds && !line.rush_yds && !line.pass_yds) {
+          var _sackYds = _sackYdsFromText(play.play_text);
+          if (_sackYds) line = Object.assign({}, line, { sack_yds: _sackYds });
+        }
         var pts = parseFloat(_lineToPts(line, scoring, pos).toFixed(2));
         // A pure FG miss is a fantasy contribution only when this league
         // penalizes it (pts < 0). At a 0 miss rate it is a scoreless snap:
@@ -2135,7 +2199,7 @@
         // never trigger a TD alert (Part 4) even when it appears as a standalone
         // event rather than a secondary contributor under the touchdown card.
         var kind = play.is_td ? 'td'
-                 : ((line.int > 0 || line.fum_lost > 0 || (line.fgmiss > 0 && pts < 0)) ? 'neg'
+                 : ((line.int > 0 || line.fum_lost > 0 || line.sack_yds < 0 || (line.fgmiss > 0 && pts < 0)) ? 'neg'
                  : (isTwoPoint ? 'two_point'
                  : ((line.rec || line.carries || line.pass_yds || line.fgm || line.sacks || line.sack
                      || line.def_td || line.def_int || line.fum_rec) ? 'gain' : 'target')));
@@ -2150,7 +2214,7 @@
         if (line.fum_rec) stats.push('fumble_rec');
         if (line.targets && !line.rec) stats.push('target');
         if (line.fgm || line.xpm || line.fgmiss) stats.push('kick');
-        if (line.sacks || line.sack) stats.push('sack');
+        if (line.sacks || line.sack || line.sack_yds) stats.push('sack');
         var contrib = {
           pid: pid, name: _name(pid), pos: pos, nflTeam: _team(pid),
           rosterId: rid || '', owner: rid ? _ownerName(rid) : '', league: rid ? _leagueOfRid(rid) : '',
@@ -5821,7 +5885,7 @@
     var tag = tagLabel ? '<span class="rz-event-tag ' + tagCls + '">' + tagLabel + '</span>' : '';
     var totalStr = (ev.totalPts != null && !isNaN(ev.totalPts)) ? _fmtFantasyTotal(ev.totalPts) : '';
     // Headline the points THIS play earned (like Sleeper's game log), with the
-    // player's running total underneath. A zero-value play (sack, incompletion,
+    // player's running total underneath. A zero-value play (incompletion,
     // stat we don't model) shows a muted "0" -- never a green "+0" that reads
     // like a score, and never the running total masquerading as the play's pts.
     var d = _n(ev.pts);
@@ -5879,6 +5943,7 @@
     var ydVal = null;
     if (_n(sl.carries)) ydVal = _n(sl.rush_yds);
     else if (_n(sl.rec)) ydVal = _n(sl.rec_yds);
+    else if (_n(sl.sack_yds)) ydVal = _n(sl.sack_yds);
     else if ('pass_yds' in sl && !_n(sl.int)) ydVal = _n(sl.pass_yds);
     var ydChip = (ydVal != null)
       ? ' <span class="rz-event-yd ' + (ydVal > 0 ? 'pos' : (ydVal < 0 ? 'neg' : 'zero')) + '">'
