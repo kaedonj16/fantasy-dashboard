@@ -16,6 +16,7 @@ fetched when a request is actually served.
 from __future__ import annotations
 
 import copy
+import hashlib
 import logging
 import os
 import re
@@ -120,6 +121,11 @@ def _games_scheduled_today(*args, **kwargs):
 
 def _team_bye_map(*args, **kwargs):
     from app import _team_bye_map as _fn
+    return _fn(*args, **kwargs)
+
+
+def model_value_cache_version(*args, **kwargs):
+    from app import model_value_cache_version as _fn
     return _fn(*args, **kwargs)
 
 
@@ -337,6 +343,130 @@ def _portfolio_swr_ttl_s(season, week):
 # background computes, so past this budget the shell renders without the
 # embed and the client hydrates those two cards from the endpoints.
 _PORTFOLIO_EMBED_BUDGET_S = 2.5
+
+# Budget for the shell's holdings compute (see _pf_holdings_compute).
+# The aggregation is ~50ms of dict work; what can stall is a cold
+# rebuild of the model value table or the NFL players index inside its
+# enrichments (measured 0.55s / 2.2s unloaded, and ~18s absorbed during
+# the 2026-12-20 contention storm, when every DB-touching call queued).
+# Past this budget the shell renders the holdings placeholder and the
+# client hydrates the identical section from /api/portfolio-holdings.
+_PORTFOLIO_HOLDINGS_BUDGET_S = 1.0
+_PF_HOLDINGS_DEFERRED = object()  # _run_with_budget timeout sentinel
+
+
+def _pf_holdings_compute(valid_leagues, season):
+    """Cross-league holdings + NFL-team exposure from card summaries.
+
+    Pure aggregation over the summaries' all_players blobs, plus two
+    best-effort enrichments (7d trend from the model value table;
+    bye week / injury status from the NFL players index). Both
+    enrichments read process-wide caches whose COLD rebuild is the
+    expensive part (a full value-table rebuild; a 12k-player index
+    parse) -- callers that cannot afford a stall run this under
+    _run_with_budget and defer to /api/portfolio-holdings, which
+    computes the identical result via this same helper.
+    Returns (holdings, nfl_exposure)."""
+    # NFL team concentration: group all player holdings by their NFL team
+    nfl_team_data: dict = {}  # team -> {player_list: [...], league_ids: set}
+    pid_meta: dict = {}
+    pid_leagues: dict = {}  # pid -> [league_name_abbrev]
+    for lg in valid_leagues:
+        lg_abbrev = (lg.get("name") or "?")[:14]
+        for pid, p in (lg.get("all_players") or {}).items():
+            if not p.get("value"):
+                continue
+            nfl = p.get("nfl_team") or ""
+            if nfl and nfl not in ("", "FA", "N/A"):
+                if nfl not in nfl_team_data:
+                    nfl_team_data[nfl] = {"player_list": [], "league_ids": set()}
+                nfl_team_data[nfl]["player_list"].append({
+                    "pid": pid,
+                    "name": p.get("name", ""),
+                    "position": p.get("position", ""),
+                    "value": p.get("value", 0),
+                    "pos_rank": p.get("pos_rank", ""),
+                    "league": lg_abbrev,
+                })
+                nfl_team_data[nfl]["league_ids"].add(lg.get("league_id", ""))
+            if pid not in pid_meta or p.get("value", 0) > pid_meta[pid].get("value", 0):
+                pid_meta[pid] = p
+            pid_leagues.setdefault(pid, []).append(lg_abbrev)
+
+    # Top NFL teams by player count - deduplicate players, sort by value
+    nfl_exposure = []
+    for t, d in nfl_team_data.items():
+        seen_pids: set = set()
+        unique_players = []
+        for pl in sorted(d["player_list"], key=lambda x: -x["value"]):
+            if pl["pid"] not in seen_pids:
+                seen_pids.add(pl["pid"])
+                unique_players.append(pl)
+        nfl_exposure.append({
+            "team": t,
+            "count": len(unique_players),
+            "leagues": len(d["league_ids"]),
+            "players": unique_players,
+        })
+    nfl_exposure.sort(key=lambda x: (-x["count"], -x["leagues"]))
+    nfl_exposure = nfl_exposure[:12]
+
+    # Player holdings across leagues
+    holdings = []
+    for pid, p in pid_meta.items():
+        if p.get("value", 0) > 0:
+            holdings.append({
+                **p, "pid": pid,
+                "shares": len(pid_leagues.get(pid, [])),
+                "in_leagues": pid_leagues.get(pid, []),
+            })
+    # v25: holdings sort strictly by value desc (shares break ties only).
+    holdings.sort(key=lambda x: (-x["value"], -x["shares"]))
+
+    # Join 7-day value-rank movement from the in-memory value table (no DB round
+    # trip) so the holdings trend column works even when the per-league player
+    # blobs don't carry it. Only fill when missing so a real per-league value wins.
+    try:
+        _pf_rc = {str(r.get("id")): r.get("rank_change_7d")
+                  for r in (get_model_value_table_cached() or [])
+                  if isinstance(r, dict) and r.get("id")}
+        for _h in holdings:
+            if _h.get("rank_change_7d") in (None, 0):
+                _rc = _pf_rc.get(str(_h.get("pid")))
+                if _rc is not None:
+                    _h["rank_change_7d"] = _rc
+    except Exception:
+        logger.debug("suppressed exception", exc_info=True)
+
+    # Bye week + injury status for the holdings columns (v25), from the
+    # shared NFL players index. Best-effort: missing data renders a dash.
+    # The raw Sleeper rows carry no bye_week (see _pf_players_with_byes),
+    # so attach byes from the team map first or the column is all dashes.
+    # Only the holdings pids are ever read back, so resolve the bye per
+    # holding from the (per-season cached) team bye map -- the same
+    # semantics portfolio_light._bye_week computes per player -- instead
+    # of _pf_players_with_byes copying the entire players index on every
+    # page load just to look up a few hundred ids.
+    try:
+        from dashboard_services.api import get_nfl_players as _gnp_hold
+        from utils.nfl import norm_sched_team as _norm_team_hold
+        _nfl_hold = _gnp_hold() or {}
+        _bye_map_hold = _team_bye_map(season) or {}
+        for _h in holdings:
+            _pl = _nfl_hold.get(str(_h.get("pid"))) or {}
+            _bw = _pl.get("bye_week")
+            if _bw is None and _bye_map_hold:
+                _bw = _bye_map_hold.get(
+                    _norm_team_hold(_pl.get("team") or ""))
+            if _bw is not None:
+                _h["bye_week"] = _bw
+            _st = str(_pl.get("injury_status") or "").strip()
+            if _st and _st.lower() not in ("active", "act"):
+                _h["status"] = _st
+    except Exception:
+        logger.debug("holdings bye/status enrich failed", exc_info=True)
+
+    return holdings, nfl_exposure
 
 
 def _run_with_budget(fn, budget_s, default):
@@ -843,105 +973,29 @@ def page_portfolio():
         -(lg.get("rank") if isinstance(lg.get("rank"), int) else 999),
     ))
 
-    # NFL team concentration: group all player holdings by their NFL team
-    nfl_team_data: dict = {}  # team -> {player_list: [...], league_ids: set}
-    pid_meta: dict = {}
-    pid_leagues: dict = {}  # pid -> [league_name_abbrev]
-    for lg in valid_leagues:
-        lg_abbrev = (lg.get("name") or "?")[:14]
-        for pid, p in (lg.get("all_players") or {}).items():
-            if not p.get("value"):
-                continue
-            nfl = p.get("nfl_team") or ""
-            if nfl and nfl not in ("", "FA", "N/A"):
-                if nfl not in nfl_team_data:
-                    nfl_team_data[nfl] = {"player_list": [], "league_ids": set()}
-                nfl_team_data[nfl]["player_list"].append({
-                    "pid": pid,
-                    "name": p.get("name", ""),
-                    "position": p.get("position", ""),
-                    "value": p.get("value", 0),
-                    "pos_rank": p.get("pos_rank", ""),
-                    "league": lg_abbrev,
-                })
-                nfl_team_data[nfl]["league_ids"].add(lg.get("league_id", ""))
-            if pid not in pid_meta or p.get("value", 0) > pid_meta[pid].get("value", 0):
-                pid_meta[pid] = p
-            pid_leagues.setdefault(pid, []).append(lg_abbrev)
-
-    # Top NFL teams by player count - deduplicate players, sort by value
-    nfl_exposure = []
-    for t, d in nfl_team_data.items():
-        seen_pids: set = set()
-        unique_players = []
-        for pl in sorted(d["player_list"], key=lambda x: -x["value"]):
-            if pl["pid"] not in seen_pids:
-                seen_pids.add(pl["pid"])
-                unique_players.append(pl)
-        nfl_exposure.append({
-            "team": t,
-            "count": len(unique_players),
-            "leagues": len(d["league_ids"]),
-            "players": unique_players,
-        })
-    nfl_exposure.sort(key=lambda x: (-x["count"], -x["leagues"]))
-    nfl_exposure = nfl_exposure[:12]
-
-    # Player holdings across leagues
-    holdings = []
-    for pid, p in pid_meta.items():
-        if p.get("value", 0) > 0:
-            holdings.append({
-                **p, "pid": pid,
-                "shares": len(pid_leagues.get(pid, [])),
-                "in_leagues": pid_leagues.get(pid, []),
-            })
-    # v25: holdings sort strictly by value desc (shares break ties only).
-    holdings.sort(key=lambda x: (-x["value"], -x["shares"]))
-
-    # Join 7-day value-rank movement from the in-memory value table (no DB round
-    # trip) so the holdings trend column works even when the per-league player
-    # blobs don't carry it. Only fill when missing so a real per-league value wins.
-    try:
-        _pf_rc = {str(r.get("id")): r.get("rank_change_7d")
-                  for r in (get_model_value_table_cached() or [])
-                  if isinstance(r, dict) and r.get("id")}
-        for _h in holdings:
-            if _h.get("rank_change_7d") in (None, 0):
-                _rc = _pf_rc.get(str(_h.get("pid")))
-                if _rc is not None:
-                    _h["rank_change_7d"] = _rc
-    except Exception:
-        logger.debug("suppressed exception", exc_info=True)
-
-    # Bye week + injury status for the holdings columns (v25), from the
-    # shared NFL players index. Best-effort: missing data renders a dash.
-    # The raw Sleeper rows carry no bye_week (see _pf_players_with_byes),
-    # so attach byes from the team map first or the column is all dashes.
-    # Only the holdings pids are ever read back, so resolve the bye per
-    # holding from the (per-season cached) team bye map -- the same
-    # semantics portfolio_light._bye_week computes per player -- instead
-    # of _pf_players_with_byes copying the entire players index on every
-    # page load just to look up a few hundred ids.
-    try:
-        from dashboard_services.api import get_nfl_players as _gnp_hold
-        from utils.nfl import norm_sched_team as _norm_team_hold
-        _nfl_hold = _gnp_hold() or {}
-        _bye_map_hold = _team_bye_map(season) or {}
-        for _h in holdings:
-            _pl = _nfl_hold.get(str(_h.get("pid"))) or {}
-            _bw = _pl.get("bye_week")
-            if _bw is None and _bye_map_hold:
-                _bw = _bye_map_hold.get(
-                    _norm_team_hold(_pl.get("team") or ""))
-            if _bw is not None:
-                _h["bye_week"] = _bw
-            _st = str(_pl.get("injury_status") or "").strip()
-            if _st and _st.lower() not in ("active", "act"):
-                _h["status"] = _st
-    except Exception:
-        logger.debug("holdings bye/status enrich failed", exc_info=True)
-
+    # Holdings + exposure: computed under a hard budget (see
+    # _pf_holdings_compute). The aggregation itself is ~50ms; the
+    # risk is the two cache rebuilds its enrichments can trigger on
+    # a cold worker, which is how this phase absorbed ~18s of the
+    # 2026-12-20 21.5s shell. Past the budget the shell renders the
+    # holdings placeholder and the client hydrates the identical
+    # section from /api/portfolio-holdings; account-less (Sleeper-
+    # only) sessions have no endpoint to hydrate from, so they keep
+    # the unbounded inline compute.
+    _holdings_t0 = time.monotonic()
+    if account_id:
+        _holdings_box = _run_with_budget(
+            lambda: _pf_holdings_compute(valid_leagues, season),
+            _PORTFOLIO_HOLDINGS_BUDGET_S, _PF_HOLDINGS_DEFERRED)
+    else:
+        _holdings_box = _pf_holdings_compute(valid_leagues, season)
+    _holdings_ms = round((time.monotonic() - _holdings_t0) * 1000)
+    if _holdings_box is _PF_HOLDINGS_DEFERRED:
+        holdings, nfl_exposure = [], []
+        _holdings_state = "deferred"
+    else:
+        holdings, nfl_exposure = _holdings_box
+        _holdings_state = "embedded" if holdings else "empty"
     # ── Insights first paint, embedded ──────────────────────────────────
     # This pass already paid for the league resolution (shared into the
     # snapshot above). The Bye Watch payload and, while the slate is
@@ -978,6 +1032,7 @@ def page_portfolio():
         holdings, num_leagues, nfl_exposure, cross_pos,
         total_wins, total_losses, total_ties,
         current_week=current_week,
+        holdings_deferred=_holdings_state == "deferred",
     )
     if _embed_bye is not None:
         body += ("<script type=\"application/json\" id=\"pf-bye-embedded\">"
@@ -1007,13 +1062,14 @@ def page_portfolio():
     _shell_t_end = time.monotonic()
     logger.info(
         "portfolio_shell account=%s leagues=%d resolver_ms=%d summaries_ms=%d "
-        "insights_ms=%d render_ms=%d total_ms=%d",
+        "insights_ms=%d render_ms=%d total_ms=%d holdings_ms=%d holdings_state=%s",
         account_id, num_leagues,
         round((_shell_t_resolver - _shell_t0) * 1000),
         round((_shell_t_summaries - _shell_t_resolver) * 1000),
         round((_shell_t_insights - _shell_t_summaries) * 1000),
         round((_shell_t_end - _shell_t_insights) * 1000),
         round((_shell_t_end - _shell_t0) * 1000),
+        _holdings_ms, _holdings_state,
     )
     return _rendered
 
@@ -1263,7 +1319,15 @@ def api_portfolio_actions():
     def _run_actions_compute():
         nonlocal scan_scanned, scan_skipped_cold, scan_skipped_no_roster
         nonlocal shared_proj_map, shared_proj_tried
+        # Per-league scan timing (the Front Office piece of the card
+        # audit): the scan total used to be invisible -- a slow league
+        # hid inside the pass. Times land in the summary line at the
+        # end of the compute, slowest leagues named.
+        _scan_t0 = time.monotonic()
+        _league_times: list = []
+        _frag_hits = 0
         for lg in (league_inputs or [])[:12]:
+            _lg_t0 = time.monotonic()
             lid = str(lg.get("league_id") or "")
             plat = str(lg.get("platform") or "sleeper").lower()
             lg_season = int(lg.get("season") or season)
@@ -1276,6 +1340,7 @@ def api_portfolio_actions():
                 _frag_key = (_actions_key, plat, lid, lg_season)
                 _frag = _get_action_fragment(_frag_key)
                 if _frag is not None:
+                    _frag_hits += 1
                     # A recent pass already scanned this league; reuse its
                     # fragment rather than rescanning a context the cache
                     # carousel may have evicted since (see _ACTIONS_FRAGMENTS).
@@ -1982,6 +2047,8 @@ def api_portfolio_actions():
                 _store_action_fragment(
                     _frag_key, actions[_frag_actions_start:],
                     board_meta.get(f"{plat}|{lid}"))
+                _league_times.append(
+                    (lid, round((time.monotonic() - _lg_t0) * 1000)))
 
         try:
             _ranked_actions = rank_cross_league_actions(actions, limit=8)
@@ -2101,6 +2168,16 @@ def api_portfolio_actions():
                     for _k in [k for k, (ts, _p) in _ACTIONS_CACHE.items()
                                if _now_s - ts >= _ACTIONS_TTL]:
                         _ACTIONS_CACHE.pop(_k, None)
+        _slowest = ",".join(
+            f"{_lid}:{_ms}" for _lid, _ms in
+            sorted(_league_times, key=lambda kv: -kv[1])[:3])
+        logger.info(
+            "portfolio_actions_scan leagues=%d scanned=%d cold=%d "
+            "no_roster=%d fragment_hits=%d total_ms=%d slowest=%s",
+            scan_total, scan_scanned, scan_skipped_cold,
+            scan_skipped_no_roster, _frag_hits,
+            round((time.monotonic() - _scan_t0) * 1000),
+            _slowest or "-")
         return payload
 
 
@@ -4385,6 +4462,204 @@ def api_portfolio_bye():
     return jsonify(payload)
 
 
+# ── Portfolio holdings payload (the shell's deferred section) ─────────────
+# When the shell's holdings compute misses its budget it renders the
+# section as a placeholder and the client hydrates it here. The payload
+# is the exact holdings list build_portfolio_body renders server-side,
+# computed by the same _pf_holdings_compute over the same cached
+# summaries, so the hydrated section is identical to the embedded one.
+#
+# Caching is fingerprint-keyed, never time-only: the key covers every
+# input the rows derive from -- each league summary's generated_at (a
+# summary rebuild moves it, so a record/roster change re-keys the
+# payload on the very next read) and the model value table's version
+# stamp (the 7d trend source). The NFL players index (bye/status) has
+# no version stamp; it is governed by its own 300s TTL everywhere on
+# the site, and the fresh window below (120s) keeps this payload's
+# exposure to an index change inside that same bound. A fingerprint
+# match inside the stale window serves last-good while ONE background
+# recompute refreshes it; a fingerprint mismatch always recomputes --
+# a wrong-key hit is the one outcome this cache must never produce.
+_HOLDINGS_FRESH_S = 120.0
+_HOLDINGS_STALE_S = 900.0
+_HOLDINGS_CACHE: dict = {}
+_HOLDINGS_CACHE_LOCK = threading.Lock()
+_HOLDINGS_INFLIGHT: set = set()
+
+
+def _pf_holdings_cards(account_id, season):
+    """(cards, season) for the holdings payload: the shell's card dicts,
+    from the bulk summary read. Only ready/partial summaries carry
+    all_players; every other state contributes nothing, exactly as the
+    shell's valid_leagues filter treats them."""
+    from dashboard_services.accounts import resolve_my_leagues
+    viewer_user_id = session.get("viewer_user_id")
+    import inspect
+    _params = inspect.signature(resolve_my_leagues).parameters
+    if "enrich_live" in _params:
+        league_inputs, season = resolve_my_leagues(
+            viewer_user_id, account_id, season,
+            enrich_live=not bool(account_id))
+    else:
+        league_inputs, season = resolve_my_leagues(
+            viewer_user_id, account_id, season)
+    league_inputs = league_inputs or []
+    prefetch = None
+    try:
+        prefetch = get_cached_summaries(
+            account_id,
+            [((lg.get("platform") or "sleeper").lower(),
+              str(lg.get("league_id") or ""),
+              int(lg.get("season") or season))
+             for lg in league_inputs if lg.get("league_id")])
+    except Exception:
+        logger.debug("portfolio holdings bulk prefetch failed",
+                     exc_info=True)
+        prefetch = None
+    cards = []
+    for lg in league_inputs:
+        lid = str(lg.get("league_id") or "")
+        if not lid or lg.get("connection_status") == "reauth_required":
+            continue
+        lg_platform = (lg.get("platform") or "sleeper").lower()
+        lg_season = int(lg.get("season") or season)
+        if prefetch is not None:
+            cached = prefetch.get(
+                (int(account_id), lg_platform, lid, lg_season))
+        else:
+            try:
+                cached = get_cached_summary(
+                    account_id, lg_platform, lid, lg_season)
+            except Exception:
+                cached = None
+        if not isinstance(cached, dict) or not cached:
+            continue
+        if cached.get("state") not in (None, "ready", "partial"):
+            continue
+        card = dict(cached)
+        card.update({"league_id": lid,
+                     "name": cached.get("name") or lg.get("name") or "Unknown",
+                     "platform": lg_platform, "season": lg_season,
+                     "is_favorite": bool(lg.get("is_favorite"))})
+        card.setdefault("pos_user_vals", {})
+        card.setdefault("pos_league_avgs", {})
+        cards.append(card)
+    cards.sort(key=lambda x: (not x.get("is_favorite", False),
+                              x.get("name", "")))
+    return cards, season
+
+
+def _pf_holdings_fingerprint(cards, season):
+    parts = sorted(
+        (str(c.get("platform") or ""), str(c.get("league_id") or ""),
+         int(c.get("season") or season or 0),
+         str(c.get("generated_at") or ""))
+        for c in cards)
+    try:
+        _vt = model_value_cache_version()
+    except Exception:
+        _vt = (0, 0)
+    raw = json.dumps({"cards": parts, "vt": [str(_vt[0]), str(_vt[1])],
+                      "season": int(season or 0)})
+    return hashlib.sha256(raw.encode()).hexdigest()[:24]
+
+
+def _pf_holdings_payload(account_id, season):
+    """(payload, state) computing the holdings payload fresh."""
+    cards, season = _pf_holdings_cards(account_id, season)
+    holdings, _exposure = _pf_holdings_compute(cards, season)
+    payload = {
+        "ok": True,
+        "holdings": holdings,
+        "num_leagues": len(cards),
+        "updated": datetime.now(timezone.utc).isoformat(),
+        "_fp": _pf_holdings_fingerprint(cards, season),
+    }
+    return payload, cards
+
+
+def _pf_holdings_kick_recompute(account_id, season, key):
+    with _HOLDINGS_CACHE_LOCK:
+        if key in _HOLDINGS_INFLIGHT:
+            return
+        _HOLDINGS_INFLIGHT.add(key)
+
+    def _run():
+        try:
+            payload, _cards = _pf_holdings_payload(account_id, season)
+            with _HOLDINGS_CACHE_LOCK:
+                _HOLDINGS_CACHE[key] = (time.monotonic(), payload)
+        except Exception:
+            logger.debug("portfolio holdings recompute failed",
+                         exc_info=True)
+        finally:
+            with _HOLDINGS_CACHE_LOCK:
+                _HOLDINGS_INFLIGHT.discard(key)
+
+    try:
+        threading.Thread(target=_run, name="pf-holdings-recompute",
+                         daemon=True).start()
+    except Exception:
+        with _HOLDINGS_CACHE_LOCK:
+            _HOLDINGS_INFLIGHT.discard(key)
+
+
+@user_pages_bp.route("/api/portfolio-holdings")
+def api_portfolio_holdings():
+    """Player Holdings rows for My Leagues (the deferred shell section).
+
+    Serves the identical holdings list the shell embeds when its
+    compute lands inside budget. Fingerprint-keyed SWR (see the block
+    comment above): fresh hits and stale hits answer immediately; a
+    fingerprint mismatch computes on this thread, like the Bye Watch
+    endpoint's cold path -- the work is summary reads plus two cached
+    enrichments, and the client ladder tolerates the wait because the
+    page itself never blocks on it."""
+    started = time.monotonic()
+    account_id = session.get("account_id")
+    if not account_id:
+        return jsonify({"ok": False, "state": "unavailable",
+                        "message": "Sign in again"}), 401
+    nfl_state = get_nfl_state() or {}
+    season = int(nfl_state.get("season") or datetime.now().year)
+    key = (int(account_id), season)
+    # The fingerprint needs the current summaries, which is one bulk
+    # read -- the same read the compute itself starts from, so a cache
+    # decision never costs more than the compute's first step.
+    try:
+        cards, season = _pf_holdings_cards(account_id, season)
+    except Exception:
+        logger.debug("portfolio holdings cards failed", exc_info=True)
+        cards = []
+    fp = _pf_holdings_fingerprint(cards, season)
+    now = time.monotonic()
+    state = "computed"
+    payload = None
+    with _HOLDINGS_CACHE_LOCK:
+        ent = _HOLDINGS_CACHE.get(key)
+    if ent is not None and ent[1].get("_fp") == fp:
+        age = now - ent[0]
+        if age <= _HOLDINGS_FRESH_S:
+            payload, state = ent[1], "fresh"
+        elif age <= _HOLDINGS_STALE_S:
+            payload, state = ent[1], "stale"
+            _pf_holdings_kick_recompute(account_id, season, key)
+    if payload is None:
+        holdings, _exposure = _pf_holdings_compute(cards, season)
+        payload = {"ok": True, "holdings": holdings,
+                   "num_leagues": len(cards),
+                   "updated": datetime.now(timezone.utc).isoformat(),
+                   "_fp": fp}
+        with _HOLDINGS_CACHE_LOCK:
+            _HOLDINGS_CACHE[key] = (time.monotonic(), payload)
+    out = {k: v for k, v in payload.items() if not k.startswith("_")}
+    logger.info(
+        "portfolio_holdings account=%s leagues=%d state=%s total_ms=%d",
+        account_id, out.get("num_leagues", 0), state,
+        round((time.monotonic() - started) * 1000))
+    return jsonify(out)
+
+
 def _compute_portfolio_insights(base, include_live=True):
     """Assemble the Rooting Guide payload from a light-resolved
     preamble (dashboard_services.portfolio_light).
@@ -4741,6 +5016,7 @@ def _compute_live_matchups(key, platform, resolved_league_id, season, week, ctx)
     # This is the live-preview path (Portfolio live cards + League Scores):
     # bound the provider read to the same 12s ScoreZone/overlay freshness
     # instead of the 300s provider default.
+    _mb_t0 = _time.monotonic()
     matchups = build_matchup_preview(
         league_id=resolved_league_id,
         week=week,
@@ -4750,13 +5026,28 @@ def _compute_live_matchups(key, platform, resolved_league_id, season, week, ctx)
         platform=platform,
         live_cache_ttl=_LIVE_OVERLAY_CACHE_TTL,
     ) or []
+    _mb_t1 = _time.monotonic()
     status_by_pid = build_status_for_week(
         season, week, ctx.get("players_index") or {}, ctx.get("teams_index") or {},
     ) or {}
+    _mb_t2 = _time.monotonic()
     proj_bundle = build_projections_by_week(
         season, week, ctx.get("raw_scoring_settings"),
     ) or {}
     proj_map = (proj_bundle.get(week) or {}).get("projections") or {}
+    # Component timing for the bundle build (the card line's matchup_ms
+    # only sees the request-thread assembly; the build itself runs on
+    # background rebuild threads and was a black box -- the portfolio
+    # audit measured matchup tails to 5.8s with no way to name the
+    # piece). Logged on every build: builds are bounded by the 30s
+    # bundle TTL per league/week, so the volume stays small.
+    logger.info(
+        "portfolio_matchup_build platform=%s league=%s season=%s week=%s "
+        "preview_ms=%d status_ms=%d proj_ms=%d total_ms=%d matchups=%d",
+        platform, resolved_league_id, season, week,
+        round((_mb_t1 - _mb_t0) * 1000), round((_mb_t2 - _mb_t1) * 1000),
+        round((_time.monotonic() - _mb_t2) * 1000),
+        round((_time.monotonic() - _mb_t0) * 1000), len(matchups))
 
     result = (matchups, status_by_pid, proj_map)
     # An empty matchup list is the failure shape of build_matchup_preview

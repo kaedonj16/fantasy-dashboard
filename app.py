@@ -31808,6 +31808,20 @@ def get_model_value_table_cached():
     return tbl
 
 
+def model_value_cache_version():
+    """Version stamp of the cached model value table, for cache keying.
+
+    Returns (cache_ts, bust_mtime): the pair changes exactly when the
+    table a reader would be served changes -- a rebuild moves the TS,
+    and a bust file newer than the TS means the next read rebuilds.
+    Lets derived caches (e.g. the portfolio holdings payload) key on
+    the value table without paying a rebuild to find out."""
+    try:
+        return (_MODEL_VALUE_CACHE_TS, _value_cache_bust_mtime())
+    except Exception:
+        return (_MODEL_VALUE_CACHE_TS, 0)
+
+
 # Sidecar for the cached model value table: a shared id->row index plus
 # compact precomputed overall / per-position / scoring-format rank arrays, so
 # per-request handlers don't re-sort the ~7k-row table or rebuild throwaway
@@ -52323,6 +52337,7 @@ def build_portfolio_body(
         total_losses: int = 0,
         total_ties: int = 0,
         current_week: int = 0,
+        holdings_deferred: bool = False,
 ) -> str:
     _POS_COLORS = {"QB": "#3b82f6", "RB": "#22c55e", "WR": "#f59e0b", "TE": "#8b5cf6"}
     _ARCH_COLORS = {"QB-Heavy": "#3b82f6", "RB Corps": "#22c55e", "WR-Spread": "#f59e0b", "TE-Premium": "#8b5cf6",
@@ -54444,8 +54459,26 @@ def build_portfolio_body(
     )
 
     # ── Player Holdings ───────────────────────────────────────────────────
+    # Deferred mode: the shell could not compute holdings inside its
+    # budget (a cold value-table / players-index rebuild was stalling),
+    # so the row renders as the same lazy-hydration placeholder the
+    # Rooting Guide and Bye Watch use: app.js loads the rows from
+    # /api/portfolio-holdings on first open and paints the identical
+    # section. The phone tab rides along because holdings_html is
+    # non-empty, exactly as in the rendered mode.
     holdings_html = ""
-    if holdings:
+    if holdings_deferred:
+        holdings_html = (
+            "<div class='pf-acc' id='pfSecHoldings'>"
+            "<button type='button' class='pf-acc-h' data-pf-acc='pfSecHoldings' aria-expanded='false'>"
+            "<span class='pf-acc-name'>Player Holdings</span>"
+            "<span class='pf-acc-sub'>ownership across your leagues</span>"
+            "<span class='pf-acc-chev'>▾</span></button>"
+            "<div class='pf-acc-b' id='pfHoldingsBody' hidden>"
+            "<div class='pf-ins-loading'>Loading your players…</div>"
+            "</div></div>"
+        )
+    elif holdings:
         h_rows = ""
         for _hi, p in enumerate(holdings):
             pos = p.get("position") or ""
