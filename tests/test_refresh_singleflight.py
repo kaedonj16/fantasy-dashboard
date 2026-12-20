@@ -111,18 +111,21 @@ def test_portfolio_refresh_contract_is_targeted():
     assert "build_league_summary(" not in endpoint
 
 
-def test_portfolio_refresh_covers_every_visible_card():
+def test_portfolio_refresh_covers_every_card():
     """The old inline handler collected keys from data-summary-card
     attributes, which warm cards render valueless, so an all-warm
     portfolio produced no keys and Refresh silently no-op'd (or posted
     all 11 leagues unbatched and got a 400). The app.js owner handler
-    instead derives the batch from its visible card set and posts in
-    batches of at most 4, the server's per-POST cap."""
+    instead derives the batch from its full card set -- visible AND
+    below-fold/filter-hidden, so a user refresh never leaves some
+    leagues on old timestamps -- and posts in batches of at most 4,
+    the server's per-POST cap. (The 45s background live poll stays
+    visible-only; it is a cadence, not a user refresh.)"""
     from pathlib import Path
     js = (Path(__file__).resolve().parents[1] / "static" / "app.js").read_text()
     owner = js.split("/* Portfolio cards: one generation owns requests")[1]
     refresh = owner.split("function refresh(ownerArg)")[1].split("function bind(owner)")[0]
-    assert "owner.cards(true)" in refresh
+    assert "owner.cards(false)" in refresh
     assert "keys.slice(at, at + 4)" in refresh
     # Completion is the per-card tracker phase polling /api/portfolio/card,
     # not the batch response: a timed-out card request must still resolve

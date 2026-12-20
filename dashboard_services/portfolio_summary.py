@@ -256,6 +256,31 @@ def build_league_summary(account_id, membership, context_loader):
         _store_persistent(cache_key(account_id, platform, league_id, season), result)
         return result
     ctx = context_loader(platform, league_id, season)
+    if platform == "espn" and (not ctx or ctx.get("_cache_stale")):
+        # ESPN access can die mid-session without the membership ever being
+        # flagged reauth_required (the anonymous None-cookies denial, or
+        # stored cookies ESPN starts rejecting): the context then freezes
+        # at its last-good snapshot and the card keeps serving it as if
+        # healthy, with only a timestamp hinting otherwise. When the ESPN
+        # provider has a CURRENT denial on record -- a memo written only
+        # by a fresh ESPN refusal, never inferred from cached data -- the
+        # honest card state is the same reconnect prompt the flagged path
+        # renders. A fresh (successfully rebuilt) context outranks the
+        # memo: live loads are working again, whatever an earlier window
+        # recorded.
+        try:
+            from dashboard_services.providers.espn_api import espn_denial_current
+            _denied = espn_denial_current(league_id, season)
+        except Exception:
+            _denied = False
+        if _denied:
+            result = {**base, "state": "reconnect_required",
+                      "failure_category": "auth_required",
+                      "sections": sections, "message": "Reconnect provider",
+                      "generated_at": datetime.now(timezone.utc).isoformat()}
+            _store_persistent(
+                cache_key(account_id, platform, league_id, season), result)
+            return result
     if not ctx:
         raise ContextPending("league context is warming")
     rosters, league = ctx.get("rosters") or [], ctx.get("league") or {}

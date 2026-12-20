@@ -62,6 +62,7 @@ def clear_cache():
     _OPTIONAL_FAIL.clear()
     _TX_BY_WEEK.clear()
     _XWALK.clear()
+    flea._LEAGUE_BREAKER.clear()
     flea._XWALK_WARN_TS = 0.0
 
 
@@ -1757,7 +1758,14 @@ def test_fail_cache_ttl_is_short_not_success_ttl(mock_get, monkeypatch):
     with pytest.raises(ProviderUnavailableError, match="temporarily unavailable"):
         provider._call("FetchLeagueDraftBoard", "92916", 2026, ttl=3600)
     assert mock_get.call_count == 1
-    clock["t"] += _FAIL_TTL + 1
+    # The failure gates retries for the short failure windows only -- the
+    # per-key fail cache (_FAIL_TTL) and the per-league circuit breaker
+    # (_LEAGUE_BREAKER_COOLDOWN_S) -- never the 1h success TTL: once both
+    # short windows pass, the call goes live again.
+    from dashboard_services.providers.fleaflicker_api import (
+        _LEAGUE_BREAKER_COOLDOWN_S,
+    )
+    clock["t"] += max(_FAIL_TTL, _LEAGUE_BREAKER_COOLDOWN_S) + 1
     assert provider._call("FetchLeagueDraftBoard", "92916", 2026, ttl=3600) == {"rows": []}
     assert mock_get.call_count == 2
 
