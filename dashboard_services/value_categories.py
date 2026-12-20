@@ -190,6 +190,28 @@ _CP_PR_CAP = {"QB": 12, "RB": 18, "WR": 18, "TE": 12}
 # top-quartile prior season behind it; below them the same
 # print can still be a young player breaking out.
 _CP_SUSTAIN_AGE = {"QB": 29, "RB": 25, "WR": 26, "TE": 27}
+# The starter snap-share lines the career tenure count reads
+# (see _career_starter_detail): a season at or above the line
+# is an outright starter season. Below it, a season still
+# counts when the player was his team's primary option at the
+# position while active (the group-lead path there) -- the
+# modern committee lead plays 46-54% of the snaps, and a flat
+# 55 line erases his seasons entirely.
+_STARTER_SNAP_QB = 85.0
+_STARTER_SNAP = 55.0
+# The group-lead path's conditions: his own season must be a
+# real season (8+ games) with a primary option's floor share,
+# and a teammate needs a real sample (4+ games) to contest the
+# lead he is measured against.
+_GROUP_LEAD_MIN_GAMES = 8
+_GROUP_LEAD_CONTEST_GAMES = 4
+_GROUP_LEAD_MIN_SHARE = 35.0
+# The split-lead prior read's ceiling (see the Lever A block in
+# _assign_category): a split-lead prior season's PPG is scaled
+# to the outright starter line by at most this factor before
+# its percentile is read -- the role a split took from him is
+# credited, never more than the split can explain.
+_PRI_ROLE_FACTOR_CAP = 1.30
 # Fading Star's positional value-rank ceiling, scaled like Fading
 # Asset's: a flat 30 was reachable only at QB/TE.
 _FS_VR_CAP = {"QB": 30, "TE": 30, "RB": 45, "WR": 45}
@@ -265,10 +287,30 @@ def _perf_declining(r):
     longer starter-level at the position, with trend-family decay
     present), with an injury rescue: a healthy-sample PPG far
     above his raw PPG is a player whose per-game level holds when
-    he plays (the Lamar Jackson shape: 20.4 healthy vs 15.8 raw)."""
+    he plays (the Lamar Jackson shape: 20.4 healthy vs 15.8 raw).
+
+    A PRODUCTION row whose ppg_decay_h is present but None is a
+    different case from a prototype row: run_pool could not
+    measure the decay (the healthy sample is empty, or there is
+    no prior healthy baseline), so the decline is UNKNOWN, not
+    negative -- the fallback must not fire on it. The fallback
+    read it replaces exists to judge performance in games
+    played; an empty healthy sample is no performance evidence
+    at all (the A.J. Brown shape: 4 appearances, all of them
+    Exit/Return weeks, zero healthy games, a Fading Star built
+    entirely from injury-compromised games while the injury
+    layer flags his price slide as injury-explained). The
+    injury-explained guard below covers the same doctrine on
+    the fallback path itself: a slide the codebase's own injury
+    layer attributes to a documented spell is a circumstance,
+    not a decline verdict."""
     d = r.get("ppg_decay_h")
     if d is not None:
         return d <= -12
+    if "ppg_decay_h" in r:
+        return False
+    if r.get("val_inj_explained"):
+        return False
     pct = r.get("_hppg_pct")
     if pct is None:
         pct = r.get("_ppg_pct")
@@ -448,9 +490,35 @@ def _assign_category(r, season_key):
     # percentile, one RB2 season -- a career year on a modest
     # record, priced into the loosest band on insulation
     # alone.)
+    # The split-lead exception to the corroboration read
+    # (Kaedon ruling, Dec 2026): a prior season spent as his
+    # team's primary option in a SPLIT backfield/room is judged
+    # relative to the role, not on the raw PPG percentile
+    # alone -- the split capped the opportunity the percentile
+    # measures, so the season's production is circumstance-
+    # suppressed, the same doctrine the prospect model applies
+    # to loaded rooms. _pri_pct_role is that season's PPG
+    # scaled to the outright starter snap line (capped, see
+    # _PRI_ROLE_FACTOR_CAP) and percentiled against the pool's
+    # actual prior production: where his per-snap level would
+    # have ranked with a normal lead's share, everyone else's
+    # season held fixed. The read exists only for a measured
+    # split-lead prior season (pri_split_lead, plumbed from
+    # the tenure count): a player who was NOT his team's lead
+    # gets no role credit -- his low prior percentile is his
+    # level at the opportunity he actually held. (The Walker /
+    # Hubbard contrast the ruling names: Walker's prior came
+    # at ~47% of the snaps as Seattle's opportunity lead in a
+    # designed split with Charbonnet; Hubbard's came after he
+    # LOST Carolina's lead to Dowdle -- not a split-lead
+    # season, no role read, the raw 56th percentile stands.)
+    pri_pct = r.get("_pri_pct")
+    if (pri_pct is not None and pri_pct < _RISE_PRIOR_PCT
+            and r.get("_pri_pct_role") is not None):
+        pri_pct = max(pri_pct, r["_pri_pct_role"])
     if (seasons >= 2 and age >= _CP_SUSTAIN_AGE[pos]
-            and r.get("_pri_pct") is not None
-            and r["_pri_pct"] < _RISE_PRIOR_PCT):
+            and pri_pct is not None
+            and pri_pct < _RISE_PRIOR_PCT):
         cp_current = False
     # The injury arm (Kaedon ruling, Dec 2026): prior season
     # counts when injury ate the year. A proven player whose
@@ -799,11 +867,34 @@ def compute_player_categories(rows, *, season_key="2026"):
         for i, x in enumerate(sp):
             x["_pri_rank"] = i + 1
             x["_pri_pct"] = 100 * (1 - i / max(1, len(sp) - 1))
+    # The split-lead role read of the prior season (see the
+    # Lever A block in _assign_category): for a row whose prior
+    # season was a split-lead season (pri_split_lead, plumbed
+    # from the tenure count), scale his prior healthy PPG to
+    # the outright starter snap line and percentile the scaled
+    # figure against the pool's ACTUAL prior PPGs -- the
+    # counterfactual "same per-snap production, a normal
+    # lead's share", with everyone else's season held fixed.
+    for pos, lst in bypos.items():
+        raw_vals = sorted((x["ppg_pri_h"] for x in lst
+                           if x.get("ppg_pri_h")), reverse=True)
+        n = len(raw_vals)
+        thr = _STARTER_SNAP_QB if pos == "QB" else _STARTER_SNAP
+        for x in lst:
+            if not x.get("pri_split_lead"):
+                continue
+            ppg, snap = x.get("ppg_pri_h"), x.get("snap_pri_h")
+            if ppg is None or not snap or snap >= thr or n <= 1:
+                continue
+            adj = ppg * min(thr / snap, _PRI_ROLE_FACTOR_CAP)
+            i = sum(1 for v in raw_vals if v > adj)
+            x["_pri_pct_role"] = 100 * (1 - i / max(1, n - 1))
     for r in rows:
         r.setdefault("_hppg_rank", None)
         r.setdefault("_hppg_pct", None)
         r.setdefault("_pri_rank", None)
         r.setdefault("_pri_pct", None)
+        r.setdefault("_pri_pct_role", None)
     # Next Man Up leg, position-general (Dec 2026 audit): the #2 by
     # value at his position on his team, behind a #1 whose positional
     # value rank is top-10. The old leg evaluated RBs only, so no
@@ -1029,21 +1120,146 @@ def _is_starter_season(position, games, share_in_played, primary_games):
             and share_in_played >= 65)
 
 
-def _career_starter_seasons(cur_season, positions_by_id):
-    """{player_id: prior starter seasons} over EVERY stored season
-    before cur_season, counted with _is_starter_season on
-    player_weekly_metrics aggregates (games played, share of team
-    snaps in those games, primary-QB games).
+def _group_lead_seasons(adv_rows, team_rows, positions_by_id,
+                        cur_season, counted_seasons):
+    """(extra_counts, split_lead_prior): the group-lead path of
+    the career tenure count, layered over the outright engine
+    in _career_starter_detail. Pure: newest-first
+    advanced-metrics rows (player_id, season, position,
+    snap_share, games, total_touches, total_targets) for EVERY
+    player, modal-team rows (player_id, season, team), and the
+    set of (player_id, season) the outright paths already
+    counted.
 
-    The previous read -- the newest advanced-metrics snapshot's
-    season snap_share against the same bar -- diluted the share by
-    every game he missed (and, for QBs, by the takeover stretch
-    itself), so injury and takeover seasons silently never counted:
-    a QB who missed 3+ games could not reach an 85 full-season
-    share at any per-game share, and Maye's 12-start rookie season
-    read 80.5 and counted for nothing. Seasons with no usable
-    weekly snap data (the 2018-19 snap columns are zero-filled)
-    keep the previous advanced-metrics read as a fallback.
+    A season the outright read missed still counts when the
+    player was his team's primary option at the position while
+    active: the top snap share OR the top per-game opportunity
+    (touches for RBs, targets for WR/TE) in his (team,
+    position, season) group, among teammates with a real
+    sample (4+ games), in a season he actually played (8+
+    games) at a primary option's floor share (35%). The modern
+    committee lead plays 46-54% of the snaps; a flat share line
+    read his seasons as a backup's (Walker counted 1 of 4,
+    Cook 1 of 4, Javonte 1 of 5), and every seasons-gated read
+    downstream (the sustained-print corroboration, Final
+    Window's tenure gate, Fading Star's, Blue Chip's realized
+    leg, the insulation tenure leg) inherited the fiction.
+    split_lead_prior holds the players whose PRIOR season
+    (cur_season - 1) counted by this path: the split-lead
+    seasons the corroboration's role read judges relative to
+    the role (see _assign_category). A season in which he was
+    beaten out for the lead (Hubbard's 2025, Dowdle ahead of
+    him on snaps and touches alike) counts by neither path
+    and earns no role read."""
+    from collections import defaultdict
+
+    from dashboard_services.value_profiles import fnum
+
+    cur = int(cur_season)
+    team_of = {}
+    for row in team_rows:
+        pid = str(row.get("player_id") or "")
+        season = row.get("season")
+        if pid and season is not None and row.get("team"):
+            team_of[(pid, int(season))] = row["team"]
+    share, meta = {}, {}
+    for row in adv_rows:
+        pid = str(row.get("player_id") or "")
+        season = row.get("season")
+        if not pid or season is None:
+            continue
+        key = (pid, int(season))
+        if key in share:
+            continue  # newest snapshot per (player, season) wins
+        v = fnum(row.get("snap_share"))
+        if v is None:
+            continue
+        share[key] = v * 100 if v <= 1.5 else v
+        meta[key] = {"position": row.get("position"),
+                     "games": fnum(row.get("games")),
+                     "touches": fnum(row.get("total_touches")),
+                     "targets": fnum(row.get("total_targets"))}
+    groups = defaultdict(list)
+    for (pid, season) in share:
+        team = team_of.get((pid, season))
+        pos = meta[(pid, season)]["position"]
+        if team and pos:
+            groups[(team, pos, season)].append(pid)
+
+    def _opp_pg(pid, season):
+        m = meta[(pid, season)]
+        g = m["games"]
+        if not g:
+            return None
+        if m["position"] == "RB":
+            return (m["touches"] or 0) / g
+        if m["position"] in ("WR", "TE"):
+            return (m["targets"] or 0) / g
+        return None
+
+    def _is_lead(pid, season):
+        team = team_of.get((pid, season))
+        pos = meta[(pid, season)]["position"]
+        if not team or not pos:
+            return False
+        members = [p2 for p2 in groups.get((team, pos, season), [])
+                   if (meta[(p2, season)]["games"] or 0)
+                   >= _GROUP_LEAD_CONTEST_GAMES]
+        if not members:
+            return False
+        mine = share[(pid, season)]
+        if all(mine >= share[(p2, season)] - 1e-9 for p2 in members):
+            return True
+        my_opp = _opp_pg(pid, season)
+        if my_opp is not None:
+            vals = [_opp_pg(p2, season) for p2 in members]
+            if all(v is None or my_opp >= v - 1e-9 for v in vals):
+                return True
+        return False
+
+    extra, split_prior = {}, {}
+    for (pid, season), v in share.items():
+        if pid not in positions_by_id or (pid, season) in counted_seasons:
+            continue
+        games = meta[(pid, season)]["games"]
+        if (games is not None and games >= _GROUP_LEAD_MIN_GAMES
+                and v >= _GROUP_LEAD_MIN_SHARE
+                and _is_lead(pid, season)):
+            extra[pid] = extra.get(pid, 0) + 1
+            if season == cur - 1:
+                split_prior[pid] = True
+    return extra, split_prior
+
+
+def _career_starter_detail(cur_season, positions_by_id):
+    """({player_id: prior starter seasons}, {player_id: True for
+    a split-lead prior season}) over EVERY stored season before
+    cur_season.
+
+    The outright count reads prior seasons on the games he
+    played (player_weekly_metrics aggregates: games, share of
+    team snaps in those games, primary-QB games; see
+    _is_starter_season), with the newest advanced-metrics
+    snapshot's season snap_share as the fallback for seasons
+    with no usable weekly snap data (the 2018-19 snap columns
+    are zero-filled). The previous read -- the advanced season
+    share against the same bar -- diluted the share by every
+    game he missed (and, for QBs, by the takeover stretch
+    itself), so injury and takeover seasons silently never
+    counted: a QB who missed 3+ games could not reach an 85
+    full-season share at any per-game share, and Maye's
+    12-start rookie season read 80.5 and counted for nothing.
+    The group-lead path (_group_lead_seasons) then credits the
+    split-lead seasons a share line cannot see at any
+    denominator; it needs every player's season line (a lead
+    is a fact about the whole room, teammates outside the
+    classified pool included) and the modal team per (player,
+    season) from player_week_team, the only stored source that
+    knows who a player played FOR in a past season (the
+    advanced rows' own team field is the snapshot-date team
+    and mislabels history). The group-lead queries run under
+    their own guard: any failure there leaves the outright
+    counts standing.
 
     run_pool's own starter_seasons_prior cannot be used for the
     category gates: _production_raw loads trend metrics for the
@@ -1052,13 +1268,12 @@ def _career_starter_seasons(cur_season, positions_by_id):
     nearly dead, and Blue Chip's realized-ceiling leg degrades. The
     prototype's rows carried true career counts because it read the
     trend endpoint, which serves all stored seasons. Fails open to
-    {} (rows then keep the run_pool count)."""
+    ({}, {}) (rows then keep the run_pool count)."""
     from dashboard_services.db import get_conn
     from dashboard_services.value_profiles import fnum
 
-    out = {}
     if not positions_by_id:
-        return out
+        return {}, {}
     pids = list(positions_by_id)
     try:
         with get_conn() as conn:
@@ -1092,7 +1307,7 @@ def _career_starter_seasons(cur_season, positions_by_id):
                 )
                 fetched = cur.fetchall()
     except Exception:
-        return out
+        return {}, {}
     played = {}
     for row in weekly:
         row = dict(row)
@@ -1113,19 +1328,68 @@ def _career_starter_seasons(cur_season, positions_by_id):
         if not pid or season is None or (pid, season) in share:
             continue  # newest snapshot per (player, season) wins
         share[(pid, season)] = fnum(row.get("snap_share"))
-    counts = {}
-    for (pid, _season), (games, share_played, primary) in played.items():
+    counts, counted_seasons = {}, set()
+    for (pid, season), (games, share_played, primary) in played.items():
         if _is_starter_season(positions_by_id.get(pid), games,
                               share_played, primary):
             counts[pid] = counts.get(pid, 0) + 1
-    for (pid, _season), v in share.items():
-        if (pid, _season) in played or v is None:
+            counted_seasons.add((pid, int(season)))
+    for (pid, season), v in share.items():
+        if (pid, season) in played or v is None:
             continue
         thr = 85 if positions_by_id.get(pid) == "QB" else 55
         if (v * 100 if v <= 1.5 else v) >= thr:
             counts[pid] = counts.get(pid, 0) + 1
-    return counts
+            counted_seasons.add((pid, int(season)))
+    split_prior = {}
+    try:
+        with get_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT player_id, season, position, snap_share,
+                           games, total_touches, total_targets
+                    FROM player_advanced_metrics
+                    WHERE season IS NOT NULL AND season < %s
+                      AND snap_share IS NOT NULL
+                    ORDER BY player_id, season, as_of_date DESC
+                    """,
+                    (int(cur_season),),
+                )
+                adv_rows = [dict(r) for r in cur.fetchall()]
+                cur.execute(
+                    """
+                    SELECT player_id, season, team FROM (
+                        SELECT player_id, season, team,
+                               ROW_NUMBER() OVER (
+                                   PARTITION BY player_id, season
+                                   ORDER BY COUNT(*) DESC, team) AS rn
+                        FROM player_week_team
+                        WHERE season IS NOT NULL AND season < %s
+                          AND team IS NOT NULL
+                        GROUP BY player_id, season, team
+                    ) t WHERE rn = 1
+                    """,
+                    (int(cur_season),),
+                )
+                team_rows = [dict(r) for r in cur.fetchall()]
+        extra, split_prior = _group_lead_seasons(
+            adv_rows, team_rows, positions_by_id, cur_season,
+            counted_seasons)
+        for pid, n in extra.items():
+            counts[pid] = counts.get(pid, 0) + n
+    except Exception:
+        split_prior = {}
+    return counts, split_prior
 
+
+def _career_starter_seasons(cur_season, positions_by_id):
+    """{player_id: prior starter seasons} -- the counts half of
+    _career_starter_detail, kept as the seam the loader tests
+    pin."""
+    counts, _split = _career_starter_detail(cur_season,
+                                            positions_by_id)
+    return counts
 
 def _production_rows():
     """Feature rows for the classified pool from the value-profiles
@@ -1150,7 +1414,7 @@ def _production_rows():
                    or 0) >= POOL_MIN_VALUE]
     results, _coverage, _latest = vp.run_pool(
         pool, payloads["1qb"], raw, inj_data, value_key="value_1qb")
-    career = _career_starter_seasons(
+    career, split_lead_prior = _career_starter_detail(
         seasons[1], {str(r.get("id")): r.get("position")
                      for r in results or []})
     rows = []
@@ -1184,6 +1448,14 @@ def _production_rows():
         row["val_post_chg"] = r.get("val_post_chg")
         row["val_inj_frac"] = r.get("val_inj_frac")
         row["hist_days"] = r.get("hist_days")
+        # The decline test's injury guard (see _perf_declining):
+        # run_pool's verdict that this player's price slide is
+        # explained by a documented injury spell.
+        row["val_inj_explained"] = r.get("val_inj_explained")
+        # Whether the prior season was a split-lead season (the
+        # tenure count's group-lead path): the corroboration's
+        # role read in _assign_category keys on it.
+        row["pri_split_lead"] = str(r.get("id")) in split_lead_prior
         if str(r.get("id")) in career:
             row["starter_seasons_prior"] = career[str(r.get("id"))]
         rows.append(row)
