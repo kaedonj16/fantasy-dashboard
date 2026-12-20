@@ -384,6 +384,29 @@ def _anonymous_denied(key: Tuple[int, str]) -> bool:
         return True
 
 
+def espn_denial_current(league_id, season) -> bool:
+    """True while a denial recorded from a FRESH ESPN response is in window.
+
+    Both denial memos are written only at the moment ESPN actually refuses
+    a live load -- the anonymous 401/403 path (including espn-api's
+    None-cookies AttributeError shape) and the authenticated path when the
+    stored cookies are rejected -- and each lives only for its TTL window.
+    This is a read of that live signal so callers (the portfolio summary
+    builder) can surface the reconnect state for a league whose access
+    died mid-session; it is never inferred from cached league data, and a
+    denial whose window has closed reads False.
+    """
+    key = _league_key(season, league_id)
+    if _anonymous_denied(key):
+        return True
+    now = time.time()
+    with _auth_league_lock:
+        return any(
+            auth_key[0] == key[0] and auth_key[1] == key[1] and until > now
+            for auth_key, until in _auth_denied_until.items()
+        )
+
+
 def _mark_authenticated_denied(auth_key: Tuple[int, str, str]) -> None:
     """Remember that ESPN rejected these exact cookies for this league."""
     now = time.time()

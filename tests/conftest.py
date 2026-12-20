@@ -153,6 +153,12 @@ def offline_client(monkeypatch):
     import routes.players_bp as _players_bp
     _players_bp._METRICS_RESPONSE_CACHE.clear()
     _players_bp._VALUE_HISTORY_ROUTE_CACHE.clear()
+    # Same leak pattern for the portfolio card endpoint's per-account
+    # league-resolution memo (5s TTL, process-wide): a membership list one
+    # test resolved for an account would be served to a later test whose
+    # monkeypatched resolver must decide the response. Clear both sides.
+    import routes.user_pages_bp as _user_pages_bp
+    _user_pages_bp._ACCOUNT_LEAGUES_MEMO.clear()
     # Game data is not Sleeper: fetch_json doesn't cover these. HTTP 401 used to
     # raise out of get_nfl_games_for_week_raw and add seconds to every page.
     monkeypatch.setattr(api, "get_nfl_games_for_week_raw", lambda *a, **k: [])
@@ -179,3 +185,4 @@ def offline_client(monkeypatch):
             api.get_nfl_state.clear_cache()
             _players_bp._METRICS_RESPONSE_CACHE.clear()
             _players_bp._VALUE_HISTORY_ROUTE_CACHE.clear()
+            _user_pages_bp._ACCOUNT_LEAGUES_MEMO.clear()

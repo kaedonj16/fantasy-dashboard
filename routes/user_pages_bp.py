@@ -148,6 +148,40 @@ _refresh_pool_lock = threading.Lock()
 _SUMMARY_REFRESH_INFLIGHT: set = set()
 _SUMMARY_REFRESH_INFLIGHT_LOCK = threading.Lock()
 
+# Per-account memo of resolve_account_leagues for the card endpoint: one
+# portfolio load fires one /api/portfolio/card per league, and every one
+# of them used to re-run the full account league resolution (a DB read of
+# the account's memberships plus the merge/dedupe pass) just to find its
+# own league -- 11x the same account-level work per page load, before any
+# card data moved. The resolution is account-scoped and read-only for the
+# card path, so a few seconds of memoization is safe: it is keyed strictly
+# by (account_id, season), entries are never shared across accounts, and
+# the TTL is seconds so a just-linked or just-unlinked league shows up on
+# the next load, not the next minute.
+_ACCOUNT_LEAGUES_MEMO: dict = {}
+_ACCOUNT_LEAGUES_MEMO_LOCK = threading.Lock()
+_ACCOUNT_LEAGUES_MEMO_TTL_S = 5.0
+
+
+def _resolve_account_leagues_memoized(account_id, season):
+    """resolve_account_leagues behind the short per-account memo above."""
+    key = (str(account_id), int(season or 0))
+    now = time.monotonic()
+    with _ACCOUNT_LEAGUES_MEMO_LOCK:
+        hit = _ACCOUNT_LEAGUES_MEMO.get(key)
+        if hit and now - hit[0] < _ACCOUNT_LEAGUES_MEMO_TTL_S:
+            return hit[1]
+    from dashboard_services.accounts import resolve_account_leagues
+    leagues = resolve_account_leagues(account_id, current_season=season)
+    with _ACCOUNT_LEAGUES_MEMO_LOCK:
+        _ACCOUNT_LEAGUES_MEMO[key] = (now, leagues)
+        if len(_ACCOUNT_LEAGUES_MEMO) > 512:
+            cutoff = now - _ACCOUNT_LEAGUES_MEMO_TTL_S
+            for stale in [k for k, v in _ACCOUNT_LEAGUES_MEMO.items()
+                          if v[0] < cutoff]:
+                _ACCOUNT_LEAGUES_MEMO.pop(stale, None)
+    return leagues
+
 
 def _portfolio_refresh_pool():
     global _refresh_pool
@@ -293,8 +327,50 @@ def _portfolio_swr_ttl_s(season, week):
     return _PORTFOLIO_SWR_GAME_DAY_TTL_S if game_day else _PORTFOLIO_SWR_TTL_S
 
 
+# Budget for the shell's first-paint insights embed (Bye Watch / Rooting
+# Guide payloads). Warm, the embed is cache reads and lands in well under
+# a second; cold, its light-resolver compute reads the provider layer and
+# can stall for many seconds -- during the 2026-12-20 cold-rebuild storm
+# whole /portfolio shells took 42-93s while sibling builds saturated the
+# box. The embed is an optimization, never a requirement: the Bye Watch
+# and Rooting Guide endpoints serve the same payloads and kick their own
+# background computes, so past this budget the shell renders without the
+# embed and the client hydrates those two cards from the endpoints.
+_PORTFOLIO_EMBED_BUDGET_S = 2.5
+
+
+def _run_with_budget(fn, budget_s, default):
+    """Run fn() on a daemon thread, waiting at most budget_s for it.
+
+    Returns fn()'s result, or default when the budget expires or fn
+    raises. An abandoned thread keeps running to completion in the
+    background, so callers may only pass work whose late completion is
+    harmless (idempotent computes whose cache writes still help the next
+    reader)."""
+    box = {}
+
+    def _target():
+        try:
+            box["value"] = fn()
+        except Exception:
+            logger.debug("budgeted call failed", exc_info=True)
+
+    thread = threading.Thread(target=_target, daemon=True)
+    thread.start()
+    thread.join(budget_s)
+    if thread.is_alive():
+        return default
+    return box.get("value", default)
+
+
 @user_pages_bp.route("/portfolio")
 def page_portfolio():
+    # Per-phase shell timing (the portfolio_card line's sibling): the
+    # shell used to be a black box -- 42-93s loads during the 2026-12-20
+    # cold-rebuild storm could not be attributed to a phase. Marks below
+    # split resolver / summaries / insights / render so the next storm
+    # names its phase in the log line at the end of this view.
+    _shell_t0 = time.monotonic()
     viewer_username = session.get("viewer_username")
     viewer_user_id = session.get("viewer_user_id")
     # Allow account users through even without a Sleeper viewer identity: a user
@@ -353,6 +429,7 @@ def page_portfolio():
     if account_id:
         from dashboard_services.accounts import schedule_account_league_reconciliation
         schedule_account_league_reconciliation(account_id, season)
+    _shell_t_resolver = time.monotonic()
     def _league_summary(lg):
         lid = str(lg.get("league_id") or "")
         if not lid:
@@ -741,6 +818,7 @@ def page_portfolio():
                     str(_lgd.get("platform") or "").lower() == _dref["platform"]
                     and str(_lgd.get("league_id") or "") == _dref["league_id"]
                 )
+    _shell_t_summaries = time.monotonic()
 
     valid_leagues = [lg for lg in leagues_data
                      if not lg.get("error") and not lg.get("not_in_league")
@@ -874,18 +952,25 @@ def page_portfolio():
     # zero first-load API calls. The endpoints stay as the
     # refresh/fallback path (live points, post-kickoff byes rollover).
     _embed_bye = _embed_rooting = None
-    try:
-        if current_week and (nfl_state.get("season_type") in ("reg", "post")):
+    if current_week and (nfl_state.get("season_type") in ("reg", "post")):
+        def _embed_work():
             _emb_base = _pf_light_base(
                 identity={"viewer_username": viewer_username,
                           "viewer_user_id": viewer_user_id,
                           "account_id": account_id},
                 league_inputs=league_inputs or [],
                 season=season, week=current_week)
-            _embed_bye, _embed_rooting = _pf_embed_payloads(_emb_base)
-    except Exception:
-        logger.debug("portfolio insights embed failed", exc_info=True)
-        _embed_bye = _embed_rooting = None
+            if _emb_base is None:
+                return (None, None)
+            return _pf_embed_payloads(_emb_base)
+
+        # Bounded (see _PORTFOLIO_EMBED_BUDGET_S): a cold embed compute
+        # must never hold the shell hostage. Past the budget the shell
+        # renders without the embedded payloads; the abandoned thread's
+        # cache writes still land for the Bye Watch / Rooting Guide
+        # endpoints, which are the client's fallback for these two cards.
+        _embed_bye, _embed_rooting = _run_with_budget(
+            _embed_work, _PORTFOLIO_EMBED_BUDGET_S, (None, None))
 
     body = build_portfolio_body(
         portfolio_signed_in_label(),
@@ -903,6 +988,8 @@ def page_portfolio():
                  + json.dumps(_embed_rooting).replace("</", "<\\/")
                  + "</script>")
 
+    _shell_t_insights = time.monotonic()
+
     # Always render with a league nav context - fall back to first valid league
     nav_league_id = from_league
     nav_platform = from_platform
@@ -912,7 +999,23 @@ def page_portfolio():
         nav_league_id = first.get("league_id")
         nav_platform = first.get("platform") or "sleeper"
         nav_season = first.get("season") or season
-    return render_page("My Leagues – BR Fantasy", nav_league_id, "portfolio", body, nav_platform, nav_season)
+    # Nav chrome stays synchronous: render_page/build_nav is template
+    # assembly over session state (its one DB write is already
+    # change-gated), with no provider or context reads to defer -- it is
+    # timed here as the render phase instead.
+    _rendered = render_page("My Leagues – BR Fantasy", nav_league_id, "portfolio", body, nav_platform, nav_season)
+    _shell_t_end = time.monotonic()
+    logger.info(
+        "portfolio_shell account=%s leagues=%d resolver_ms=%d summaries_ms=%d "
+        "insights_ms=%d render_ms=%d total_ms=%d",
+        account_id, num_leagues,
+        round((_shell_t_resolver - _shell_t0) * 1000),
+        round((_shell_t_summaries - _shell_t_resolver) * 1000),
+        round((_shell_t_insights - _shell_t_summaries) * 1000),
+        round((_shell_t_end - _shell_t_insights) * 1000),
+        round((_shell_t_end - _shell_t0) * 1000),
+    )
+    return _rendered
 
 
 def build_watchlist_page_body() -> str:
@@ -5039,8 +5142,10 @@ def api_portfolio_card():
 
     clock = time.monotonic
     auth_started = clock()
-    from dashboard_services.accounts import resolve_account_leagues
-    membership = next((lg for lg in resolve_account_leagues(account_id, current_season=season)
+    # The account's league list comes from the short per-account memo: a
+    # portfolio load fires one of these per league, and the resolution is
+    # identical for every card in the burst (see _ACCOUNT_LEAGUES_MEMO).
+    membership = next((lg for lg in _resolve_account_leagues_memoized(account_id, season)
                        if str(lg.get("platform") or "").lower() == platform
                        and str(lg.get("league_id") or "") == league_id
                        and int(lg.get("season") or 0) == season), None)

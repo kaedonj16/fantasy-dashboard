@@ -34,6 +34,22 @@ TIMEOUT = (5, 20)
 OPTIONAL_TIMEOUT = (3, 6)
 _FAIL_TTL = 30
 _OPTIONAL_FAIL_TTL = 30
+# Per-league circuit breaker. The per-key fail cache above only coalesces
+# repeats of the SAME call; a league context build fans out over ~100
+# distinct calls (17 scoreboards + boxscores + rosters + ...), so during a
+# genuine Fleaflicker outage every build kept paying the (5, 20)s timeout
+# on fresh keys for minutes, and the rebuild churn inflated even cache-hit
+# reads site-wide (2026-12-20: Fleaflicker card context_ms 4,499 during a
+# ProviderUnavailableError outage). After one host-level failure for a
+# league (network error / timeout / 5xx -- the same shapes that trip the
+# host breaker), further live calls for THAT league raise the remembered
+# error immediately for this cooldown, so builds fall back to the stale /
+# pending machinery instead of re-paying the fan-out. 60s is long enough
+# to absorb an outage's rebuild storm and short enough that a recovered
+# provider is picked up on the next poll cycle; an explicit refresh
+# (clear_fleaflicker_league_caches) resets it immediately.
+_LEAGUE_BREAKER_COOLDOWN_S = 60.0
+_LEAGUE_BREAKER: dict[str, tuple[float, Exception]] = {}
 # Transient Fleaflicker blips (dropped connection, read timeout, brief 5xx)
 # used to 503 a league page on the first failure. One quick retry absorbs
 # the blip; a genuine outage still fails fast through the normal path.
@@ -212,6 +228,28 @@ def _remember_failure(key: tuple, exc: Exception) -> None:
                 _FAIL_CACHE.pop(stale, None)
 
 
+def _league_breaker_failure(league_id: str):
+    """The remembered outage error for this league while its breaker
+    cooldown is open, else None. Expired entries are dropped on read."""
+    hit = _LEAGUE_BREAKER.get(str(league_id))
+    if hit is None:
+        return None
+    if time.monotonic() - hit[0] < _LEAGUE_BREAKER_COOLDOWN_S:
+        return hit[1]
+    _LEAGUE_BREAKER.pop(str(league_id), None)
+    return None
+
+
+def _trip_league_breaker(league_id: str, exc: Exception) -> None:
+    now = time.monotonic()
+    _LEAGUE_BREAKER[str(league_id)] = (now, exc)
+    if len(_LEAGUE_BREAKER) > 256:
+        cutoff = now - _LEAGUE_BREAKER_COOLDOWN_S
+        for stale, (ts, _) in list(_LEAGUE_BREAKER.items()):
+            if ts < cutoff:
+                _LEAGUE_BREAKER.pop(stale, None)
+
+
 def clear_fleaflicker_league_caches(
     league_id: Optional[str] = None, season: Optional[int] = None,
 ) -> None:
@@ -238,8 +276,13 @@ def clear_fleaflicker_league_caches(
         _CACHE.clear()
         _FAIL_CACHE.clear()
         _TX_BY_WEEK.clear()
+        _LEAGUE_BREAKER.clear()
         return
     lid = str(league_id)
+    # An explicit refresh is the user asking for live data NOW: reset the
+    # league's circuit breaker too, or the refresh would keep re-raising
+    # the remembered outage for the rest of the cooldown.
+    _LEAGUE_BREAKER.pop(lid, None)
     season_i: Optional[int] = None
     if season is not None:
         try:
@@ -1070,6 +1113,13 @@ class FleaflickerProvider(ProviderAdapter):
         if cached and time.monotonic() - cached[0] < ttl:
             return cached[1]
         _raise_if_host_down(auth)
+        # Per-league circuit breaker: while this league's cooldown is open,
+        # fail immediately with the remembered outage error instead of
+        # paying another live fan-out (see _LEAGUE_BREAKER_COOLDOWN_S).
+        # Cached payloads above still serve; only live calls are gated.
+        breaker_exc = _league_breaker_failure(league_id)
+        if breaker_exc is not None:
+            raise breaker_exc
         failed = _cached_failure(_FAIL_CACHE, key, _FAIL_TTL)
         if failed is not None:
             raise failed
@@ -1078,6 +1128,9 @@ class FleaflickerProvider(ProviderAdapter):
             if cached and time.monotonic() - cached[0] < ttl:
                 return cached[1]
             _raise_if_host_down(auth)
+            breaker_exc = _league_breaker_failure(league_id)
+            if breaker_exc is not None:
+                raise breaker_exc
             failed = _cached_failure(_FAIL_CACHE, key, _FAIL_TTL)
             if failed is not None:
                 raise failed
@@ -1127,6 +1180,11 @@ class FleaflickerProvider(ProviderAdapter):
                         and method != "FetchLeagueBoxscore"
                         and host_might_be_down):
                     _trip_host_down(auth, exc)
+                    # Same host-level failure, scoped to this league: open
+                    # its circuit breaker so the rest of this build (and
+                    # any rebuild inside the cooldown) falls back to stale
+                    # / pending instead of paying the fan-out per key.
+                    _trip_league_breaker(league_id, exc)
                 raise
             except ValueError as exc:
                 logger.warning(

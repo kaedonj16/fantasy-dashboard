@@ -44040,8 +44040,20 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
   'use strict';
   var current = null;
   var generation = 0;
-  var MAX_REQUESTS = 2;
+  // 4 lanes: 2 was the 2 GB-box setting and serialized an 11-league
+  // portfolio's hydration into ~10-15s of staggered cards. The server's
+  // build/warm caps were raised to 4 with the 8 GB Hetzner move
+  // (LEAGUE_BUILD_CONCURRENCY / LEAGUE_WARM_CONCURRENCY), so the client
+  // queue matches them; the server semaphores still bound real work.
+  var MAX_REQUESTS = 4;
   var RETRY_DELAYS = [3000, 6000, 10000, 15000, 25000];
+  // Pending re-poll backoff: a card whose context stays cold re-polls at
+  // the server's ~3s cadence only for the first minute of pending; past
+  // that the warm is stuck, not slow, and the card backs off to 15s
+  // instead of polling forever at full rate (the server settles the card
+  // stale-or-error on its own bounded window regardless).
+  var PENDING_BACKOFF_AFTER_MS = 60000;
+  var PENDING_BACKOFF_DELAY_MS = 15000;
 
   function escapeHtml(value) {
     var node = document.createElement('div');
@@ -44640,7 +44652,7 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
     // inflight the new tracker used to be silently discarded. Attached
     // here, it fires when that queued/inflight card terminally settles.
     if (tracker) attachTracker(owner, key, tracker);
-    if (reset) card._pfAttempts = 0;
+    if (reset) { card._pfAttempts = 0; card._pfPendingSince = 0; }
     // A manual retrigger (card._pfForceRetry, set by the Retry click
     // handler) must never silently no-op behind an inflight request:
     // mark the card so requestCard queues a fresh fetch the moment the
@@ -44726,8 +44738,17 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
       // warming is expected on game day, not a failure. Use the server's
       // suggested retry delay.
       if (result.pending) {
-        schedule(owner, card, Math.max(body.retry_after_ms || 0, 3000));
+        // Pending-stretch bookkeeping for the backoff above: the stretch
+        // starts at the first pending answer and ends at any terminal
+        // settle (the else branches clear the stamp).
+        var _pfNow = Date.now();
+        if (!card._pfPendingSince) card._pfPendingSince = _pfNow;
+        var _pfDelay = (_pfNow - card._pfPendingSince > PENDING_BACKOFF_AFTER_MS)
+          ? PENDING_BACKOFF_DELAY_MS
+          : Math.max(body.retry_after_ms || 0, 3000);
+        schedule(owner, card, _pfDelay);
       } else if (!result.summary || !result.matchup) {
+        card._pfPendingSince = 0;
         // A failed matchup is as transient as a failed summary: retry it on
         // the same bounded ladder instead of resetting the budget and
         // leaving the band stranded until the 45s poller (or forever, when
@@ -44739,6 +44760,7 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
         else fireTrackers(owner, key, result);
       } else {
         card._pfAttempts = 0;
+        card._pfPendingSince = 0;
         fireTrackers(owner, key, result);
       }
     }).catch(function (error) {
@@ -44841,7 +44863,12 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
     owner = replaceGeneration(owner);
     var externalSignal = ownerArg && ownerArg.signal;
     if (externalSignal) externalSignal.addEventListener('abort', function () { destroy(owner); }, { once: true });
-    var cards = owner.cards(true), successes = 0, failures = 0, pending = 0, stamp = null;
+    // Refresh means the WHOLE page: cards below the fold (or filter-hidden)
+    // are refreshed in the same <=4 batches, not left on old timestamps
+    // until a later poll cycle happens to reach them. (The 45s live poll
+    // in startPolling stays visible-only -- it is a background cadence,
+    // not a user refresh.)
+    var cards = owner.cards(false), successes = 0, failures = 0, pending = 0, stamp = null;
     if (!cards.length) return Promise.resolve({ success: false, partial: false, failures: 0 });
     // Per-card failure accounting: a card contributes AT MOST ONE failure
     // across both phases. failedIds is the single source of truth and

@@ -173,7 +173,7 @@ def test_card_rejects_unlinked_league(offline_client, monkeypatch):
 
 def test_client_has_one_bounded_card_queue():
     source = (ROOT / "static" / "app.js").read_text()
-    assert "var MAX_REQUESTS = 2" in source
+    assert "var MAX_REQUESTS = 4" in source
     assert "/api/portfolio/card?" in source
     assert "RETRY_DELAYS = [3000, 6000, 10000, 15000, 25000]" in source
     assert "owner.active < MAX_REQUESTS" in source
