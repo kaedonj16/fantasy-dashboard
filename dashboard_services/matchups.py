@@ -3199,7 +3199,7 @@ def _matchup_games_in_progress(m: dict, status_by_pid: dict) -> bool:
 _WPG_WINDOW_LABELS = ("Pregame", "Thu night", "Sun 1 PM", "Sun 4 PM", "Sun night", "Mon night")
 
 _WPG_HINT_HTML = (
-    '<span class="m-wpg-hint">Win % graph</span>'
+    '<span class="m-wpg-hint">Win % Graph</span>'
     '<span class="m-wpg-chev" aria-hidden="true">'
     '<svg width="14" height="14" viewBox="0 0 24 24" fill="none">'
     '<path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="2.4" '
@@ -4168,7 +4168,10 @@ def render_matchup_slide(
         if not isinstance(proj_val, (int, float)):
             f_cls = "mb-a mb-final" + (" mb-win" if more else "")
             return f"<div class='mb-score{side_cls}'><span class='{f_cls}'>{actual_val:.1f}</span></div>"
-        a_cls = "mb-a" + (" mb-win" if more else "")
+        # Live: the points on the board are real now, not a projection,
+        # so the number grows a bit (Kaedon, 2026-12-19) -- bigger than
+        # the projection-only size, short of the final size.
+        a_cls = "mb-a mb-live-pts" + (" mb-win" if more else "")
         proj_line = (
             f"<span class='mb-pj'>{proj_val:.1f}</span>"
             if isinstance(proj_val, (int, float)) else ""

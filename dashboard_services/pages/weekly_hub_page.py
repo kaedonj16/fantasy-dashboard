@@ -742,10 +742,19 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
           // first slide.
           var _cvWeek = window.brCaptureCarouselView
             ? window.brCaptureCarouselView(matchupsContainer) : null;
+          // An open Win % Graph must survive the repaint too: stash
+          // its live panel before the swap and transplant it into the
+          // fresh markup (same helpers the page-root swap uses), so
+          // only the numbers change.
+          var _wpgWeek = window.brWinGraphStash
+            ? window.brWinGraphStash(matchupsContainer) : null;
           matchupsContainer.innerHTML = data.matchups_html;
 
           if (typeof window.resetMatchupCarousels === 'function') {{
             window.resetMatchupCarousels(matchupsContainer);
+          }}
+          if (_wpgWeek && window.brWinGraphRestore) {{
+            window.brWinGraphRestore(matchupsContainer, _wpgWeek);
           }}
           if (typeof window.initPageRoot === 'function') {{
             window.initPageRoot(matchupsContainer);
@@ -951,9 +960,15 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
         // and restore it by pairing afterwards.
         var _cvAuto = window.brCaptureCarouselView
           ? window.brCaptureCarouselView(matchupsContainer) : null;
+        // Same for an open Win % Graph: stash the live panel before
+        // the swap, transplant it after -- the poll must never wipe
+        // a graph the user has open.
+        var _wpgAuto = window.brWinGraphStash
+          ? window.brWinGraphStash(matchupsContainer) : null;
         var _applyMatchups = function() {{
           matchupsContainer.innerHTML = data.matchups_html;
           if (typeof window.resetMatchupCarousels === 'function') window.resetMatchupCarousels(matchupsContainer);
+          if (_wpgAuto && window.brWinGraphRestore) window.brWinGraphRestore(matchupsContainer, _wpgAuto);
           if (typeof window.initPageRoot === 'function') window.initPageRoot(matchupsContainer);
           if (_cvAuto && window.brRestoreCarouselView) window.brRestoreCarouselView(matchupsContainer, _cvAuto);
           if (window.brInitMoments) window.brInitMoments(matchupsContainer);

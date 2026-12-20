@@ -18584,7 +18584,10 @@ a.signed-home-league:hover {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    color: #122d4b;
+    /* Theme text colour, not hardcoded navy: #122d4b on the dark
+       theme's near-black head was invisible (Kaedon, 2026-12-19).
+       Matches the "Win % Graph" hint it sits next to. */
+    color: var(--text-muted);
     border-radius: var(--radius-sm);
     transition: transform 0.35s ease;
 }
@@ -58692,6 +58695,10 @@ a, button, [role="button"], [role="tab"], summary, label,
    PROJ label) takes on live/pre-game rows. */
 .mb-a.mb-final { font-size: 24px; color: var(--text); }
 .mb-a.mb-final.mb-win { color: var(--text); }
+/* Live points (game in progress, real points with the live projection
+   still under them): a step up from the projection-only size, short of
+   the final size (Kaedon, 2026-12-19). */
+.mb-a.mb-live-pts { font-size: 19px; }
 /* Pre-game: projection muted at 65% opacity so it reads as a projection. */
 .mb-a.mb-preproj { color: var(--text-subtle); opacity: 0.65; }
 .mb-preproj-label { display: block; font-size: 8px; font-weight: 700; color: var(--text-subtle); opacity: 0.6; letter-spacing: 0.06em; text-transform: uppercase; margin-top: 1px; }
@@ -58700,6 +58707,7 @@ a, button, [role="button"], [role="tab"], summary, label,
 .mb-final-tag { display: inline-block; font-size: 8px; font-weight: 800; letter-spacing: 0.06em; color: var(--text-subtle); text-transform: uppercase; }
 @media (min-width: 769px) {
   .mb-a.mb-final { font-size: 30px; }
+  .mb-a.mb-live-pts { font-size: 24px; }
   .mb-a.mb-preproj { font-size: 20px; }
   .mb-preproj-label { font-size: 9px; }
 }
@@ -58929,6 +58937,18 @@ a, button, [role="button"], [role="tab"], summary, label,
     .mb-stat-row[data-gs-team] { display: flex; align-items: center; gap: 6px; cursor: default; }
     .mb-stat-row[data-gs-team] .mb-stat { flex: 1 1 auto; min-width: 0; }
     .mb-stat-row.mb-cell-r[data-gs-team] { flex-direction: row-reverse; }
+    /* The game-sheet chevron anchors to the inner edge of the
+       player's segment, pointing in at the position pill (Kaedon,
+       2026-12-19): left segment | pill column | right segment, and
+       the glyph sits ON the segment boundary, not in the centre of
+       its 44px tap target and not next to the stat text. */
+    .mb-stat-row.mb-cell-r[data-gs-team] .mb-gs-btn { justify-content: flex-start; }
+    .mb-stat-row:not(.mb-cell-r)[data-gs-team] .mb-gs-btn { justify-content: flex-end; }
+    /* Solo rows span the pill column so their text has room; the
+       button keeps its segment-edge anchor, offset by the 44px pill
+       column it now sits across. */
+    .mb-stat-row.mb-stat-span-r-solo[data-gs-team] .mb-gs-btn { margin-left: 44px; }
+    .mb-stat-row.mb-stat-span-l-solo[data-gs-team] .mb-gs-btn { margin-right: 44px; }
     /* Bare chevron only (Kaedon, 2026-12-06): no box, border or
        background -- just the ~16px glyph in muted slate. The button
        itself stays a full 44x40px tap target; only the visual shrinks. */
@@ -66067,7 +66087,12 @@ body.otc-sticky-on { padding-bottom: 72px; }
     .weekly-hub .mb-info > .pname { font-size: 13.5px; }
     .weekly-hub .mb-team { font-size: 10.5px; }
     .weekly-hub .mb-a { font-size: 18px; }
-    .weekly-hub .mb-a.mb-final { font-size: 18px; }
+    /* Real points grow on the hub too: this density block had
+       flattened final back to the base 18px, so points never grew
+       here (Kaedon, 2026-12-20). Live a step up, final the full
+       step, matching the ladder outside the hub. */
+    .weekly-hub .mb-a.mb-live-pts { font-size: 22px; }
+    .weekly-hub .mb-a.mb-final { font-size: 24px; }
     .weekly-hub .mb-a.mb-bye { font-size: 13px; }
     .weekly-hub .mb-pj { font-size: 10.5px; }
     .weekly-hub .mb-game {
