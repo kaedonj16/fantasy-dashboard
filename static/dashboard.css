@@ -39820,6 +39820,51 @@ button:disabled {
     opacity: .8;
 }
 
+/* ── PWA install popup steps (launch-popup template) ──────────────────────── */
+/* One shared template for every install step row: number chip + icon/name +
+   desc, laid over the launch popup's .launch-popup-feature row. */
+.pwa-install-step {
+    flex-direction: row;
+    align-items: flex-start;
+    gap: 12px;
+}
+
+.pwa-step-num {
+    flex-shrink: 0;
+    width: 24px;
+    height: 24px;
+    margin-top: 1px;
+    border-radius: var(--radius-sm);
+    background: #122d4b;
+    color: #fff;
+    font-size: 12px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.pwa-step-main {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.pwa-step-name i {
+    color: var(--accent);
+    margin-right: 6px;
+}
+
+/* The install CTA is a <button> wearing the launch popup's link-styled
+   .launch-popup-cta; normalize the button defaults the anchor never had. */
+.pwa-install-scrim .launch-popup-cta {
+    width: 100%;
+    border: none;
+    cursor: pointer;
+    font-family: inherit;
+}
+
 /* ── Session-expired restore banner ─────────────────────────────────────── */
 #session-expired-banner {
     position: fixed;

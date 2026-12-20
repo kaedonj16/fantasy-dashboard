@@ -4162,11 +4162,12 @@ window.emptyState = emptyState;
   }
 })();
 
-// ── Promo eligibility (install / notification banners) ────────────────────────
-// A brand-new visitor shouldn't be nagged to install the app or enable push the
-// moment they land. Record when we first saw this device and only surface those
-// banners on a later visit (>= 1 day after first seen), so they arrive once the
-// user is actually invested rather than on first login.
+// ── Promo eligibility (notification banners) ──────────────────────────────────
+// A brand-new visitor shouldn't be nagged to enable push the moment they
+// land. Record when we first saw this device and only surface those
+// banners on a later visit (>= 1 day after first seen), so they arrive once
+// the user is actually invested rather than on first login. (The install
+// popup has its own intent-based timing since 2026-12-20; see below.)
 (function () {
   try {
     if (!localStorage.getItem('br-first-seen')) {
@@ -4183,51 +4184,251 @@ window._brPromoEligible = function () {
 };
 
 // ── PWA install prompt ────────────────────────────────────────────────────────
+// Center-screen popup reusing the launch popup template (.launch-popup-*):
+// navy hero, numbered step rows, one primary CTA, "Maybe later". Dismissing
+// it (x, Got it, Maybe later, scrim tap, Escape) collapses to a slim banner
+// (#pwa-install-banner) for the rest of the page view whose "Show me"
+// button reopens the popup.
+//
+// Timing is intent-based (2026-12-20), scoped to this popup only -- the
+// push banners keep the shared window._brPromoEligible gate. The popup
+// becomes eligible at a value moment in ANY session, first included: a
+// league is loaded (window.__brctx.leagueId, the server-injected league
+// context, kept current across SPA swaps) or this is the session's second
+// page view (sessionStorage count). Once eligible it shows ~4s later, so
+// it lands after the action, not during it. A bare single-page cold visit
+// never sees it.
+//
+// Dismissal is a snooze, not forever: each dismiss records
+// {count, last} in SNOOZE_KEY, blocks auto-show for 21 days, and after
+// the 3rd dismiss the popup never auto-shows again. Only an accepted
+// install is permanent (DISMISS_KEY). Legacy DISMISS_KEY values written
+// by the old banner (where any dismiss was permanent) migrate once to a
+// snooze with count 1 and last 0, so those users get the new terms.
+// Standalone mode suppresses everything, as before. The popup never
+// stacks over a launch popup: if one is in the DOM when the show fires,
+// this view is skipped (and no dismissal is recorded for it).
 (function () {
   var deferredPrompt = null;
-  var bannerShown = false;
   var DISMISS_KEY = 'pwa-install-dismissed-v1';
+  var SNOOZE_KEY = 'pwa-install-snoozed-v1';
+  var SNOOZE_MS = 21 * 24 * 60 * 60 * 1000;
+  var MAX_DISMISSES = 3;
+  var PV_KEY = 'pwa-install-pv-v1';
 
   // iOS Safari never fires beforeinstallprompt - detect it separately.
   var isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
   var isStandalone = (navigator.standalone === true) ||
                      window.matchMedia('(display-mode: standalone)').matches;
 
+  var IOS_STEPS = [
+    { icon: 'fa-arrow-up-from-bracket', name: 'Tap Share',
+      desc: "Tap the Share icon in Safari's toolbar below." },
+    { icon: 'fa-square-plus', name: 'Add to Home Screen',
+      desc: 'Scroll down in the share sheet and tap Add to Home Screen.' },
+    { icon: 'fa-check', name: 'Tap Add',
+      desc: 'Tap Add in the top right to finish. BR Fantasy lands on your Home Screen.' }
+  ];
+  var ANDROID_STEPS = [
+    { icon: 'fa-ellipsis-vertical', name: 'Tap the menu',
+      desc: "Tap the three-dot menu in Chrome's toolbar." },
+    { icon: 'fa-square-plus', name: 'Install app',
+      desc: 'Tap Install app (or Add to Home Screen) in the menu.' },
+    { icon: 'fa-download', name: 'Tap Install',
+      desc: 'Tap Install to finish. BR Fantasy lands on your Home Screen.' }
+  ];
+
+  // One-time migration of the old permanent dismiss (see header note).
+  try {
+    if (localStorage.getItem(DISMISS_KEY) && !localStorage.getItem(SNOOZE_KEY)) {
+      localStorage.setItem(SNOOZE_KEY, JSON.stringify({ count: 1, last: 0 }));
+      localStorage.removeItem(DISMISS_KEY);
+    }
+  } catch (_) {}
+
+  function readSnooze() {
+    try {
+      var s = JSON.parse(localStorage.getItem(SNOOZE_KEY) || 'null');
+      if (s && typeof s.count === 'number') {
+        return { count: s.count, last: typeof s.last === 'number' ? s.last : 0 };
+      }
+    } catch (_) {}
+    return { count: 0, last: 0 };
+  }
+
+  function installSuppressed() {
+    if (isStandalone) return true;
+    try {
+      if (localStorage.getItem(DISMISS_KEY)) return true;  // accepted install
+    } catch (_) { return true; }  // storage unavailable -- don't nag
+    var s = readSnooze();
+    if (s.count >= MAX_DISMISSES) return true;
+    if (s.last && (Date.now() - s.last) < SNOOZE_MS) return true;
+    return false;
+  }
+
+  // Page views this session (this load included): the fallback intent
+  // signal when no league is loaded.
+  var pvCount = 0;
+  try {
+    pvCount = (parseInt(sessionStorage.getItem(PV_KEY) || '0', 10) || 0) + 1;
+    sessionStorage.setItem(PV_KEY, String(pvCount));
+  } catch (_) { pvCount = 0; }
+
+  function leagueLoaded() {
+    var ctx = window.__brctx || {};
+    return !!(ctx.leagueId && ctx.leagueId !== 'None' && ctx.leagueId !== '');
+  }
+
+  function intentEligible() {
+    return leagueLoaded() || pvCount >= 2;
+  }
+
+  var sessionSettled = false;  // popup scheduled/shown (or install used) this view
+  var watcherTimer = null;
+
+  function maybeShowPopup(ios) {
+    if (sessionSettled) return;
+    if (installSuppressed()) return;
+    if (!intentEligible()) return;
+    sessionSettled = true;
+    // ~4s after the value moment, so it lands after the action.
+    setTimeout(function () { showInstallPopup(ios); }, 4000);
+  }
+
+  function startWatcher(ios) {
+    if (watcherTimer || sessionSettled) return;
+    if (installSuppressed()) return;
+    maybeShowPopup(ios);
+    if (sessionSettled) return;
+    // League context can arrive after load (guest lookup, SPA swap), so
+    // keep checking for a while instead of deciding once at page load.
+    var checks = 0;
+    watcherTimer = setInterval(function () {
+      checks += 1;
+      if (sessionSettled || checks > 400) {
+        clearInterval(watcherTimer);
+        watcherTimer = null;
+        return;
+      }
+      maybeShowPopup(ios);
+    }, 1500);
+  }
+
   window.addEventListener('beforeinstallprompt', function (e) {
     e.preventDefault();
     deferredPrompt = e;
-    // Don't show if already dismissed or installed
-    if (localStorage.getItem(DISMISS_KEY)) return;
-    // Not on a visitor's first session -- only on a later visit (see above). The
-    // event re-fires on each load, so a skipped session just defers to the next.
-    if (!window._brPromoEligible || !window._brPromoEligible()) return;
-    // Delay slightly so it doesn't interrupt page load
-    setTimeout(showInstallBanner, 8000);
+    if (installSuppressed()) return;
+    startWatcher(false);
   });
 
-  // iOS: show Add-to-Home-Screen instructions after the same delay
-  if (isIOS && !isStandalone && !localStorage.getItem(DISMISS_KEY) &&
-      window._brPromoEligible && window._brPromoEligible()) {
-    setTimeout(showIOSBanner, 8000);
+  // iOS never fires beforeinstallprompt; its watcher starts at load.
+  if (isIOS) startWatcher(true);
+
+  function stepsHtml(steps) {
+    return steps.map(function (s, i) {
+      return '<div class="launch-popup-feature pwa-install-step">' +
+          '<span class="pwa-step-num">' + (i + 1) + '</span>' +
+          '<span class="pwa-step-main">' +
+            '<span class="launch-popup-feature-name pwa-step-name">' +
+              '<i class="fa-solid ' + s.icon + '" aria-hidden="true"></i>' + s.name +
+            '</span>' +
+            '<span class="launch-popup-feature-desc">' + s.desc + '</span>' +
+          '</span>' +
+        '</div>';
+    }).join('');
   }
 
-  function showInstallBanner() {
-    if (bannerShown || !deferredPrompt) return;
-    bannerShown = true;
+  function showInstallPopup(ios) {
+    // One install ask at a time, and never over a launch popup.
+    if (document.getElementById('pwa-install-popup')) return;
+    if (document.getElementById('pwa-install-banner')) return;
+    if (document.querySelector('.launch-popup-scrim')) return;
+    if (!ios && !deferredPrompt) return;
+
+    var scrim = document.createElement('div');
+    scrim.className = 'launch-popup-scrim pwa-install-scrim';
+    scrim.id = 'pwa-install-popup';
+    scrim.innerHTML =
+      '<div class="launch-popup" role="dialog" aria-modal="true" aria-label="Add BR Fantasy to your Home Screen">' +
+        '<div class="launch-popup-hero">' +
+          '<span class="launch-popup-label"><i class="fa-solid fa-mobile-screen-button" aria-hidden="true"></i> Get the app</span>' +
+          '<span class="launch-popup-title">Add BR Fantasy to your Home Screen</span>' +
+          '<button type="button" class="launch-popup-close" aria-label="Dismiss">&times;</button>' +
+        '</div>' +
+        '<div class="launch-popup-body">' + stepsHtml(ios ? IOS_STEPS : ANDROID_STEPS) + '</div>' +
+        '<div class="launch-popup-foot">' +
+          '<button type="button" class="launch-popup-cta pwa-install-cta">' + (ios ? 'Got it' : 'Install') + '</button>' +
+        '</div>' +
+        '<button type="button" class="launch-popup-later pwa-install-later">Maybe later</button>' +
+      '</div>';
+    document.body.appendChild(scrim);
+
+    requestAnimationFrame(function () {
+      requestAnimationFrame(function () { scrim.classList.add('launch-popup-visible'); });
+    });
+
+    function hidePopup() {
+      scrim.classList.remove('launch-popup-visible');
+      scrim.addEventListener('transitionend', function () { scrim.remove(); }, { once: true });
+      setTimeout(function () { if (scrim.parentNode) scrim.remove(); }, 400);
+      document.removeEventListener('keydown', onKey);
+    }
+
+    function recordDismiss() {
+      var s = readSnooze();
+      s.count += 1;
+      s.last = Date.now();
+      try { localStorage.setItem(SNOOZE_KEY, JSON.stringify(s)); } catch (_) {}
+    }
+
+    function dismissToSlim() {
+      recordDismiss();
+      hidePopup();
+      showSlimBanner(ios);
+    }
+
+    function onKey(e) { if (e.key === 'Escape') dismissToSlim(); }
+
+    if (ios) {
+      scrim.querySelector('.pwa-install-cta').addEventListener('click', dismissToSlim);
+    } else {
+      scrim.querySelector('.pwa-install-cta').addEventListener('click', function () {
+        hidePopup();
+        // Capture and null-out before async call so a second tap can't double-fire.
+        var p = deferredPrompt;
+        deferredPrompt = null;
+        if (!p) return;
+        try {
+          p.prompt();
+          p.userChoice.then(function (choice) {
+            if (choice.outcome === 'accepted') {
+              try { localStorage.setItem(DISMISS_KEY, '1'); } catch (_) {}
+            }
+          }).catch(function () {});
+        } catch (err) {
+          console.warn('[pwa] prompt() failed:', err);
+        }
+      });
+    }
+    scrim.querySelector('.pwa-install-later').addEventListener('click', dismissToSlim);
+    scrim.querySelector('.launch-popup-close').addEventListener('click', dismissToSlim);
+    scrim.addEventListener('click', function (e) { if (e.target === scrim) dismissToSlim(); });
+    document.addEventListener('keydown', onKey);
+  }
+
+  function showSlimBanner(ios) {
+    if (document.getElementById('pwa-install-banner')) return;
 
     var banner = document.createElement('div');
     banner.id = 'pwa-install-banner';
     banner.innerHTML =
       '<div class="pwa-banner-left">' +
         '<img src="/static/BR_Mark.png?v=6c0c4828" class="pwa-banner-icon" alt="BR Fantasy">' +
-        '<div>' +
-          '<div class="pwa-banner-title">Add to Home Screen</div>' +
-          '<div class="pwa-banner-sub">Install BR Fantasy for quick access</div>' +
-        '</div>' +
+        '<div class="pwa-banner-title">Add BR to your Home Screen</div>' +
       '</div>' +
       '<div class="pwa-banner-actions">' +
-        '<button id="pwa-install-btn" class="pwa-btn pwa-btn-install">Install</button>' +
-        '<button id="pwa-dismiss-btn" class="pwa-btn pwa-btn-dismiss">Not now</button>' +
+        '<button type="button" class="pwa-btn pwa-btn-install pwa-showme-btn">Show me</button>' +
       '</div>';
     document.body.appendChild(banner);
 
@@ -4235,62 +4436,15 @@ window._brPromoEligible = function () {
       requestAnimationFrame(function () { banner.classList.add('pwa-banner-visible'); });
     });
 
-    document.getElementById('pwa-install-btn').addEventListener('click', function () {
-      hideBanner();
-      // Capture and null-out before async call so a second tap can't double-fire.
-      var p = deferredPrompt;
-      deferredPrompt = null;
-      if (!p) return;
-      try {
-        p.prompt();
-        p.userChoice.then(function (choice) {
-          if (choice.outcome === 'accepted') localStorage.setItem(DISMISS_KEY, '1');
-        }).catch(function () {});
-      } catch (err) {
-        console.warn('[pwa] prompt() failed:', err);
-      }
-    });
-
-    document.getElementById('pwa-dismiss-btn').addEventListener('click', function () {
-      hideBanner();
-      localStorage.setItem(DISMISS_KEY, '1');
+    banner.querySelector('.pwa-showme-btn').addEventListener('click', function () {
+      hideSlimBanner();
+      showInstallPopup(ios);
     });
   }
 
-  function showIOSBanner() {
-    if (bannerShown) return;
-    bannerShown = true;
-
-    var banner = document.createElement('div');
-    banner.id = 'pwa-install-banner';
-    banner.innerHTML =
-      '<div class="pwa-banner-left">' +
-        '<img src="/static/BR_Mark.png?v=6c0c4828" class="pwa-banner-icon" alt="BR Fantasy">' +
-        '<div>' +
-          '<div class="pwa-banner-title">Add to Home Screen</div>' +
-          '<div class="pwa-banner-sub">Tap <strong>Share</strong> then <strong>Add to Home Screen</strong></div>' +
-        '</div>' +
-      '</div>' +
-      '<div class="pwa-banner-actions">' +
-        '<button id="pwa-dismiss-btn" class="pwa-btn pwa-btn-dismiss">Got it</button>' +
-      '</div>';
-    document.body.appendChild(banner);
-
-    requestAnimationFrame(function () {
-      requestAnimationFrame(function () { banner.classList.add('pwa-banner-visible'); });
-    });
-
-    document.getElementById('pwa-dismiss-btn').addEventListener('click', function () {
-      hideBanner();
-      localStorage.setItem(DISMISS_KEY, '1');
-    });
-  }
-
-  function hideBanner() {
+  function hideSlimBanner() {
     var b = document.getElementById('pwa-install-banner');
-    if (!b) return;
-    b.classList.remove('pwa-banner-visible');
-    b.addEventListener('transitionend', function () { b.remove(); }, { once: true });
+    if (b) b.remove();
   }
 })();
 
@@ -4882,7 +5036,7 @@ window._brPromoEligible = function () {
     // Don't stack two asks: if the install banner or the push re-prompt is
     // still on screen, wait and retry rather than popping a second promo over
     // it in the same moment.
-    if (document.getElementById('pwa-install-banner') || document.getElementById('push-reprompt-banner')) {
+    if (document.getElementById('pwa-install-banner') || document.getElementById('pwa-install-popup') || document.getElementById('push-reprompt-banner')) {
       setTimeout(showNotifBanner, 20000);
       return;
     }
@@ -5016,7 +5170,7 @@ window._brPromoEligible = function () {
   async function _maybeShowReprompt() {
     if (document.getElementById('push-reprompt-banner')) return;
     // Don't stack asks: wait if the install or legacy push banner is up.
-    if (document.getElementById('pwa-install-banner') || document.getElementById('push-notif-banner')) {
+    if (document.getElementById('pwa-install-banner') || document.getElementById('pwa-install-popup') || document.getElementById('push-notif-banner')) {
       setTimeout(_maybeShowReprompt, 20000);
       return;
     }
