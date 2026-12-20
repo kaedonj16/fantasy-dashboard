@@ -9,6 +9,16 @@ Each index record also gets its live ``injury_status`` stamped from the
 same Sleeper payload ("" when healthy): the start-score bundle build
 runs later in the same daily run and reads the status from this index.
 
+``publish_players_index_snapshot`` (run right after the refresh in the
+daily cron) additionally rebuilds the FULL index -- existing curated
+entries preserved, genuinely new Sleeper players appended -- and
+publishes it to the ``players_index_snapshot`` DB table, which is what
+the web service reads first (``dashboard_services.players_index_store``).
+The refresh alone only patches files on the cron disk, which the web
+service never sees; the Sept-2026 committed snapshot was the web's only
+source until this publish existed, and its absence broke player names
+site-wide on 2026-12-20.
+
 Sleeper is the primary source: free, keyed by the same player_id the rest of
 the app uses.
 """
@@ -273,6 +283,217 @@ def refresh_current_nfl_teams(
 
 # Back-compat alias used by older one-off scripts / docs.
 update_player_teams = update_player_teams_from_sleeper
+
+
+# ---------------------------------------------------------------------------
+# Full-index merge + DB publish
+#
+# The committed players_index.json carries curated fields a Sleeper-only
+# rebuild cannot reproduce: the pos taxonomy (OT/G/C, DT/DE/EDGE, CB/S vs
+# Sleeper's OL/DL/DB), espnID/tankId (Sleeper's current espn_id disagrees
+# on ~66% of shared players, and production headshots run on the committed
+# values), draft_year, and espnHeadshot on a subset. So the daily rebuild
+# MERGES instead of regenerating:
+#   * every existing entry is preserved verbatim, except the fields the
+#     team refresh already owns (team / byeWeek / injury_status), which
+#     are re-stamped from the live Sleeper payload;
+#   * a Sleeper player with no existing entry is appended with
+#     Sleeper-derived identity fields only (name, team, pos, bDay,
+#     byeWeek, espnID/tankId when Sleeper has an espn_id);
+#   * Sleeper records with no usable name (duplicates, coaches, junk
+#     shards) are skipped.
+# This is exactly the merge performed by hand on 2026-12-20 to restore
+# names after the container shipped without the index (5,925 committed
+# entries + 6,272 additions = 12,197).
+# ---------------------------------------------------------------------------
+
+def _sleeper_bday(raw: Any) -> str:
+    """Sleeper birth_date '2003-04-23' -> committed-index bDay '4/23/2003'."""
+    s = str(raw or "").strip()
+    parts = s.split("-")
+    if len(parts) != 3:
+        return ""
+    try:
+        year, month, day = (int(p) for p in parts)
+    except ValueError:
+        return ""
+    if not (1900 <= year <= 2100 and 1 <= month <= 12 and 1 <= day <= 31):
+        return ""
+    return f"{month}/{day}/{year}"
+
+
+def _sleeper_index_entry(
+    sleeper_id: str,
+    rec: Any,
+    bye_by_team: Dict[str, int],
+) -> Optional[Dict[str, Any]]:
+    """Identity record for a player the existing index does not carry.
+
+    Returns None for junk records (not a dict, or no usable name) so the
+    caller skips them. Only Sleeper-derivable fields are set; curated
+    fields (draft_year, espnHeadshot, exp) stay absent rather than being
+    fabricated.
+    """
+    if not isinstance(rec, dict):
+        return None
+    # full_name is the junk gate: the Sleeper payload carries a few dozen
+    # records with no full_name (duplicate shards, coaches) that the
+    # 2026-12-20 hand merge skipped; first/last alone is not trusted as a
+    # player identity.
+    name = str(rec.get("full_name") or "").strip()
+    if not name:
+        return None
+    team = normalize_nfl_team(rec.get("team"))
+    entry: Dict[str, Any] = {"name": name, "team": team}
+    espn_id = rec.get("espn_id")
+    if espn_id not in (None, ""):
+        entry["tankId"] = str(espn_id)
+        entry["espnID"] = str(espn_id)
+    if team and bye_by_team.get(team) is not None:
+        entry["byeWeek"] = bye_by_team[team]
+    entry["pos"] = str(rec.get("position") or "")
+    bday = _sleeper_bday(rec.get("birth_date"))
+    if bday:
+        entry["bDay"] = bday
+    entry["injury_status"] = str(rec.get("injury_status") or "")
+    return entry
+
+
+def build_merged_players_index(
+    existing: Optional[Dict[str, Any]],
+    sleeper_players: Optional[dict],
+    *,
+    bye_by_team: Optional[Dict[str, int]] = None,
+) -> tuple[Dict[str, Any], Dict[str, int]]:
+    """Merge the full Sleeper payload into the existing index.
+
+    Existing entries keep every curated field verbatim; only team /
+    byeWeek / injury_status are re-stamped (via the same helper the team
+    refresh uses). New Sleeper players are appended identity-only.
+    Returns (merged_index, {"existing", "added", "skipped", "total"}).
+    """
+    if bye_by_team is None:
+        bye_by_team = _bye_by_team()
+    merged: Dict[str, Any] = {}
+    for pid, meta in (existing or {}).items():
+        merged[str(pid)] = dict(meta) if isinstance(meta, dict) else meta
+    existing_count = len(merged)
+
+    if sleeper_players:
+        _apply_teams_to_index(
+            merged,
+            sleeper_players,
+            keep_missing_team=False,
+            bye_by_team=bye_by_team,
+        )
+
+    added = 0
+    skipped = 0
+    for sleeper_id, rec in (sleeper_players or {}).items():
+        sid = str(sleeper_id)
+        if sid in merged:
+            continue
+        entry = _sleeper_index_entry(sid, rec, bye_by_team)
+        if entry is None:
+            skipped += 1
+            continue
+        merged[sid] = entry
+        added += 1
+
+    counts = {
+        "existing": existing_count,
+        "added": added,
+        "skipped": skipped,
+        "total": len(merged),
+    }
+    return merged, counts
+
+
+def _load_existing_index_for_merge() -> Dict[str, Any]:
+    """Freshest curated base for the merge: the last published DB snapshot
+    (any age -- it is still the latest merge result), else the committed /
+    on-disk file, else empty."""
+    try:
+        from dashboard_services.players_index_store import (
+            load_players_index_snapshot,
+        )
+
+        snapshot = load_players_index_snapshot(max_age_days=None)
+        if snapshot:
+            return snapshot
+    except Exception:
+        logger.debug("[players-index] snapshot base load failed", exc_info=True)
+    path = Path(path_players_index())
+    if path.exists():
+        try:
+            with path.open("r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                return data
+        except Exception:
+            logger.warning(
+                "[players-index] could not read %s as merge base", path,
+                exc_info=True,
+            )
+    return {}
+
+
+def publish_players_index_snapshot(
+    *,
+    write_file: bool = True,
+    write_db: bool = True,
+    sleeper_players: Optional[dict] = None,
+) -> Dict[str, Any]:
+    """Daily entry point: merge the full index and publish it to the DB.
+
+    Runs right after refresh_current_nfl_teams in the daily cron. The web
+    service reads the published snapshot first
+    (utils.data_cache.load_players_index) and falls back to the committed
+    file only when the snapshot is missing or >4 days old -- so player
+    names no longer depend on a file surviving the deploy path.
+    Never raises: a failed publish degrades to yesterday's snapshot/file.
+    """
+    summary: Dict[str, Any] = {
+        "existing": 0, "added": 0, "skipped": 0, "total": 0,
+        "db_saved": False, "file_written": False,
+    }
+    try:
+        if sleeper_players is None:
+            print("[players-index] Fetching Sleeper player list...")
+            sleeper_players = fetch_sleeper_players()
+            print(
+                f"[players-index] Sleeper returned {len(sleeper_players)} players"
+            )
+        existing = _load_existing_index_for_merge()
+        merged, counts = build_merged_players_index(existing, sleeper_players)
+        summary.update(counts)
+        if not merged:
+            print("[players-index] merged index is empty; refusing to publish")
+            return summary
+        if write_db:
+            from dashboard_services.players_index_store import (
+                save_players_index_snapshot,
+            )
+
+            summary["db_saved"] = bool(save_players_index_snapshot(merged))
+        if write_file:
+            try:
+                _write_json(path_players_index(), merged)
+                summary["file_written"] = True
+            except Exception:
+                logger.warning(
+                    "[players-index] file write failed", exc_info=True
+                )
+        print(
+            "[players-index] Published: "
+            f"{counts['existing']} existing + {counts['added']} new "
+            f"({counts['skipped']} junk skipped) = {counts['total']} total; "
+            f"db={summary['db_saved']}, file={summary['file_written']}"
+        )
+    except Exception:
+        logger.warning("[players-index] publish failed", exc_info=True)
+        print("[players-index] Publish FAILED (see log); previous snapshot kept")
+    return summary
 
 
 if __name__ == "__main__":

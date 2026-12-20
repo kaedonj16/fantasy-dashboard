@@ -393,18 +393,85 @@ def _overlay_players_index(base: Optional[Dict], cache_slot: Dict[str, object]) 
     return merged
 
 # --- utils/utils.py L448 ---
+# DB-snapshot memo for load_players_index: the snapshot is re-checked at
+# most once per TTL window per worker, so the dozens of load_players_index
+# calls per request never translate into DB traffic. ``data`` holds the
+# last fresh snapshot (None = no fresh snapshot at last check, use file).
+# ``checked`` is None until the first check -- NOT 0.0: monotonic() reads
+# seconds since boot, so on a young host/CI runner 0.0 is a real, recent
+# timestamp and the memo would read as "just checked" for the whole first
+# TTL window, silently skipping the DB snapshot (CI failure 2026-12-20).
+try:
+    _PLAYERS_INDEX_DB_TTL_SEC = max(
+        30, int(os.getenv("PLAYERS_INDEX_DB_TTL_SEC", "300"))
+    )
+except (TypeError, ValueError):
+    _PLAYERS_INDEX_DB_TTL_SEC = 300
+_PLAYERS_INDEX_DB_CACHE: Dict[str, object] = {"checked": None, "data": None}
+_PLAYERS_INDEX_DB_LOCK = _threading.Lock()
+
+
+def _load_players_index_snapshot_cached() -> Optional[Dict]:
+    """Fresh DB players-index snapshot, TTL-memoized; None when unavailable.
+
+    The daily cron publishes the merged full index to
+    ``players_index_snapshot`` (dashboard_services.players_index_store);
+    a snapshot missing or older than the store's 4-day staleness rule
+    counts as unavailable here. Never raises.
+    """
+    now = time.monotonic()
+    with _PLAYERS_INDEX_DB_LOCK:
+        checked = _PLAYERS_INDEX_DB_CACHE.get("checked")
+        if checked is not None and now - float(checked) < _PLAYERS_INDEX_DB_TTL_SEC:
+            data = _PLAYERS_INDEX_DB_CACHE.get("data")
+            return data if isinstance(data, dict) else None
+        _PLAYERS_INDEX_DB_CACHE["checked"] = now
+    data = None
+    try:
+        from dashboard_services.players_index_store import (
+            load_players_index_snapshot,
+        )
+
+        data = load_players_index_snapshot()
+    except Exception:
+        data = None
+    with _PLAYERS_INDEX_DB_LOCK:
+        _PLAYERS_INDEX_DB_CACHE["data"] = data
+    return data if isinstance(data, dict) and data else None
+
+
+def _load_players_index_base() -> Optional[Dict]:
+    """Raw players index before the team overlay: DB snapshot first.
+
+    The committed cache/players_index.json is a Sept-2026 snapshot that
+    nothing rebuilt, and on 2026-12-20 the container shipped without it
+    entirely (names degraded to raw IDs site-wide). The DB snapshot the
+    daily cron publishes is the primary source now; the file -- with its
+    mtime-guarded in-memory cache -- is the fallback when the snapshot is
+    missing or stale.
+    """
+    snapshot = _load_players_index_snapshot_cached()
+    if snapshot:
+        return snapshot
+    return read_json_cached(path_players_index())
+
+
 def load_players_index() -> Optional[Dict]:
     """Returns the cached player index (Sleeper ↔ provider-id/name/team) or None.
 
-    Uses an mtime-guarded in-memory cache: this 1.1 MB file is read dozens of
-    times per request, so re-parsing it each time is pure CPU waste. The
-    returned dict is shared — callers must treat it as read-only.
+    Primary source is the DB snapshot the daily cron publishes
+    (``players_index_snapshot``, re-checked at most every
+    ``PLAYERS_INDEX_DB_TTL_SEC`` seconds per worker); the committed file
+    is the fallback, read through the mtime-guarded in-memory cache: this
+    1.1 MB payload is read dozens of times per request, so re-parsing it
+    each time is pure CPU waste. The returned dict is shared — callers
+    must treat it as read-only.
 
     Current NFL team is overlaid from the shared ``player_current_team`` table
     when available, so the web service picks up daily trade/FA updates written
     by cron (cron and web do not share a filesystem).
     """
-    base = read_json_cached(path_players_index())
+    base = _load_players_index_base()
     return _overlay_players_index(base, _PLAYERS_INDEX_MERGED)
 
 # --- utils/utils.py L463 ---
