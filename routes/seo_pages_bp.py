@@ -36,6 +36,23 @@ logger = logging.getLogger(__name__)
 seo_pages_bp = Blueprint("seo_pages", __name__)
 
 
+def _espn_headshot_from_meta(meta) -> str:
+    """Canonical ESPN headshot URL for a players_index entry, or "".
+
+    Stored espnHeadshot wins; otherwise build the full URL from the
+    entry's espnID (most index entries, including all IDPs and newer
+    rookie classes, carry an espnID but no stored URL string), exactly
+    like routes/draft_db_bp._player_out."""
+    meta = meta or {}
+    url = str(meta.get("espnHeadshot") or "").strip()
+    if url:
+        return url
+    espn_id = str(meta.get("espnID") or meta.get("espn_id") or "").strip()
+    if espn_id:
+        return f"https://a.espncdn.com/i/headshots/nfl/players/full/{espn_id}.png"
+    return ""
+
+
 # ── Lazy shims to app.py internals (resolved at request time) ─────────────────
 
 def render_page(*args, **kwargs):
@@ -845,7 +862,7 @@ def page_player_trade_value(slug: str):
         ppg = _public_player_ppg(pid, season)
         body = build_player_page_body(
             player_id=pid, name=name, position=pos, team=team, age=age,
-            headshot=meta.get("espnHeadshot"),
+            headshot=_espn_headshot_from_meta(meta) or None,
             value_1qb=pv.get("value"), sf_value=pv.get("sf_value"),
             pos_rank_label=pv.get("pos_rank_label"), ovr_rank=ovr_rank,
             sf_pos_rank_label=pv.get("sf_pos_rank_label"), sf_ovr_rank=sf_ovr_rank,
@@ -862,7 +879,7 @@ def page_player_trade_value(slug: str):
             f"{desc_val} See {name}'s value history chart, positional rank, and recent real "
             f"trades, then run the deal through the trade calculator."
         )
-        _img = meta.get("espnHeadshot") or ""
+        _img = _espn_headshot_from_meta(meta)
         from app import _site_origin as _origin_fn
         _origin = _origin_fn()
         _page_url = f"{_origin}/player/{slug_norm}" if _origin else f"/player/{slug_norm}"

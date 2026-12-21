@@ -22,6 +22,23 @@ from data_building.breakout_engine.db_helpers import opportunity_data_ready
 
 logger = logging.getLogger(__name__)
 
+
+def _espn_headshot_from_meta(meta) -> str:
+    """Canonical ESPN headshot URL for a players_index entry, or "".
+
+    Stored espnHeadshot wins; otherwise build the full URL from the
+    entry's espnID (most index entries carry an espnID but no stored
+    URL string), the same derivation the rest of the site uses."""
+    meta = meta or {}
+    url = str(meta.get("espnHeadshot") or "").strip()
+    if url:
+        return url
+    espn_id = str(meta.get("espnID") or meta.get("espn_id") or "").strip()
+    if espn_id:
+        return f"https://a.espncdn.com/i/headshots/nfl/players/full/{espn_id}.png"
+    return ""
+
+
 # Board ranking blend. The fitted model can't weight opportunity for WRs (too few
 # labeled breakouts in existence -- the coef clamps to 0), so opportunity-rich WRs
 # rank low despite obvious situations (a vacated WR1 role). Rank instead by a blend
@@ -1195,7 +1212,7 @@ def get_weekly_breakout_candidates(season: int, min_score: float = 0.0,
             pmeta = players_index.get(str(c.get('player_id') or ''), {})
             if not c.get('player_name'):
                 c['player_name'] = pmeta.get('full_name') or pmeta.get('name')
-            c['espnHeadshot'] = pmeta.get('espnHeadshot')
+            c['espnHeadshot'] = _espn_headshot_from_meta(pmeta) or None
             precise = age_from_bday(pmeta.get('bDay'))
             if precise is not None:
                 c['age'] = precise
@@ -1374,7 +1391,7 @@ def get_weekly_breakout_detail(player_id: str, season: int,
         pmeta = (load_players_index() or {}).get(str(player_id), {})
         if not cand.get('player_name'):
             cand['player_name'] = pmeta.get('full_name') or pmeta.get('name')
-        cand['espnHeadshot'] = pmeta.get('espnHeadshot')
+        cand['espnHeadshot'] = _espn_headshot_from_meta(pmeta) or None
         precise = age_from_bday(pmeta.get('bDay'))
         if precise is not None:
             cand['age'] = precise
@@ -1648,7 +1665,7 @@ def get_breakout_candidates(season: Optional[int] = None, min_score: float = 0.0
             pmeta = players_index.get(str(c.get('player_id') or ''), {})
             if not c.get('player_name'):
                 c['player_name'] = pmeta.get('full_name') or pmeta.get('name')
-            c['espnHeadshot'] = pmeta.get('espnHeadshot')
+            c['espnHeadshot'] = _espn_headshot_from_meta(pmeta) or None
             precise = age_from_bday(pmeta.get('bDay'))
             if precise is not None:
                 c['age'] = precise
@@ -2218,7 +2235,7 @@ def get_breakout_candidate_detail(player_id: str, season: Optional[int] = None) 
         player_meta = players_index.get(str(player_id), {})
         if not candidate.get('player_name'):
             candidate['player_name'] = player_meta.get('full_name') or player_meta.get('name')
-        candidate['espnHeadshot'] = player_meta.get('espnHeadshot')
+        candidate['espnHeadshot'] = _espn_headshot_from_meta(player_meta) or None
     except Exception:
         logger.warning("breakout_api: failed to enrich candidate %s with player index", player_id, exc_info=True)
 
