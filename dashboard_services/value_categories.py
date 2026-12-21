@@ -58,12 +58,14 @@ loads only the prior/current seasons, capping the run count at 1
 and starving every tenure gate, while the prototype read the trend
 endpoint, which serves all stored seasons.
 
-Draft picks are classified by the expected rookie drafted at the
-slot, not by the pick's own value: when the expected player for a
-pick is in the classified player pool, the pick inherits HIS
-category; until then the slot mapping is the fallback (the 2027
-early 1st is the Jeremiah Smith placeholder: Blue Chip until Smith
-is in the data, then it ties to his actual category).
+Draft picks are classified by the value band their price earns
+against the same run's classified players (compute_pick_categories):
+a pick takes the highest rung whose floor its best-of price clears,
+the floors read off the player pool, so a pick sits with the players
+it is actually priced among. No pick inherits a category from a
+named player -- an early 1st is a slot range, never one certain
+player (Kaedon ruling, 2026-12-20) -- and no slot map remains: the
+round and bucket in a pick's id play no part in its category.
 
 Storage: player_value_categories table, one row per asset (players
 and picks), fully replaced by each snapshot run and stamped with the
@@ -1470,15 +1472,6 @@ def compute_player_categories(rows, *, season_key="2026"):
 
 
 # ------------------------------------------------------- picks
-# The known-headliner map: pick id -> (expected player, placeholder
-# category used until that player is in the classified pool). The
-# 2027 early 1st is Jeremiah Smith's pick: Blue Chip placeholder
-# until Smith is in the data, then the pick ties to his category.
-EXPECTED_PICK_PLAYERS = {
-    "2027_1_early": ("Jeremiah Smith", "Blue Chip"),
-    "2027_1_01": ("Jeremiah Smith", "Blue Chip"),
-}
-
 
 def pick_display_name(pick_id):
     """'2027_1_early' -> '2027 1st (Early)'; '2027_1_01' -> '2027 1.01'.
@@ -1541,36 +1534,73 @@ def parse_pick_id(pick_id):
                        else "Late")
 
 
-def _pick_slot_category(rnd, bucket):
-    """Category of the expected rookie drafted at this slot (the
-    fallback until the expected player is in the data)."""
-    if rnd == 1:
-        return "Next Wave" if bucket == "Late" else "Centerpiece"
-    if rnd == 2:
-        return "Next Wave" if bucket == "Early" else "Stash"
-    return "Roster Fringe"
+def _pick_band_floors(players):
+    """Value floors for the pick bands, read off this run's
+    classified players: {rung: floor} for the rungs a pick can hold
+    (Blue Chip, Centerpiece, Next Wave, Stash).
 
-
-def compute_pick_categories(picks, player_category_by_name):
-    """Classify draft picks by the expected rookie at the slot.
-
-    picks: [{id, name, value, sf_value}]. player_category_by_name:
-    {player name: category} from the same snapshot's player run; when
-    a pick's expected player (EXPECTED_PICK_PLAYERS) is in it, the
-    pick inherits his category. Returns [{id, name, category}].
+    Blue Chip / Centerpiece floors are the cheapest member's 1QB
+    price -- the basis the pick table is built on and the category
+    pages display. Next Wave's floor is the cheapest member's
+    best-of price: the rung's cheapest member on 1QB is a
+    quarterback whose 1QB price this classifier never reads alone
+    (every player leg runs on best-of ranks), so a pick earns the
+    rung only at the cheapest member's real, best-of price. The
+    Stash floor is the average best-of price of Stash players: a
+    pick worth at least the average Stash asset is one. A rung with
+    no members in the run is unreachable (+inf).
     """
+    by_cat = {}
+    for p in players or []:
+        by_cat.setdefault(p.get("category"), []).append(
+            (p.get("value") or 0, p.get("value_sf") or 0))
+    inf = float("inf")
+
+    def _min_1qb(cat):
+        return min((v1 for v1, _vsf in by_cat.get(cat) or []),
+                   default=inf)
+
+    def _min_best_of(cat):
+        return min((max(v1, vsf) for v1, vsf in by_cat.get(cat) or []),
+                   default=inf)
+
+    def _mean_best_of(cat):
+        vals = [max(v1, vsf) for v1, vsf in by_cat.get(cat) or []]
+        return sum(vals) / len(vals) if vals else inf
+
+    return {
+        "Blue Chip": _min_1qb("Blue Chip"),
+        "Centerpiece": _min_1qb("Centerpiece"),
+        "Next Wave": _min_best_of("Next Wave"),
+        "Stash": _mean_best_of("Stash"),
+    }
+
+
+def compute_pick_categories(picks, players):
+    """Classify draft picks by the value band their price earns
+    against this snapshot's classified players.
+
+    picks: [{id, name, value, sf_value}]. players: the same run's
+    classified players, each carrying {category, value, value_sf}.
+    A pick takes the highest rung whose floor (see _pick_band_floors)
+    its best-of price clears; below the Stash floor it is Roster
+    Fringe. The assignment is a function of price alone, read
+    against the rungs in ladder order, so it is monotone by
+    construction: a cheaper pick never lands in a higher rung than
+    a pricier one. Returns [{id, name, category}].
+    """
+    floors = _pick_band_floors(players)
     out = []
     for p in picks or []:
         pid = str(p.get("id") or pick_id_from_name(p.get("name")) or "")
-        parsed = parse_pick_id(pid)
-        if parsed is None:
+        if parse_pick_id(pid) is None:
             continue
-        _, rnd, bucket = parsed
-        category = _pick_slot_category(rnd, bucket)
-        expected = EXPECTED_PICK_PLAYERS.get(pid)
-        if expected is not None:
-            player_name, placeholder = expected
-            category = player_category_by_name.get(player_name, placeholder)
+        price = max(p.get("value") or 0, p.get("sf_value") or 0)
+        category = "Roster Fringe"
+        for rung in ("Blue Chip", "Centerpiece", "Next Wave", "Stash"):
+            if price >= floors[rung]:
+                category = rung
+                break
         out.append({"id": pid, "name": p.get("name") or pick_display_name(pid),
                     "category": category})
     return out
@@ -2040,8 +2070,12 @@ def compute_value_categories(store=True):
     cron log line: {snapshot_date, players, picks, skipped}."""
     rows, season_key, skipped = _production_rows()
     players = compute_player_categories(rows, season_key=season_key)
-    by_name = {p["name"]: p["category"] for p in players}
-    picks = compute_pick_categories(_production_picks(), by_name)
+    # The pick bands read the classified players' prices; the
+    # classifier's output rows are in input order, so zip the
+    # source rows' values back on for compute_pick_categories.
+    banded = [dict(p, value=r.get("value"), value_sf=r.get("value_sf"))
+              for p, r in zip(players, rows)]
+    picks = compute_pick_categories(_production_picks(), banded)
     snapshot_date = date.today().isoformat()
     if store:
         store_value_categories(players, picks, snapshot_date)

@@ -18,11 +18,13 @@ Chip when the best-of cap widened to 26 in the Dec 2026
 error-hunt cleanup; Kaedon's calibration round reverted the
 cap to 24 and he is a Centerpiece again.)
 
-Pick rules under test: a pick's category comes from the expected
-rookie at the slot; when the expected player is in the classified
-pool the pick inherits HIS category (the Jeremiah Smith tie), and
-until then the slot mapping is the fallback (2027 early 1st = the
-Blue Chip Smith placeholder).
+Pick rules under test: a pick's category is the value band its
+price earns against the same run's classified players (floors read
+off the player pool by _pick_band_floors), monotone in price by
+construction. No slot map and no named-player inheritance remains:
+the Jeremiah Smith hard-code (EXPECTED_PICK_PLAYERS) is deleted and
+a pin asserts its absence. The picks fixture carries the live pick
+values after the Dec 2026 pick-table monotonicity fix.
 
 The loader tests pin the fail-closed contract: no snapshot (or any
 read error) returns {}, and the Rankings page hides the By Category
@@ -302,24 +304,87 @@ def test_best_of_rank_lands_the_superflex_qbs(classified):
     assert got["Jordan Love"] == "Centerpiece"
 
 
+def _banded(classified):
+    """The classified players with their source rows' prices zipped
+    back on -- the shape compute_value_categories hands
+    compute_pick_categories in production."""
+    rows = _load("rows_fixture.json")
+    sf = _load("sf_fixture.json")
+    for r in rows:
+        r["value_sf"] = sf.get(f"{r['name']}|{r['position']}")
+    return [dict(p, value=r.get("value"), value_sf=r.get("value_sf"))
+            for p, r in zip(classified, rows)]
+
+
 def test_reproduces_pick_categories_for_all_42_picks(classified):
-    by_name = {p["name"]: p["category"] for p in classified}
-    picks = vc.compute_pick_categories(_load("picks_fixture.json"), by_name)
+    picks = vc.compute_pick_categories(_load("picks_fixture.json"),
+                                       _banded(classified))
     expected = _load("expected_pick_categories.json")
     got = {p["name"]: p["category"] for p in picks}
     assert len(picks) == 42
     assert got == expected
 
 
-def test_pick_inherits_expected_players_category_once_he_is_classified():
+def test_no_named_player_confers_a_pick_category():
+    # The Jeremiah Smith hard-code is gone: no expected-player map,
+    # no slot map. A classified player by that name in the pool
+    # changes a pick's category only through his price's effect on
+    # the band floors (here: none -- he is priced as Roster Fringe,
+    # which sets no floor).
+    assert not hasattr(vc, "EXPECTED_PICK_PLAYERS")
+    assert not hasattr(vc, "_pick_slot_category")
     picks = [{"id": "2027_1_early", "name": "2027 1st (Early)",
               "value": 320.8, "sf_value": 320.8}]
-    # Smith not in the data yet: the Blue Chip placeholder holds.
-    out = vc.compute_pick_categories(picks, {})
-    assert out[0]["category"] == "Blue Chip"
-    # Once Smith carries his own category, the pick ties to it.
-    out = vc.compute_pick_categories(picks, {"Jeremiah Smith": "Centerpiece"})
-    assert out[0]["category"] == "Centerpiece"
+    pool = [{"name": "Anchor", "category": "Centerpiece",
+             "value": 300.0, "value_sf": 300.0}]
+    base = vc.compute_pick_categories(picks, pool)[0]["category"]
+    with_smith = vc.compute_pick_categories(
+        picks, pool + [{"name": "Jeremiah Smith",
+                        "category": "Roster Fringe",
+                        "value": 0.0, "value_sf": 0.0}])[0]["category"]
+    assert base == with_smith == "Centerpiece"
+
+
+def test_pick_bands_follow_the_player_pool_floors():
+    players = [
+        {"name": "BC", "category": "Blue Chip",
+         "value": 500.0, "value_sf": 500.0},
+        {"name": "CP", "category": "Centerpiece",
+         "value": 300.0, "value_sf": 300.0},
+        {"name": "NW", "category": "Next Wave",
+         "value": 200.0, "value_sf": 250.0},
+        {"name": "S1", "category": "Stash",
+         "value": 40.0, "value_sf": 40.0},
+        {"name": "S2", "category": "Stash",
+         "value": 60.0, "value_sf": 60.0},
+    ]
+    # Floors: Blue Chip 500 (cheapest member's 1QB price),
+    # Centerpiece 300, Next Wave 250 (cheapest member's best-of
+    # price), Stash 50 (the two Stash members' mean best-of price).
+    def cat(v):
+        out = vc.compute_pick_categories(
+            [{"id": "2027_1_early", "value": v, "sf_value": v}], players)
+        return out[0]["category"]
+
+    assert cat(600.0) == "Blue Chip"
+    assert cat(320.8) == "Centerpiece"
+    assert cat(260.0) == "Next Wave"
+    assert cat(100.0) == "Stash"
+    assert cat(30.0) == "Roster Fringe"
+
+
+def test_pick_categories_never_invert(classified):
+    # Monotone in price by construction: sorted by price, the picks'
+    # rungs never step back up the ladder.
+    fixture = _load("picks_fixture.json")
+    picks = vc.compute_pick_categories(fixture, _banded(classified))
+    price = {p["name"]: max(p["value"], p["sf_value"]) for p in fixture}
+    ladder = {c: i for i, c in enumerate(
+        ("Blue Chip", "Centerpiece", "Next Wave", "Stash",
+         "Roster Fringe"))}
+    ranked = sorted(picks, key=lambda p: -price[p["name"]])
+    rungs = [ladder[p["category"]] for p in ranked]
+    assert rungs == sorted(rungs)
 
 
 def test_pick_id_parsing_and_names():
