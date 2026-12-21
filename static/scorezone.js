@@ -5291,7 +5291,7 @@
       var mine = myStarters.has(pid) || _isMyRid(d.roster_id);
       var p = (_state.player_info || {})[pid] || {};
       var gs = _gameStatus(pid);
-      var live = gs.type === 'live' ? ' • <span style="color:#fca5a5">LIVE</span>' : '';
+      var live = gs.type === 'live' ? ' • <span style="color:var(--dot-live)">LIVE</span>' : '';
       var ctx = _scope === 'user' ? _leagueOfRid(d.roster_id) : _ownerName(d.roster_id);
       return (
         '<div class="rz-top-row" data-pid="' + pid + '">'
