@@ -6921,38 +6921,47 @@ def build_nav(league_id: Optional[str], active: str, platform: str, season: int)
     )
 
     def _settings_menu(league_rows_html=""):
-        """The full signed-in settings menu: identity, League, Preferences,
-        Tools, Help, billing, Sign Out. ``league_rows_html`` carries the
+        """The full signed-in settings menu: identity, League (switcher,
+        Opening league, Link a league), Preferences, Tools, Help, then
+        Account (billing, Sign Out). ``league_rows_html`` carries the
         switcher (first) + Link a league on pages that build one."""
-        parts = [identity_html]
-        if league_rows_html:
-            parts.append("<div class='settings-menu-heading'>League</div>")
-            parts.append(league_rows_html)
         # Opening league: the default the league picker honors. It is a
-        # preference, so the row lives in Preferences with the other
-        # preference controls. The select is CSD-enhanced like every
-        # other site select; its options sync from /api/my-leagues
-        # whenever Settings opens (wired in app.js), so the menu stays
-        # cheap to render and only "Ask every time" is server-rendered.
+        # league choice, so the row lives in the League section under
+        # the switcher, and it shares the switcher's row template (icon
+        # slot, label, muted current value, chevron) instead of rendering
+        # as a boxed select. The select is CSD-enhanced like every other
+        # site select; its options sync from /api/my-leagues whenever
+        # Settings opens (wired in app.js), so the menu stays cheap to
+        # render and only "Ask every time" is server-rendered.
         opening_row_html = ""
         if session.get("account_id"):
             opening_row_html = (
                 "<div class='settings-opening-row'>"
-                "<label class='settings-menu-label' for='openingLeagueSelect'>Opening league</label>"
+                + _nav_icon("home", cls="settings-opening-icon")
+                + "<label class='settings-opening-label' for='openingLeagueSelect'>Opening league</label>"
                 "<select id='openingLeagueSelect' class='opening-league-select' "
                 "aria-label='Opening league'>"
                 "<option value=''>Ask every time</option>"
                 "</select></div>"
             )
+        parts = [identity_html]
+        if league_rows_html or opening_row_html:
+            parts.append("<div class='settings-menu-heading'>League</div>")
+            if league_rows_html:
+                parts.append(league_rows_html)
+            if opening_row_html:
+                parts.append(opening_row_html)
         parts.append("<div class='settings-menu-heading'>Preferences</div>")
         parts.append(notif_settings_row)
         parts.append(dark_mode_toggle_html)
-        if opening_row_html:
-            parts.append(opening_row_html)
         parts.append("<div class='settings-menu-heading'>Tools</div>")
         parts.append(refresh_row)
         parts.append("<div class='settings-menu-heading'>Help</div>")
         parts.append(help_tours_row)
+        # Billing and Sign Out are account actions, not Help: they get
+        # their own Account section instead of trailing the Help rows.
+        if billing_row_html or session.get("account_id") or session.get("viewer_username"):
+            parts.append("<div class='settings-menu-heading'>Account</div>")
         if billing_row_html:
             parts.append(billing_row_html)
         if session.get("account_id") or session.get("viewer_username"):
@@ -13397,13 +13406,12 @@ def render_power_and_playoffs(
     # Bracket scores from the caller's weekly points (the same
     # _build_match_scores the History and Recap/Wrapped surfaces use):
     # each round reads its week span, so a live round shows its current
-    # points and decided rounds their finals. Each bracket gets its OWN
-    # map: match ids are numbered per bracket, so a shared map stamped
-    # the winners scores onto the same-numbered Toilet Bowl games.
-    # Without weekly data (offseason synthetic card, tests) the bracket
-    # renders scoreless, exactly as before.
+    # points and decided rounds their finals. Winners bracket only:
+    # match ids are numbered per bracket, so losers scores merged into
+    # the same map could collide with winners ids. Without weekly data
+    # (offseason synthetic card, tests) the bracket renders scoreless,
+    # exactly as before.
     match_scores = None
-    losers_match_scores = None
     if wb and bracket_df_weekly is not None:
         try:
             _score_league = dict(bracket_league or {})
@@ -13414,17 +13422,12 @@ def render_power_and_playoffs(
             _score_league["settings"] = _score_settings
             match_scores = _build_bracket_match_scores(
                 wb, bracket_df_weekly, _score_league) or None
-            if losers_bracket:
-                losers_match_scores = _build_bracket_match_scores(
-                    losers_bracket, bracket_df_weekly,
-                    _score_league) or None
         except Exception:
             logger.debug(
                 "playoff bracket scores failed platform=%s league=%s",
                 platform, league_id, exc_info=True,
             )
             match_scores = None
-            losers_match_scores = None
 
     bracket_html = playoff_bracket(
         wb,
@@ -13433,7 +13436,6 @@ def render_power_and_playoffs(
         match_scores=match_scores,
         seed_map=bracket_seed_map,
         losers_bracket=losers_bracket,
-        losers_match_scores=losers_match_scores,
         team_meta=team_meta,
         playoff_week_start=playoff_week_start,
         # Sleeper records its losers bracket loser-advances (the recorded

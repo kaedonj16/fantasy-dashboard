@@ -23785,6 +23785,10 @@ document.addEventListener("DOMContentLoaded", () => {
     bellBtn.setAttribute("aria-expanded", isDropdownOpen ? "true" : "false");
 
     if (isDropdownOpen) {
+      // The bell panel and the settings menu are mutually exclusive:
+      // opening one closes the other (through its own closer, so its
+      // open state and aria-expanded stay in sync).
+      if (window.brCloseSettingsDropdown) window.brCloseSettingsDropdown();
       dropdown.style.display = "block";
       setNiScrim(true);
 
@@ -23820,6 +23824,7 @@ document.addEventListener("DOMContentLoaded", () => {
       setNiScrim(false);
     }
   }
+  window.brCloseChangelogDropdown = closeDropdown;
 
   // Escape closes the panel, parity with the nav pill dropdowns.
   document.addEventListener("keydown", (e) => {
@@ -23909,6 +23914,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function toggleDropdown() {
     isDropdownOpen = !isDropdownOpen;
+    // The settings menu and the bell panel are mutually exclusive:
+    // opening one closes the other (through its own closer, so its
+    // open state and aria-expanded stay in sync).
+    if (isDropdownOpen && window.brCloseChangelogDropdown) window.brCloseChangelogDropdown();
     dropdown.style.display = isDropdownOpen ? "block" : "none";
     gearBtn.setAttribute("aria-expanded", isDropdownOpen ? "true" : "false");
   }
@@ -23920,6 +23929,7 @@ document.addEventListener("DOMContentLoaded", () => {
       gearBtn.setAttribute("aria-expanded", "false");
     }
   }
+  window.brCloseSettingsDropdown = closeDropdown;
 
   gearBtn.addEventListener("click", (e) => {
     e.stopPropagation();

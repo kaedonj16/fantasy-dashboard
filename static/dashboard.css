@@ -704,7 +704,7 @@ table, .standings-table, .mini-value, .mini-stat, .sr-stat-value,
 }
 
 .settings-menu-heading {
-    padding: 10px 14px 5px;
+    padding: 12px 16px 4px;
     color: var(--text-muted);
     font-size: 11px;
     font-weight: 800;
@@ -2042,39 +2042,60 @@ button.br-sheet-link.br-sheet-locked,
 /* Theme picker (the settings row is a radiogroup; the active option is
    marked by initDarkMode from the stored preference, so it can never
    drift from the theme actually applied). */
+/* One row: the swapping preference icon plus the segmented control.
+   The "Theme: X" text label is redundant next to a control whose
+   options are themselves named System / Light / Dark (and whose active
+   option is marked), so it stays in the DOM for initDarkMode's text
+   updates but is not rendered; the radiogroup's aria-label names the
+   row for assistive tech. */
 .settings-theme-picker {
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     cursor: default;
 }
 
+.settings-theme-picker .theme-text {
+    display: none;
+}
+
+.settings-theme-picker .settings-theme-options {
+    width: auto;
+    flex: 1;
+}
+
+/* Joined segmented control (the shared .ls-tabs pattern): one filled
+   shell, borderless options, the active option raised on --card. The old
+   three separately-bordered boxes read as three loose buttons. */
 .settings-theme-options {
     display: flex;
-    gap: 4px;
+    gap: 2px;
     width: 100%;
+    background: var(--card-soft);
+    border-radius: var(--radius-sm);
+    padding: 3px;
+    box-sizing: border-box;
 }
 
 .settings-theme-option {
     flex: 1;
     padding: 6px 8px;
-    background: var(--bg-alt);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
+    background: transparent;
+    border: 0;
+    border-radius: calc(var(--radius-sm) - 2px);
     color: var(--text-muted);
     font-size: 13px;
     font-weight: 600;
     cursor: pointer;
-    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+    transition: background 0.15s ease, color 0.15s ease;
 }
 
 .settings-theme-option:hover {
-    border-color: var(--accent);
     color: var(--text);
 }
 
 .settings-theme-option.is-active {
-    background: var(--accent-soft);
-    border-color: var(--accent);
-    color: var(--accent);
+    background: var(--card);
+    color: var(--text);
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.18);
 }
 
 .settings-dropdown {
@@ -3212,39 +3233,88 @@ html[data-theme="dark"] img[src*="discord-brands-solid.png"] {
     vertical-align: 2px;
 }
 
+/* Opening league shares the Switch league row template (.ls-toggle):
+   one row, muted icon slot, 15px/600 label, the current value muted at
+   the right, chevron. It used to be a stacked label over a boxed select,
+   which read as a different control family from the switcher directly
+   above it. The select itself is borderless and transparent so the CSD
+   trigger it hands its metrics to renders as just value + chevron. */
 .settings-opening-row {
     display: flex;
-    flex-direction: column;
-    gap: 6px;
-    padding: 12px 16px;
+    align-items: center;
+    gap: 8px;
+    padding: 13px 16px;
     border-bottom: 0.5px solid var(--border);
+    cursor: pointer;
 }
 
-.settings-opening-row .settings-menu-label {
+.settings-opening-row:hover {
+    background: var(--bg-alt);
+}
+
+.settings-opening-icon {
+    flex: 0 0 auto;
+    width: 20px;
+    height: 20px;
+    color: var(--text-muted);
+}
+
+svg.settings-opening-icon {
+    width: 20px;
+    height: 20px;
+}
+
+/* A real <label>, so the global label rule (muted, 13px) would paint it
+   gray and small; pin the shared row-label look explicitly. */
+.settings-opening-label {
+    flex: 0 0 auto;
     font-size: 15px;
-    font-weight: 500;
+    font-weight: 600;
+    color: var(--text);
+    margin: 0;
+    cursor: pointer;
 }
 
 .settings-opening-row .csd-wrap {
-    width: 100%;
+    flex: 1;
+    min-width: 0;
 }
 
-/* Matches the site's standard select look (the .csd-trigger base), so
-   the CSD trigger copies the same metrics every other select hands it
-   (an unstyled select would hand the trigger the UA defaults instead).
-   The old one-off metrics (var(--bg) fill, radius-sm, 8px padding)
-   matched only the hidden native league-switcher select, so this
-   control rendered unlike every visible select on the site. */
 .opening-league-select {
     width: 100%;
-    padding: 6px 10px 6px 12px;
+    padding: 0;
     font-size: 13px;
-    font-weight: 500;
-    background: var(--card-bg);
-    color: var(--text);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
+    font-weight: 600;
+    background: transparent;
+    color: var(--text-muted);
+    border: 0;
+    border-radius: var(--radius-sm);
     cursor: pointer;
+}
+
+.settings-opening-row .csd-trigger {
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+    padding: 0;
+    min-height: 0;
+    justify-content: flex-end;
+}
+
+.settings-opening-row .csd-value {
+    flex: 0 1 auto;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-muted);
+}
+
+.settings-opening-row .csd-arrow {
+    margin-left: 6px;
+}
+
+.settings-opening-row:hover .csd-value,
+.settings-opening-row .csd-trigger:focus .csd-value {
+    color: var(--text);
 }
 
 .nav-center {
@@ -4002,8 +4072,24 @@ html[data-theme="dark"] img[src*="discord-brands-solid.png"] {
     padding: 0;
 }
 
+/* No border-top here: the League heading above the toggle already
+   separates the group, so the toggle's own hairline doubled the divider
+   (and boxed the row against the wrapper's border-bottom). */
+
+/* The current-league name gets the row's leftover space before it
+   ellipsizes: the base 52% cap cut names like "blackedraw" short in the
+   264px panel even with room to spare. */
 .settings-dropdown .ls-toggle {
-    border-top: 0.5px solid var(--border);
+    gap: 8px;
+}
+
+.settings-dropdown .ls-toggle:hover {
+    background: var(--bg-alt);
+}
+
+.settings-dropdown .ls-toggle-cur {
+    max-width: none;
+    min-width: 0;
 }
 
 /* Collapsible header row, styled to match the other icon+label sheet rows
