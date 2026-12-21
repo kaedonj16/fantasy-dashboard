@@ -42,11 +42,20 @@ def _region(start: str, end: str) -> str:
 
 def test_sides_are_one_joined_unit_with_swap_button_on_the_divider():
     sep = _rule(".tdb-side-sep")
-    # Zero net width: negative margins center the button on the seam.
-    assert "margin: 0 -15px" in sep
-    assert "border: 1px solid var(--border)" in sep
+    wrap = _rule(".tdb-sep-wrap")
+    # Zero net width: the wrapper's negative margins center the button
+    # on the seam (36px button, -18px each side).
+    assert "width: 36px" in wrap
+    assert "margin: 0 -18px" in wrap
+    # Navy filled affordance with a white icon (2026-12-21 improvement).
+    assert "width: 36px" in sep and "height: 36px" in sep
+    assert "background: #122d4b" in sep
+    assert "color: #fff" in sep
     assert "border-radius: 50%" in sep
     assert '<button type="button" class="tdb-side-sep" onclick="tdbSwapSides()"' in PAGE_SRC
+    assert 'aria-label="Swap sides"' in PAGE_SRC
+    assert "fa-arrow-right-arrow-left" in PAGE_SRC
+    assert "&#8646;" not in PAGE_SRC
     swap = _region("window.tdbSwapSides", "window.removeTDBPlayer")
     assert "selectedA = selectedB" in swap
     assert "selectedB = tmp" in swap
