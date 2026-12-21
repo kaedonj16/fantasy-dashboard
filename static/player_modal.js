@@ -4162,7 +4162,7 @@ function pmSwitchTab(tab, clickEvent) {
     const _leagueId = pathParts2[2] || null;
     const _lt = brLeagueType();
     const _ls = brLeagueSize();
-    let logsUrl = `/api/player-game-logs/${encodeURIComponent(playerId)}?season=${_season}&league_type=${_lt}&league_size=${_ls}`;
+    let logsUrl = `/api/player-game-logs/${encodeURIComponent(playerId)}?season=${_season}&league_type=${_lt}&league_size=${_ls}&all_years=1`;
     if (_leagueId) logsUrl += `&league_id=${_leagueId}&platform=${_platform}`;
     _pmGameLogsJson(logsUrl)
       .then(data => {

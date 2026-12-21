@@ -178,9 +178,10 @@ def test_game_logs_caller_pins():
     # Rankings quicklook picks the newest season with games from the
     # payload: it opts in too (its fetch carries no season param).
     assert "'/api/player-game-logs/' + encodeURIComponent(p.id) + '?all_years=1'" in RANKINGS
-    # The modal Stats tab does NOT opt in: it ships the requested season.
+    # The modal Stats tab opts in too: it renders every season's game log,
+    # newest first (Kaedon, 2026-12-21: it used to show all the games).
     stats = PM.split("let logsUrl = `/api/player-game-logs/", 1)[1].split("`", 1)[0]
-    assert "all_years" not in stats
+    assert "&all_years=1" in stats
 
 
 def test_weekly_metrics_route_consumes_shared_service(monkeypatch):
