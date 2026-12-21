@@ -273,18 +273,41 @@ def test_display_hooks_present():
     assert "border-radius: 999px" not in css
 
 
-def test_label_renders_in_line_with_the_tag_row():
-    """The label sits INSIDE the card's .tsc-status tag row (first in
-    the row, ahead of the dot + window word), never as its own line
-    above it (Kaedon, 2026-12-13)."""
+def test_trait_renders_in_line_after_the_window_word():
+    """The window is the card's only primary label (Kaedon,
+    2026-12-21): the .tsc-status row reads dot + window word first,
+    and the team-label trait follows as the secondary tag. The
+    team-label primary never renders on the card, so the two
+    classifiers cannot contradict each other in the row again."""
     page = _read("dashboard_services/pages/teams_page.py")
     assert "tsc-tl-line" not in page
-    # The label group is interpolated at the head of the status row,
-    # immediately before the window dot span.
-    assert "{_tl_inline}<span class='tsc-dot'" in page
+    # The trait group is interpolated AFTER the window word.
+    assert "</span>{_status_label}{_tl_inline}" in page
+    # Only the trait is rendered from the team-label result.
+    assert "_tl.get(\"trait\")" in page
+    assert "_tl['primary']" not in page and '_tl.get("primary")' not in page
+    # The popover payload ships the trait and its own stats only.
+    assert '"trait": _lab.get("trait")' in page
+    assert '"stats": _lab.get("trait_stats") or []' in page
+    assert '"primary": _lab.get("primary")' not in page
     css = _read("static/dashboard.css")
     assert ".tsc-tl-line" not in css
-    assert ".tsc-tl-group" in css and ".tsc-tl-div" in css
+    assert ".tsc-tl-group" in css and ".tsc-tl-div" not in css
+
+
+def test_trait_stats_carry_the_trait_measure_and_pf_rank():
+    """trait_stats is the popover content for the trait-only card:
+    the trait's own measure plus the points-for rank, nothing from
+    the (undisplayed) primary's gates."""
+    for key in LEAGUES:
+        _fx, got = _run(key)
+        for res in got.values():
+            if not res["trait"]:
+                assert res["trait_stats"] == []
+                continue
+            labels = [s["label"] for s in res["trait_stats"]]
+            assert labels[-1] == "Points-for rank", (key, labels)
+            assert len(labels) == 2, (key, labels)
 
 
 def test_shape_pills_no_longer_render_on_team_cards():

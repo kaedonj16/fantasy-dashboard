@@ -17,7 +17,7 @@ from collections import defaultdict
 from datetime import datetime
 from typing import Dict, List, Optional, Union
 
-from dashboard_services.team_labels import TEAM_LABEL_DEFINITIONS
+from dashboard_services.team_labels import TEAM_LABEL_DEFINITIONS, TRAIT_LABELS
 from utils.pick_slots import pick_label as _pk_pick_label
 from utils.pick_slots import pick_value_from_table as _pk_pick_value_from_table
 
@@ -291,16 +291,18 @@ def build_teams_body(ctx: dict) -> str:
         }
 
     # ----------------- Team value labels -----------------
-    # Composition labels (Contender, Rebuilder, ...) aggregated from the
-    # player value profiles over each roster: one primary plus at most
-    # one displayed trait per team, computed once per page build from
-    # the dynasty value lookup (a redraft/keeper league's cards grade on
+    # Composition labels aggregated from the player value profiles
+    # over each roster, computed once per page build from the dynasty
+    # value lookup (a redraft/keeper league's cards grade on
     # this-season values, but the labels always read dynasty assets,
-    # exactly as prototyped). Fails open on error: no labels, page
-    # unchanged. Fails CLOSED on thin profile coverage: when too little
-    # of a league's rostered value carries a player profile, the
-    # compute returns no labels rather than wrong ones (see the
-    # coverage guard in dashboard_services/team_labels.py).
+    # exactly as prototyped). Only the TRAIT is displayed, as the
+    # secondary tag beside the competitive window, which is the
+    # card's only primary label (Kaedon, 2026-12-21). Fails open on
+    # error: no traits, page unchanged. Fails CLOSED on thin profile
+    # coverage: when too little of a league's rostered value carries
+    # a player profile, the compute returns no labels rather than
+    # wrong ones (see the coverage guard in
+    # dashboard_services/team_labels.py).
     # Gates live in dashboard_services/team_labels.py.
     _team_labels: Dict[int, Dict] = {}
     _tl_payload: Dict[str, Dict] = {}
@@ -393,9 +395,8 @@ def build_teams_body(ctx: dict) -> str:
         ) or {}
         for _rid, _lab in _team_labels.items():
             _tl_payload[str(_rid)] = {
-                "primary": _lab.get("primary"),
                 "trait": _lab.get("trait"),
-                "stats": _lab.get("stats") or [],
+                "stats": _lab.get("trait_stats") or [],
             }
     except Exception:
         logger.debug("teams: team labels skipped", exc_info=True)
@@ -952,30 +953,24 @@ def build_teams_body(ctx: dict) -> str:
                     f"<span class='tsc-avatar-wrap tsc-avatar-mono'>{html.escape(_initials)}</span>"
                 )
             _you_pill = "<span class='tsc-you'>YOU</span>" if _is_viewer else ""
-            # Team value label (dynasty composition label), rendered IN
-            # LINE at the head of the card's existing tag row (the
-            # .tsc-status row: dot + window word + shape tag), first in
-            # the row, one shared row template. Hidden on the This
-            # Season pass of a dynasty league, where the cards grade on
-            # redraft values.
+            # The competitive window is the card's ONLY primary label
+            # (Kaedon, 2026-12-21): the team-label primary no longer
+            # renders, because the two classifiers contradicted each
+            # other in this row (Win-Now Window beside Rebuilding).
+            # The team-label TRAIT survives as the secondary tag after
+            # the window word, in the same .tsc-status row template.
+            # Hidden on the This Season pass of a dynasty league, where
+            # the cards grade on redraft values.
             _tl_inline = ""
             if not is_redraft_m or not _has_mode_toggle:
                 _tl = _team_labels.get(rid) or {}
-                if _tl.get("primary"):
+                if _tl.get("trait"):
                     _tl_inline = (
                         "<span class='tsc-tl-group'>"
-                        f"<button type='button' class='tsc-tl-name' data-tl-rid='{rid}' "
-                        f"aria-haspopup='dialog' aria-expanded='false'>{html.escape(str(_tl['primary']))}</button>"
-                    )
-                    if _tl.get("trait"):
-                        _tl_inline += (
-                            "<span class='tsc-tl-sep' aria-hidden='true'>&middot;</span>"
-                            f"<button type='button' class='tsc-tl-name is-trait' data-tl-rid='{rid}' "
-                            f"aria-haspopup='dialog' aria-expanded='false'>{html.escape(str(_tl['trait']))}</button>"
-                        )
-                    _tl_inline += (
+                        "<span class='tsc-tl-sep' aria-hidden='true'>&middot;</span>"
+                        f"<button type='button' class='tsc-tl-name is-trait' data-tl-rid='{rid}' "
+                        f"aria-haspopup='dialog' aria-expanded='false'>{html.escape(str(_tl['trait']))}</button>"
                         "</span>"
-                        "<span class='tsc-tl-div' aria-hidden='true'></span>"
                     )
             _status_label = html.escape(_win_window) if _win_window else "Unranked"
             # The old roster-shape pills (TOP-HEAVY / DEEP / PICK-LOADED
@@ -1010,7 +1005,7 @@ def build_teams_body(ctx: dict) -> str:
                 f"    {_avatar_html}"
                 "    <div class='tsc-idtext'>"
                 f"      <div class='tsc-namerow'><span class='tsc-name'>{html.escape(str(name))}</span>{_you_pill}</div>"
-                f"      <div class='tsc-status'>{_tl_inline}<span class='tsc-dot' style='background:{_win_color};'></span>{_status_label}</div>"
+                f"      <div class='tsc-status'><span class='tsc-dot' style='background:{_win_color};'></span>{_status_label}{_tl_inline}</div>"
                 "    </div>"
                 f"    {_grade_chip}"
                 "  </div>"
@@ -1058,10 +1053,12 @@ def build_teams_body(ctx: dict) -> str:
         _redraft_cards_html = _no_teams_html
     # Drawer data for teams.js: per-team header + positional detail.
     _drawer_json = json.dumps(_drawer_data).replace("</", "<\\/")
-    # Team label popover payload: per-team label + composition stats,
-    # plus the shared definition map (same source as the legend).
+    # Trait popover payload: per-team trait + its stats, plus the
+    # trait definitions (same source as the legend). Primaries are
+    # not shipped: the window is the card's only primary label.
     _tl_json = json.dumps({
-        "defs": TEAM_LABEL_DEFINITIONS, "teams": _tl_payload,
+        "defs": {k: TEAM_LABEL_DEFINITIONS[k] for k in TRAIT_LABELS},
+        "teams": _tl_payload,
     }).replace("</", "<\\/")
     _drawer_json_redraft = (
         json.dumps(_drawer_data_redraft).replace("</", "<\\/")
@@ -1135,20 +1132,14 @@ def build_teams_body(ctx: dict) -> str:
                 </div>
               </div>"""
 
-    _team_label_names = ["Contender", "Win-Now Window", "Deep Roster", "Top-Heavy", "Aging Core", "Fading Core", "Rebuilder", "Young Core", "Middle Pack"]
     _trait_names = ["Cliff Risk", "Hollow Value", "Dead Weight", "Loaded Bench"]
 
     def _team_label_legend_html(suffix):
-        _labels_body = f"""
-                  <div class="wl-grade-note" style="margin-top:0;">What a roster's dynasty value is built from, shown under the team name on each card. Tap a label for the numbers behind it.</div>
-                  {_tl_legend_rows(_team_label_names, "#38bdf8")}"""
-        _traits_body = _tl_legend_rows(_trait_names, "#a8c8e8")
-        return (
-            _wl_section("TeamLabels", "Team Labels", len(_team_label_names),
-                        _labels_body, suffix, open_default=True)
-            + _wl_section("Traits", "Traits", len(_trait_names),
-                          _traits_body, suffix)
-        )
+        _traits_body = f"""
+                  <div class="wl-grade-note" style="margin-top:0;">One build note per team, shown beside the competitive window on each card. Tap the trait for the numbers behind it.</div>
+                  {_tl_legend_rows(_trait_names, "#a8c8e8")}"""
+        return _wl_section("Traits", "Traits", len(_trait_names),
+                           _traits_body, suffix, open_default=True)
 
     # ---------- Window legend ----------
     def _window_legend_html_for(is_redraft_m: bool, suffix: str) -> str:
