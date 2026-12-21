@@ -404,6 +404,11 @@ window.showPaywall = function showPaywall(feature, opts) {
   const previewLine = opts.count != null
     ? `<p class="paywall-preview-line"><strong>${opts.count}</strong> ${opts.message || 'available with PRO'}</p>`
     : (opts.message ? `<p class="paywall-preview-line">${opts.message}</p>` : '');
+  // Optional numbered steps (Autopilot's no-ESPN-league state lists both
+  // things a free user still needs, in order).
+  const stepsLine = Array.isArray(opts.steps) && opts.steps.length
+    ? `<ol class="paywall-steps">${opts.steps.map(function (s) { return `<li>${s}</li>`; }).join('')}</ol>`
+    : '';
 
   // CRITICAL: Properly close existing paywalls before removing them to restore inert state
   var existingPaywalls = document.querySelectorAll('.paywall-modal');
@@ -433,6 +438,7 @@ window.showPaywall = function showPaywall(feature, opts) {
       <div class="paywall-body">
         <div class="paywall-icon"><i class="fa-solid fa-star" aria-hidden="true"></i></div>
         ${previewLine}
+        ${stepsLine}
         <p class="paywall-benefit paywall-lead">${featureBenefit}</p>
         <div class="paywall-pricing">${proPlanCards()}</div>
         <p class="paywall-auth-note"><i class="fa-brands fa-google" aria-hidden="true"></i> Google sign-in is required at checkout.</p>

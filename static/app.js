@@ -24954,6 +24954,43 @@ document.addEventListener('DOMContentLoaded', function() {
   window.addEventListener('resize', function () { clearTimeout(rt); rt = setTimeout(reposition, 100); });
 })();
 
+// Autopilot league chooser (Kaedon, 2026-12-21): the nav/sheet toggle
+// expands the shared chooser block; picking a league navigates to that
+// league's Autopilot URL (Autopilot-only, the origin league rides as
+// ?ap_from= in the option value) or, for non-PRO users, opens the
+// paywall instead. Delegated so every rendered instance works.
+document.addEventListener('click', function (e) {
+  var toggle = e.target.closest && e.target.closest('[data-ap-chooser-toggle]');
+  if (toggle) {
+    var wrap = toggle.parentElement;
+    var panel = wrap && wrap.querySelector('[data-ap-chooser]');
+    if (panel) {
+      var willShow = panel.hidden;
+      panel.hidden = !willShow;
+      toggle.setAttribute('aria-expanded', willShow ? 'true' : 'false');
+    }
+    e.preventDefault();
+    return;
+  }
+  var other = e.target.closest && e.target.closest('[data-ap-chooser]');
+  if (!other) {
+    document.querySelectorAll('[data-ap-chooser]').forEach(function (p) {
+      if (p.classList.contains('ap-chooser-popover')) p.hidden = true;
+    });
+  }
+});
+document.addEventListener('change', function (e) {
+  var sel = e.target.closest && e.target.closest('[data-ap-chooser-select]');
+  if (!sel || !sel.value) return;
+  var box = sel.closest('[data-ap-chooser]');
+  if (box && box.getAttribute('data-ap-mode') === 'paywall') {
+    if (typeof showPaywall === 'function') showPaywall('autopilot');
+    sel.value = '';
+    return;
+  }
+  window.location.href = sel.value;
+});
+
 function toggleNavDropdown(e, wrapperId) {
   e.stopPropagation();
   const wrapper = document.getElementById(wrapperId);

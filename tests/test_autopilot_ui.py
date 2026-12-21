@@ -328,12 +328,22 @@ def test_page_gate_matrix(offline_client, env):
     assert offline_client.get(f"/espn/{SEASON}/{OTHER_LEAGUE}/autopilot").status_code == 200
 
 
-def test_page_404_for_other_accounts_and_platforms(offline_client, env):
+def test_page_chooser_for_other_accounts_and_platforms(offline_client, env):
+    # League chooser (2026-12-21): a signed-in user who fails
+    # autopilot_access gets the chooser page state on a direct landing
+    # instead of a 404 (no league data leaks; it is the generic
+    # title-plus-dropdown block). The execution gate is unchanged:
+    # the API still 404s (test_api_404_for_other_account below).
     _session(offline_client, account_id=7)
-    assert offline_client.get(f"/espn/{SEASON}/{LEAGUE}/autopilot").status_code == 404
+    resp = offline_client.get(f"/espn/{SEASON}/{LEAGUE}/autopilot")
+    assert resp.status_code == 200
+    assert "ap-chooser" in resp.get_data(as_text=True)
     _session(offline_client)
-    assert offline_client.get(f"/sleeper/{SEASON}/{LEAGUE}/autopilot").status_code == 404
-    assert offline_client.get("/yahoo/2026/1307110/autopilot").status_code == 404
+    for url in (f"/sleeper/{SEASON}/{LEAGUE}/autopilot",
+                "/yahoo/2026/1307110/autopilot"):
+        resp = offline_client.get(url)
+        assert resp.status_code == 200, url
+        assert "ap-chooser" in resp.get_data(as_text=True), url
 
 
 def test_api_404_for_other_account(offline_client, env):
@@ -721,9 +731,26 @@ def _nav_env(monkeypatch):
 
 
 def test_nav_item_for_both_usable_leagues_only(_nav_env, monkeypatch):
-    monkeypatch.setattr(
-        autopilot_preview, "autopilot_surface_visible",
-        lambda p, l, s: p == "espn" and str(l) in (LEAGUE, OTHER_LEAGUE))
+    # Entry-state seam (2026-12-21 league chooser): on ESPN leagues the
+    # PRO account has two usable ESPN leagues, so the chooser toggle
+    # renders; on Sleeper the non-PRO account has exactly one, so the
+    # LOCKED item renders (paywall button, never a link to /autopilot).
+    def _entry(account_id, p, l, s):
+        if p == "espn":
+            leagues = [
+                {"platform": "espn", "league_id": lid, "season": 2026,
+                 "name": "ESPN League", "team_name": ""}
+                for lid in (LEAGUE, OTHER_LEAGUE)
+            ]
+            return {"signed_in": True, "is_pro": True, "leagues": leagues,
+                    "count": 2, "current_usable": True}
+        return {"signed_in": True, "is_pro": False,
+                "leagues": [{"platform": "espn", "league_id": LEAGUE,
+                             "season": 2026, "name": "ESPN League",
+                             "team_name": ""}],
+                "count": 1, "current_usable": False}
+
+    monkeypatch.setattr(autopilot_preview, "autopilot_entry_state", _entry)
     app = _nav_env
     for league_id in (LEAGUE, OTHER_LEAGUE):
         with app.app.test_request_context(f"/espn/2026/{league_id}/dashboard"):
@@ -732,9 +759,6 @@ def test_nav_item_for_both_usable_leagues_only(_nav_env, monkeypatch):
         assert menu and "Autopilot" in menu.group(0), league_id
     with app.app.test_request_context("/sleeper/2026/123456789/dashboard"):
         html = app.build_nav("123456789", "dashboard", "sleeper", 2026)
-    # Discovery fix (2026-12-16): a gate-closed league no longer hides
-    # Autopilot entirely; it renders the LOCKED item (paywall button,
-    # never a link to /autopilot) in the same Play slot.
     menu = re.search(r"id='weeklyNavMenu'.*?</div>", html, re.S)
     assert menu and "showPaywall('autopilot')" in menu.group(0)
     assert "/autopilot" not in menu.group(0)

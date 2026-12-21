@@ -1469,6 +1469,76 @@ ul {
 .nav-locked-item:hover {
     color: var(--text-muted);
 }
+/* Chooser toggle row in the Weekly dropdown: same geometry as the
+   sibling dropdown items (it deliberately does not use their class,
+   whose click handler closes the menu before the chooser can open). */
+.ap-chooser-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 14px;
+    white-space: nowrap;
+}
+/* Autopilot league chooser (Kaedon, 2026-12-21): one shared block for
+   the Weekly dropdown popover, the More sheet, and the direct-landing
+   page state. Title plus dropdown only, site tokens throughout. */
+.ap-chooser {
+    display: block;
+    padding: 10px 12px 12px;
+    border-top: 1px solid var(--border);
+    margin-top: 6px;
+    min-width: 220px;
+}
+.ap-chooser[hidden] {
+    display: none;
+}
+.ap-chooser-title {
+    display: block;
+    margin: 0 0 8px;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text);
+}
+.ap-chooser-select {
+    width: 100%;
+    font: inherit;
+    font-size: 13px;
+    color: var(--text);
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 7px 8px;
+    cursor: pointer;
+}
+.ap-chooser-empty {
+    display: block;
+    margin: 0 0 8px;
+    font-size: 13px;
+    color: var(--text-muted);
+}
+.ap-chooser-add {
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--on-accent);
+    background: var(--accent);
+    border: none;
+    border-radius: var(--radius-sm);
+    padding: 7px 12px;
+    cursor: pointer;
+}
+.ap-chooser-page {
+    max-width: 420px;
+    margin: 32px auto;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 8px 4px 4px;
+}
+.ap-chooser-page .ap-chooser {
+    border-top: none;
+    margin-top: 0;
+}
 button.br-sheet-link {
     width: 100%;
     background: none;

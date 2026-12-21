@@ -241,15 +241,56 @@ def page_waivers(platform: str, season: int, league_id: str):
 def page_autopilot(platform: str, season: int, league_id: str):
     # Real Phase 1 page: stored settings, the live plan, the real
     # roster, and the audit log for the acting account's league. Gated
-    # by autopilot_access (PRO + usable ESPN league); everyone
-    # and everywhere else gets a plain 404 so the surface does not
-    # exist publicly.
+    # by autopilot_access (PRO + usable ESPN league).
+    #
+    # League chooser (Kaedon, 2026-12-21): a signed-in user who fails
+    # the gate no longer hits a plain 404 (or, from nav, the paywall)
+    # blind. The split entry state decides: PRO with exactly one
+    # usable ESPN league elsewhere redirects straight to it; everyone
+    # else signed in gets the chooser as the page state (2+ leagues,
+    # the Add state at 0, the PRO · ESPN title for non-PRO). Signed
+    # out stays a plain 404 so the surface does not exist publicly,
+    # as does a non-PRO user landing on their one usable ESPN
+    # league's own Autopilot URL (nav gives them the paywall there).
     from dashboard_services import autopilot_store as store
     from dashboard_services.autopilot_preview import autopilot_access
 
     account_id = session.get("account_id")
-    if not account_id or not autopilot_access(account_id, platform, league_id, season):
+    if not account_id:
         abort(404)
+    if not autopilot_access(account_id, platform, league_id, season):
+        from dashboard_services.autopilot_chooser import (
+            autopilot_url,
+            chooser_page_body,
+        )
+        from dashboard_services.autopilot_preview import autopilot_entry_state
+
+        state = autopilot_entry_state(account_id, platform, league_id, season)
+        origin = (platform, season, league_id)
+        if state.get("is_pro") and state.get("count") == 1:
+            return redirect(autopilot_url(state["leagues"][0], origin=origin))
+        if (
+            platform.lower() == "espn"
+            and not state.get("is_pro")
+            and state.get("count") == 1
+            and str(state["leagues"][0]["league_id"]) == str(league_id)
+        ):
+            abort(404)
+        body = chooser_page_body(state, origin=origin)
+        return render_page(
+            "BR Fantasy Autopilot", league_id, "autopilot", body, platform, season)
+    # Return context: the chooser is Autopilot-only, so a pick that
+    # lands here from another league carries ?ap_from=; the page
+    # offers a way back and, after rendering, the origin league is
+    # restored as the session's last-active league (render_page
+    # records this page's league as it does for every league page).
+    _ap_from = None
+    try:
+        from dashboard_services.autopilot_chooser import parse_ap_from
+
+        _ap_from = parse_ap_from(request.args.get("ap_from"))
+    except Exception:
+        _ap_from = None
     ctx = get_league_ctx_from_cache(platform, league_id, season, allow_build=False) or {}
     data: dict = {
         "settings": store.get_settings(account_id, platform, league_id, season),
@@ -261,6 +302,25 @@ def page_autopilot(platform: str, season: int, league_id: str):
         "plan_error": None,
     }
     settings = data["settings"]
+    # Return context from the chooser (?ap_from=): the origin league's
+    # name, resolved from the account's own league list when possible.
+    if _ap_from:
+        _ret = {"platform": _ap_from[0], "season": _ap_from[1],
+                "league_id": _ap_from[2], "name": ""}
+        try:
+            from dashboard_services.accounts import list_user_leagues
+
+            for _row in list_user_leagues(int(account_id)) or []:
+                if (
+                    str(_row.get("platform") or "").lower() == _ret["platform"]
+                    and str(_row.get("league_id") or "") == _ret["league_id"]
+                    and int(_row.get("season") or 0) == _ret["season"]
+                ):
+                    _ret["name"] = str(_row.get("name") or "")
+                    break
+        except Exception:
+            pass
+        data["return_league"] = _ret
     # Other usable leagues on the account: drives the guardrails
     # "Apply to all my leagues" action (the button renders only when
     # there is at least one other league to copy to).
@@ -327,7 +387,25 @@ def page_autopilot(platform: str, season: int, league_id: str):
                 logger.warning("autopilot page plan build failed", exc_info=True)
                 data["plan_error"] = str(exc)
     body = build_autopilot_body(platform, season, league_id, ctx, data)
-    return render_page("BR Fantasy Autopilot", league_id, "autopilot", body, platform, season)
+    rendered = render_page("BR Fantasy Autopilot", league_id, "autopilot", body, platform, season)
+    if _ap_from:
+        # Autopilot-only pick: restore the origin league as the
+        # session's last-active league (render_page just recorded
+        # this page's league, as it does for every league page), so
+        # league context outside Autopilot never moved.
+        try:
+            session["last_league_id"] = _ap_from[2]
+            session["last_platform"] = _ap_from[0]
+            session["last_season"] = _ap_from[1]
+            session["_last_active_league_key"] = (
+                f"{_ap_from[0]}:{_ap_from[2]}:{_ap_from[1]}")
+            from dashboard_services.accounts import set_last_active_league
+
+            set_last_active_league(
+                int(account_id), _ap_from[0], _ap_from[2], _ap_from[1])
+        except Exception:
+            logger.debug("autopilot ap_from restore failed", exc_info=True)
+    return rendered
 
 
 @league_pages_bp.route("/<platform>/<int:season>/<league_id>/scout")

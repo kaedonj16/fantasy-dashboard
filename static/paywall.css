@@ -116,6 +116,16 @@
   text-align: center;
 }
 
+.paywall-steps {
+  display: inline-block;
+  text-align: left;
+  margin: 0 auto 12px;
+  padding-left: 20px;
+  color: var(--text);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+}
+
 .paywall-icon {
   font-size: 64px;
   margin-bottom: 16px;
