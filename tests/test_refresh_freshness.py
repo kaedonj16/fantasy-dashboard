@@ -1348,7 +1348,9 @@ def test_resume_revalidate_hooks_present():
     assert "window.addEventListener('pageshow'" in src
     assert "resumeGateCheck(awayMs, awayMs === null || awayMs >= AWAY_REFRESH_MS);" in src
     # The load-time pass uses the snapshot's age as its away proxy.
-    assert "Date.now() - ts < AWAY_REFRESH_MS" in src
+    # The live-bypass arm lowers that proxy gate to the LIVE_REFRESH_MS
+    # floor (2026-12-20 tab-return fix), never to zero.
+    assert "Date.now() - ts < (allowLive ? LIVE_REFRESH_MS : AWAY_REFRESH_MS)" in src
 
 
 @pytest.mark.skipif(os.environ.get("SKIP_NODE") == "1", reason="node skipped")
