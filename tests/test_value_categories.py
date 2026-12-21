@@ -361,9 +361,10 @@ def test_pick_bands_follow_the_player_pool_floors():
     # Floors: Blue Chip 500 (cheapest member's 1QB price),
     # Centerpiece 300, Next Wave 250 (cheapest member's best-of
     # price), Stash 50 (the two Stash members' mean best-of price).
+    # Read on a 2nd-rounder: pure price banding, no round-1 floor.
     def cat(v):
         out = vc.compute_pick_categories(
-            [{"id": "2027_1_early", "value": v, "sf_value": v}], players)
+            [{"id": "2027_2_early", "value": v, "sf_value": v}], players)
         return out[0]["category"]
 
     assert cat(600.0) == "Blue Chip"
@@ -371,6 +372,41 @@ def test_pick_bands_follow_the_player_pool_floors():
     assert cat(260.0) == "Next Wave"
     assert cat(100.0) == "Stash"
     assert cat(30.0) == "Roster Fringe"
+
+
+def test_first_round_pick_never_bands_below_next_wave():
+    # Kaedon ruling, 2026-12-21: a first-round pick never sits in
+    # Stash or lower, whatever its price. The floor is
+    # one-directional -- no round-based ceiling, so a later-round
+    # pick still bands as high as its price earns.
+    players = [
+        {"name": "BC", "category": "Blue Chip",
+         "value": 500.0, "value_sf": 500.0},
+        {"name": "CP", "category": "Centerpiece",
+         "value": 300.0, "value_sf": 300.0},
+        {"name": "NW", "category": "Next Wave",
+         "value": 200.0, "value_sf": 250.0},
+        {"name": "S1", "category": "Stash",
+         "value": 40.0, "value_sf": 40.0},
+        {"name": "S2", "category": "Stash",
+         "value": 60.0, "value_sf": 60.0},
+    ]
+
+    def cat(pid, v):
+        out = vc.compute_pick_categories(
+            [{"id": pid, "value": v, "sf_value": v}], players)
+        return out[0]["category"]
+
+    # Priced at dust or at Stash money, a 1st floors at Next Wave.
+    assert cat("2029_1_late", 5.0) == "Next Wave"
+    assert cat("2029_1_late", 100.0) == "Next Wave"
+    # The floor is round-1 only: the same prices band on price
+    # alone for a 2nd or a 3rd.
+    assert cat("2029_2_late", 100.0) == "Stash"
+    assert cat("2029_2_late", 5.0) == "Roster Fringe"
+    assert cat("2029_3_late", 5.0) == "Roster Fringe"
+    # No ceiling: a 3rd priced like a Centerpiece is a Centerpiece.
+    assert cat("2029_3_late", 320.8) == "Centerpiece"
 
 
 def test_pick_categories_never_invert(classified):

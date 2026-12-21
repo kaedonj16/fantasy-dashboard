@@ -30,7 +30,10 @@ inverted by year, early 2nds flat by year, a 2029 early 4th above
 every early 3rd, 5ths priced like 3rds). The built table now passes
 through _enforce_bucket_monotonicity: cross-year caps per
 (round, bucket) and cross-round caps per (year, bucket), bucket
-entries only.
+entries only. The cross-year pass steps STRICTLY down (Kaedon
+ruling, 2026-12-21): within a (round, bucket) a later year is never
+the same price as the year before -- 2% off the adjusted earlier
+year, floored at 0.1 so deep-round dust still separates.
 
 Plus the companion restate script (restate_pick_value_history.py),
 tested against a fake connection mirroring the real psycopg3 API
@@ -353,7 +356,8 @@ def test_pick_table_no_overlay_never_returns_wls_values(monkeypatch, tmp_path):
 # none of them could see: early 1sts inverted by year (2029 above
 # 2028), early 2nds flat by year, a 2029 early 4th above every early
 # 3rd, 5ths priced like 3rds. _enforce_bucket_monotonicity caps bucket
-# entries cross-year per (round, bucket) and cross-round per
+# entries cross-year per (round, bucket) -- STRICTLY below the year
+# before, per the Dec-21 step-down ruling -- and cross-round per
 # (year, bucket); numeric slot picks are untouched.
 
 def test_bucket_monotonicity_caps_cross_year_and_cross_round():
@@ -371,15 +375,18 @@ def test_bucket_monotonicity_caps_cross_year_and_cross_round():
         "2027_1_01": 649.9, "2027_1_02": 700.0,
     }
     out = picks._enforce_bucket_monotonicity(table)
-    # Cross-year: later years fall to the earlier year's level.
-    assert out["2029_1_early"] == 263.0
-    assert out["2029_2_early"] == 123.6
-    # Cross-round: the early 4th falls to its own year's early 3rd.
-    assert out["2029_4_early"] == 49.1
+    # Cross-year: a later year that would tie or invert is stepped
+    # strictly below the adjusted earlier year (2% off it).
+    assert out["2029_1_early"] == 257.7   # 263.0 - 5.3
+    assert out["2029_2_early"] == 121.1   # 123.6 - 2.5
+    # Cross-round: the early 4th falls to its own year's early 3rd
+    # (itself stepped down off the 2028 tie: 49.1 -> 48.1).
+    assert out["2029_4_early"] == 48.1
     # The 5th priced like a 3rd falls down its round chain.
     assert out["2028_5_late"] == 6.9
     assert out["2027_1_02"] == 700.0
-    # The whole table is monotone in both directions afterwards.
+    # The whole table is monotone in both directions afterwards:
+    # STRICTLY decreasing across years, non-increasing across rounds.
     def _parse(k):
         y, r, b = k.split("_")
         return int(y), int(r), b
@@ -390,9 +397,41 @@ def test_bucket_monotonicity_caps_cross_year_and_cross_round():
             y1, r1, b1 = _parse(k1)
             y2, r2, b2 = _parse(k2)
             if r1 == r2 and b1 == b2 and y1 < y2:
-                assert out[k1] >= out[k2]
+                assert out[k1] > out[k2]
             if y1 == y2 and b1 == b2 and r1 < r2:
                 assert out[k1] >= out[k2]
+
+
+def test_bucket_year_step_down_is_strict_and_cascades():
+    # Kaedon's Dec-21 ruling, on his own examples: same-round picks
+    # in different years are never the same price.
+    table = {
+        "2027_4_mid": 12.3, "2028_4_mid": 12.3, "2029_4_mid": 12.3,
+        "2027_3_late": 27.8, "2028_3_late": 27.8,
+        "2027_5_mid": 1.19, "2028_5_mid": 1.19,
+        "2027_1_early": 263.0, "2028_1_early": 263.0,
+        # Already discounted by the data: untouched, even where the
+        # real discount dwarfs the forced step.
+        "2027_3_early": 54.5, "2028_3_early": 49.1,
+        "2029_3_early": 8.2,
+    }
+    out = picks._enforce_bucket_monotonicity(table)
+    # The step cascades off each ADJUSTED year: 12.3 -> 12.1 -> 11.9
+    # (stepping 2029 off the raw 12.3 would land it at 12.1, tied
+    # with the adjusted 2028).
+    assert out["2027_4_mid"] == 12.3
+    assert out["2028_4_mid"] == 12.1
+    assert out["2029_4_mid"] == 11.9
+    assert out["2028_3_late"] == 27.2
+    assert out["2028_1_early"] == 257.7
+    # Dust values still separate, via the 0.1 minimum step.
+    assert out["2028_5_mid"] == 1.1
+    assert out["2029_3_early"] == 8.2
+    # Ties ACROSS rounds within a year are not the ruling's target:
+    # the cross-round pass still only caps, never steps.
+    tied = picks._enforce_bucket_monotonicity(
+        {"2027_4_early": 17.8, "2027_5_early": 17.8})
+    assert tied["2027_5_early"] == 17.8
 
 
 def test_finalize_wls_axis_applies_bucket_monotonicity(monkeypatch,
@@ -405,7 +444,7 @@ def test_finalize_wls_axis_applies_bucket_monotonicity(monkeypatch,
             "2029_3_early": 49.1, "2029_4_early": 56.2}
     out = picks._finalize_wls_axis(axis, current_year=2026,
                                    is_sf=False)
-    assert out["2029_1_early"] == 263.0
+    assert out["2029_1_early"] == 257.7
     assert out["2029_4_early"] == 49.1
 
 
