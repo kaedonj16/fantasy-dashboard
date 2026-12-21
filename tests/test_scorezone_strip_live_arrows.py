@@ -87,6 +87,25 @@ def test_corner_pill_css_straddles_the_top_right_border():
     assert "overflow: visible" in strip
 
 
+def test_row_top_padding_clears_the_corner_pill():
+    # Regression (Kaedon, 2026-12-20): the Live pill rendered flat-topped
+    # on desktop. The pill straddles the strip's top border at top:-8px,
+    # and the cards row is overflow-x:auto, which clips anything that
+    # rises above the row's padding box -- so the row's top padding is
+    # the pill's headroom. The 2026-12-17 spacing pass tightened the
+    # desktop top padding to 6px (< 8px protrusion) and the pill
+    # clipped; the phone rule kept 14px and never clipped. Both widths
+    # must keep at least the pill's protrusion plus its border, with
+    # the shipped value at 14px like the pill CSS comment states.
+    pill = _css_block(".rz-mcs-pill {")
+    assert "top: -8px" in pill
+    row = _css_block(".rz-hero-cards-row {")
+    assert "overflow-x: auto" in row
+    assert "padding: 14px 40px 2px 0" in row
+    after_off = DASHBOARD_CSS.split(".rz-hero-arrow.rz-arrow-off", 1)[1][:700]
+    assert "padding: 14px 40px 6px 0" in after_off
+
+
 # ── Arrows: gutters, one-card scroll, single smooth driver ──────────────────
 def test_arrows_sit_in_gutters_on_desktop_and_hide_on_phone():
     row = _css_block(".rz-hero-cards-row {")
@@ -94,7 +113,7 @@ def test_arrows_sit_in_gutters_on_desktop_and_hide_on_phone():
     # edge (the left arrow is hidden at scroll start, so a left gutter
     # read as a big empty gap). Only the right gutter remains, for the
     # next arrow over the peek card.
-    assert "padding: 6px 40px 2px 0" in row  # tightened 2026-12-17 (was 14px/6px): the header stack spacing pass
+    assert "padding: 14px 40px 2px 0" in row  # top is pill headroom, see test_row_top_padding_clears_the_corner_pill
     assert "scroll-padding-inline: 0 40px" in row
     # The phone block lands right after the arrow-off rule: arrows hidden,
     # same flush-left padding.
