@@ -1,14 +1,17 @@
-"""Player modal Start/Sit strip: two quiet rows (cleanup, 2026-12-19).
+"""Player modal Start/Sit strip: one line on desktop (Dec 20 spec).
 
-The old strip was one wrapping sentence of the reason's facts divided by
-hairlines; it read clunky and tall. The approved cleanup replaces it with
-two rows of plain text on the modal surface: row 1 is the verdict word in
-its tone color + the slot as plain text, with the Compare deep-link at
-the right in sky; row 2 is short fragments (Score / Proj / matchup rank)
-built from the endpoint's structured fields. The reason's lineup-context
-sentences (top score in lineup, bench gap) are not rendered at all. No
-fill, no border box, no pills, no grade chip -- a single bottom hairline
-separates the strip from the scoring toggles.
+The Dec 19 two-row cleanup still read flat: every fragment rendered in
+the same muted weight and the slot sat beside the verdict as a stray
+same-size dark word. The Dec 20 spec puts everything on ONE line on
+desktop: the verdict word in its tone color, the slot dot-separated and
+smaller in muted semibold, short fragments (Score / Proj / matchup rank)
+inline with dark semibold values against muted labels, and the Compare
+deep-link flush right in sky. The strip sets the site font explicitly
+(var(--font-sans)). On small screens the fragments wrap to a second
+line. The reason's lineup-context sentences (top score in lineup, bench
+gap) are not rendered at all. No fill, no border box, no pills, no
+grade chip -- a single bottom hairline separates the strip from the
+scoring toggles.
 """
 from __future__ import annotations
 
@@ -45,8 +48,8 @@ def test_strip_builder_has_no_pills_or_grade():
     # The grade chip is gone from the strip entirely.
     assert "pm-ss-grade" not in fn
     assert "d.grade" not in fn
-    # Two rows: verdict row + fragments row, from structured fields.
-    assert "pm-ss-row1" in fn
+    # One row: verdict + slot + inline fragments, from structured fields.
+    assert "pm-ss-row1" not in fn
     assert "pm-ss-frags" in fn
     assert "d.score != null" in fn and "d.proj != null" in fn
     assert "d.def_rank && d.opp" in fn
@@ -64,14 +67,28 @@ def test_strip_css_is_a_line_not_a_box():
     assert "background" not in rule
     assert "border-radius" not in rule
     assert "border-bottom: 1px solid var(--border)" in rule
-    # The slot is plain text now: no pill padding/border of its own.
+    # One flex row on desktop, in the site font.
+    assert "display: flex" in rule
+    assert "flex-wrap: nowrap" in rule
+    assert "font-family: var(--font-sans)" in rule
+    # The slot is secondary to the verdict: smaller, muted semibold, no
+    # pill padding/border of its own, dot-separated via ::before.
     slot = _css_rule(".pm-ss-slot")
     assert "padding" not in slot and "border" not in slot
-    # Dead pill/divider styles are gone; the two-row styles exist.
+    assert "font-size: 13px" in slot and "font-weight: 600" in slot
+    assert "color: var(--muted, var(--text-muted))" in slot
+    assert '.pm-ss-slot::before { content: "·";' in CSS
+    verdict = _css_rule(".pm-ss-verdict")
+    assert "font-size: 15px" in verdict and "font-weight: 700" in verdict
+    # Fragment values are dark, bold and tabular against muted labels.
+    assert ".pm-ss-frags b { color: var(--text); font-weight: 700; font-variant-numeric: tabular-nums; }" in CSS
+    # Dead pill/divider styles are gone; the one-row styles exist.
     assert ".pm-ss-grade" not in CSS
     assert ".pm-ss-sep {" not in CSS
-    assert ".pm-ss-row1 {" in CSS
+    assert ".pm-ss-row1 {" not in CSS
     assert ".pm-ss-frags {" in CSS
+    # Small screens wrap the fragments to a second line.
+    assert ".pm-ss-frags { order: 4; flex-basis: 100%; flex-wrap: wrap; }" in CSS
     # The link is sky and semibold.
     assert ".pm-ss-link { margin-left: auto; color: var(--info);" in CSS
     # Verdict tone colors are unchanged.
@@ -84,7 +101,7 @@ def test_strip_css_is_a_line_not_a_box():
 # ---------------------------------------------------------------------------
 
 @pytest.mark.skipif(os.environ.get("SKIP_NODE") == "1", reason="node skipped")
-def test_strip_renders_two_rows_node():
+def test_strip_renders_one_row_node():
     if shutil.which("node") is None:
         pytest.skip("Node.js not available")
     harness = (
@@ -123,12 +140,12 @@ def test_strip_renders_two_rows_node():
         "  var s = results['start'];\n"
         "  chk(s && s.hidden === false, 'start: strip shows');\n"
         "  chk(s.cls === 'pm-ss-strip pm-ss-start', 'start: tone class');\n"
-        "  chk(s.html.indexOf('pm-ss-row1') >= 0, 'start: verdict row');\n"
+        "  chk(s.html.indexOf('pm-ss-row1') < 0, 'start: no two-row wrapper');\n"
         "  chk(s.html.indexOf('>Start<') >= 0, 'start: verdict');\n"
         "  chk(s.html.indexOf('>WR1<') >= 0, 'start: slot');\n"
-        "  chk(s.html.indexOf('Score 22.96') >= 0, 'start: score fragment');\n"
-        "  chk(s.html.indexOf('Proj 17.7') >= 0, 'start: proj fragment');\n"
-        "  chk(s.html.indexOf('WAS #9 vs WRs') >= 0, 'start: matchup fragment');\n"
+        "  chk(s.html.indexOf('Score <b>22.96</b>') >= 0, 'start: score fragment bolded');\n"
+        "  chk(s.html.indexOf('Proj <b>17.7</b>') >= 0, 'start: proj fragment bolded');\n"
+        "  chk(s.html.indexOf('WAS <b>#9</b> vs WRs') >= 0, 'start: matchup fragment bolded');\n"
         "  chk(s.html.indexOf('top WR score in your lineup') < 0, 'start: lineup-context fact dropped');\n"
         "  chk(s.html.indexOf('bench WR projects') < 0, 'start: bench-gap fact dropped');\n"
         "  chk(s.html.indexOf('pm-ss-sep') < 0, 'start: no hairline separators');\n"
@@ -137,8 +154,8 @@ def test_strip_renders_two_rows_node():
         "  chk(s.html.indexOf('pm-ss-grade') < 0, 'start: no grade pill');\n"
         "  var w = results['would-start'];\n"
         "  chk(w.html.indexOf('Would start for you') >= 0, 'guest: verdict');\n"
-        "  chk(w.html.indexOf('Proj 18.1') >= 0, 'guest: proj fragment');\n"
-        "  chk(w.html.indexOf('KC #3 vs WRs') >= 0, 'guest: matchup fragment');\n"
+        "  chk(w.html.indexOf('Proj <b>18.1</b>') >= 0, 'guest: proj fragment');\n"
+        "  chk(w.html.indexOf('KC <b>#3</b> vs WRs') >= 0, 'guest: matchup fragment');\n"
         "  var b = results['bench'];\n"
         "  chk(b.cls === 'pm-ss-strip pm-ss-bench', 'bench: tone class');\n"
         "  chk(b.html.indexOf('>Bench<') >= 0 && b.html.indexOf('>WR3<') >= 0, 'bench: verdict + slot');\n"
@@ -153,7 +170,7 @@ def test_strip_renders_two_rows_node():
         "run(0);\n"
     )
     with tempfile.TemporaryDirectory() as td:
-        fp = os.path.join(td, "strip_two_row_check.js")
+        fp = os.path.join(td, "strip_one_row_check.js")
         with open(fp, "w", encoding="utf-8") as fh:
             fh.write(harness)
         res = subprocess.run(["node", fp], capture_output=True, text=True, timeout=15)
