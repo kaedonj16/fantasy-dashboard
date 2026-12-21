@@ -23,6 +23,15 @@ Three defects, one per section:
     own previous output as prior"), but picks.py swallowed the kwarg
     and returned the WLS file anyway. It is now honored.
 
+(d) Unmonotone bucket values: the WLS solve, the (b) re-band and the
+model_values override each police only their own slice, so the served
+table carried bucket inversions none of them could see (early 1sts
+inverted by year, early 2nds flat by year, a 2029 early 4th above
+every early 3rd, 5ths priced like 3rds). The built table now passes
+through _enforce_bucket_monotonicity: cross-year caps per
+(round, bucket) and cross-round caps per (year, bucket), bucket
+entries only.
+
 Plus the companion restate script (restate_pick_value_history.py),
 tested against a fake connection mirroring the real psycopg3 API
 (Connection.execute / cursor().executemany — Connection has no
@@ -336,6 +345,68 @@ def test_pick_table_no_overlay_never_returns_wls_values(monkeypatch, tmp_path):
     assert "2027_1_mid" not in table
     assert 999.0 not in table.values()
     assert 888.0 not in table.values()
+
+
+# ── (d) Bucket monotonicity in the built table ─────────────────────────────
+# The WLS solve, the re-band/clamp and the model_values override each
+# police only their own slice, so the merged table carried inversions
+# none of them could see: early 1sts inverted by year (2029 above
+# 2028), early 2nds flat by year, a 2029 early 4th above every early
+# 3rd, 5ths priced like 3rds. _enforce_bucket_monotonicity caps bucket
+# entries cross-year per (round, bucket) and cross-round per
+# (year, bucket); numeric slot picks are untouched.
+
+def test_bucket_monotonicity_caps_cross_year_and_cross_round():
+    table = {
+        "2027_1_early": 320.8, "2028_1_early": 263.0,
+        "2029_1_early": 279.2,
+        "2027_2_early": 137.7, "2028_2_early": 123.6,
+        "2029_2_early": 137.4,
+        "2027_3_early": 54.5, "2028_3_early": 49.1,
+        "2029_3_early": 49.1,
+        "2029_4_early": 56.2,
+        "2028_3_late": 27.8, "2028_4_late": 6.9, "2028_5_late": 51.5,
+        # Numeric slot picks are not bucket entries: untouched, even
+        # where they invert (the slot pass owns slot ordering).
+        "2027_1_01": 649.9, "2027_1_02": 700.0,
+    }
+    out = picks._enforce_bucket_monotonicity(table)
+    # Cross-year: later years fall to the earlier year's level.
+    assert out["2029_1_early"] == 263.0
+    assert out["2029_2_early"] == 123.6
+    # Cross-round: the early 4th falls to its own year's early 3rd.
+    assert out["2029_4_early"] == 49.1
+    # The 5th priced like a 3rd falls down its round chain.
+    assert out["2028_5_late"] == 6.9
+    assert out["2027_1_02"] == 700.0
+    # The whole table is monotone in both directions afterwards.
+    def _parse(k):
+        y, r, b = k.split("_")
+        return int(y), int(r), b
+
+    buckets = [k for k in out if not k.rsplit("_", 1)[1].isdigit()]
+    for k1 in buckets:
+        for k2 in buckets:
+            y1, r1, b1 = _parse(k1)
+            y2, r2, b2 = _parse(k2)
+            if r1 == r2 and b1 == b2 and y1 < y2:
+                assert out[k1] >= out[k2]
+            if y1 == y2 and b1 == b2 and r1 < r2:
+                assert out[k1] >= out[k2]
+
+
+def test_finalize_wls_axis_applies_bucket_monotonicity(monkeypatch,
+                                                       tmp_path):
+    # DATA_DIR on tmp_path: no FantasyCalc dump and no model_values
+    # file, so the FC override and the model override are inert and
+    # the axis under test is the only input.
+    monkeypatch.setattr(picks, "DATA_DIR", tmp_path)
+    axis = {"2028_1_early": 263.0, "2029_1_early": 279.2,
+            "2029_3_early": 49.1, "2029_4_early": 56.2}
+    out = picks._finalize_wls_axis(axis, current_year=2026,
+                                   is_sf=False)
+    assert out["2029_1_early"] == 263.0
+    assert out["2029_4_early"] == 49.1
 
 
 # ── Restate script ──────────────────────────────────────────────────────────

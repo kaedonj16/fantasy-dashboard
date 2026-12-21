@@ -183,6 +183,65 @@ def _load_fc_slot_pick_values(current_year: int, *, is_sf: bool = False) -> Dict
         return {}
 
 
+_BUCKET_NAMES = ("early", "mid", "late")
+
+
+def _enforce_bucket_monotonicity(table: Dict[str, float]) -> Dict[str, float]:
+    """Cap bucket pick values so the served table is monotone.
+
+    Two orderings, enforced on bucket entries only (numeric slot
+    picks keep their existing behavior exactly, including the
+    FantasyCalc current-year override):
+      - cross-year, per (round, bucket): a later year's pick never
+        prices above the same round+bucket in an earlier year. The
+        discount is whatever the data already implies between the
+        years actually priced -- no fixed percentage is imposed.
+      - cross-round, per (year, bucket): 1st > 2nd > 3rd > 4th > 5th.
+
+    The WLS solve, the Dec-18 re-band/clamp and the model_values
+    override each police only their own slice of the table, so the
+    merged result carried inversions none of them could see (a 2029
+    early 4th above every early 3rd, 5ths priced like 3rds, early
+    1sts inverted by year, early 2nds flat by year). Caps only ever
+    lower a value and copy the capping entry's value verbatim,
+    mirroring the slot pass in _finalize_wls_axis. The year pass
+    runs first: once every (round, bucket) chain is year-ordered,
+    the round pass (a running min down each year's rounds) cannot
+    re-break the year ordering, because each year's chain is capped
+    by entries that were already year-ordered.
+    """
+    parsed: Dict[str, tuple] = {}
+    for key in table:
+        parts = key.split("_")
+        if len(parts) != 3 or parts[2].lower() not in _BUCKET_NAMES:
+            continue
+        try:
+            parsed[key] = (int(parts[0]), int(parts[1]),
+                           parts[2].lower())
+        except ValueError:
+            continue
+    if not parsed:
+        return table
+    out = dict(table)
+    year_chains: Dict[tuple, list] = {}
+    for key, (year, rnd, bkt) in parsed.items():
+        year_chains.setdefault((rnd, bkt), []).append((year, key))
+    for chain in year_chains.values():
+        run = float("inf")
+        for _year, key in sorted(chain):
+            run = min(run, out[key])
+            out[key] = run
+    round_chains: Dict[tuple, list] = {}
+    for key, (year, rnd, bkt) in parsed.items():
+        round_chains.setdefault((year, bkt), []).append((rnd, key))
+    for chain in round_chains.values():
+        run = float("inf")
+        for _rnd, key in sorted(chain):
+            run = min(run, out[key])
+            out[key] = run
+    return out
+
+
 def _finalize_wls_axis(
     wls_axis: dict,
     *,
@@ -284,7 +343,10 @@ def _finalize_wls_axis(
     except Exception:
         logger.debug("suppressed exception", exc_info=True)
 
-    return fixed
+    # The override above writes bucket values back unexamined; the
+    # bucket monotonicity pass runs over the finished table so the
+    # WLS entries and the model-file entries are policed together.
+    return _enforce_bucket_monotonicity(fixed)
 
 
 def load_pick_value_table(
@@ -442,4 +504,6 @@ def _load_pick_value_table_uncached(
     except Exception:
         logger.warning("picks: failed to apply normalization scale", exc_info=True)
 
-    return final
+    # The DB fallback serves bucket picks too; they get the same
+    # monotonicity pass as the WLS path (inside _finalize_wls_axis).
+    return _enforce_bucket_monotonicity(final)
