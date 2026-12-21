@@ -48845,8 +48845,8 @@ def _api_roster_intel_compute(ctx, league_type, viewer_rid_raw, fc_adp, season: 
                 tctx: dict | None = None) -> str:
         # Signal off positional RANK (position-relative, scale-free) rather than
         # flat value cutoffs, using the per-position tiers derived below from the
-        # league's starting slots + team count. In redraft, age is irrelevant and
-        # the dynasty-ADP market comparison is meaningless, so both are disabled.
+        # league's starting slots + team count. In redraft, age is irrelevant,
+        # so the age legs are disabled there.
         val = info["value"]
         age = float(info["age"] or 0)
         pos = info["position"]
@@ -48870,10 +48870,6 @@ def _api_roster_intel_compute(ctx, league_type, viewer_rid_raw, fc_adp, season: 
         # keep-for-production body, not a drop candidate.
         rd_prk = int(redraft_prk_by_id.get(pid) or 999)
         productive = rd_prk <= depth
-        fc_prk = int((fc_adp.get(pid) or {}).get("pos_rank") or 999)
-        market_on = not redraft
-        # Positive = market (FC) ranks him ahead of our model; negative = we rank him higher.
-        mkt_gap = (prk - fc_prk) if (prk < 999 and fc_prk < 999) else None
 
         # Team context (built by the caller for the viewer's roster): how
         # many startable bodies the team has at this position vs how many
@@ -48881,8 +48877,8 @@ def _api_roster_intel_compute(ctx, league_type, viewer_rid_raw, fc_adp, season: 
         # verdict relative to THAT team, not the player in a vacuum --
         # but the context deliberately gates only the roster-management
         # tags below (aging Sell High, Cut, Downgrade). Core,
-        # Sleeper, Breakout, Monitor and the market/spike Sell High legs
-        # are asset/market signals, true regardless of who owns the
+        # Breakout, Monitor and the spike Sell High leg
+        # are asset signals, true regardless of who owns the
         # player, and Upgrade is already team-based via the surplus flag.
         _tctx = tctx or {}
         _win = _tctx.get("window")  # "contender"/"rebuilder"/"neutral", or None = no record on file
@@ -48921,44 +48917,22 @@ def _api_roster_intel_compute(ctx, league_type, viewer_rid_raw, fc_adp, season: 
         if past_prime and prk > startable:
             return "Hold" if productive else _cut_or_hold()
 
-        # Second signal for an aging Sell High: well past prime, a real
-        # 7-day rank spike to sell into, or the market pricing him well
-        # above our model. Age alone is not a sell window -- an elite RB
-        # at 26.1 against a prime line of 26, with a flat rank change and
-        # no market gap, was flipping Core -> Sell High on a tenth of a
-        # year of age.
+        # Second signal for an aging Sell High: well past prime, or a real
+        # 7-day rank spike to sell into. Age alone is not a sell window --
+        # an elite RB at 26.1 against a prime line of 26, with a flat rank
+        # change, was flipping Core -> Sell High on a tenth of a year of
+        # age. (No market-gap signal here or anywhere in _signal: the
+        # served value board is itself market-derived, FC+DP+WLS, so a
+        # board-vs-FC gap is the blend disagreeing with one of its own
+        # inputs, not a model-vs-market edge. Kaedon killed those legs
+        # 2026-12-21.)
         sell_second = (
             age >= prime + 2
             or rank_chg >= 5
-            or (mkt_gap is not None and mkt_gap >= 5)
         )
 
-        # Market Sell High guard (Kaedon): the required market gap scales
-        # with how much potential the player carries, mirroring the
-        # Downgrade guardrail below. Elite value or potential territory
-        # (more than 2 years under his prime; missing age counts as
-        # potential only when years_exp <= 3, same as Downgrade) needs a
-        # genuine 15-spot market overpay -- a 5-to-11 spot gap on a young
-        # or elite player is the market liking a high-potential asset,
-        # not a sell window, and live it was preempting Upgrade/Core
-        # (a WR23 at 24.1 with a gap of 11 tagged Sell High over
-        # Upgrade). Past-prime players keep the 5-spot bar (the aging
-        # leg below would catch a 5+ gap anyway); prime-age non-elite
-        # starters need 8.
-        if past_prime:
-            _mkt_gap_need = 5
-        elif prk <= elite or (age > 0 and age < prime - 2) or (
-            age <= 0 and _yexp is not None and int(_yexp) <= 3
-        ):
-            _mkt_gap_need = 15
-        else:
-            _mkt_gap_need = 8
-
-        # Price-driven Sell High windows run first: the market pricing
-        # him well above our model, or a stud spiking -- sell the hype
-        # now, before any keep/package/downgrade tag.
-        if market_on and mkt_gap is not None and mkt_gap >= _mkt_gap_need and prk <= startable and not young:
-            return "Sell High"  # market over ours -- sell the hype
+        # A spiking stud Sell High runs first: sell the hype now, before
+        # any keep/package/downgrade tag.
         if not past_prime and not young and prk <= elite and rank_chg >= 10:
             return "Sell High"  # stud spiking -- sell into momentum
 
@@ -49024,10 +48998,6 @@ def _api_roster_intel_compute(ctx, league_type, viewer_rid_raw, fc_adp, season: 
         # Breakout -- only if the player appears on the actual Breakout Engine page.
         if not past_prime and pid in breakout_pids and prk <= depth:
             return "Breakout"
-
-        # Sleeper -- our model well above the dynasty market; mid-tier only.
-        if market_on and mkt_gap is not None and mkt_gap <= -5 and elite < prk <= depth and not past_prime:
-            return "Sleeper"
 
         # Sharp recent slide for a startable player.
         if not past_prime and rank_chg <= -10 and prk <= startable:

@@ -61,7 +61,6 @@ def test_drawer_tag_classes_cover_all_signals():
         ("Hold", "td-t-hold"),
         ("Sell High", "td-t-sell"),
         ("Stash", "td-t-stash"),
-        ("Sleeper", "td-t-sleeper"),
         ("Breakout", "td-t-breakout"),
         ("Monitor", "td-t-monitor"),
         ("Cut", "td-t-cut"),
@@ -69,6 +68,15 @@ def test_drawer_tag_classes_cover_all_signals():
         assert "'%s': '%s'" % (sig, cls) in tag, f"missing tag for {sig}"
     for cls in ("td-t-core", "td-t-hold", "td-t-sell", "td-t-stash"):
         assert re.search(re.escape("." + cls) + r"\s*\{", CSS), f"missing CSS for {cls}"
+
+
+def test_sleeper_signal_is_dead_everywhere_in_drawer():
+    """The Sleeper roster-intel signal was killed 2026-12-21 (it was a
+    board-vs-FC market gap, and the board is itself market-derived).
+    No tag class, color, legend or CSS rule for it may come back."""
+    assert "td-t-sleeper" not in JS
+    assert "td-t-sleeper" not in CSS
+    assert "'Sleeper'" not in JS
 
 
 def test_drawer_tags_match_suggested_moves_badge_css():
@@ -100,7 +108,6 @@ def test_drawer_tags_match_suggested_moves_badge_css():
         ("td-t-hold", "#64748b"),
         ("td-t-sell", "#ef4444"),
         ("td-t-stash", "#0d9488"),
-        ("td-t-sleeper", "#06b6d4"),
         ("td-t-breakout", "#8b5cf6"),
         ("td-t-monitor", "#f59e0b"),
         ("td-t-cut", "#64748b"),

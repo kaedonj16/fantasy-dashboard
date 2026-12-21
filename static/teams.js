@@ -354,7 +354,6 @@
         'Core': '#22c55e',
         'Sell High': '#ef4444',
         'Breakout': '#8b5cf6',
-        'Sleeper': '#06b6d4',
         'Monitor': '#f59e0b',
         'Stash': '#0d9488',
         'Hold': 'var(--text-muted)',
@@ -449,7 +448,6 @@
             'Sell High': [],
             'Cut': [],
             'Breakout': [],
-            'Sleeper': [],
             'Stash': [],
             'Monitor': []
         };
@@ -484,7 +482,6 @@
         if (buckets['Sell High'].length) addMove('Sell high', _RI_SIG_COLOR['Sell High'], '<b>' + names(buckets['Sell High']) + '</b><span class="why">: sell while the value is high.</span>');
         if (buckets['Cut'].length) addMove('Cut', '#64748b', '<b>' + names(buckets['Cut']) + '</b><span class="why">: low value; free the bench spot' + (buckets['Cut'].length > 1 ? 's' : '') + '.</span>');
         if (buckets['Breakout'].length) addMove('Breakout', _RI_SIG_COLOR['Breakout'], '<b>' + names(buckets['Breakout']) + '</b><span class="why">: breakout upside; hold for the leap.</span>');
-        if (buckets['Sleeper'].length) addMove('Buy / hold', _RI_SIG_COLOR['Sleeper'], '<b>' + names(buckets['Sleeper']) + '</b><span class="why">: valued above the market.</span>');
         if (buckets['Stash'].length) addMove('Stash', _RI_SIG_COLOR['Stash'], '<b>' + names(buckets['Stash']) + '</b><span class="why">: young upside; stash for later.</span>');
         if (buckets['Monitor'].length) addMove('Monitor', _RI_SIG_COLOR['Monitor'], '<b>' + names(buckets['Monitor']) + '</b><span class="why">: slipping; watch closely.</span>');
         if (needs.length) {
@@ -509,7 +506,6 @@
             'Upgrade': 'td-t-upgrade',
             'Downgrade': 'td-t-downgrade',
             'Stash': 'td-t-stash',
-            'Sleeper': 'td-t-sleeper',
             'Breakout': 'td-t-breakout',
             'Monitor': 'td-t-monitor',
             'Cut': 'td-t-cut',
@@ -848,7 +844,7 @@
     // toggle is on the This Season pass (labels are hidden there), the
     // team-label coverage guard left the viewer's team unlabeled, or
     // the viewer team has no headline signals.
-    var _RI_BAND_PRIORITY = ['Core', 'Sell High', 'Breakout', 'Sleeper', 'Monitor', 'Stash', 'Cut'];
+    var _RI_BAND_PRIORITY = ['Core', 'Sell High', 'Breakout', 'Monitor', 'Stash', 'Cut'];
     function loadRosterIntelBand() {
         var band = document.getElementById('rosterIntelBand');
         if (!band) return;
@@ -934,7 +930,6 @@
                     'Core': '#22c55e',
                     'Sell High': '#ef4444',
                     'Breakout': '#8b5cf6',
-                    'Sleeper': '#06b6d4',
                     'Monitor': '#f59e0b',
                     'Stash': '#0d9488',
                     'Hold': 'var(--text-muted)',
@@ -942,9 +937,8 @@
                 };
                 var sigDesc = {
                     'Core': 'Elite, in-prime asset: a keeper.',
-                    'Sell High': 'Aging or market-hyped: sell while the value is high.',
+                    'Sell High': 'Aging or spiking: sell while the value is high.',
                     'Breakout': 'On the Breakout Engine board: hold for the leap.',
-                    'Sleeper': 'Valued above the dynasty market: buy or hold.',
                     'Monitor': 'Sharp recent drop: watch before value erodes.',
                     'Stash': 'Young/rookie upside below rosterable depth: hold for later.',
                     'Hold': 'No action needed right now.',
@@ -980,7 +974,7 @@
                     html += _riSuggestedMoves(t);
 
                     // ── Legend for the signal chips ──
-                    html += '<div class="ri-legend">' + ['Core', 'Sell High', 'Breakout', 'Sleeper', 'Stash', 'Monitor', 'Cut'].map(function (k) {
+                    html += '<div class="ri-legend">' + ['Core', 'Sell High', 'Breakout', 'Stash', 'Monitor', 'Cut'].map(function (k) {
                         return '<span class="ri-legend-item" title="' + esc(sigDesc[k]) + '"><span class="ri-legend-dot" style="background:' + sigColor[k] + '"></span>' + k + '</span>';
                     }).join('') + '</div>';
 
@@ -1007,13 +1001,6 @@
                             '</div>';
 
                         pd.players.forEach(function (p) {
-                            // Market context note: show FC ADP divergence if notable
-                            var mktNote = '';
-                            if (p.mkt_gap !== null && p.mkt_gap !== undefined && Math.abs(p.mkt_gap) >= 4 && p.fc_pos_rank) {
-                                var mktDir = p.mkt_gap > 0 ? 'mkt ↑' : 'mkt ↓';
-                                var mktCol = p.mkt_gap > 0 ? '#ef4444' : '#06b6d4';
-                                mktNote = ' <span style="font-size:10px;color:' + mktCol + ';margin-left:4px;">' + mktDir + '</span>';
-                            }
                             var sc = sigColor[p.signal] || 'var(--text-muted)';
                             var metaParts = [];
                             if (p.pos_rank_label) metaParts.push(p.pos_rank_label);
@@ -1023,7 +1010,7 @@
                             var barPct = Math.max(4, Math.round((p.value || 0) / maxVal * 100));
                             html += '<div class="ri-player-row">' +
                                 '<div class="ri-player-info">' +
-                                '<span class="ri-player-name player-clickable" style="cursor:pointer;" data-player-id="' + (p.player_id || '') + '" data-player-name="' + safeName + '">' + p.name + mktNote + '</span>' +
+                                '<span class="ri-player-name player-clickable" style="cursor:pointer;" data-player-id="' + (p.player_id || '') + '" data-player-name="' + safeName + '">' + p.name + '</span>' +
                                 '<span class="ri-player-meta">' + metaParts.join(' · ') + '</span>' +
                                 '</div>' +
                                 '<div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">' +
