@@ -5793,6 +5793,83 @@ def api_portfolio_card():
                     "summary": summary, "matchup": matchup})
 
 
+def _portfolio_postseason(ctx, platform, league_id, season, viewer_rid, week):
+    """Postseason payload for one portfolio card (Priority 2).
+
+    Returns {} outside the playoffs or when the brackets do not
+    determine the viewer's state -- the card then renders exactly as a
+    regular-season card. Otherwise {kind, round, round_label, seed,
+    is_bye, placement, feeding_game}: bracket kind/round come from the
+    real winners/losers brackets (never client-side guessing), and a
+    bye team's feeding game carries the two teams playing this week
+    plus which of them advances into the bye team's path ("winner" in
+    the winners bracket; the LOSER drops down in the toilet bowl).
+    Feeding-game scores are filled in by the caller from the live
+    matchup rows it already built.
+    """
+    try:
+        settings = ctx.get("league_settings") or (ctx.get("league") or {}).get("settings") or {}
+        pws = int(settings.get("playoff_week_start") or 0)
+    except (TypeError, ValueError):
+        pws = 0
+    if not pws or not week or int(week) < pws:
+        return {}
+    try:
+        from dashboard_services.platform_api import get_bracket
+        resolved = ctx.get("resolved_league_id") or league_id
+        winners = get_bracket(platform, resolved, "winners", int(season)) or []
+        losers = get_bracket(platform, resolved, "losers", int(season)) or []
+    except Exception:
+        logger.debug("[portfolio-matchup] bracket load failed", exc_info=True)
+        return {}
+    if not winners and not losers:
+        return {}
+    rounds = sorted({
+        int(b.get("r")) for b in list(winners) + list(losers)
+        if isinstance(b, dict) and str(b.get("r") or "").isdigit()
+    })
+    if not rounds:
+        return {}
+    cur_round = rounds[min(max(0, int(week) - pws), len(rounds) - 1)]
+    try:
+        from utils.standings import postseason_card_info
+        info = postseason_card_info(winners, losers, viewer_rid, cur_round)
+    except Exception:
+        logger.debug("[portfolio-matchup] postseason info failed", exc_info=True)
+        return {}
+    if not info:
+        return {}
+    out = {
+        "kind": info.get("kind"),
+        "round": info.get("round"),
+        "round_label": info.get("round_label"),
+        "is_bye": bool(info.get("is_bye")),
+        "placement": info.get("placement"),
+        "seed": None,
+        "feeding_game": None,
+    }
+    try:
+        from dashboard_services.matchups import league_scores_seed_map
+        from utils.standings_divisions import div_map_for_ctx, division_records_for_ctx
+        _div = div_map_for_ctx(ctx)
+        _smap = league_scores_seed_map(
+            ctx.get("rosters"), div_by_rid=_div,
+            div_records=division_records_for_ctx(ctx)) or {}
+        _seed = _smap.get(str(viewer_rid))
+        if _seed:
+            out["seed"] = int(_seed)
+    except Exception:
+        pass
+    feed = info.get("feeding_match")
+    if info.get("is_bye") and isinstance(feed, dict):
+        out["feeding_game"] = {
+            "t1_rid": str(feed.get("t1")) if feed.get("t1") is not None else None,
+            "t2_rid": str(feed.get("t2")) if feed.get("t2") is not None else None,
+            "advances": info.get("feeding_advances") or "winner",
+        }
+    return out
+
+
 @user_pages_bp.route("/api/portfolio/matchup")
 def api_portfolio_matchup():
     """Live matchup score (your total vs opponent) for one My Leagues card.
@@ -5947,6 +6024,35 @@ def api_portfolio_matchup():
             _viewer_is_left = False
             break
     if not you:
+        # Playoff bye: no matchup of their own this week, but the card
+        # slot must still render -- with the FEEDING GAME (the teams
+        # playing this week, one of whom joins the bye team's path).
+        _po = _portfolio_postseason(
+            ctx, platform, league_id, season, viewer_rid, week)
+        _feed = (_po or {}).get("feeding_game") or {}
+        if _po and _po.get("is_bye") and (_feed.get("t1_rid") or _feed.get("t2_rid")):
+            _sides = {}
+            for _m in matchups:
+                for _side_key in ("left", "right"):
+                    _blk = _m.get(_side_key) or {}
+                    _brid = str(_blk.get("roster_id") or "")
+                    if _brid in (_feed.get("t1_rid"), _feed.get("t2_rid")):
+                        _pts = _blk.get("pts_total")
+                        _sides[_brid] = {
+                            "name": _blk.get("name") or "",
+                            "score": (round(float(_pts), 1)
+                                      if isinstance(_pts, (int, float)) else None),
+                        }
+            _feed_out = {
+                "advances": _feed.get("advances") or "winner",
+                "a": _sides.get(_feed.get("t1_rid") or "", {"name": "", "score": None}),
+                "b": _sides.get(_feed.get("t2_rid") or "", {"name": "", "score": None}),
+            }
+            return jsonify({
+                "live": False, "applicable": True, "bye": True,
+                "week": week, "status": "pre",
+                "postseason": {**_po, "feeding_game": _feed_out},
+            })
         return jsonify({
             "live": False, "applicable": False, "reason": "no_matchup",
             "debug": {"week": week, "viewer_rid": viewer_rid, "matchups": len(matchups)},
@@ -6064,6 +6170,14 @@ def api_portfolio_matchup():
         "result": matchup_result,
         "margin": margin,
     }
+    # Postseason identity of this matchup (bracket kind/round, seed,
+    # final placement): the card's banner strip, seed-instead-of-
+    # standing and final treatments all read it from here, so a toilet
+    # matchup is never again indistinguishable from a title matchup.
+    _po = _portfolio_postseason(
+        ctx, platform, league_id, season, viewer_rid, week)
+    if _po:
+        payload["postseason"] = _po
     if week != requested_week:
         # Tuesday rollover: the band above is last week's final, so attach
         # the current week's slice for the proj tile (see the rewrite note

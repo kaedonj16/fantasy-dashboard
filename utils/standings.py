@@ -1312,8 +1312,12 @@ def bracket_next_step(bracket, roster_id) -> Optional[Dict[str, Any]]:
 
     def _feeder(b, side):
         spec = b.get(f"{side}_from")
-        if isinstance(spec, dict) and spec.get("w") is not None:
-            return by_mid.get(str(spec.get("w")))
+        if isinstance(spec, dict):
+            # Winners brackets feed on {"w": match}; losers brackets
+            # also feed on {"l": match} (the loser drops down).
+            for key in ("w", "l"):
+                if spec.get(key) is not None:
+                    return by_mid.get(str(spec.get(key)))
         return None
 
     mine = [
@@ -1356,7 +1360,9 @@ def bracket_next_step(bracket, roster_id) -> Optional[Dict[str, Any]]:
                 continue
             for side in ("t1", "t2"):
                 spec = b.get(f"{side}_from")
-                if isinstance(spec, dict) and str(spec.get("w")) == first_mid:
+                if isinstance(spec, dict) and (
+                        str(spec.get("w")) == first_mid
+                        or str(spec.get("l")) == first_mid):
                     out["next_match"] = b
                     out["next_round"] = _round(b)
                     other = "t2" if side == "t1" else "t1"
@@ -1365,6 +1371,149 @@ def bracket_next_step(bracket, roster_id) -> Optional[Dict[str, Any]]:
                         out["next_winner_of"] = _feeder(b, other)
                     return out
     return out
+
+
+def postseason_card_info(winners, losers, roster_id, current_round_no=None):
+    """Postseason state for one team from the two brackets, for the
+    /portfolio league cards.
+
+    ``current_round_no`` is the bracket round being played this week
+    (derived by the caller from the week offset into the playoffs);
+    when None it defaults to each bracket's first round.
+
+    Returns None when neither bracket contains the team. Otherwise a
+    dict:
+
+    - ``kind``: "winners" or "losers" (toilet bowl).
+    - ``round`` / ``total_rounds`` / ``round_label``: the round the
+      team plays in this week (or enters in, on a bye).
+    - ``is_bye``: the team has no match in the current round; its
+      first match is a later round.
+    - ``feeding_match``: for a bye team, the current-round match that
+      feeds its first match (raw bracket dict); ``feeding_advances``
+      is "winner" or "loser" -- in the losers bracket the LOSER of the
+      feeding game drops into the bye team's path.
+    - ``placement``: "champion" / "runner_up" (winners final decided),
+      "toilet_champion" (the team LOST the losers final, i.e. last
+      place), or None.
+    - ``eliminated``: the team's last match is decided and it is not
+      a final placement above.
+    """
+    if roster_id is None:
+        return None
+    rid = str(roster_id)
+
+    def _round(b):
+        try:
+            return int(b.get("r"))
+        except (TypeError, ValueError):
+            return None
+
+    def _scan(bracket, kind):
+        matches = [b for b in (bracket or []) if isinstance(b, dict)]
+        if not matches:
+            return None
+        rounds = sorted({r for r in (_round(b) for b in matches) if r is not None})
+        if not rounds:
+            return None
+        by_mid = {}
+        for b in matches:
+            if b.get("m") is not None:
+                by_mid[str(b.get("m"))] = b
+
+        def _resolve(b, side):
+            v = b.get(side)
+            if v is not None:
+                return str(v)
+            spec = b.get(f"{side}_from")
+            if isinstance(spec, dict):
+                for key in ("w", "l"):
+                    if spec.get(key) is not None:
+                        feed = by_mid.get(str(spec.get(key)))
+                        if feed is not None and feed.get(key) is not None:
+                            return str(feed.get(key))
+            return None
+
+        mine = [b for b in matches
+                if rid in (_resolve(b, "t1"), _resolve(b, "t2"))]
+        if not mine:
+            return None
+        total = len(rounds)
+        cur = current_round_no if current_round_no in rounds else rounds[0]
+        info = {
+            "kind": kind, "round": cur, "total_rounds": total,
+            "round_label": bracket_round_name(cur, total),
+            "is_bye": False, "feeding_match": None,
+            "feeding_advances": None, "placement": None,
+            "eliminated": False,
+        }
+        # Final placement: the last round's lone match, decided.
+        final = bracket_final_match(matches)
+        if final is not None and _round(final) == rounds[-1]:
+            w = str(final.get("w")) if final.get("w") is not None else None
+            l = str(final.get("l")) if final.get("l") is not None else None
+            if kind == "winners":
+                if w == rid:
+                    info["placement"] = "champion"
+                elif l == rid:
+                    info["placement"] = "runner_up"
+            elif kind == "losers" and l == rid:
+                # Losing the toilet-bowl final is last place.
+                info["placement"] = "toilet_champion"
+            if info["placement"]:
+                info["round"] = rounds[-1]
+                info["round_label"] = bracket_round_name(rounds[-1], total)
+                return info
+        this_round = [b for b in mine if _round(b) == cur]
+        if this_round:
+            return info
+        first = min(mine, key=lambda b: (_round(b) is None, _round(b) or 0))
+        if (_round(first) or 0) > cur:
+            # Bye: the team's first match is later. Its other side's
+            # feeder match is the game to watch this round.
+            info["is_bye"] = True
+            info["round"] = _round(first)
+            info["round_label"] = bracket_round_name(_round(first), total)
+            step = bracket_next_step(matches, rid)
+            if step is not None and step.get("feeding_match") is not None:
+                feed = step["feeding_match"]
+                info["feeding_match"] = feed
+                side = "t2" if str(first.get("t1")) == rid else "t1"
+                spec = first.get(f"{side}_from") or {}
+                info["feeding_advances"] = (
+                    "loser" if isinstance(spec, dict) and spec.get("l") is not None
+                    else "winner")
+            return info
+        future = [b for b in mine if (_round(b) or 0) > cur]
+        if future:
+            # Won an earlier round; the next match is a later round
+            # (e.g. a two-week round still in its first week).
+            nxt = min(future, key=lambda b: _round(b) or 0)
+            info["round"] = _round(nxt)
+            info["round_label"] = bracket_round_name(_round(nxt), total)
+            return info
+        # Played in an earlier round and not in this one: out, unless a
+        # placement above already claimed the card.
+        info["eliminated"] = True
+        info["round"] = max(_round(b) for b in mine if _round(b) is not None)
+        info["round_label"] = bracket_round_name(info["round"], total)
+        return info
+
+    win_info = _scan(winners, "winners")
+    lose_info = _scan(losers, "losers")
+    # A team playing this week is in exactly one bracket's current
+    # round; prefer the live (non-bye, non-eliminated) read, winners
+    # first. A bye in the winners bracket outranks a stale losers read.
+    for cand in (win_info, lose_info):
+        if cand and not cand["is_bye"] and not cand["eliminated"]:
+            return cand
+    for cand in (win_info, lose_info):
+        if cand and cand["placement"]:
+            return cand
+    for cand in (win_info, lose_info):
+        if cand and cand["is_bye"]:
+            return cand
+    return win_info or lose_info
 
 
 def _infer_field(

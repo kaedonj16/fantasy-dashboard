@@ -44422,6 +44422,44 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
     el.textContent = (stale ? 'Last good data · Updated ' : 'Updated ') + new Date(stamp).toLocaleString();
     el.hidden = false;
   }
+  // Postseason banner strip (Priority 2), mirror of the server render
+  // in build_portfolio_body: navy + sky dot for playoffs, muted gray
+  // for the toilet bowl, gold accents on a bye, full treatments for
+  // the finals. The week lives only in the strip's top right (filled
+  // by renderMatchup, which owns the week).
+  function renderPoStrip(card, data) {
+    var strip = card.querySelector('[data-po-strip]');
+    var kind = data && data.postseason_kind;
+    var place = data && data.postseason_placement;
+    var show = !!(data && data.playoffs_started && kind && (place || data.playoff_alive !== false));
+    card.classList.toggle('pf-lg-po-bye', !!(show && data.postseason_is_bye && !place));
+    card.classList.toggle('pf-lg-po-champion', place === 'champion');
+    card.classList.toggle('pf-lg-po-runnerup', place === 'runner_up');
+    card.classList.toggle('pf-lg-po-toilet-champ', place === 'toilet_champion');
+    if (!show) { if (strip) strip.remove(); return; }
+    var rl = String(data.postseason_round_label || '');
+    var rlDisp = ({ 'Round 1': 'RD 1', 'Round 2': 'RD 2', 'Round 3': 'RD 3' })[rl] || rl.toUpperCase();
+    var txt, cls;
+    if (place === 'champion') { txt = 'Champion'; cls = ' is-champion'; }
+    else if (place === 'runner_up') { txt = 'Runner-Up'; cls = ' is-runnerup'; }
+    else if (place === 'toilet_champion') { txt = 'Last Place'; cls = ' is-toilet-champ'; }
+    else if (kind === 'losers') {
+      txt = data.postseason_is_bye ? 'TOILET BOWL · BYE' : 'TOILET BOWL · ' + rlDisp;
+      cls = ' is-toilet' + (data.postseason_is_bye ? ' is-bye' : '');
+    } else {
+      txt = data.postseason_is_bye ? 'PLAYOFFS · FIRST-ROUND BYE' : 'PLAYOFFS · ' + rlDisp;
+      cls = data.postseason_is_bye ? ' is-bye' : '';
+    }
+    if (!strip) {
+      strip = document.createElement('div');
+      strip.setAttribute('data-po-strip', '');
+      strip.innerHTML = '<span class="pf-lg-po-dot"></span><span data-po-strip-txt></span><span class="pf-lg-po-wk"></span>';
+      card.insertBefore(strip, card.firstChild);
+    }
+    strip.className = 'pf-lg-po-strip' + cls;
+    var txtEl = strip.querySelector('[data-po-strip-txt]');
+    if (txtEl && txtEl.textContent !== txt) txtEl.textContent = txt;
+  }
   function renderSummary(card, data) {
     if (!data) return false;
     var stats = card.querySelector('[data-summary-stats]');
@@ -44453,6 +44491,21 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
       var standingTxt = Number.isFinite(rankN2) && rankN2 > 0
         ? escapeHtml(rank) + '<small>' + ordSuffix(rankN2) + '</small> <small>/ ' + escapeHtml(teams) + '</small>'
         : escapeHtml(rank) + '/' + escapeHtml(teams);
+      // Postseason (Priority 2): the seed replaces the standing once
+      // the playoffs start; a final placement replaces the seed.
+      if (data.playoffs_started && data.postseason_kind) {
+        if (data.postseason_placement === 'champion') {
+          standingTxt = '1st Place'; stCls = ' pf-lg-po-place pf-lg-place-gold';
+        } else if (data.postseason_placement === 'runner_up') {
+          standingTxt = '2nd Place'; stCls = ' pf-lg-po-place';
+        } else if (data.postseason_placement === 'toilet_champion') {
+          standingTxt = 'Last Place'; stCls = ' pf-lg-po-place';
+        } else if (Number(data.playoff_seed) > 0) {
+          standingTxt = escapeHtml(data.playoff_seed) + ' Seed';
+          if (data.postseason_is_bye) stCls = ' pf-lg-seed-gold';
+        }
+      }
+      renderPoStrip(card, data);
       var statsHtml = '<span class="pf-lg-band-main"><span class="pf-lg-rec ' + recCls + '">' + escapeHtml(data.record == null ? '-' : data.record) + '</span>' +
         '<span class="pf-lg-streak">' + streakTxt + '</span></span>' +
         '<span class="pf-lg-band-side"><span title="Regular-season standings: wins, then points for"><span class="pf-lg-standing' + stCls + '">' + standingTxt + '</span></span></span>';
@@ -44474,7 +44527,8 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
       // Playoff mode: an eliminated team's card dims (the summary's
       // playoff fields drive the class; no odds stat is added here).
       card.classList.toggle('pf-lg-eliminated',
-        !!(data.playoffs_started && data.playoff_alive === false));
+        !!(data.playoffs_started && data.playoff_alive === false
+           && !data.postseason_placement));
       var stamp = data.last_successful_sync_at || data.refreshed_at;
       if (stamp) notePortfolioUpdated(stamp, data.stale);
       if (retry) retry.hidden = true;
@@ -44757,6 +44811,11 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
   function matchupHtml(data) {
     var you = data.you, opp = data.opp, status = data.status || 'pre';
     var label = status === 'in' ? 'Live · Wk ' + escapeHtml(data.week) : (status === 'final' ? 'Final · Wk ' + escapeHtml(data.week) : 'Wk ' + escapeHtml(data.week));
+    // Postseason cards: the week lives only in the banner strip, so
+    // the matchup line carries status + opponent and no week.
+    if (data.postseason) {
+      label = status === 'in' ? 'Live' : (status === 'final' ? 'Final' : '');
+    }
     var chance = null;
     if (opp && data.win_prob != null) chance = Math.max(0, Math.min(100, Math.round(Number(data.win_prob))));
     function side(team, opposite, isWin) {
@@ -44784,7 +44843,8 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
     }
     // Head line: week + opponent on the left (the only place the
     // opponent is named), your win chance on the right.
-    var headTxt = label + (opp ? ' · vs ' + escapeHtml(opp.name || 'Opp') : ' · Bye');
+    var headTxt = label ? label + (opp ? ' · vs ' + escapeHtml(opp.name || 'Opp') : ' · Bye')
+      : (opp ? 'vs ' + escapeHtml(opp.name || 'Opp') : 'Bye');
     var headWp = chance != null ? '<span class="pf-live-head-wp' + (chance < 50 ? ' is-low' : '') + '">' + chance + '% to win</span>' : '';
     var head = '<div class="pf-live-head">' + (status === 'in' ? '<span class="pf-live-dot"></span>' : '') + '<span class="pf-live-head-txt">' + headTxt + '</span>' + headWp + '</div>';
     var extra = '';
@@ -44847,6 +44907,39 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
     }
     if (data.applicable === false) {
       slot.hidden = true; slot.removeAttribute('aria-busy'); slot.dataset.matchupGood = 'false';
+      return true;
+    }
+    // Postseason strip upkeep + the bye feeding game. The strip's WK
+    // and (for finals) its "Won/Lost by X" banner text come from this
+    // payload: it is the one that owns the week and the margin.
+    var _poCard = slot.closest ? slot.closest('.pf-lg-card') : null;
+    var _poStrip = _poCard ? _poCard.querySelector('[data-po-strip]') : null;
+    if (_poStrip && data.postseason && data.week) {
+      var _wkEl = _poStrip.querySelector('.pf-lg-po-wk');
+      if (_wkEl) _wkEl.textContent = 'WK ' + data.week;
+      var _po = data.postseason;
+      if (_po.placement && data.status === 'final' && data.margin != null) {
+        var _txtEl = _poStrip.querySelector('[data-po-strip-txt]');
+        var _m = number(data.margin, 2);
+        if (_txtEl) {
+          if (_po.placement === 'champion') _txtEl.textContent = 'Champion · Won by ' + _m;
+          else if (_po.placement === 'runner_up') _txtEl.textContent = 'Runner-Up · Lost by ' + _m;
+          else if (_po.placement === 'toilet_champion') _txtEl.textContent = 'Last Place · Lost by ' + _m;
+        }
+      }
+    }
+    if (data.bye && data.postseason && data.postseason.feeding_game) {
+      var _fg = data.postseason.feeding_game;
+      var _fs = function (side) {
+        return '<div class="pf-live-side"><div class="pf-live-main"><span class="pf-live-you">'
+          + escapeHtml((side && side.name) || 'TBD') + '</span><span class="pf-live-score">'
+          + (side && side.score != null ? number(side.score, 1) : '-') + '</span></div></div>';
+      };
+      slot.innerHTML = '<div class="pf-live-head"><span class="pf-live-head-txt">Feeding game · '
+        + (_fg.advances === 'loser' ? 'Loser advances' : 'Winner advances') + '</span></div>'
+        + '<div class="pf-live-grid">' + _fs(_fg.a) + _fs(_fg.b) + '</div>';
+      slot.hidden = false; slot.removeAttribute('aria-busy');
+      slot.dataset.matchupGood = 'true'; slot._isLive = false;
       return true;
     }
     if (!data.live || !data.you) {
