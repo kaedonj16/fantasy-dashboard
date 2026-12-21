@@ -464,11 +464,19 @@ def test_settings_picker_markup_in_app_py():
 
 
 def test_settings_picker_css_uses_tokens():
+    # Joined segmented control (the .ls-tabs pattern): one filled shell,
+    # borderless options, the active option raised on --card.
+    shell = CSS.split("\n.settings-theme-options {")[1].split("}")[0]
+    assert "background: var(--card-soft)" in shell
+    assert "border-radius: var(--radius-sm)" in shell
+    assert "999px" not in shell
     block = CSS.split(".settings-theme-option {")[1].split("}")[0]
-    assert "border-radius: var(--radius-sm)" in block
+    assert "border: 0" in block
+    assert "border-radius: calc(var(--radius-sm) - 2px)" in block
     assert "999px" not in block
     active = CSS.split(".settings-theme-option.is-active {")[1].split("}")[0]
-    assert "var(--accent)" in active
+    assert "background: var(--card)" in active
+    assert "color: var(--text)" in active
     # The retired switch styles left with the switch markup.
     assert ".settings-switch" not in CSS
 

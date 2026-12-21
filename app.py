@@ -6921,38 +6921,47 @@ def build_nav(league_id: Optional[str], active: str, platform: str, season: int)
     )
 
     def _settings_menu(league_rows_html=""):
-        """The full signed-in settings menu: identity, League, Preferences,
-        Tools, Help, billing, Sign Out. ``league_rows_html`` carries the
+        """The full signed-in settings menu: identity, League (switcher,
+        Opening league, Link a league), Preferences, Tools, Help, then
+        Account (billing, Sign Out). ``league_rows_html`` carries the
         switcher (first) + Link a league on pages that build one."""
-        parts = [identity_html]
-        if league_rows_html:
-            parts.append("<div class='settings-menu-heading'>League</div>")
-            parts.append(league_rows_html)
         # Opening league: the default the league picker honors. It is a
-        # preference, so the row lives in Preferences with the other
-        # preference controls. The select is CSD-enhanced like every
-        # other site select; its options sync from /api/my-leagues
-        # whenever Settings opens (wired in app.js), so the menu stays
-        # cheap to render and only "Ask every time" is server-rendered.
+        # league choice, so the row lives in the League section under
+        # the switcher, and it shares the switcher's row template (icon
+        # slot, label, muted current value, chevron) instead of rendering
+        # as a boxed select. The select is CSD-enhanced like every other
+        # site select; its options sync from /api/my-leagues whenever
+        # Settings opens (wired in app.js), so the menu stays cheap to
+        # render and only "Ask every time" is server-rendered.
         opening_row_html = ""
         if session.get("account_id"):
             opening_row_html = (
                 "<div class='settings-opening-row'>"
-                "<label class='settings-menu-label' for='openingLeagueSelect'>Opening league</label>"
+                + _nav_icon("home", cls="settings-opening-icon")
+                + "<label class='settings-opening-label' for='openingLeagueSelect'>Opening league</label>"
                 "<select id='openingLeagueSelect' class='opening-league-select' "
                 "aria-label='Opening league'>"
                 "<option value=''>Ask every time</option>"
                 "</select></div>"
             )
+        parts = [identity_html]
+        if league_rows_html or opening_row_html:
+            parts.append("<div class='settings-menu-heading'>League</div>")
+            if league_rows_html:
+                parts.append(league_rows_html)
+            if opening_row_html:
+                parts.append(opening_row_html)
         parts.append("<div class='settings-menu-heading'>Preferences</div>")
         parts.append(notif_settings_row)
         parts.append(dark_mode_toggle_html)
-        if opening_row_html:
-            parts.append(opening_row_html)
         parts.append("<div class='settings-menu-heading'>Tools</div>")
         parts.append(refresh_row)
         parts.append("<div class='settings-menu-heading'>Help</div>")
         parts.append(help_tours_row)
+        # Billing and Sign Out are account actions, not Help: they get
+        # their own Account section instead of trailing the Help rows.
+        if billing_row_html or session.get("account_id") or session.get("viewer_username"):
+            parts.append("<div class='settings-menu-heading'>Account</div>")
         if billing_row_html:
             parts.append(billing_row_html)
         if session.get("account_id") or session.get("viewer_username"):

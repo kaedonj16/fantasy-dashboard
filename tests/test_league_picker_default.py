@@ -665,7 +665,7 @@ def _app_js_opening_block():
     return src[start:end]
 
 
-def test_settings_opening_row_lives_in_preferences(offline_client, monkeypatch):
+def test_settings_opening_row_lives_in_league_section(offline_client, monkeypatch):
     _index_setup(monkeypatch, _LEAGUES, None)
     _signed_in(offline_client)
     resp = offline_client.get("/")
@@ -676,12 +676,19 @@ def test_settings_opening_row_lives_in_preferences(offline_client, monkeypatch):
     assert "id='openingLeagueSelect'" in body
     assert "class='opening-league-select'" in body
     assert "<option value=''>Ask every time</option>" in body
-    # It sits inside the Preferences section (after its heading, before
-    # Tools), not up in the League section with the switcher.
+    # It sits inside the League section with the switcher (after its
+    # heading, before Preferences): it is a league choice, and it
+    # shares the switcher's row template.
+    league = body.index("settings-menu-heading'>League")
     prefs = body.index("settings-menu-heading'>Preferences")
-    tools = body.index("settings-menu-heading'>Tools")
     row = body.index("settings-opening-row")
-    assert prefs < row < tools
+    assert league < row < prefs
+    # Billing and Sign Out close the menu under an Account heading,
+    # not trailing the Help section.
+    help_at = body.index("settings-menu-heading'>Help")
+    account = body.index("settings-menu-heading'>Account")
+    assert help_at < account
+    assert account < body.index("settings-menu-logout")
 
 
 def test_opening_loader_is_not_gated_on_a_bubbling_click():
@@ -713,24 +720,39 @@ def test_opening_select_fit_matches_the_settings_menu():
 
     css = (Path(__file__).resolve().parent.parent / "static"
            / "dashboard.css").read_text()
-    # The row follows the menu's own rhythm: same 12px/16px padding as
-    # .settings-menu-item and the same hairline separator under it.
+    # The row shares the Switch league row template (.ls-toggle): same
+    # 13px/16px padding, one row, hairline separator under it.
     row_at = css.index(".settings-opening-row {")
     row_rule = css[row_at:css.index("}", row_at)]
-    assert "padding: 12px 16px" in row_rule
+    assert "padding: 13px 16px" in row_rule
+    assert "align-items: center" in row_rule
     assert "border-bottom: 0.5px solid var(--border)" in row_rule
-    # The select itself carries the site's standard select metrics
-    # (the .csd-trigger base), so the CSD trigger copies the same
-    # metrics every other select hands it (an unstyled select hands
-    # the trigger the UA defaults instead). It used to carry one-off
-    # metrics copied from the hidden native league-switcher select,
-    # so it rendered unlike every visible select on the site.
+    # The select is borderless and transparent, so the CSD trigger it
+    # hands its metrics to renders as just the muted current value +
+    # chevron at the row's right edge, exactly like the switcher row.
     sel_at = css.index(".opening-league-select {")
     sel_rule = css[sel_at:css.index("}", sel_at)]
     assert "width: 100%" in sel_rule
-    assert "padding: 6px 10px 6px 12px" in sel_rule
+    assert "padding: 0" in sel_rule
     assert "font-size: 13px" in sel_rule
-    assert "font-weight: 500" in sel_rule
-    assert "border: 1px solid var(--border)" in sel_rule
-    assert "border-radius: var(--radius)" in sel_rule
-    assert "background: var(--card-bg)" in sel_rule
+    assert "font-weight: 600" in sel_rule
+    assert "border: 0" in sel_rule
+    assert "background: transparent" in sel_rule
+    assert "color: var(--text-muted)" in sel_rule
+    trig_at = css.index(".settings-opening-row .csd-trigger {")
+    trig_rule = css[trig_at:css.index("}", trig_at)]
+    assert "background: transparent" in trig_rule
+    assert "border: 0" in trig_rule
+    assert "justify-content: flex-end" in trig_rule
+    val_at = css.index(".settings-opening-row .csd-value {")
+    val_rule = css[val_at:css.index("}", val_at)]
+    assert "color: var(--text-muted)" in val_rule
+    assert "font-weight: 600" in val_rule
+    # The row label is a real <label>, so the global label rule would
+    # paint it muted gray and small; the label rule pins the shared
+    # row-label look (15px/600 --text) explicitly.
+    lab_at = css.index(".settings-opening-label {")
+    lab_rule = css[lab_at:css.index("}", lab_at)]
+    assert "color: var(--text)" in lab_rule
+    assert "font-size: 15px" in lab_rule
+    assert "font-weight: 600" in lab_rule
