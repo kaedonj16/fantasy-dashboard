@@ -1,4 +1,4 @@
-"""Portfolio audit fixes (2026-12-20): shell timing + bounded embed, card
+"""Portfolio audit fixes (2026-12-20): shell timing + peek-only embed, card
 lanes 4, matchup-bundle SWR pin, Fleaflicker per-league circuit breaker,
 per-account card-resolution memo, pending-poll backoff, pull-to-refresh
 covering all cards, and ESPN-denial -> reconnect_required propagation."""
@@ -374,10 +374,100 @@ def test_portfolio_shell_logs_phase_timing(offline_client, monkeypatch, caplog):
         assert field in line
 
 
-def test_shell_embed_is_budget_bounded():
+def test_shell_embed_is_peek_only():
+    """The shell embed serves only already-cached Bye/Rooting payloads.
+
+    It used to run the embed compute on a budget thread; the budget
+    capped the shell's wait but not the abandoned thread's provider
+    work, which fed the thread starvation behind the 2026-12-20
+    insights_ms=7833 shell. The computes belong to the endpoints'
+    background kicks; the shell peeks the same caches they fill.
+    """
     source = (ROOT / "routes" / "user_pages_bp.py").read_text()
     shell = source.split("def page_portfolio():")[1].split(
         "def build_watchlist_page_body")[0]
-    assert "_run_with_budget(" in shell
-    assert "_PORTFOLIO_EMBED_BUDGET_S" in shell
-    assert "_pf_embed_payloads(_emb_base)" in shell
+    assert "_pf_light_cache_key()" in shell
+    assert "_bye_cache_get(_embed_key)" in shell
+    assert "_insights_cache_get(_embed_key)" in shell
+    assert "_pf_embed_payloads(" not in shell
+    assert "_compute_portfolio_bye(" not in shell
+    assert "_compute_portfolio_insights(" not in shell
+    assert "embed_state=" in shell
+
+
+def _timed_shell_summary():
+    from datetime import datetime, timezone
+    return {
+        "platform": "sleeper", "league_id": "L1", "season": 2026,
+        "name": "Timed League", "state": "ready",
+        "wins": 7, "losses": 4, "ties": 0, "record": "7-4", "rank": 2,
+        "total_teams": 12, "pf": 1234.5, "streak": ["W"],
+        "pos_user_rank": {"QB": 3, "RB": 5, "WR": 2, "TE": 8},
+        "pos_user_pctile": {"QB": 70.0, "RB": 55.0, "WR": 85.0, "TE": 30.0},
+        "all_players": {}, "total_value": 0.0, "offseason": False,
+        "urgency": 2.8, "team_name": "My Team",
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+def test_shell_embed_miss_computes_nothing_hit_embeds(
+        offline_client, monkeypatch, caplog):
+    import logging
+
+    import routes.user_pages_bp as pages
+
+    monkeypatch.setattr(pages, "get_nfl_state",
+                        lambda: {"season": 2026, "week": 15,
+                                 "season_type": "reg"})
+    monkeypatch.setattr(pages, "_games_scheduled_today",
+                        lambda season, week: False)
+    monkeypatch.setattr(
+        "dashboard_services.accounts.resolve_my_leagues",
+        lambda viewer_user_id, account_id, season, **k: (
+            [{"league_id": "L1", "platform": "sleeper", "season": 2026,
+              "name": "Timed League", "is_favorite": False}], 2026))
+    monkeypatch.setattr(
+        "dashboard_services.accounts.schedule_account_league_reconciliation",
+        lambda *a, **k: None)
+    monkeypatch.setattr(pages, "get_cached_summary",
+                        lambda *a: _timed_shell_summary())
+
+    def _boom(*a, **k):
+        raise AssertionError("embed compute ran on the shell")
+
+    monkeypatch.setattr(pages, "_compute_portfolio_bye", _boom)
+    monkeypatch.setattr(pages, "_compute_portfolio_insights", _boom)
+    monkeypatch.setattr(pages, "_pf_light_base", _boom)
+    monkeypatch.setattr(pages, "_pf_disk_get", lambda *a, **k: None)
+    monkeypatch.setattr(pages, "_pf_slate_ahead", lambda season, week: True)
+    pages._BYE_CACHE.clear()
+    pages._INSIGHTS_CACHE.clear()
+
+    def _shell_line():
+        lines = [r.getMessage() for r in caplog.records
+                 if r.getMessage().startswith("portfolio_shell")]
+        return lines[-1] if lines else ""
+
+    with offline_client.session_transaction() as sess:
+        sess["account_id"] = 7
+    try:
+        with caplog.at_level(logging.INFO, logger="routes.user_pages_bp"):
+            response = offline_client.get("/portfolio")
+        assert response.status_code == 200
+        assert "embed_state=miss" in _shell_line()
+        assert b"pf-bye-embedded" not in response.data
+
+        # A payload an endpoint compute already cached IS embedded,
+        # still without any compute on the shell.
+        pages._bye_cache_put((7, 2026, 15), {
+            "week": 16, "rows": [], "total_out": 0,
+            "scan": {"scanned": 1, "total": 1, "incomplete": False},
+        })
+        with caplog.at_level(logging.INFO, logger="routes.user_pages_bp"):
+            response = offline_client.get("/portfolio")
+        assert response.status_code == 200
+        assert "embed_state=embedded" in _shell_line()
+        assert b"pf-bye-embedded" in response.data
+    finally:
+        pages._BYE_CACHE.clear()
+        pages._INSIGHTS_CACHE.clear()
