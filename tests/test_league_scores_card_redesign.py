@@ -154,6 +154,12 @@ def test_ls_card_head_declutter_css():
     # Pills never wrap internally; the head row wraps instead, and the
     # first card clears the top of its view so its corners render.
     assert ".ls-card-head { display: flex; align-items: center; flex-wrap: wrap;" in css
+    # Cards sit on the white --card surface like every other card on the
+    # site (Kaedon, 2026-12-20: --card-soft #f8fafc blended into the
+    # #f4f6f8 page); the neutral bracket tag takes the soft fill instead
+    # so it keeps its contrast on the white card.
+    assert ".ls-card { background: var(--card);" in css
+    assert ".ls-tag { font-size: 11px; font-weight: 700; color: var(--text-muted); background: var(--card-soft);" in css
     assert ".ls-you-badge {" in css and "white-space: nowrap; }" in css
     assert ".ls-view .ls-list { padding-top: 4px; }" in css
     assert ".m-playoff-banner {" in css

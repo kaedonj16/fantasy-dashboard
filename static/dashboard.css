@@ -60494,7 +60494,7 @@ table.rz-bs-table.rz-bs-teamcmp tr.rz-bs-teamcmp-bar td:last-child { padding-lef
    the card's top border and corners were cropped by the container
    edge (Kaedon, 2026-12-19). */
 .ls-view .ls-list { padding-top: 4px; }
-.ls-card { background: var(--card-soft); border: 1px solid var(--border); border-radius: var(--radius-pill); padding: 10px 12px; }
+.ls-card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-pill); padding: 10px 12px; }
 .ls-card.is-you { border-color: var(--accent); }
 /* The head wraps as whole pills instead of squeezing: with Live, a
    bracket tag, GOTW and Your matchup on one card the old single row
@@ -60507,7 +60507,7 @@ table.rz-bs-table.rz-bs-teamcmp tr.rz-bs-teamcmp-bar td:last-child { padding-lef
 /* Bracket/context tag (Playoffs Rd 1, Toilet Bowl Rd 1, placement
    games): the ls-you-badge pill shape, neutral by default and accent
    for winners-bracket games. One shared class for every card. */
-.ls-tag { font-size: 11px; font-weight: 700; color: var(--text-muted); background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 2px 6px; white-space: nowrap; }
+.ls-tag { font-size: 11px; font-weight: 700; color: var(--text-muted); background: var(--card-soft); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 2px 6px; white-space: nowrap; }
 .ls-tag.is-playoff { color: var(--accent); background: var(--accent-soft); border-color: transparent; }
 /* GOTW / Div game pills inside League Scores cards reuse the slide
    classes (.m-gotw-badge / .div-badge); keep them on the card head's
