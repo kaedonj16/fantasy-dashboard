@@ -44321,15 +44321,15 @@ button:disabled {
     }
 }
 
-/* ScoreZone item inside the Weekly dropdown: red dot on light menu bg */
+/* ScoreZone item inside the Weekly dropdown: green live dot on light menu bg */
 .nav-pill-dropdown-item .rz-nav-dot {
-    background: #dc2626;
+    background: var(--dot-live);
     margin-right: 6px;
     display: inline-block;
     vertical-align: middle;
 }
 
-/* Live ScoreZone dropdown item (NFL game days): pulses red with a live dot */
+/* Live ScoreZone dropdown item (NFL game days): pulses green with a live dot */
 .nav-pill-dropdown-item .rz-nav-live {
     display: inline-flex;
     align-items: center;
@@ -44339,14 +44339,15 @@ button:disabled {
 
 @keyframes rz-nav-live-pulse {
     0%, 100% {
-        color: #dc2626;
+        color: var(--dot-live);
     }
     50% {
-        color: #f87171;
+        color: var(--dot-live);
+        opacity: .55;
     }
 }
 
-/* Weekly button pulses red on NFL game days (live games available) */
+/* Weekly button pulses green on NFL game days (live games available) */
 .nav-pill.nav-pill-scorezone-live {
     position: relative;
     animation: nav-scorezone-glow 2s ease-in-out infinite;
@@ -44354,16 +44355,17 @@ button:disabled {
 
 @keyframes nav-scorezone-glow {
     0%, 100% {
-        box-shadow: 0 0 0 0 rgba(220, 38, 38, 0);
+        box-shadow: 0 0 0 0 transparent;
     }
     50% {
-        box-shadow: 0 0 0 2px rgba(220, 38, 38, .35);
+        box-shadow: 0 0 0 2px color-mix(in srgb, var(--dot-live) 35%, transparent);
     }
 }
 
 /* ── BR ScoreZone page ────────────────────────────────────────────────────────── */
-/* Built on the site's design tokens so it reads as part of the app. Red is the
-   only ScoreZone-specific accent; everything else inherits the site theme. */
+/* Built on the site's design tokens so it reads as part of the app. Red stays
+   for negatives, TD and red-zone markers; live state is green site-wide via
+   --rz-live, and everything else inherits the site theme. */
 /* ScoreZone design tokens live on :root (not just .rz-page) because ScoreZone
    surfaces like the player-modal box-score sheet are appended to
    document.body, outside the page root. They alias the global theme vars so
@@ -44372,6 +44374,7 @@ button:disabled {
 .rz-page {
     --rz-red: #dc2626;
     --rz-red-soft: rgba(220, 38, 38, .10);
+    --rz-live-soft: color-mix(in srgb, var(--rz-live) 12%, transparent);
     --rz-green: var(--win);
     --rz-amber: var(--warning);
     --rz-bg: var(--bg-alt);
@@ -44608,7 +44611,7 @@ button:disabled {
     flex: 0 0 auto;
 }
 
-/* The identity dot is static/muted by default and only "lives" (red + pulse)
+/* The identity dot is static/muted by default and only "lives" (green + pulse)
    when games are actually in progress, so the page doesn't look live in the
    offseason. */
 .rz-brand-dot {
@@ -44619,8 +44622,8 @@ button:disabled {
 }
 
 .rz-brand-dot.is-live {
-    background: var(--rz-red);
-    box-shadow: 0 0 0 4px var(--rz-red-soft);
+    background: var(--rz-live);
+    box-shadow: 0 0 0 4px var(--rz-live-soft);
     animation: rz-pulse 1.6s ease-in-out infinite;
 }
 
@@ -44666,14 +44669,14 @@ button:disabled {
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    /* v3 look: no pink pill -- the pulsing dot + red text carry LIVE alone. */
+    /* v3 look: no pill fill -- the pulsing dot + green text carry LIVE alone. */
     background: transparent;
     border: 1px solid transparent;
     border-radius: var(--radius-pill);
     padding: 3px 11px;
     font-size: 11px;
     font-weight: 800;
-    color: var(--rz-red);
+    color: var(--rz-live);
     letter-spacing: .08em;
     text-transform: uppercase;
 }
@@ -45350,7 +45353,7 @@ button:disabled {
     width: 6px;
     height: 6px;
     border-radius: 50%;
-    background: var(--rz-red);
+    background: var(--rz-live);
     flex-shrink: 0;
     animation: rz-pulse 1.6s ease-in-out infinite;
 }
@@ -45421,9 +45424,9 @@ button:disabled {
     font-weight: 900;
     letter-spacing: .08em;
     text-transform: uppercase;
-    color: var(--rz-red);
-    background: var(--rz-red-soft);
-    border: 1px solid rgba(220, 38, 38, .25);
+    color: var(--rz-live);
+    background: var(--rz-live-soft);
+    border: 1px solid color-mix(in srgb, var(--dot-live) 25%, transparent);
     padding: 2px 5px;
     border-radius: var(--radius-sm);
 }
@@ -45686,8 +45689,8 @@ button:disabled {
     font-size: 11px;
     font-weight: 900;
     letter-spacing: .06em;
-    color: var(--rz-red);
-    background: var(--rz-red-soft);
+    color: var(--rz-live);
+    background: var(--rz-live-soft);
     padding: 2px 6px;
     border-radius: var(--radius-sm);
 }
@@ -46004,7 +46007,7 @@ button:disabled {
 }
 
 .rz-meta-game.live {
-    color: var(--rz-red);
+    color: var(--rz-live);
     font-weight: 700;
 }
 
@@ -46024,7 +46027,7 @@ button:disabled {
 }
 
 .rz-player-pts.live-pts {
-    color: var(--rz-red);
+    color: var(--rz-live);
 }
 
 /* ── Compact My Teams list (My Leagues) ─ */
@@ -46079,7 +46082,7 @@ button:disabled {
     font-weight: 800;
     letter-spacing: .06em;
     color: #fff;
-    background: var(--rz-red);
+    background: var(--rz-live);
     border-radius: var(--radius-sm);
     padding: 2px 5px;
 }
@@ -46094,7 +46097,7 @@ button:disabled {
 }
 .rz-mt-row:last-child { border-bottom: none; }
 .rz-mt-row:hover { background: var(--rz-hover); }
-.rz-mt-row.is-live { background: rgba(220, 38, 38, .04); }
+.rz-mt-row.is-live { background: color-mix(in srgb, var(--dot-live) 4%, transparent); }
 .rz-mt-name {
     flex: 1;
     min-width: 0;
@@ -46107,7 +46110,7 @@ button:disabled {
 .rz-mt-live {
     font-size: 11px;
     font-weight: 800;
-    color: var(--rz-red);
+    color: var(--rz-live);
     letter-spacing: .04em;
 }
 .rz-mt-final, .rz-mt-pre {
@@ -46127,7 +46130,7 @@ button:disabled {
     font-weight: 800;
     font-variant-numeric: tabular-nums;
 }
-.rz-mt-pts.live-pts { color: var(--rz-red); }
+.rz-mt-pts.live-pts { color: var(--rz-live); }
 .rz-mt-bench {
     border-top: 1px solid var(--rz-border);
     background: rgba(0,0,0,.02);
@@ -46209,9 +46212,9 @@ button:disabled {
 }
 
 .rz-mc-status.live {
-    background: var(--rz-red-soft);
-    color: var(--rz-red);
-    border: 1px solid rgba(220, 38, 38, .3);
+    background: var(--rz-live-soft);
+    color: var(--rz-live);
+    border: 1px solid color-mix(in srgb, var(--dot-live) 30%, transparent);
 }
 
 .rz-mc-status.final {
@@ -46485,8 +46488,8 @@ button:disabled {
     width: 7px;
     height: 7px;
     border-radius: 50%;
-    background: var(--rz-red);
-    box-shadow: 0 0 0 3px rgba(220, 38, 38, .18);
+    background: var(--rz-live);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--dot-live) 18%, transparent);
     animation: rz-pulse 1.8s ease-in-out infinite;
     flex-shrink: 0;
 }
@@ -47526,24 +47529,24 @@ a.rz-demo-link:hover {
     color: var(--text);
 }
 
-/* Live state: red glow only when games are actually live or imminent. */
+/* Live state: green glow only when games are actually live or imminent. */
 .weekly-rz-btn-live {
-    color: var(--rz-red, #dc2626);
-    border-color: rgba(220, 38, 38, .3);
-    background: rgba(220, 38, 38, .06);
+    color: var(--dot-live);
+    border-color: color-mix(in srgb, var(--dot-live) 30%, transparent);
+    background: color-mix(in srgb, var(--dot-live) 6%, transparent);
 }
 
 .weekly-rz-btn-live:hover {
-    background: rgba(220, 38, 38, .12);
-    border-color: rgba(220, 38, 38, .45);
-    color: var(--rz-red, #dc2626);
+    background: color-mix(in srgb, var(--dot-live) 12%, transparent);
+    border-color: color-mix(in srgb, var(--dot-live) 45%, transparent);
+    color: var(--dot-live);
 }
 
 .weekly-rz-btn-dot {
     width: 7px;
     height: 7px;
     border-radius: 50%;
-    background: var(--rz-red, #dc2626);
+    background: var(--dot-live);
     flex-shrink: 0;
 }
 
@@ -47891,7 +47894,7 @@ a.rz-demo-link:hover {
         color: inherit;
     }
     50% {
-        color: #dc2626;
+        color: var(--dot-live);
     }
 }
 
@@ -47936,8 +47939,8 @@ a.rz-demo-link:hover {
 }
 
 .rz-pm-status.live {
-    background: rgba(220, 38, 38, .12);
-    color: var(--rz-red);
+    background: var(--rz-live-soft);
+    color: var(--rz-live);
 }
 
 .rz-pm-status.final {
@@ -59868,9 +59871,9 @@ body:has(.home-hero) { background: var(--bg); color: var(--text); font-family: -
 .hp-rz .rz-player-name { font-size: 13px; font-weight: 700; color: var(--rz-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 2px; }
 .hp-rz .rz-player-meta { font-size: 11px; color: var(--rz-muted); display: flex; align-items: center; gap: 5px; }
 .hp-rz .rz-live-dot-sm { width: 8px; height: 8px; border-radius: 50%; background: var(--dot-live); flex-shrink: 0; }
-.hp-rz .rz-meta-game.live { color: var(--rz-red); font-weight: 700; }
+.hp-rz .rz-meta-game.live { color: var(--rz-live); font-weight: 700; }
 .hp-rz .rz-player-pts { font-size: 18px; font-weight: 900; color: var(--rz-text); min-width: 46px; text-align: right; flex-shrink: 0; line-height: 1; font-variant-numeric: tabular-nums; }
-.hp-rz .rz-player-pts.live-pts { color: var(--rz-red); }
+.hp-rz .rz-player-pts.live-pts { color: var(--rz-live); }
 /* Matchup chip: four tiers on the sched_rank_color ease scale (#1 = easiest). */
 /* Free tools band */
 .freeband { max-width: 1060px; margin: 0 auto 80px; padding: 0 20px; }
@@ -60492,7 +60495,7 @@ table.rz-bs-table.rz-bs-teamcmp tr.rz-bs-teamcmp-bar td:last-child { padding-lef
    pill is nowrap; the row wraps to a second line when it has to. */
 .ls-card-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 .ls-status { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--text-subtle); white-space: nowrap; }
-.ls-status.is-live { color: var(--loss); }
+.ls-status.is-live { color: var(--dot-live); }
 .ls-you-badge { font-size: 11px; font-weight: 700; color: var(--accent); background: var(--accent-soft); border-radius: var(--radius-sm); padding: 2px 6px; white-space: nowrap; }
 /* Bracket/context tag (Playoffs Rd 1, Toilet Bowl Rd 1, placement
    games): the ls-you-badge pill shape, neutral by default and accent
@@ -67383,14 +67386,14 @@ button.mb-fld-link {
 .path-root-why{margin-top:7px;font-size:12.5px;color:var(--text-muted)}
 .path-root-extra{margin-top:4px;font-size:12px;font-weight:600;color:var(--text-muted);font-variant-numeric:tabular-nums}
 
-/* Live game status (Root For rows + Your Matchup card): a static red
+/* Live game status (Root For rows + Your Matchup card): a static green
    dot marks a game in progress (no pulse animation, so nothing to
    disable for reduced motion); scores and yet-to-play counts ride the
    same muted tabular style as the root-for extras. */
 .path-live-line{margin-top:6px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;font-weight:600;color:var(--text-muted);font-variant-numeric:tabular-nums}
-.path-live-dot{flex:none;width:7px;height:7px;border-radius:50%;background:#dc2626;display:inline-block}
-.path-live-tag{font-size:10.5px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;color:#dc2626}
-.path-live-chip{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:#dc2626}
+.path-live-dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--dot-live);display:inline-block}
+.path-live-tag{font-size:10.5px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;color:var(--dot-live)}
+.path-live-chip{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--dot-live)}
 .path-final-chip{display:inline-flex;align-items:center;font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--text-muted)}
 .path-mu-liveproj{margin-top:2px;font-size:11.5px;font-weight:600;color:var(--text-muted);white-space:nowrap;font-variant-numeric:tabular-nums}
 .path-mu-yet{margin-top:1px;font-size:11.5px;font-weight:600;color:var(--text-muted);white-space:nowrap}

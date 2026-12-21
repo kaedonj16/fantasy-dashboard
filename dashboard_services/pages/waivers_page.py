@@ -196,8 +196,8 @@ def build_waivers_body(platform: str, season: int, league_id: str, ctx: dict) ->
 .wv-lab-rangeline.tap { cursor: pointer; }
 /* Live mode: final scores lock into the sim; in-progress players get a chip. */
 .wv-lab-locked { font-size: 13px; font-weight: 800; color: #059669; }
-.wv-lab-live-badge { background: #dc2626; color: #fff; border-radius: 6px; padding: 1px 6px; font-size: 11px; font-weight: 800; letter-spacing: .05em; margin-right: 6px; }
-.wv-lab-live-chip { background: #dc2626; color: #fff; border-radius: 6px; padding: 1px 6px; font-size: 11px; font-weight: 800; letter-spacing: .05em; margin-left: 6px; vertical-align: 2px; }
+.wv-lab-live-badge { background: var(--dot-live); color: #fff; border-radius: 6px; padding: 1px 6px; font-size: 11px; font-weight: 800; letter-spacing: .05em; margin-right: 6px; }
+.wv-lab-live-chip { background: var(--dot-live); color: #fff; border-radius: 6px; padding: 1px 6px; font-size: 11px; font-weight: 800; letter-spacing: .05em; margin-left: 6px; vertical-align: 2px; }
 .wv-lab-live-chip.final { background: #059669; }
 /* Mobile: the Lab goes full width with tight gutters. Page padding drops to
    12px and the bench sheet loses its 54px desktop indent. */

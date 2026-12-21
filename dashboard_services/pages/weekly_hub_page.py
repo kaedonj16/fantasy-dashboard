@@ -320,7 +320,7 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
     week_select_html = "".join(options)
 
     # In-season entry point to the live ScoreZone, sitting by the week selector.
-    # The button only glows red when games are actually live or imminent;
+    # The button only glows green when games are actually live or imminent;
     # otherwise it's a calm neutral link so it doesn't look live 24/7.
     _rz_btn_html = ""
     if not offseason_mode:
