@@ -537,6 +537,11 @@ def build_sim_state(ctx: dict, platform: str = "sleeper", use_cache: bool = True
     itself is never handed out and never carries a ``_mc_freeze``: callers
     receive a shallow copy (see _state_for_caller), because _ensure_freeze
     would otherwise pin a several-MB freeze inside the cache entry.
+
+    A None verdict is cached under the same signature and TTL: it is a pure
+    function of the signed inputs (rosters, settings, completed-game
+    strength, schedule, profile inputs), so a cached None is exactly as
+    fresh as a cached state.
     """
     if not use_cache:
         return _build_sim_state_impl(ctx, platform)
@@ -544,6 +549,13 @@ def build_sim_state(ctx: dict, platform: str = "sleeper", use_cache: bool = True
     now = time.time()
     hit = _SIM_STATE_CACHE.get(sig)
     if hit and (now - hit[0]) < _SIM_STATE_TTL:
+        # A cached None is a real verdict (season complete / no teams):
+        # it is a pure function of the same signed inputs, so it is
+        # exactly as fresh as a cached state. Before negative entries
+        # were stored, a playoff-run league — whose state is None for
+        # weeks — re-ran the full build on every call.
+        if hit[1] is None:
+            return None
         return _state_for_caller(sig, hit[1])
     state = _build_sim_state_impl(ctx, platform)
     if state is not None:
@@ -553,6 +565,9 @@ def build_sim_state(ctx: dict, platform: str = "sleeper", use_cache: bool = True
         _evict_sim_cache()
         _log_sim_state_store(sig)
         return _state_for_caller(sig, stored)
+    _sweep_expired_sim_caches(now)
+    _SIM_STATE_CACHE[sig] = (now, None)
+    _evict_sim_cache()
     return state
 
 
@@ -569,6 +584,8 @@ def peek_sim_state(ctx: dict, platform: str = "sleeper") -> Optional[dict]:
     sig = _ctx_signature(ctx, platform)
     hit = _SIM_STATE_CACHE.get(sig)
     if hit and (time.time() - hit[0]) < _SIM_STATE_TTL:
+        if hit[1] is None:
+            return None
         return _state_for_caller(sig, hit[1])
     return None
 
@@ -617,13 +634,43 @@ def _build_sim_state_impl(ctx: dict, platform: str = "sleeper") -> Optional[dict
             if rid is not None:
                 division_map[int(rid)] = div
 
-    season_ppg_map, pos_map = build_ppg_map(ctx)
-    roster_positions = ctx.get("roster_positions") or []
-    raw_ss           = ctx.get("raw_scoring_settings") or {}
-
     team_stats = ctx.get("team_stats")
     has_games = team_stats_have_played_games(team_stats)
     roster_map = ctx.get("roster_map") or {}
+
+    teams = None
+    completed_weeks = remaining_weeks = None
+    hist_avg_by_rid: dict = {}
+    hist_std_by_rid: dict = {}
+    if has_games:
+        teams = _build_teams(team_stats, roster_map)
+        if not teams:
+            return None
+        completed_weeks, remaining_weeks = _regular_season_progress(
+            teams, playoff_week_start, current_week=current_week,
+        )
+        if not remaining_weeks and completed_weeks:
+            # Season complete — no simulation. Decided BEFORE
+            # build_ppg_map: this verdict used to be reached only
+            # after that call's live Sleeper projection fetch and
+            # player_values sweep, and because build_sim_state cached
+            # only non-None states, every caller re-paid the full
+            # build on every dashboard render for the whole playoff
+            # run (2026-12-20 production: ~1–2.5s per call, two
+            # sim-state callers per render, dashboard body_ms ~10.5s).
+            return None  # season complete — no simulation
+        # In-season: per-week mean blends that week's projection with the
+        # team's season-to-date average (captured here BEFORE any mutation)
+        # and realized weekly std. Each roster's own games-played count
+        # drives how much weight its actual scoring gets vs. the projection
+        # prior (see _strength_weights_for_teams) — the per-week profiles
+        # apply the blend themselves.
+        hist_avg_by_rid = {t["roster_id"]: float(t["avg"]) for t in teams}
+        hist_std_by_rid = {t["roster_id"]: float(t["std"]) for t in teams}
+
+    season_ppg_map, pos_map = build_ppg_map(ctx)
+    roster_positions = ctx.get("roster_positions") or []
+    raw_ss           = ctx.get("raw_scoring_settings") or {}
 
     if not has_games:
         # Preseason / offseason / Week-1 seed: project from rosters. Every
@@ -636,23 +683,6 @@ def _build_sim_state_impl(ctx: dict, platform: str = "sleeper") -> Optional[dict
         remaining_weeks = list(range(1, playoff_week_start))
         hist_avg_by_rid = {t["roster_id"]: 0.0 for t in teams}
         hist_std_by_rid = {t["roster_id"]: 0.0 for t in teams}
-    else:
-        teams = _build_teams(team_stats, roster_map)
-        if not teams:
-            return None
-        completed_weeks, remaining_weeks = _regular_season_progress(
-            teams, playoff_week_start, current_week=current_week,
-        )
-        if not remaining_weeks and completed_weeks:
-            return None  # season complete — no simulation
-        # In-season: per-week mean blends that week's projection with the
-        # team's season-to-date average (captured here BEFORE any mutation)
-        # and realized weekly std. Each roster's own games-played count
-        # drives how much weight its actual scoring gets vs. the projection
-        # prior (see _strength_weights_for_teams) — the per-week profiles
-        # apply the blend themselves.
-        hist_avg_by_rid = {t["roster_id"]: float(t["avg"]) for t in teams}
-        hist_std_by_rid = {t["roster_id"]: float(t["std"]) for t in teams}
 
     strength_weights_by_rid = _strength_weights_for_teams(teams)
     if not has_games:

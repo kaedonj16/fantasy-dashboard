@@ -333,16 +333,16 @@ def _portfolio_swr_ttl_s(season, week):
     return _PORTFOLIO_SWR_GAME_DAY_TTL_S if game_day else _PORTFOLIO_SWR_TTL_S
 
 
-# Budget for the shell's first-paint insights embed (Bye Watch / Rooting
-# Guide payloads). Warm, the embed is cache reads and lands in well under
-# a second; cold, its light-resolver compute reads the provider layer and
-# can stall for many seconds -- during the 2026-12-20 cold-rebuild storm
-# whole /portfolio shells took 42-93s while sibling builds saturated the
-# box. The embed is an optimization, never a requirement: the Bye Watch
-# and Rooting Guide endpoints serve the same payloads and kick their own
-# background computes, so past this budget the shell renders without the
-# embed and the client hydrates those two cards from the endpoints.
-_PORTFOLIO_EMBED_BUDGET_S = 2.5
+# The shell's first-paint insights embed (Bye Watch / Rooting Guide
+# payloads) is PEEK-ONLY: it serves a payload only when an earlier
+# compute already cached it (memory or disk tier) and never runs the
+# compute itself, not even on a budget thread -- a budget caps the
+# shell's wait, not the abandoned thread's provider work, and on
+# 2026-12-20 that leftover work fed the thread starvation that pushed
+# insights_ms to 7.8s. The embed is an optimization, never a
+# requirement: on a peek miss the Bye Watch and Rooting Guide endpoints
+# serve the same payloads and own the computes (stale-while-revalidate
+# plus bounded background kicks). See the embed block in page_portfolio.
 
 # Budget for the shell's holdings compute (see _pf_holdings_compute).
 # The aggregation is ~50ms of dict work; what can stall is a cold
@@ -1006,25 +1006,45 @@ def page_portfolio():
     # zero first-load API calls. The endpoints stay as the
     # refresh/fallback path (live points, post-kickoff byes rollover).
     _embed_bye = _embed_rooting = None
+    _embed_state = "off"
     if current_week and (nfl_state.get("season_type") in ("reg", "post")):
-        def _embed_work():
-            _emb_base = _pf_light_base(
-                identity={"viewer_username": viewer_username,
-                          "viewer_user_id": viewer_user_id,
-                          "account_id": account_id},
-                league_inputs=league_inputs or [],
-                season=season, week=current_week)
-            if _emb_base is None:
-                return (None, None)
-            return _pf_embed_payloads(_emb_base)
-
-        # Bounded (see _PORTFOLIO_EMBED_BUDGET_S): a cold embed compute
-        # must never hold the shell hostage. Past the budget the shell
-        # renders without the embedded payloads; the abandoned thread's
-        # cache writes still land for the Bye Watch / Rooting Guide
-        # endpoints, which are the client's fallback for these two cards.
-        _embed_bye, _embed_rooting = _run_with_budget(
-            _embed_work, _PORTFOLIO_EMBED_BUDGET_S, (None, None))
+        # Peek-only embed: serve a payload ONLY when an earlier compute
+        # already cached it — the exact cache reads _pf_embed_payloads
+        # performs before its compute fallback (memory tier, then the
+        # disk tier, same TTLs, same scanned>0 gate for Bye Watch).
+        # The compute itself no longer runs on the shell, not even on a
+        # budget thread: on the 2026-12-20 slate the budgeted compute's
+        # abandoned threads kept burning CPU on provider work after
+        # the shell stopped waiting, and the shell's wall time inside
+        # insights_ms reached 7.8s while its named sub-phases summed
+        # to ~2.6s — the difference was thread starvation the embed's
+        # own leftovers fed. On a peek miss the two cards hydrate from
+        # /api/portfolio-bye and /api/portfolio-insights, which own
+        # the computes (stale-while-revalidate plus bounded background
+        # kicks) exactly as they did on a budget timeout.
+        _embed_state = "miss"
+        _embed_key = _pf_light_cache_key()
+        if _embed_key is not None:
+            _embed_bye = _bye_cache_get(_embed_key)
+            if _embed_bye is None:
+                _disk_bye = _pf_disk_get("bye", _embed_key, _BYE_TTL)
+                if _disk_bye is not None:
+                    _embed_bye, _bye_age = _disk_bye
+                    _bye_cache_put(_embed_key, _embed_bye, age_s=_bye_age)
+            if _embed_bye is not None and \
+                    (_embed_bye.get("scan") or {}).get("scanned", 0) == 0:
+                _embed_bye = None
+            if _pf_slate_ahead(season, current_week):
+                _embed_rooting = _insights_cache_get(_embed_key)
+                if _embed_rooting is None:
+                    _disk_ins = _pf_disk_get(
+                        "insights", _embed_key, _INSIGHTS_DISK_FRESH_S)
+                    if _disk_ins is not None:
+                        _embed_rooting, _ins_age = _disk_ins
+                        _insights_cache_put(
+                            _embed_key, _embed_rooting, age_s=_ins_age)
+            if _embed_bye is not None or _embed_rooting is not None:
+                _embed_state = "embedded"
 
     body = build_portfolio_body(
         portfolio_signed_in_label(),
@@ -1062,14 +1082,15 @@ def page_portfolio():
     _shell_t_end = time.monotonic()
     logger.info(
         "portfolio_shell account=%s leagues=%d resolver_ms=%d summaries_ms=%d "
-        "insights_ms=%d render_ms=%d total_ms=%d holdings_ms=%d holdings_state=%s",
+        "insights_ms=%d render_ms=%d total_ms=%d holdings_ms=%d holdings_state=%s "
+        "embed_state=%s",
         account_id, num_leagues,
         round((_shell_t_resolver - _shell_t0) * 1000),
         round((_shell_t_summaries - _shell_t_resolver) * 1000),
         round((_shell_t_insights - _shell_t_summaries) * 1000),
         round((_shell_t_end - _shell_t_insights) * 1000),
         round((_shell_t_end - _shell_t0) * 1000),
-        _holdings_ms, _holdings_state,
+        _holdings_ms, _holdings_state, _embed_state,
     )
     return _rendered
 
