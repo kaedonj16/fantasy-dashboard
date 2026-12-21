@@ -52578,10 +52578,10 @@ def build_portfolio_body(
         "color:var(--text-muted);background:var(--row);border:1px solid var(--grid);border-radius:10px;"
         "padding:7px 12px;cursor:pointer;white-space:nowrap;}"
         ".pf-notif-btn:hover{color:var(--accent);border-color:var(--accent);}"
-        ".pf-stat-bar{display:grid;grid-template-columns:repeat(3,1fr);"
+        ".pf-stat-bar{display:grid;grid-template-columns:repeat(3,1fr);align-items:center;"
         "border-top:1px solid var(--grid);border-bottom:1px solid var(--grid);}"
         ".pf-stat-bar--4{grid-template-columns:repeat(4,1fr);}"
-        ".pf-stat{padding:13px 10px 11px;text-align:center;min-width:0;"
+        ".pf-stat{padding:13px 10px 11px;text-align:center;min-width:0;justify-content:center;"
         "display:flex;flex-direction:column;align-items:center;}"
         ".pf-stat+.pf-stat{border-left:1px solid var(--grid);}"
         # One shared cell template for ALL five cells (2026-12-16 fix):
@@ -53024,7 +53024,7 @@ def build_portfolio_body(
         # scrolls internally so it never dictates page height. On
         # mobile the rail (first in DOM) becomes a horizontal swipe row
         # of move cards directly under the Overview card.
-        ".pf-layout{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);grid-template-areas:'main rail';gap:14px;align-items:start;margin-bottom:14px;}"
+        ".pf-layout{display:grid;grid-template-columns:minmax(0,1fr) 296px;grid-template-areas:'main rail';gap:14px;align-items:start;margin-bottom:14px;}"
         ".pf-layout-main{grid-area:main;min-width:0;}"
         ".pf-layout-rail{grid-area:rail;min-width:0;position:sticky;top:12px;}"
         ".pf-rail-card{margin-bottom:0;}"
@@ -53050,7 +53050,7 @@ def build_portfolio_body(
         "}"
         ".pf-stat-bar--5{grid-template-columns:repeat(5,1fr);}"
         ".pf-stat-bar--4{grid-template-columns:repeat(4,1fr);}"
-        ".pf-stat-btn{background:none;border:0;padding:13px 10px 11px;cursor:pointer;text-align:center;font:inherit;color:inherit;display:flex;flex-direction:column;align-items:center;gap:0;border-radius:8px;transition:background .12s;}"
+        ".pf-stat-btn{background:none;border:0;padding:13px 10px 11px;cursor:pointer;text-align:center;font:inherit;color:inherit;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;border-radius:8px;transition:background .12s;}"
         ".pf-stat-btn .pf-stat-val{color:var(--accent);}"
         ".pf-stat-btn .pf-stat-label::after{content:'\\25BE';margin-left:5px;color:var(--accent);font-size:10px;}"
         ".pf-stat-btn[aria-expanded='true'] .pf-stat-label::after{content:'\\25B4';}"
@@ -54067,8 +54067,8 @@ def build_portfolio_body(
 
     league_card = (
         "<style>"
-        ".pf-lg-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:10px;}"
-        "@media(max-width:980px){.pf-lg-grid{grid-template-columns:repeat(2,minmax(0,1fr));}}"
+        ".pf-lg-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:10px;}"
+        "@media(max-width:760px){.pf-lg-grid{grid-template-columns:minmax(0,1fr);}}"
         ".pf-lg-card{background:var(--card);border:1px solid var(--border);border-radius:12px;"
         "padding:10px 12px;display:flex;flex-direction:column;gap:7px;min-width:0;max-width:100%;"
         "overflow:hidden;box-sizing:border-box;box-shadow:0 1px 3px rgba(18,45,75,.07);}"
@@ -54164,10 +54164,10 @@ def build_portfolio_body(
         "margin:1px -12px 0;padding:10px 12px;background:#e8f0f7;}"
         ":root[data-theme='dark'] .pf-lg-stats{background:#0b1d31;}"
         ".pf-lg-rec{font-size:50px;font-weight:900;line-height:1;letter-spacing:-.02em;"
-        "font-variant-numeric:tabular-nums;color:var(--text);}"
+        "font-variant-numeric:tabular-nums;color:var(--text);white-space:nowrap;}"
         ".pf-lg-band-main{display:flex;flex-direction:column;gap:3px;min-width:0;}"
         ".pf-lg-band-side{display:flex;flex-direction:column;gap:3px;min-width:0;text-align:right;}"
-        ".pf-lg-standing{font-size:26px;font-weight:800;line-height:1.1;color:var(--text-muted);}"
+        ".pf-lg-standing{font-size:26px;font-weight:800;line-height:1.1;color:var(--text-muted);white-space:nowrap;}"
         ".pf-lg-standing small{font-size:.72em;font-weight:700;color:var(--text-subtle);}"
         ".pf-lg-v--top{color:var(--win);}"
         ".pf-lg-v--weak{color:var(--loss);}"
