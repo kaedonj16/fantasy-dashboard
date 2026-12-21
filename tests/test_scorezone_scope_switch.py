@@ -623,3 +623,72 @@ def test_filter_panel_has_rostered_players_not_matchups_or_fantasy_teams():
     assert "fpRow(_scope === 'user' ? 'League' : 'Team', 'team'" not in src
     assert "function _teamOptions(" not in src
     assert "function _nflOptions(" not in src
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not available")
+def test_my_leagues_stream_merges_games_first_wins_node():
+    """Streamed My Leagues state must retain each slice's ``games`` rows.
+
+    The server slices carry ``games`` with the server-computed
+    ``field_position_reliable`` the field board hard-requires; the client
+    stream used to drop them (``_emptyUserState`` had no ``games`` and
+    ``_mergeLeagueSlice`` never merged them), so ``_nflGameInfo`` fabricated
+    a row without that flag and the field view never rendered in My Leagues.
+    Runs the real extracted functions in node: empty state initializes
+    ``games``, merging keeps the first slice's row per game_id, and a base
+    without ``games`` (restored cache) gets one created.
+    """
+    empty_fn = _fn("_emptyUserState")
+    merge_fn = _fn("_mergeLeagueSlice")
+    assert "games: {}" in empty_fn
+    assert "s.games" in merge_fn
+    harness = (
+        "var _state = { week: 16, season: 2026, platform: 'sleeper',"
+        " league_id: '1', games_today: true };\n"
+        + empty_fn
+        + "\n"
+        + merge_fn
+        + r"""
+function slice(games) {
+  return { matchups: [], rosters: [], users: [], leagues: [],
+    player_info: {}, scoring_by_league: {}, pid_league: {},
+    pbp_by_game: {}, scoring: {}, games: games };
+}
+var base = _emptyUserState();
+var emptyHasGames = !!base.games && Object.keys(base.games).length === 0;
+_mergeLeagueSlice(base, slice({
+  g1: { game_id: 'g1', away: 'BUF', home: 'KC', field_position_reliable: true }
+}));
+_mergeLeagueSlice(base, slice({
+  g1: { game_id: 'g1', away: 'BUF', home: 'KC', field_position_reliable: false },
+  g2: { game_id: 'g2', away: 'DAL', home: 'PHI', field_position_reliable: true }
+}));
+var legacy = { matchups: [], rosters: [], users: [], leagues: [],
+  player_info: {}, scoring_by_league: {}, pid_league: {},
+  scoring: {}, viewer_roster_ids: [] };
+_mergeLeagueSlice(legacy, slice({
+  g9: { game_id: 'g9', away: 'GB', home: 'CHI', field_position_reliable: true }
+}));
+process.stdout.write(JSON.stringify({
+  emptyHasGames: emptyHasGames,
+  g1Reliable: base.games.g1 && base.games.g1.field_position_reliable,
+  g2Reliable: base.games.g2 && base.games.g2.field_position_reliable,
+  gameIds: Object.keys(base.games).sort(),
+  legacyG9Reliable: legacy.games && legacy.games.g9
+    && legacy.games.g9.field_position_reliable
+}));
+"""
+    )
+    proc = subprocess.run(
+        ["node", "-e", harness],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    out = json.loads(proc.stdout)
+    assert out["emptyHasGames"] is True
+    # First slice wins: the later slice's false must not overwrite g1.
+    assert out["g1Reliable"] is True
+    assert out["g2Reliable"] is True
+    assert out["gameIds"] == ["g1", "g2"]
+    assert out["legacyG9Reliable"] is True
