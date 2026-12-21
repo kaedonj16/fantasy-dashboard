@@ -10,6 +10,12 @@ snapshot-age gate on load, on visibility resume, and on bfcache
 restore. Not-live and every probe failure keep the old behaviour
 exactly. Home has no league, so its resume gate uses the games-only
 ``live_only=1`` variant of the same probe.
+
+Live floor (added later on 2026-12-20): the bypass lowers the gate to
+LIVE_REFRESH_MS (3 minutes), never to zero -- a snapshot younger than
+that stands down on load, and a measured absence shorter than that
+stands down on resume, so quick desktop tab hops never refresh even
+while games are live all day.
 """
 from __future__ import annotations
 
@@ -192,9 +198,12 @@ def test_client_live_probe_pins():
     assert "'/api/league-freshness?live_only=1'" in src
     assert "var LIVE_PROBE_CACHE_MS = 60 * 1000;" in src
     assert "brLiveCtx:" in src
-    # The bypass only lifts the snapshot-age gate, via the allowLive arm.
+    # The bypass only lowers the snapshot-age gate, via the allowLive arm:
+    # to the LIVE_REFRESH_MS floor, never to zero (2026-12-20 tab-return fix).
     assert "function autoRevalidateEligible(allowLive)" in src
-    assert "if (!allowLive && Date.now() - ts < AWAY_REFRESH_MS) return false;" in src
+    assert "var LIVE_REFRESH_MS = 3 * 60 * 1000;" in src
+    assert "if (Date.now() - ts < (allowLive ? LIVE_REFRESH_MS : AWAY_REFRESH_MS)) return false;" in src
+    assert "if (awayMs !== null && awayMs < LIVE_REFRESH_MS) return;" in src
     assert "opts.livePassed" in src
     # Server: cached sources only, opt-in on the probe.
     assert "def _live_context(" in APP_PY
@@ -286,6 +295,55 @@ def test_load_live_bypass_behavior_node():
   liveFlag = true;
   await window.brMaybeAutoRevalidate();
   if (postCount !== 1 || getCount !== 1 || swapCount !== 1) process.exit(3);
+  process.exit(0);
+})().catch(function(e){ console.error(e); process.exit(4); });
+"""
+    _run_node(harness)
+
+
+@pytest.mark.skipif(os.environ.get("SKIP_NODE") == "1", reason="node skipped")
+def test_load_live_snapshot_under_floor_stands_down_node():
+    """Live bypass, load path: a snapshot only 1 minute old is under the
+    LIVE_REFRESH_MS floor, so even a live answer runs no pass."""
+    import shutil
+
+    if shutil.which("node") is None:
+        pytest.skip("Node.js not available")
+    src = _freshness_iife()
+    harness = _NODE_HEAD + src + r"""
+(async function(){
+  liveFlag = true;
+  root.dataset.cacheTs = String(fakeNow - 60000);
+  await window.brMaybeAutoRevalidate();
+  if (postCount !== 0 || getCount !== 0) process.exit(2);
+  process.exit(0);
+})().catch(function(e){ console.error(e); process.exit(3); });
+"""
+    _run_node(harness)
+
+
+@pytest.mark.skipif(os.environ.get("SKIP_NODE") == "1", reason="node skipped")
+def test_resume_quick_tab_hop_live_no_refresh_node():
+    """Live bypass, resume path: a 1-minute absence is a quick tab hop,
+    under the LIVE_REFRESH_MS away floor, so a live answer still
+    refreshes nothing even on a 10-minute-old snapshot."""
+    import shutil
+
+    if shutil.which("node") is None:
+        pytest.skip("Node.js not available")
+    src = _freshness_iife()
+    harness = _NODE_HEAD + src + r"""
+function wait(ms){ return new Promise(function(resolve){ realSetTimeout(resolve, ms); }); }
+function vis(state){
+  document.visibilityState = state;
+  if (docListeners['visibilitychange']) docListeners['visibilitychange']();
+}
+(async function(){
+  if (typeof docListeners['visibilitychange'] !== 'function') process.exit(2);
+  liveFlag = true;
+  vis('hidden'); fakeNow += 60000; vis('visible');
+  await wait(40);
+  if (postCount !== 0 || getCount !== 0 || swapCount !== 0) process.exit(3);
   process.exit(0);
 })().catch(function(e){ console.error(e); process.exit(4); });
 """

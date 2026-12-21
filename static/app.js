@@ -7257,7 +7257,18 @@ function showLoginGate(target, opts) {
   // not-live answer, and every probe failure, keeps the gate exactly
   // as it was; the bypass only ever ADDS a refresh the gate would
   // have skipped, on a snapshot that exists at all.
+  //
+  // Live floor (Kaedon, 2026-12-20, later that day): the bypass lowers
+  // the gate to LIVE_REFRESH_MS, never to zero. On a live Sunday the
+  // probe answers live all day, so with no floor every desktop tab
+  // switch back (visibility resume, however brief) fired a full
+  // refresh with its modal. A live refresh now still needs a snapshot
+  // at least LIVE_REFRESH_MS old (the eligible check below) and, on
+  // the resume path, an absence of at least LIVE_REFRESH_MS (the
+  // resume gate below): quick tab hops never refresh, live data is
+  // at most a few minutes stale instead of fifteen.
   var AWAY_REFRESH_MS = 15 * 60 * 1000;
+  var LIVE_REFRESH_MS = 3 * 60 * 1000;
 
   function autoRevalidateEligible(allowLive) {
     if (doRefresh._busy) return false;             // a manual/auto refresh is already running
@@ -7271,7 +7282,7 @@ function showLoginGate(target, opts) {
     if (parts.length < 3) return false;
     var ts = normalizeTimestamp(cacheTs());
     if (!ts) return false;
-    if (!allowLive && Date.now() - ts < AWAY_REFRESH_MS) return false;  // snapshot younger than the away gate: fresh enough already
+    if (Date.now() - ts < (allowLive ? LIVE_REFRESH_MS : AWAY_REFRESH_MS)) return false;  // snapshot younger than the gate (live floor when the bypass is armed): fresh enough already
     // Past seasons are frozen; only the current season's data still changes.
     var season = parseInt(root.dataset.season || '0', 10);
     if (season && season < new Date().getFullYear()) return false;
@@ -7521,6 +7532,12 @@ function showLoginGate(target, opts) {
   // alone.
   function resumeGateCheck(awayMs, gatePassed) {
     if (gatePassed) { autoRevalidate(); homeResumeRefresh(); return; }
+    // Live floor: a measured absence shorter than LIVE_REFRESH_MS is a
+    // quick tab hop, not a return -- resume as-is without even probing,
+    // however live the games are. (awayMs is null only on the bfcache
+    // path, which passes gatePassed in that case, so a null here keeps
+    // the pre-existing probe behaviour.)
+    if (awayMs !== null && awayMs < LIVE_REFRESH_MS) return;
     var onHome = location.pathname === '/';
     var parts = location.pathname.split('/').filter(Boolean);
     var probe = onHome ? probeHomeLiveContext()
