@@ -54009,7 +54009,10 @@ def build_portfolio_body(
                 _po_final_cls = " pf-lg-po-toilet-champ"
             elif _po_kind == "losers":
                 _strip_txt = "TOILET BOWL \u00b7 BYE" if _po_bye else f"TOILET BOWL \u00b7 {_rl_disp}"
-                _strip_cls = " is-toilet" + (" is-bye" if _po_bye else "")
+                # The gold bye accents are the WINNERS-bracket bye
+                # treatment only; a toilet-bowl bye keeps the plain
+                # muted strip (Kaedon, 2026-12-21).
+                _strip_cls = " is-toilet"
             else:
                 _strip_txt = ("PLAYOFFS \u00b7 FIRST-ROUND BYE" if _po_bye
                               else f"PLAYOFFS \u00b7 {_rl_disp}")
@@ -54053,7 +54056,8 @@ def build_portfolio_body(
                     "<span class='pf-lg-standing pf-lg-po-place'>Last Place</span>"
                 )
             elif _seed_i:
-                _seed_cls = " pf-lg-seed-gold" if _po_bye else ""
+                _seed_cls = (" pf-lg-seed-gold"
+                             if _po_bye and _po_kind == "winners" else "")
                 standing_html = (
                     f"<span class='pf-lg-standing{_seed_cls}'>{_seed_i} Seed</span>"
                 )
@@ -54063,7 +54067,7 @@ def build_portfolio_body(
                 _is_elim = False
                 _bottom_slot = live_slot
         _po_card_cls = (" pf-lg-eliminated" if _is_elim else "") + _po_final_cls
-        if _po_bye and not _po_place:
+        if _po_bye and not _po_place and _po_kind == "winners":
             _po_card_cls += " pf-lg-po-bye"
         league_rows += (
             f"<div class='pf-lg-card{_po_card_cls}' data-summary-card data-lg-key='{plat}:{lid}' data-href='{html.escape(str(href), quote=True)}' data-rank='{_rank_i if _rank_i else 999}' data-favorite='{'true' if lg.get('is_favorite') else 'false'}' data-platform='{html.escape(str(plat), quote=True)}' data-league-id='{html.escape(str(lid), quote=True)}' data-season='{card_season}' data-wins='{wins}' data-losses='{losses}' data-ties='{ties}'{_lw_attr}{_po_attr}>"

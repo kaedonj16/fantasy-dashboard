@@ -1396,8 +1396,19 @@ def postseason_card_info(winners, losers, roster_id, current_round_no=None):
     - ``placement``: "champion" / "runner_up" (winners final decided),
       "toilet_champion" (the team LOST the losers final, i.e. last
       place), or None.
-    - ``eliminated``: the team's last match is decided and it is not
-      a final placement above.
+    - ``eliminated``: the team's latest match is decided, names it
+      the loser, and it has no later appearance -- never inferred
+      from absence in the current round.
+    - ``next_opponent_rid``: for a bye team whose first match's other
+      side is a direct team (no feeding game), that confirmed
+      opponent.
+
+    Fail-closed: every state above is positively confirmed by the
+    bracket (see _scan). A team that appears only in a future match
+    or a feeder spec, or whose round name would be inferred from a
+    partially materialized bracket's counted rounds, yields None
+    (or the other bracket's confirmed state) -- never a manufactured
+    round, bye, or final claim.
     """
     if roster_id is None:
         return None
@@ -1410,7 +1421,23 @@ def postseason_card_info(winners, losers, roster_id, current_round_no=None):
             return None
 
     def _scan(bracket, kind):
+        # Fail-closed (Kaedon, 2026-12-21): a state is returned only
+        # when the bracket POSITIVELY confirms it for this team -- a
+        # direct or decided-feeder-resolved slot in the current round,
+        # a direct slot in a later first match (a confirmed bye), a
+        # decided final naming the team, or a decided loss that ends
+        # the team's run. Anything inferred -- an appearance only in a
+        # future match's feeder spec, a placement game, a round total
+        # counted from a partially materialized bracket -- returns
+        # None (unknown) so no strip/seed/placement is manufactured.
         matches = [b for b in (bracket or []) if isinstance(b, dict)]
+        # Placement games (Sleeper ``p`` set, ESPN consolation games
+        # merged into the winners return) are not the bracket's final
+        # path: a semifinal loser's 3rd-place game must not count as a
+        # round, a current match, or a final appearance. The p == 1
+        # match IS the bracket's final and stays.
+        matches = [b for b in matches
+                   if b.get("p") is None or b.get("p") == 1]
         if not matches:
             return None
         rounds = sorted({r for r in (_round(b) for b in matches) if r is not None})
@@ -1434,24 +1461,55 @@ def postseason_card_info(winners, losers, roster_id, current_round_no=None):
                             return str(feed.get(key))
             return None
 
+        def _direct(b):
+            return rid in (str(b.get("t1")) if b.get("t1") is not None else None,
+                           str(b.get("t2")) if b.get("t2") is not None else None)
+
         mine = [b for b in matches
                 if rid in (_resolve(b, "t1"), _resolve(b, "t2"))]
         if not mine:
             return None
         total = len(rounds)
         cur = current_round_no if current_round_no in rounds else rounds[0]
+        # Named rounds (Final / Semifinal / Quarterfinal) are read
+        # from the bracket's total, so they are only claimed when the
+        # bracket's final is positively identified in the data: the
+        # last round's lone match, or its p == 1 match. A partially
+        # materialized bracket (ESPN posts consolation rounds as they
+        # are played) has neither, and its counted total would
+        # manufacture a "Final" out of round 1 -- fall back to the
+        # numbered round, which is read, not inferred.
+        final = bracket_final_match(matches)
+        if final is None:
+            for b in matches:
+                if _round(b) == rounds[-1] and b.get("p") == 1:
+                    final = b
+                    break
+
+        def _label(r):
+            if final is not None:
+                return bracket_round_name(r, total)
+            return f"Round {r}" if r else ""
+
         info = {
             "kind": kind, "round": cur, "total_rounds": total,
-            "round_label": bracket_round_name(cur, total),
+            "round_label": _label(cur),
             "is_bye": False, "feeding_match": None,
             "feeding_advances": None, "placement": None,
-            "eliminated": False,
+            "eliminated": False, "next_opponent_rid": None,
         }
-        # Final placement: the last round's lone match, decided.
-        final = bracket_final_match(matches)
-        if final is not None and _round(final) == rounds[-1]:
-            w = str(final.get("w")) if final.get("w") is not None else None
-            l = str(final.get("l")) if final.get("l") is not None else None
+        # Final placement: the identified final, decided, naming the
+        # team. (For the losers bracket only the lone-match final
+        # counts: on Sleeper shapes the p == 1 losers match decides
+        # the losers bracket's winner, not last place, so its loser
+        # is never read as the toilet champion.)
+        _placement_final = bracket_final_match(matches)
+        if kind == "winners":
+            _placement_final = _placement_final or final
+        if _placement_final is not None and _round(_placement_final) == rounds[-1]:
+            _fin = _placement_final
+            w = str(_fin.get("w")) if _fin.get("w") is not None else None
+            l = str(_fin.get("l")) if _fin.get("l") is not None else None
             if kind == "winners":
                 if w == rid:
                     info["placement"] = "champion"
@@ -1468,36 +1526,45 @@ def postseason_card_info(winners, losers, roster_id, current_round_no=None):
         if this_round:
             return info
         first = min(mine, key=lambda b: (_round(b) is None, _round(b) or 0))
-        if (_round(first) or 0) > cur:
-            # Bye: the team's first match is later. Its other side's
-            # feeder match is the game to watch this round.
+        if (_round(first) or 0) > cur and _direct(first):
+            # Confirmed bye: the team's first match is later and
+            # names the team DIRECTLY. Its other side's feeder match
+            # is the game to watch this round; when the other side is
+            # a direct team too, that team is the confirmed opponent.
             info["is_bye"] = True
             info["round"] = _round(first)
-            info["round_label"] = bracket_round_name(_round(first), total)
+            info["round_label"] = _label(_round(first))
             step = bracket_next_step(matches, rid)
-            if step is not None and step.get("feeding_match") is not None:
-                feed = step["feeding_match"]
-                info["feeding_match"] = feed
-                side = "t2" if str(first.get("t1")) == rid else "t1"
-                spec = first.get(f"{side}_from") or {}
-                info["feeding_advances"] = (
-                    "loser" if isinstance(spec, dict) and spec.get("l") is not None
-                    else "winner")
+            if step is not None:
+                info["next_opponent_rid"] = step.get("next_opponent_rid")
+                if step.get("feeding_match") is not None:
+                    feed = step["feeding_match"]
+                    info["feeding_match"] = feed
+                    side = "t2" if str(first.get("t1")) == rid else "t1"
+                    spec = first.get(f"{side}_from") or {}
+                    info["feeding_advances"] = (
+                        "loser" if isinstance(spec, dict) and spec.get("l") is not None
+                        else "winner")
             return info
-        future = [b for b in mine if (_round(b) or 0) > cur]
-        if future:
-            # Won an earlier round; the next match is a later round
-            # (e.g. a two-week round still in its first week).
-            nxt = min(future, key=lambda b: _round(b) or 0)
-            info["round"] = _round(nxt)
-            info["round_label"] = bracket_round_name(_round(nxt), total)
+        # No confirmed current match and no confirmed bye. An
+        # appearance in a later match (direct or via a feeder spec)
+        # is a future game, not a current state: unknown, never a
+        # manufactured round claim.
+        if any((_round(b) or 0) > cur for b in mine):
+            return None
+        # Every appearance is in an earlier round. Eliminated only
+        # when the team's latest match is DECIDED and names it the
+        # loser -- a win whose next round is not posted yet, or an
+        # undecided match, is unknown, not elimination.
+        last_round = max(_round(b) for b in mine if _round(b) is not None)
+        last = [b for b in mine if _round(b) == last_round]
+        if any(str(b.get("l")) == rid for b in last
+               if b.get("l") is not None):
+            info["eliminated"] = True
+            info["round"] = last_round
+            info["round_label"] = _label(last_round)
             return info
-        # Played in an earlier round and not in this one: out, unless a
-        # placement above already claimed the card.
-        info["eliminated"] = True
-        info["round"] = max(_round(b) for b in mine if _round(b) is not None)
-        info["round_label"] = bracket_round_name(info["round"], total)
-        return info
+        return None
 
     win_info = _scan(winners, "winners")
     lose_info = _scan(losers, "losers")
