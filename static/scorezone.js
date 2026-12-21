@@ -7678,6 +7678,7 @@
       scope: 'user', week: _state.week, season: _state.season,
       platform: _state.platform, league_id: _state.league_id,
       games_today: _state.games_today,
+      games: {},
       matchups: [], rosters: [], users: [], leagues: [],
       player_info: {}, scoring: {}, scoring_by_league: {}, pid_league: {},
       viewer_roster_id: '', viewer_roster_ids: []
@@ -7692,6 +7693,15 @@
     });
     (s.leagues  || []).forEach(function(l) { base.leagues.push(l); });
     Object.assign(base.player_info, s.player_info || {});
+    if (!base.games) base.games = {};
+    Object.keys(s.games || {}).forEach(function(gid) {
+      // First slice wins per game_id, mirroring the server aggregate
+      // (_scorezone_fetch_user): the games row carries the server-computed
+      // field_position_reliable the field board requires.
+      if (gid && !Object.prototype.hasOwnProperty.call(base.games, gid)) {
+        base.games[gid] = s.games[gid];
+      }
+    });
     Object.assign(base.scoring_by_league, s.scoring_by_league || {});
     Object.assign(base.pid_league, s.pid_league || {});
     if (!base.pbp_by_game) base.pbp_by_game = {};
