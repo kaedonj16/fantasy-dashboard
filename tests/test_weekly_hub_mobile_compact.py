@@ -261,6 +261,23 @@ def test_preview_header_density_css():
     assert ".weekly-hub .m-espn-proj {\n        font-size: 11.5px;" in css
 
 
+def test_hub_team_names_wrap_instead_of_truncating():
+    """Regression (Kaedon, 2026-12-20): the playoff matchup head showed
+    'Make Kamaraca Great ...' — the Weekly Hub's .m-espn-tname override
+    (both the desktop and mobile hub blocks) forced nowrap + ellipsis.
+    Long names wrap to a second line, like every other no-truncation
+    surface, and the team row top-aligns so the shorter side does not
+    centre against a wrapped name."""
+    css = _css()
+    assert css.count(".weekly-hub .m-espn-tname") == 2
+    for block in re.findall(r"\.weekly-hub \.m-espn-tname \{([^}]*)\}", css):
+        assert "text-overflow: ellipsis" not in block
+        assert "white-space: nowrap" not in block
+        assert "white-space: normal" in block
+        assert "overflow-wrap: break-word" in block
+    assert css.count("align-items: start;") >= 2
+
+
 def test_league_scores_win_pct_labels_stay_visible_on_mobile():
     """Regression (Kaedon, 2026-11-08): League Scores cards showed the
     win bar with no numbers. The preview-header hide rule was scoped to
