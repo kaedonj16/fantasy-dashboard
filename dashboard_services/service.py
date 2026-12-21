@@ -2212,6 +2212,7 @@ def playoff_bracket(
         match_scores=None,
         seed_map=None,
         losers_bracket=None,
+        losers_match_scores=None,
         team_meta=None,
         playoff_week_start=None,
         loser_advances=False,
@@ -2229,6 +2230,11 @@ def playoff_bracket(
     by loser links) render as a one-line strip under the tree. When a losers
     bracket is provided it renders as a second, dashed tree (Toilet Bowl).
 
+    match_scores / losers_match_scores: {match_id: {"t1_score": float,
+    "t2_score": float}} for the winners and losers trees respectively.
+    Match ids are numbered per bracket, so the two maps must stay
+    separate; a losers game whose id matches a winners game would
+    otherwise render the winners score.
     team_meta: {roster_id: {"record": "5-1", "pf": 998.9}} for row sub-lines.
     playoff_week_start: first playoff week; round r shows
     start + (r - first round of that bracket).
@@ -2273,6 +2279,11 @@ def playoff_bracket(
     anim_state: dict = {"champ_veil": ""}
 
     match_scores = match_scores or {}
+    # Match ids are numbered per bracket (Sleeper's winners m=1 and
+    # losers m=1 are different games), so the losers tree must read its
+    # own score map: sharing the winners map stamped the winners
+    # scores onto the same-numbered Toilet Bowl games.
+    losers_match_scores = losers_match_scores or {}
     seed_map = seed_map or {}
     team_meta = team_meta or {}
 
@@ -2387,13 +2398,15 @@ def playoff_bracket(
                 break
         return "".join(letters) or "?"
 
-    def score_text(match, side):
+    def score_text(match, side, scores=None):
+        if scores is None:
+            scores = match_scores
         mid = match.get("m")
         sc = None
         if mid is not None:
-            sc = match_scores.get(mid)
+            sc = scores.get(mid)
             if sc is None:
-                sc = match_scores.get(str(mid))
+                sc = scores.get(str(mid))
         if not isinstance(sc, dict):
             # No score recorded for this match at all (a projected
             # "if playoffs started today" bracket, or an unplayed
@@ -2405,20 +2418,22 @@ def playoff_bracket(
             return "&ndash;"
         return f"{v:.2f}"
 
-    def score_span(match, side):
-        txt = score_text(match, side)
+    def score_span(match, side, scores=None):
+        txt = score_text(match, side, scores)
         return f"<span class='pb-tscore'>{txt}</span>" if txt else ""
 
-    def score_value(match, side):
+    def score_value(match, side, scores=None):
         """The numeric score for one side of a match, or None when no
         numeric score is recorded (unplayed round, or that side has not
         scored yet in a partially recorded match)."""
+        if scores is None:
+            scores = match_scores
         mid = match.get("m")
         sc = None
         if mid is not None:
-            sc = match_scores.get(mid)
+            sc = scores.get(mid)
             if sc is None:
-                sc = match_scores.get(str(mid))
+                sc = scores.get(str(mid))
         if not isinstance(sc, dict):
             return None
         v = sc.get(f"{side}_score")
@@ -2428,6 +2443,7 @@ def playoff_bracket(
 
     # ------------------------------------------------------------------ tree
     def build_tree(bracket, champ_label, final_name, losers=False):
+        tree_scores = losers_match_scores if losers else match_scores
         entries = []
         for i, m in enumerate(bracket or []):
             if isinstance(m, dict) and m.get("r") is not None:
@@ -2712,11 +2728,11 @@ def playoff_bracket(
             live = False
             is_lead = is_trail = False
             if not bare and winner is None:
-                s_this = score_value(match, side)
+                s_this = score_value(match, side, tree_scores)
                 if s_this is not None:
                     live = True
                     s_opp = score_value(
-                        match, "t2" if side == "t1" else "t1")
+                        match, "t2" if side == "t1" else "t1", tree_scores)
                     if s_opp is not None:
                         is_lead = s_this > s_opp
                         is_trail = s_this < s_opp
@@ -2731,7 +2747,7 @@ def playoff_bracket(
                 cls += " pb-trow--trail"
             score = ""
             if not bare:
-                txt = score_text(match, side)
+                txt = score_text(match, side, tree_scores)
                 if txt:
                     # The dot rides INSIDE the score span, after the
                     # number: the Wrapped slide strips an unplayed
@@ -2784,7 +2800,7 @@ def playoff_bracket(
                     f"<div class='pb-tmain'>"
                     f"<div class='pb-tname pb-tname--tbd'>{label}</div>{sub}"
                     f"</div>"
-                    f"{score_span(match, side)}"
+                    f"{score_span(match, side, tree_scores)}"
                     f"</div>")
 
         def slot_row(match, side):
