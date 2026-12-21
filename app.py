@@ -53982,9 +53982,92 @@ def build_portfolio_body(
                 f"{_fin_bar}"
                 f"</div>"
             )
-        _po_card_cls = " pf-lg-eliminated" if _is_elim else ""
+        # Postseason card treatment (Priority 2): banner strip, seed
+        # instead of standing, bye gold wash, final placements. All of
+        # it reads the summary's postseason fields (from the real
+        # brackets); absent fields render the regular-season card.
+        _po_strip = ""
+        _po_final_cls = ""
+        _po_kind = str(lg.get("postseason_kind") or "")
+        _po_place = str(lg.get("postseason_placement") or "")
+        _po_bye = bool(lg.get("postseason_is_bye")) and not _po_place
+        if lg.get("playoffs_started") and _po_kind and (_po_place or not _is_elim):
+            _rl = str(lg.get("postseason_round_label") or "")
+            _rl_map = {"Round 1": "RD 1", "Round 2": "RD 2", "Round 3": "RD 3"}
+            _rl_disp = _rl_map.get(_rl, _rl).upper()
+            if _po_place == "champion":
+                _strip_txt = "Champion"
+                _strip_cls = " is-champion"
+                _po_final_cls = " pf-lg-po-champion"
+            elif _po_place == "runner_up":
+                _strip_txt = "Runner-Up"
+                _strip_cls = " is-runnerup"
+                _po_final_cls = " pf-lg-po-runnerup"
+            elif _po_place == "toilet_champion":
+                _strip_txt = "Last Place"
+                _strip_cls = " is-toilet-champ"
+                _po_final_cls = " pf-lg-po-toilet-champ"
+            elif _po_kind == "losers":
+                _strip_txt = "TOILET BOWL \u00b7 BYE" if _po_bye else f"TOILET BOWL \u00b7 {_rl_disp}"
+                _strip_cls = " is-toilet" + (" is-bye" if _po_bye else "")
+            else:
+                _strip_txt = ("PLAYOFFS \u00b7 FIRST-ROUND BYE" if _po_bye
+                              else f"PLAYOFFS \u00b7 {_rl_disp}")
+                _strip_cls = " is-bye" if _po_bye else ""
+            _wk_html = ""
+            try:
+                if current_week:
+                    _wk_html = f"<span class='pf-lg-po-wk'>WK {int(current_week)}</span>"
+            except (TypeError, ValueError):
+                _wk_html = ""
+            _po_strip = (
+                f"<div class='pf-lg-po-strip{_strip_cls}' data-po-strip>"
+                f"<span class='pf-lg-po-dot'></span>"
+                f"<span data-po-strip-txt>{html.escape(_strip_txt)}</span>"
+                f"{_wk_html}</div>"
+            )
+            # Seed replaces standing once the playoffs start; finals
+            # replace the seed with the place.
+            try:
+                _seed_i = int(lg.get("playoff_seed"))
+            except (TypeError, ValueError):
+                _seed_i = None
+            if _po_place == "champion":
+                _trophy = (
+                    "<svg class='pf-lg-po-trophy' viewBox='0 0 24 24' fill='#b8860b' "
+                    "aria-hidden='true'><path d='M5 3h14v2h3v4a5 5 0 0 1-5 5h-.42"
+                    "A6 6 0 0 1 13 17.92V20h4v2H7v-2h4v-2.08A6 6 0 0 1 7.42 14H7"
+                    "a5 5 0 0 1-5-5V5h3V3zm14 4v4.5a3 3 0 0 0 3-3V7h-3zM5 7H2v1.5"
+                    "a3 3 0 0 0 3 3V7z'/></svg>"
+                )
+                standing_html = (
+                    f"<span class='pf-lg-standing pf-lg-po-place pf-lg-place-gold'>"
+                    f"{_trophy}1st Place</span>"
+                )
+            elif _po_place == "runner_up":
+                standing_html = (
+                    "<span class='pf-lg-standing pf-lg-po-place'>2nd Place</span>"
+                )
+            elif _po_place == "toilet_champion":
+                standing_html = (
+                    "<span class='pf-lg-standing pf-lg-po-place'>Last Place</span>"
+                )
+            elif _seed_i:
+                _seed_cls = " pf-lg-seed-gold" if _po_bye else ""
+                standing_html = (
+                    f"<span class='pf-lg-standing{_seed_cls}'>{_seed_i} Seed</span>"
+                )
+            if _po_place:
+                # A final placement is not the eliminated dim: the
+                # final slot keeps the live/final matchup slot.
+                _is_elim = False
+                _bottom_slot = live_slot
+        _po_card_cls = (" pf-lg-eliminated" if _is_elim else "") + _po_final_cls
+        if _po_bye and not _po_place:
+            _po_card_cls += " pf-lg-po-bye"
         league_rows += (
             f"<div class='pf-lg-card{_po_card_cls}' data-summary-card data-lg-key='{plat}:{lid}' data-href='{html.escape(str(href), quote=True)}' data-rank='{_rank_i if _rank_i else 999}' data-favorite='{'true' if lg.get('is_favorite') else 'false'}' data-platform='{html.escape(str(plat), quote=True)}' data-league-id='{html.escape(str(lid), quote=True)}' data-season='{card_season}' data-wins='{wins}' data-losses='{losses}' data-ties='{ties}'{_lw_attr}{_po_attr}>"
+            f"{_po_strip}"
             f"{_lg_header(_headline, _lg_tools(bool(lg.get('is_favorite')), _unlink_btn(plat, lid, card_season), is_default=bool(lg.get('is_default')), plat=plat, lid=lid, card_season=card_season), plat, league_name=_meta_league, posture_html=posture_html, extra=off_note)}"
             f"{_ap_line}"
             f"<div class='pf-lg-stats' data-summary-stats>"
@@ -54074,6 +54157,39 @@ def build_portfolio_body(
         "overflow:hidden;box-sizing:border-box;box-shadow:0 1px 3px rgba(18,45,75,.07);}"
         # Dark: step the card off the near-identical page navy with shadow.
         ":root[data-theme='dark'] .pf-lg-card{box-shadow:0 2px 10px rgba(0,0,0,.35);}"
+        # Postseason cards (Priority 2): banner strip borrowed from the
+        # matchup preview hero -- navy + white + sky dot for playoffs,
+        # muted gray for the toilet bowl; the week lives ONLY at the
+        # strip's top right. Bye = faint gold wash over the whole card,
+        # a thin gold line under the strip, gold dot + gold WK. Finals:
+        # champion full gold wash, runner-up bright silver sheen (full-
+        # strength text, clearly above the eliminated dim), toilet
+        # champion drab brown-gray.
+        ".pf-lg-po-strip{display:flex;align-items:center;gap:7px;margin:-10px -12px 2px;"
+        "padding:7px 12px;background:#122d4b;color:#fff;font-size:11px;font-weight:800;"
+        "letter-spacing:.07em;text-transform:uppercase;}"
+        ".pf-lg-po-strip .pf-lg-po-dot{width:7px;height:7px;border-radius:50%;background:#38bdf8;flex:0 0 auto;}"
+        ".pf-lg-po-strip .pf-lg-po-wk{margin-left:auto;font-weight:800;letter-spacing:.07em;}"
+        ".pf-lg-po-strip.is-toilet{background:#6b7280;}"
+        ".pf-lg-po-strip.is-toilet .pf-lg-po-dot{background:#d1d5db;}"
+        ".pf-lg-po-strip.is-bye{box-shadow:inset 0 -2px 0 #ca8a04;}"
+        ".pf-lg-po-strip.is-bye .pf-lg-po-dot{background:#ca8a04;}"
+        ".pf-lg-po-strip.is-bye .pf-lg-po-wk{color:#eab308;}"
+        ".pf-lg-po-strip.is-champion{background:linear-gradient(135deg,#b8860b,#eab308);color:#1a1405;}"
+        ".pf-lg-po-strip.is-champion .pf-lg-po-dot{background:#fff7d6;}"
+        ".pf-lg-po-strip.is-runnerup{background:linear-gradient(135deg,#9ca3af,#e5e7eb);color:#111827;}"
+        ".pf-lg-po-strip.is-runnerup .pf-lg-po-dot{background:#f9fafb;}"
+        ".pf-lg-po-strip.is-toilet-champ{background:#6f6259;color:#f3efe9;}"
+        ".pf-lg-po-strip.is-toilet-champ .pf-lg-po-dot{background:#c9b8a3;}"
+        ".pf-lg-card.pf-lg-po-bye{background:color-mix(in srgb,#eab308 5%,var(--card));}"
+        ".pf-lg-card.pf-lg-po-champion{background:linear-gradient(160deg,#fdf3c7,#f5d76e 55%,#eab308);color:#1a1405;}"
+        ".pf-lg-card.pf-lg-po-runnerup{background:linear-gradient(160deg,#f9fafb,#d1d5db 60%,#9ca3af);color:#111827;}"
+        ".pf-lg-card.pf-lg-po-toilet-champ{background:linear-gradient(160deg,#a89a8c,#7d6f61);color:#fffaf2;}"
+        ".pf-lg-standing.pf-lg-seed-gold{color:#b8860b;}"
+        ".pf-lg-standing.pf-lg-place-gold{color:#b8860b;}"
+        ".pf-lg-po-place{font-size:22px;}"
+        ".pf-lg-po-trophy{width:18px;height:18px;vertical-align:-3px;margin-right:5px;}"
+
         # Autopilot (Option B): cards carry only a slim status line
         # (a plain text-style button in the card's secondary-line size);
         # the control itself is the single bar under the grid, reusing
@@ -54163,6 +54279,17 @@ def build_portfolio_body(
         ".pf-lg-stats{display:flex;align-items:center;justify-content:space-between;gap:14px;min-width:0;"
         "margin:1px -12px 0;padding:10px 12px;background:#e8f0f7;}"
         ":root[data-theme='dark'] .pf-lg-stats{background:#0b1d31;}"
+        # Postseason finals: the record band goes translucent over the
+        # champion / runner-up / toilet-champion card washes. AFTER the
+        # base band rule on purpose (specificity (0,3,0) beats the base
+        # (0,1,0) at any order; keeping the base rule the first literal
+        # .pf-lg-stats{ in the document is a contract the direction-a
+        # tests read).
+        ".pf-lg-card.pf-lg-po-champion .pf-lg-stats,.pf-lg-card.pf-lg-po-runnerup .pf-lg-stats,"
+        ".pf-lg-card.pf-lg-po-toilet-champ .pf-lg-stats{background:rgba(255,255,255,.28);}"
+        ":root[data-theme='dark'] .pf-lg-card.pf-lg-po-champion .pf-lg-stats,"
+        ":root[data-theme='dark'] .pf-lg-card.pf-lg-po-runnerup .pf-lg-stats,"
+        ":root[data-theme='dark'] .pf-lg-card.pf-lg-po-toilet-champ .pf-lg-stats{background:rgba(255,255,255,.28);}"
         ".pf-lg-rec{font-size:50px;font-weight:900;line-height:1;letter-spacing:-.02em;"
         "font-variant-numeric:tabular-nums;color:var(--text);white-space:nowrap;}"
         ".pf-lg-band-main{display:flex;flex-direction:column;gap:3px;min-width:0;}"

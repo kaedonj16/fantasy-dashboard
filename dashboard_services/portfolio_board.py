@@ -627,6 +627,13 @@ def playoff_state_for_ctx(ctx: dict, platform: str, roster_id,
     out: Dict[str, object] = {
         "playoffs_started": False, "alive": None, "title_pct": None,
         "race": False, "championship_week": False,
+        # Postseason card fields (Priority 2): bracket kind/round, seed,
+        # bye + final placement, from the real brackets below. All stay
+        # at their empty defaults until the brackets determine them --
+        # never guessed from the week number alone.
+        "postseason_kind": None, "postseason_round": None,
+        "postseason_round_label": None, "playoff_seed": None,
+        "postseason_is_bye": False, "postseason_placement": None,
     }
     if not ctx or roster_id in (None, ""):
         return out
@@ -702,6 +709,53 @@ def playoff_state_for_ctx(ctx: dict, platform: str, roster_id,
             alive_set = bracket_alive_rids(wb)
             if alive_set is not None:
                 out["alive"] = rid in alive_set
+            # Postseason card state: kind/round/bye/placement from the
+            # winners + losers brackets, seed from the site's own seed
+            # order. The current bracket round comes from the week
+            # offset into the playoffs, mapped onto the rounds the
+            # brackets actually carry (same mapping as the matchup
+            # preview builder).
+            try:
+                from dashboard_services.platform_api import get_bracket as _gb
+                from utils.standings import postseason_card_info
+                with _scope:
+                    lb = _gb(
+                        str(platform or "sleeper"),
+                        str(ctx.get("resolved_league_id") or ctx.get("league_id") or ""),
+                        "losers", int(ctx.get("season") or 0),
+                    ) or []
+                _rounds = sorted({
+                    int(b.get("r")) for b in list(wb) + list(lb)
+                    if isinstance(b, dict) and str(b.get("r") or "").isdigit()
+                })
+                _cur_round = None
+                if _rounds and pws:
+                    _off = max(0, int(ctx.get("current_week") or 0) - int(pws))
+                    _cur_round = _rounds[min(_off, len(_rounds) - 1)]
+                _info = postseason_card_info(wb, lb, rid, _cur_round)
+                if _info:
+                    out["postseason_kind"] = _info.get("kind")
+                    out["postseason_round"] = _info.get("round")
+                    out["postseason_round_label"] = _info.get("round_label")
+                    out["postseason_is_bye"] = bool(_info.get("is_bye"))
+                    out["postseason_placement"] = _info.get("placement")
+                try:
+                    from dashboard_services.matchups import league_scores_seed_map
+                    from utils.standings_divisions import (
+                        div_map_for_ctx, division_records_for_ctx,
+                    )
+                    _div = div_map_for_ctx(ctx)
+                    _smap2 = league_scores_seed_map(
+                        ctx.get("rosters"), div_by_rid=_div,
+                        div_records=division_records_for_ctx(ctx),
+                    ) or {}
+                    _seed = _smap2.get(rid)
+                    if _seed:
+                        out["playoff_seed"] = int(_seed)
+                except Exception:
+                    pass
+            except Exception:
+                pass
         except Exception:
             pass
         if out["alive"] is None:
