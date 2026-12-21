@@ -3198,30 +3198,33 @@ function _pmLoadStartSitStrip(playerId, data, leagueId, platform, season) {
       }
       if (d.state !== 'ok') return;
       el.className = 'pm-ss-strip ' + (d.tone === 'start' ? 'pm-ss-start' : 'pm-ss-bench');
-      // Two quiet rows (cleanup spec): verdict + slot as plain text with
-      // the compare link on row 1, then short Score / Proj / matchup
-      // fragments on row 2. No pills, no filled box, and none of the
-      // reason's lineup-context sentences. Falls back to the reason
-      // segments when an older payload carries no fragments.
+      // One line on desktop (Dec 20 spec): verdict, slot, then short
+      // Score / Proj / matchup fragments inline, with the compare link
+      // flush right. The strip is a single flex row; on small screens the
+      // fragments wrap to a second line (see .pm-ss-frags media rule).
+      // No pills, no filled box, and none of the reason's lineup-context
+      // sentences. Fragment values are bolded via <b> after escaping, the
+      // same treatment why() gives the reason fallback. Falls back to the
+      // reason segments when an older payload carries no fragments.
       function fmt(n) { return String(Math.round(Number(n) * 100) / 100); }
       var frags = [];
-      if (d.score != null) frags.push('Score ' + esc(fmt(d.score)));
-      if (d.proj != null) frags.push('Proj ' + esc(fmt(d.proj)));
-      if (d.def_rank && d.opp) frags.push(esc(d.opp) + ' #' + esc(d.def_rank) + ' vs ' + esc(d.pos || '') + 's');
-      var row2;
+      if (d.score != null) frags.push('Score <b>' + esc(fmt(d.score)) + '</b>');
+      if (d.proj != null) frags.push('Proj <b>' + esc(fmt(d.proj)) + '</b>');
+      if (d.def_rank && d.opp) frags.push(esc(d.opp) + ' <b>#' + esc(d.def_rank) + '</b> vs ' + esc(d.pos || '') + 's');
+      var fragsHtml;
       if (frags.length) {
-        row2 = '<div class="pm-ss-frags">' + frags.map(function(f) { return '<span class="pm-ss-frag">' + f + '</span>'; }).join('<span class="pm-ss-dot">·</span>') + '</div>';
+        fragsHtml = '<span class="pm-ss-frags">' + frags.map(function(f) { return '<span class="pm-ss-frag">' + f + '</span>'; }).join('<span class="pm-ss-dot">·</span>') + '</span>';
       } else {
         var _ssItems = [];
         String(d.reason || '').split(' · ').forEach(function(part) {
           if (part) _ssItems.push('<span class="pm-ss-frag">' + why(part) + '</span>');
         });
-        row2 = '<div class="pm-ss-frags">' + _ssItems.join('<span class="pm-ss-dot">·</span>') + '</div>';
+        fragsHtml = '<span class="pm-ss-frags">' + _ssItems.join('<span class="pm-ss-dot">·</span>') + '</span>';
       }
-      el.innerHTML = '<div class="pm-ss-row1"><span class="pm-ss-verdict">' + esc(d.verdict || '') + '</span>'
+      el.innerHTML = '<span class="pm-ss-verdict">' + esc(d.verdict || '') + '</span>'
         + (d.slot ? '<span class="pm-ss-slot">' + esc(d.slot) + '</span>' : '')
-        + link + '</div>'
-        + row2;
+        + fragsHtml
+        + link;
       el.hidden = false;
     })
     .catch(function() { if (timer) clearTimeout(timer); });
