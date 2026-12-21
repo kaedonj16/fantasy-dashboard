@@ -6011,20 +6011,49 @@ def _mobile_nav(active: str, league_id, platform, season) -> str:
         if not _bb_sheet:
             # The Lab is a Start/Sit mode: best-ball leagues have neither.
             rows.append(_sl("lineup-lab", "Lineup Lab"))
-        # Autopilot gate, resolved once: usable ESPN leagues under
-        # autopilot_access only (PRO + usable league). When the gate
-        # fails, a LOCKED discovery row takes the Play slot right here
-        # (after Lineup Lab, before Opponent Scout); its tap opens the
-        # paywall flow and never navigates to /autopilot. The real row
-        # below still renders in its existing end-of-panel position when
-        # the gate passes. Exactly one of the two renders, never both.
-        _ap_visible_m = False
+        # Autopilot gate, resolved once, SPLIT by reason (Kaedon,
+        # 2026-12-21 league chooser; same matrix as the desktop Weekly
+        # dropdown): PRO status and the usable ESPN league count are
+        # consulted separately via autopilot_entry_state. Exactly one
+        # row renders:
+        # - 2+ usable ESPN leagues, or 0 (signed in): the chooser row
+        #   in the Play slot (after Lineup Lab, before Opponent Scout);
+        #   its tap expands the shared chooser inline in the sheet.
+        # - Exactly 1 + PRO: the real row (this league's own Autopilot
+        #   in its existing end-of-panel position when the one league
+        #   is this league; a direct row in the Play slot when it is
+        #   another league).
+        # - Exactly 1 + non-PRO, or signed out: the LOCKED discovery
+        #   row in the Play slot; its tap opens the paywall flow.
+        _ap_state_m = None
         try:
-            from dashboard_services.autopilot_preview import autopilot_surface_visible as _ap_fn_m
-            _ap_visible_m = bool(_ap_fn_m(platform, league_id, season))
+            from dashboard_services.autopilot_preview import autopilot_entry_state as _ap_entry_m
+            _ap_state_m = _ap_entry_m(session.get("account_id"), platform, league_id, season)
         except Exception:
-            _ap_visible_m = False
-        if not _ap_visible_m:
+            _ap_state_m = None
+        _ap_real_row_m = False
+        if _ap_state_m and _ap_state_m.get("signed_in") and _ap_state_m.get("count") != 1:
+            from dashboard_services.autopilot_chooser import chooser_html as _ap_chooser_m
+            rows.append(
+                "<button type='button' class='br-sheet-link' data-ap-chooser-toggle "
+                "aria-expanded='false'>"
+                f"{_nav_icon('sparkles', size=20)}<span>Autopilot</span>"
+                "<span class='br-sheet-pro'>PRO</span></button>"
+                + _ap_chooser_m(_ap_state_m, origin=(platform, season, league_id),
+                                variant="sheet", hidden=True)
+            )
+        elif _ap_state_m and _ap_state_m.get("is_pro") and _ap_state_m.get("count") == 1:
+            _ap_only_m = _ap_state_m["leagues"][0]
+            if str(_ap_only_m["league_id"]) == str(league_id) and _ap_only_m["platform"] == str(platform).lower():
+                _ap_real_row_m = True
+            else:
+                from dashboard_services.autopilot_chooser import autopilot_url as _ap_url_m
+                rows.append(
+                    f"<a class='br-sheet-link' href='{_ap_url_m(_ap_only_m, origin=(platform, season, league_id))}'>"
+                    f"{_nav_icon('sparkles', size=20)}<span>Autopilot</span>"
+                    "<span class='br-sheet-pro'>PRO</span></a>"
+                )
+        else:
             rows.append(
                 "<button type='button' class='br-sheet-link br-sheet-locked' "
                 "onclick=\"if(typeof showPaywall==='function')showPaywall('autopilot')\">"
@@ -6037,7 +6066,7 @@ def _mobile_nav(active: str, league_id, platform, season) -> str:
             _sl("recap", "Weekly Recap", badge_html=_recap_dot_in),
             _sl("optimal", "Lineup Efficiency"),
         ]
-        if _ap_visible_m:
+        if _ap_real_row_m:
             rows.append(_sl("autopilot", "Autopilot", pro=True))
         weekly_html = _sec("Weekly", rows)
 
@@ -7257,6 +7286,25 @@ def build_nav(league_id: Optional[str], active: str, platform: str, season: int)
                     f"onclick=\"if(typeof showPaywall==='function')showPaywall('{_pw_feature}')\">"
                     f"{item_label}</button>"
                 )
+            elif isinstance(endpoint, str) and endpoint.startswith("url:"):
+                # Raw-URL item: the href is already fully built by the
+                # caller (the Autopilot chooser's single-league shortcut
+                # points at another league's Autopilot page).
+                item_html += (
+                    f"<a class='nav-pill-dropdown-item' "
+                    f"href='{endpoint[4:]}'>{item_label}</a>"
+                )
+            elif isinstance(endpoint, str) and endpoint == "chooser:autopilot":
+                # Autopilot league chooser toggle: expands the shared
+                # chooser block carried as the item's extra HTML (6th
+                # tuple element) instead of navigating anywhere.
+                _chooser_html = item_tuple[5] if len(item_tuple) > 5 else ""
+                item_html += (
+                    f"<button type='button' class='ap-chooser-item nav-locked-item' "
+                    f"data-ap-chooser-toggle aria-expanded='false'>"
+                    f"{item_label}</button>"
+                    f"{_chooser_html}"
+                )
             elif disabled:
                 item_html += (
                     f"<span class='nav-pill-dropdown-item disabled'>"
@@ -7349,27 +7397,47 @@ def build_nav(league_id: Optional[str], active: str, platform: str, season: int)
             _weekly_items.append(
                 ("Lineup Lab", "league_pages.page_waivers", "lineup-lab", False, "?tab=lab"))
         # Autopilot: in Play, directly after Lineup Lab, whose lineup it
-        # executes. Usable ESPN leagues under autopilot_access only (PRO
-        # + usable league); the gate fails closed for the real item.
-        # Everyone else now gets a LOCKED discovery item in the same slot
-        # (Kaedon, 2026-12-16 discovery fixes): it never navigates to
-        # /autopilot, its tap opens the paywall flow. Exactly one of the
-        # two renders, never both.
+        # executes. The entry gate is SPLIT by reason (Kaedon,
+        # 2026-12-21 league chooser): PRO status and the account's
+        # usable ESPN leagues are consulted separately via
+        # autopilot_entry_state, never the single autopilot_access
+        # boolean (which sent PRO users on Sleeper leagues to the
+        # paywall). Exactly one item renders:
+        # - 2+ usable ESPN leagues, or 0: the league chooser toggle
+        #   (always, even from an ESPN league; 0 renders its
+        #   Add-an-ESPN-league state).
+        # - Exactly 1 + PRO: a direct item to that league's Autopilot
+        #   (the current league's own page when it is the one).
+        # - Exactly 1 + non-PRO, or signed out: the LOCKED discovery
+        #   item (Kaedon, 2026-12-16): tap opens the paywall flow.
         # (Kaedon, 2026-11-24: no top-level Autopilot pill of its own.)
-        _ap_visible_w = False
+        _ap_state_w = None
         try:
-            from dashboard_services.autopilot_preview import autopilot_surface_visible as _ap_fn_w
-            _ap_visible_w = bool(_ap_fn_w(platform, league_id, season))
+            from dashboard_services.autopilot_preview import autopilot_entry_state as _ap_entry_w
+            _ap_state_w = _ap_entry_w(session.get("account_id"), platform, league_id, season)
         except Exception:
-            _ap_visible_w = False
-        if _ap_visible_w:
+            _ap_state_w = None
+        _ap_label = "Autopilot <span class='nav-pro-badge'>PRO</span>"
+        if _ap_state_w and _ap_state_w.get("signed_in") and _ap_state_w.get("count") != 1:
+            from dashboard_services.autopilot_chooser import chooser_html as _ap_chooser_w
             _weekly_items.append(
-                ("Autopilot <span class='nav-pro-badge'>PRO</span>",
-                 "league_pages.page_autopilot", "autopilot", False))
+                (_ap_label, "chooser:autopilot", "autopilot-locked", False, "",
+                 _ap_chooser_w(_ap_state_w, origin=(platform, season, league_id),
+                               variant="popover", hidden=True)))
+        elif _ap_state_w and _ap_state_w.get("is_pro") and _ap_state_w.get("count") == 1:
+            _ap_only = _ap_state_w["leagues"][0]
+            if str(_ap_only["league_id"]) == str(league_id) and _ap_only["platform"] == str(platform).lower():
+                _weekly_items.append(
+                    (_ap_label, "league_pages.page_autopilot", "autopilot", False))
+            else:
+                from dashboard_services.autopilot_chooser import autopilot_url as _ap_url_w
+                _weekly_items.append(
+                    (_ap_label,
+                     "url:" + _ap_url_w(_ap_only, origin=(platform, season, league_id)),
+                     "autopilot", False))
         else:
             _weekly_items.append(
-                ("Autopilot <span class='nav-pro-badge'>PRO</span>",
-                 "paywall:autopilot", "autopilot-locked", False))
+                (_ap_label, "paywall:autopilot", "autopilot-locked", False))
         _weekly_items += [
             ("Opponent Scout", "page_weekly", "scout", False, "?tab=scout"),
             ("Schedule Rankings", "page_schedule", "schedule", False),

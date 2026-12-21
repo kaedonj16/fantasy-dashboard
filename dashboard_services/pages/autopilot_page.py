@@ -24,6 +24,8 @@ _ET = ZoneInfo("America/New_York")
 
 _CSS = """
 .ap-wrap{max-width:880px;margin:0 auto;padding:6px 2px 96px}
+.ap-back{margin:0 0 8px;font-size:13px}
+.ap-back a{color:var(--accent);font-weight:600;text-decoration:none}
 .ap-card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);
 box-shadow:0 1px 3px rgba(18,45,75,.07);padding:12px;margin-bottom:12px}
 :root[data-theme='dark'] .ap-card{box-shadow:0 2px 10px rgba(0,0,0,.35)}
@@ -1317,12 +1319,27 @@ def build_autopilot_body(platform: str, season: int, league_id: str,
     </div>
   </section>"""
 
+    # Return context (league chooser, 2026-12-21): when this page was
+    # opened for another league via the Autopilot-only chooser, a back
+    # link to the origin league sits above the hero.
+    return_league = data.get("return_league") or {}
+    back_link = ""
+    if return_league.get("league_id"):
+        _ret_name = str(return_league.get("name") or "").strip()
+        _ret_label = f"Back to {_ret_name}" if _ret_name else "Back to league"
+        back_link = (
+            f'<p class="ap-back"><a href="/{e(str(return_league["platform"]))}'
+            f'/{int(return_league["season"])}/{e(str(return_league["league_id"]))}'
+            f'/dashboard">&#8249; {e(_ret_label)}</a></p>'
+        )
+
     roster_json = html.escape(json.dumps(roster_map), quote=True)
     protected_json = html.escape(json.dumps(protected_ids), quote=True)
     js = _JS.replace("__AP_CHECK__", json.dumps(_CHECK_SVG))
     body = f"""
 <div class="ap-wrap" id="apRoot" data-ap-platform="{e(str(platform))}" data-ap-season="{int(season)}" data-ap-league="{e(str(league_id))}" data-ap-mode="{e(mode)}" data-ap-roster="{roster_json}" data-ap-protected="{protected_json}">
 <style>{_CSS}</style>
+{back_link}
 {hero}
 {guardrails}
 {schedule}

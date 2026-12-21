@@ -57,8 +57,24 @@ def _league_sheet(app, active="dashboard"):
 
 # ── 1. Locked Autopilot ──────────────────────────────────────────────
 
+def _ap_state(is_pro, league_ids):
+    # Entry-state seam (2026-12-21 league chooser): the nav consults
+    # autopilot_entry_state, split by PRO status and usable ESPN
+    # league count, instead of the old single surface_visible boolean.
+    leagues = [
+        {"platform": "espn", "league_id": lid, "season": 2026,
+         "name": "ESPN League", "team_name": ""}
+        for lid in league_ids
+    ]
+    return {"signed_in": True, "is_pro": is_pro, "leagues": leagues,
+            "count": len(leagues), "current_usable": False}
+
+
 def test_locked_autopilot_desktop_when_gate_closed(nav_env, monkeypatch):
-    monkeypatch.setattr("dashboard_services.autopilot_preview.autopilot_surface_visible", lambda *a, **k: False)
+    # Non-PRO with exactly one usable ESPN league elsewhere: the
+    # paywall row, exactly as the old gate-closed case rendered.
+    monkeypatch.setattr("dashboard_services.autopilot_preview.autopilot_entry_state",
+                        lambda *a, **k: _ap_state(False, ["E1"]))
     html = _league_nav(nav_env)
     menu = re.search(r"id='weeklyNavMenu'.*?</div>", html, re.S).group(0)
     # Locked item: paywall button, never a link to /autopilot.
@@ -119,7 +135,9 @@ def test_pro_badges_use_purple_gradient():
 
 
 def test_real_autopilot_only_when_gate_open(nav_env, monkeypatch):
-    monkeypatch.setattr("dashboard_services.autopilot_preview.autopilot_surface_visible", lambda *a, **k: True)
+    # PRO with exactly one usable ESPN league: a direct Autopilot item.
+    monkeypatch.setattr("dashboard_services.autopilot_preview.autopilot_entry_state",
+                        lambda *a, **k: _ap_state(True, ["L"]))
     html = _league_nav(nav_env)
     menu = re.search(r"id='weeklyNavMenu'.*?</div>", html, re.S).group(0)
     assert "/autopilot" in menu
@@ -128,7 +146,8 @@ def test_real_autopilot_only_when_gate_open(nav_env, monkeypatch):
 
 
 def test_locked_autopilot_sheet_when_gate_closed(nav_env, monkeypatch):
-    monkeypatch.setattr("dashboard_services.autopilot_preview.autopilot_surface_visible", lambda *a, **k: False)
+    monkeypatch.setattr("dashboard_services.autopilot_preview.autopilot_entry_state",
+                        lambda *a, **k: _ap_state(False, ["E1"]))
     html = _league_sheet(nav_env)
     start = html.index("data-br-sheet-panel='weekly'")
     panel = html[start:html.index("</section>", start)]
@@ -140,7 +159,8 @@ def test_locked_autopilot_sheet_when_gate_closed(nav_env, monkeypatch):
 
 
 def test_real_autopilot_sheet_only_when_gate_open(nav_env, monkeypatch):
-    monkeypatch.setattr("dashboard_services.autopilot_preview.autopilot_surface_visible", lambda *a, **k: True)
+    monkeypatch.setattr("dashboard_services.autopilot_preview.autopilot_entry_state",
+                        lambda *a, **k: _ap_state(True, ["L"]))
     html = _league_sheet(nav_env)
     start = html.index("data-br-sheet-panel='weekly'")
     panel = html[start:html.index("</section>", start)]

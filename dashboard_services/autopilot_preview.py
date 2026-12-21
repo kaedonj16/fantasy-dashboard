@@ -190,6 +190,153 @@ def other_usable_leagues(account_id, platform, league_id, season):
     return out
 
 
+def account_has_pro(account_id, platform, league_id, season) -> bool:
+    """The PRO half of the gate, on its own.
+
+    Entry surfaces (Weekly dropdown, More sheet, the Autopilot page
+    itself) split the gate by reason (Kaedon, 2026-12-21): a PRO user
+    whose current league cannot use Autopilot needs the ESPN-league
+    chooser, not the paywall, and a non-PRO user needs the paywall.
+    autopilot_access() stays the conjunction the scheduler, cascade,
+    watchdog, and apply-all consult; this helper only feeds the entry
+    UX. Fails closed.
+    """
+    if not account_id:
+        return False
+    try:
+        from dashboard_services.subscriptions import has_premium_access
+
+        return bool(
+            has_premium_access(
+                None, str(league_id), str(platform or "espn"),
+                account_id=int(account_id),
+            )
+        )
+    except Exception:
+        return False
+
+
+def _team_name_from_warm_ctx(platform, league_id, season, team_id) -> str:
+    """Best-effort team name from the league's warm ctx cache.
+
+    No build, no provider call: a cold league simply yields "" and the
+    chooser shows the league name alone. Never raises.
+    """
+    try:
+        from app import get_league_ctx_from_cache
+
+        ctx = get_league_ctx_from_cache(
+            platform, league_id, season, allow_build=False) or {}
+    except Exception:
+        return ""
+    league = ctx.get("league") or {}
+    teams = league.get("teams") or []
+    for team in teams:
+        if not isinstance(team, dict):
+            continue
+        tid = team.get("id", team.get("team_id"))
+        if team_id is not None and str(tid) != str(team_id):
+            continue
+        name = team.get("name") or team.get("team_name") or ""
+        if name:
+            return str(name)
+    return ""
+
+
+def usable_espn_leagues(account_id, season):
+    """Every Autopilot-usable ESPN league on the account for the season.
+
+    Usable is league_is_autopilot_usable ONLY (ESPN + linked to this
+    account + credentials resolve); PRO is deliberately NOT part of
+    this list, because the entry chooser must show the leagues to
+    non-PRO users too (picking one opens the paywall for them). Each
+    entry: {platform, league_id, season, name, team_name}; team_name
+    is best-effort from the warm ctx cache and may be "". Fails
+    closed: any error returns [].
+    """
+    if not account_id:
+        return []
+    try:
+        from dashboard_services.accounts import list_user_leagues
+
+        rows = list_user_leagues(int(account_id)) or []
+    except Exception:
+        return []
+    try:
+        season = int(season)
+    except (TypeError, ValueError):
+        return []
+    out = []
+    seen = set()
+    for row in rows:
+        try:
+            key = (
+                str(row.get("platform") or "").lower(),
+                str(row.get("league_id") or ""),
+                int(row.get("season") or 0),
+            )
+        except (TypeError, ValueError):
+            continue
+        if key[0] != "espn" or key[2] != season or not key[1] or key in seen:
+            continue
+        seen.add(key)
+        try:
+            if not league_is_autopilot_usable(account_id, key[0], key[1], key[2]):
+                continue
+        except Exception:
+            continue
+        out.append({
+            "platform": key[0],
+            "league_id": key[1],
+            "season": key[2],
+            "name": str(row.get("name") or "ESPN League"),
+            "team_name": _team_name_from_warm_ctx(
+                key[0], key[1], key[2], row.get("team_id")),
+        })
+    return out
+
+
+def autopilot_entry_state(account_id, platform, league_id, season) -> dict:
+    """Split gate for Autopilot entry surfaces (Kaedon, 2026-12-21).
+
+    Returns {signed_in, is_pro, leagues, count, current_usable}:
+    is_pro is the PRO half alone, leagues is usable_espn_leagues()
+    (no PRO in it), and current_usable says the league in the URL is
+    itself in that list. The chooser rules the surfaces apply:
+
+    - count >= 2: always show the league chooser.
+    - count == 1: PRO goes straight to that league; non-PRO paywall.
+    - count == 0: chooser's Add-an-ESPN-league state.
+
+    UX only: execution paths keep consulting autopilot_access().
+    Fails closed (signed-out / any error: is_pro False, no leagues).
+    """
+    state = {
+        "signed_in": bool(account_id),
+        "is_pro": False,
+        "leagues": [],
+        "count": 0,
+        "current_usable": False,
+    }
+    if not account_id:
+        return state
+    try:
+        state["is_pro"] = account_has_pro(
+            account_id, platform, league_id, season)
+        leagues = usable_espn_leagues(account_id, season)
+        state["leagues"] = leagues
+        state["count"] = len(leagues)
+        current = str(league_id or "")
+        state["current_usable"] = any(
+            lg["league_id"] == current for lg in leagues)
+    except Exception:
+        state["is_pro"] = False
+        state["leagues"] = []
+        state["count"] = 0
+        state["current_usable"] = False
+    return state
+
+
 def autopilot_surface_mode(platform, league_id, season):
     """Stored Autopilot mode for indicator/control surfaces, or None.
 
