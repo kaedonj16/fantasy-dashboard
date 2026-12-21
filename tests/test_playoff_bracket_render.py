@@ -151,6 +151,44 @@ def test_toilet_bowl_renders_only_with_losers_bracket():
     assert "Toilet Bowl" not in html
 
 
+def test_toilet_bowl_scores_come_from_losers_map_not_winners():
+    """Match ids are numbered per bracket: winners m=1/m=2 and losers
+    m=1/m=2 are different games. The losers tree must read its own
+    score map; sharing the winners map stamped the winners scores
+    (144.16/165.04, 122.44/74.48 in Blackedraw) onto the Toilet Bowl
+    games with the same ids."""
+    winners_scores = {
+        1: {"t1_score": 144.16, "t2_score": 165.04},
+        2: {"t1_score": 122.44, "t2_score": 74.48},
+    }
+    losers_scores = {
+        1: {"t1_score": 101.10, "t2_score": 88.20},
+        2: {"t1_score": 77.70, "t2_score": 66.60},
+    }
+    html = _render(losers_bracket=_losers(), match_scores=winners_scores,
+                   losers_match_scores=losers_scores)
+    toilet = html.split("Toilet Bowl", 1)[1]
+    for v in ("101.10", "88.20", "77.70", "66.60"):
+        assert v in toilet
+    for v in ("144.16", "165.04", "122.44", "74.48"):
+        assert v not in toilet
+    # The winners tree still shows its own scores.
+    assert "144.16" in html.split("Toilet Bowl", 1)[0]
+
+
+def test_toilet_bowl_scoreless_without_losers_map():
+    """No losers score map: the Toilet Bowl renders scoreless rather
+    than falling back to the winners scores for the same match ids."""
+    winners_scores = {
+        1: {"t1_score": 144.16, "t2_score": 165.04},
+        2: {"t1_score": 122.44, "t2_score": 74.48},
+    }
+    html = _render(losers_bracket=_losers(), match_scores=winners_scores)
+    toilet = html.split("Toilet Bowl", 1)[1]
+    for v in ("144.16", "165.04", "122.44", "74.48"):
+        assert v not in toilet
+
+
 def test_champion_slot_tbd_then_team_name():
     html = _render()
     champ = html.split("<div class='pb-champ'>")[1].split("</div></div>")[0]

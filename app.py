@@ -13397,12 +13397,13 @@ def render_power_and_playoffs(
     # Bracket scores from the caller's weekly points (the same
     # _build_match_scores the History and Recap/Wrapped surfaces use):
     # each round reads its week span, so a live round shows its current
-    # points and decided rounds their finals. Winners bracket only:
-    # match ids are numbered per bracket, so losers scores merged into
-    # the same map could collide with winners ids. Without weekly data
-    # (offseason synthetic card, tests) the bracket renders scoreless,
-    # exactly as before.
+    # points and decided rounds their finals. Each bracket gets its OWN
+    # map: match ids are numbered per bracket, so a shared map stamped
+    # the winners scores onto the same-numbered Toilet Bowl games.
+    # Without weekly data (offseason synthetic card, tests) the bracket
+    # renders scoreless, exactly as before.
     match_scores = None
+    losers_match_scores = None
     if wb and bracket_df_weekly is not None:
         try:
             _score_league = dict(bracket_league or {})
@@ -13413,12 +13414,17 @@ def render_power_and_playoffs(
             _score_league["settings"] = _score_settings
             match_scores = _build_bracket_match_scores(
                 wb, bracket_df_weekly, _score_league) or None
+            if losers_bracket:
+                losers_match_scores = _build_bracket_match_scores(
+                    losers_bracket, bracket_df_weekly,
+                    _score_league) or None
         except Exception:
             logger.debug(
                 "playoff bracket scores failed platform=%s league=%s",
                 platform, league_id, exc_info=True,
             )
             match_scores = None
+            losers_match_scores = None
 
     bracket_html = playoff_bracket(
         wb,
@@ -13427,6 +13433,7 @@ def render_power_and_playoffs(
         match_scores=match_scores,
         seed_map=bracket_seed_map,
         losers_bracket=losers_bracket,
+        losers_match_scores=losers_match_scores,
         team_meta=team_meta,
         playoff_week_start=playoff_week_start,
         # Sleeper records its losers bracket loser-advances (the recorded
