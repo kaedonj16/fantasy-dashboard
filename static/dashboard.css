@@ -64919,12 +64919,18 @@ html:not([data-theme="dark"]) .home-pro-inner { background: #f2f7fb; }
     .weekly-hub .m-espn-teams {
         gap: 8px;
         margin-bottom: 0;
+        /* Top-align so a wrapped two-line name keeps both names and
+           metas on the same top edge instead of centring the shorter
+           side against it. */
+        align-items: start;
     }
     .weekly-hub .m-espn-team { min-width: 0; }
     .weekly-hub .m-espn-tname {
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
+        /* Long team names wrap to a second line instead of truncating
+           with an ellipsis (Kaedon, 2026-12-20: "Make Kamaraca Great ..."
+           in the playoff matchup head). */
+        white-space: normal;
+        overflow-wrap: break-word;
     }
     .weekly-hub .m-espn-meta {
         font-size: 11px;
@@ -66116,12 +66122,18 @@ body.otc-sticky-on { padding-bottom: 72px; }
     .weekly-hub .m-espn-teams {
         gap: 8px;
         margin-bottom: 0;
+        /* Top-align so a wrapped two-line name keeps both names and
+           metas on the same top edge instead of centring the shorter
+           side against it. */
+        align-items: start;
     }
     .weekly-hub .m-espn-team { min-width: 0; }
     .weekly-hub .m-espn-tname {
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
+        /* Long team names wrap to a second line instead of truncating
+           with an ellipsis (Kaedon, 2026-12-20: "Make Kamaraca Great ..."
+           in the playoff matchup head). */
+        white-space: normal;
+        overflow-wrap: break-word;
     }
     .weekly-hub .m-espn-meta {
         font-size: 11px;
