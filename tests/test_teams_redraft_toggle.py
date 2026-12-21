@@ -370,26 +370,28 @@ def test_sort_reorder_is_flip_animated():
 
 
 def test_legend_panel_is_compact_with_accordion_sections(app_stub):
-    """Compact legend: capped, panel-scrolled panel; Grades and Team
-    Labels open by default, every other section a collapsed accordion.
-    All pre-existing legend content survives."""
+    """Compact legend: capped, panel-scrolled panel; Grades and Traits
+    open by default, every other section a collapsed accordion. The
+    Team Labels primary section is gone (Kaedon, 2026-12-21): the
+    window is the only primary, traits are the secondary tag."""
     from dashboard_services.pages.teams_page import build_teams_body
 
     html_out = build_teams_body(_fixture_ctx(league_type=2))
-    # Five accordion sections per legend, in the original order.
-    for title in ("Grades", "Competitive Windows", "Team Labels",
-                  "Traits", "Roster Shapes"):
+    # Four accordion sections per legend, in the original order.
+    for title in ("Grades", "Competitive Windows", "Traits",
+                  "Roster Shapes"):
         assert f'<span class="wl-section-title">{title}</span>' in html_out
-    # Open by default: Grades (first) and Team Labels.
+    assert '<span class="wl-section-title">Team Labels</span>' not in html_out
+    # Open by default: Grades (first) and Traits.
     assert 'aria-controls="wlSecGrades"' in html_out
     grades_btn = html_out.split('aria-controls="wlSecGrades"')[0].rsplit(
         '<button class="wl-section-toggle"', 1)[1]
     assert 'aria-expanded="true"' in grades_btn
-    labels_btn = html_out.split('aria-controls="wlSecTeamLabels"')[0].rsplit(
+    labels_btn = html_out.split('aria-controls="wlSecTraits"')[0].rsplit(
         '<button class="wl-section-toggle"', 1)[1]
     assert 'aria-expanded="true"' in labels_btn
-    # Collapsed by default: Windows, Traits, Roster Shapes.
-    for key in ("Windows", "Traits", "RosterShapes"):
+    # Collapsed by default: Windows, Roster Shapes.
+    for key in ("Windows", "RosterShapes"):
         btn = html_out.split(f'aria-controls="wlSec{key}"')[0].rsplit(
             '<button class="wl-section-toggle"', 1)[1]
         assert 'aria-expanded="false"' in btn, key

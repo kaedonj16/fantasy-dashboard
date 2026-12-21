@@ -14,6 +14,15 @@ precedence) -> Middle Pack (the honest residual). Keeper leagues get
 the Young Core presentation of Rebuilder plus a keeper-core Contender
 lens on the top-5 core; the Rebuilder win-now cap is settled at 8%.
 
+Display rule (Kaedon, 2026-12-21): the primary is NOT shown on the
+Teams cards. The competitive window (calculate_roster_grade's
+win_window) is the card's only primary label; this module's trait is
+the secondary tag beside it. Two primaries in one row contradicted
+each other (a Win-Now Window label beside a Rebuilding window). The
+primary is still computed and returned: the trait gates and the
+fixture panel are audited against it, and it stays available to any
+future single-label surface.
+
 This module is pure computation over plain inputs so the Teams page can
 compute labels per league at page-build time (the page body is cached
 per league, and player profiles refresh daily, so labels never sit on
@@ -225,20 +234,37 @@ def _popover_stats(primary, trait, m, pf_rank, n_teams):
     else:  # Middle Pack
         share("Elite value", "elite_cert")
         share("Future value", "future")
-    trait_stat = {
-        "Cliff Risk": ("Cliff-risk value", "cliff_share"),
-        "Hollow Value": ("Hollow value", "hollow_share"),
-        "Dead Weight": ("Fringe value", "fringe_roster"),
-        "Loaded Bench": ("Bench value", "bench"),
-    }
-    if trait in trait_stat:
-        label, key = trait_stat[trait]
+    if trait in _TRAIT_STAT:
+        label, key = _TRAIT_STAT[trait]
         if label not in {r["label"] for r in rows}:
             share(label, key)
     if len(rows) < 3:
         rows.append({"label": "Points-for rank",
                      "value": f"#{pf_rank} of {n_teams}"})
     return rows[:3]
+
+
+# The one measure behind each trait, shared by the primary popover
+# stats above and the trait-only stats below.
+_TRAIT_STAT = {
+    "Cliff Risk": ("Cliff-risk value", "cliff_share"),
+    "Hollow Value": ("Hollow value", "hollow_share"),
+    "Dead Weight": ("Fringe value", "fringe_roster"),
+    "Loaded Bench": ("Bench value", "bench"),
+}
+
+
+def _trait_stats(trait, m, pf_rank, n_teams):
+    """The stats shown in the trait popover on the Teams cards, where
+    the trait is the only team-label element displayed (the window is
+    the primary): the trait's own measure plus points-for rank."""
+    if trait not in _TRAIT_STAT:
+        return []
+    label, key = _TRAIT_STAT[trait]
+    return [
+        {"label": label, "value": f"{m[key] * 100:.1f}%"},
+        {"label": "Points-for rank", "value": f"#{pf_rank} of {n_teams}"},
+    ]
 
 
 def compute_team_labels(teams, *, league_kind="dynasty", roster_positions=None,
@@ -402,6 +428,7 @@ def compute_team_labels(teams, *, league_kind="dynasty", roster_positions=None,
             "trait": trait,
             "traits": traits,
             "stats": _popover_stats(primary, trait, m, pf_rank[rid], n),
+            "trait_stats": _trait_stats(trait, m, pf_rank[rid], n),
             "measures": m,
         }
     return out

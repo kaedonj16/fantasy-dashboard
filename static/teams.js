@@ -543,12 +543,12 @@
     }
 
     // ── Team label popover ──
-    // Tapping a team label on a card opens one shared fixed popover:
-    // the label's definition, the trait's definition when a trait is
-    // shown, and the composition numbers that earned the label (from
-    // the server-rendered teamsLabelData payload). Capture-phase
-    // handling so a label tap never falls through to the card's
-    // drawer-open click.
+    // Tapping a team trait on a card opens one shared fixed popover:
+    // the trait's definition and the numbers that earned it (from
+    // the server-rendered teamsLabelData payload). The competitive
+    // window is the card's only primary label; traits are the
+    // secondary tag. Capture-phase handling so a trait tap never
+    // falls through to the card's drawer-open click.
     var _tlDataCache = null;
     var _tlBtn = null;
     function _tlPayload() {
@@ -574,19 +574,15 @@
         var data = _tlPayload();
         var team = (data.teams || {})[btn.getAttribute('data-tl-rid') || ''];
         var pop = document.getElementById('teamLabelPop');
-        if (!team || !team.primary || !pop) return;
+        if (!team || !team.trait || !pop) return;
         if (_tlBtn === btn && pop.classList.contains('on')) {
             closeTeamLabelPop();
             return;
         }
         closeTeamLabelPop();
         var defs = data.defs || {};
-        var h = '<div class="tsc-tl-pop-name">' + _tdEsc(team.primary) + '</div>'
-            + '<div class="tsc-tl-pop-def">' + _tdEsc(defs[team.primary] || '') + '</div>';
-        if (team.trait) {
-            h += '<div class="tsc-tl-pop-name is-trait">' + _tdEsc(team.trait) + '</div>'
-                + '<div class="tsc-tl-pop-def">' + _tdEsc(defs[team.trait] || '') + '</div>';
-        }
+        var h = '<div class="tsc-tl-pop-name is-trait">' + _tdEsc(team.trait) + '</div>'
+            + '<div class="tsc-tl-pop-def">' + _tdEsc(defs[team.trait] || '') + '</div>';
         (team.stats || []).forEach(function (s) {
             h += '<div class="tsc-tl-pop-stat"><span>' + _tdEsc(s.label) + '</span><b>' + _tdEsc(s.value) + '</b></div>';
         });
