@@ -64,8 +64,11 @@ a pick takes the highest rung whose floor its best-of price clears,
 the floors read off the player pool, so a pick sits with the players
 it is actually priced among. No pick inherits a category from a
 named player -- an early 1st is a slot range, never one certain
-player (Kaedon ruling, 2026-12-20) -- and no slot map remains: the
-round and bucket in a pick's id play no part in its category.
+player (Kaedon ruling, 2026-12-20) -- and no slot map remains. The
+one place a pick's id still speaks is the round-1 floor (Kaedon
+ruling, 2026-12-21): a first-round pick never bands below Next
+Wave, whatever its price; there is no matching ceiling, so a 2nd
+or 3rd bands as high as its price earns.
 
 Storage: player_value_categories table, one row per asset (players
 and picks), fully replaced by each snapshot run and stamped with the
@@ -1584,16 +1587,20 @@ def compute_pick_categories(picks, players):
     classified players, each carrying {category, value, value_sf}.
     A pick takes the highest rung whose floor (see _pick_band_floors)
     its best-of price clears; below the Stash floor it is Roster
-    Fringe. The assignment is a function of price alone, read
-    against the rungs in ladder order, so it is monotone by
-    construction: a cheaper pick never lands in a higher rung than
-    a pricier one. Returns [{id, name, category}].
+    Fringe. Read against the rungs in ladder order, the banding is
+    price-monotone by construction, with one ruled exception: the
+    round-1 floor (Kaedon, 2026-12-21) -- a first-round pick never
+    sits below Next Wave, whatever its price. The floor is
+    one-directional: there is no round-based ceiling, so a 2nd or
+    3rd still bands as high as its price earns (pick value depends
+    on the draft class). Returns [{id, name, category}].
     """
     floors = _pick_band_floors(players)
     out = []
     for p in picks or []:
         pid = str(p.get("id") or pick_id_from_name(p.get("name")) or "")
-        if parse_pick_id(pid) is None:
+        parsed = parse_pick_id(pid)
+        if parsed is None:
             continue
         price = max(p.get("value") or 0, p.get("sf_value") or 0)
         category = "Roster Fringe"
@@ -1601,6 +1608,8 @@ def compute_pick_categories(picks, players):
             if price >= floors[rung]:
                 category = rung
                 break
+        if parsed[1] == 1 and category in ("Stash", "Roster Fringe"):
+            category = "Next Wave"
         out.append({"id": pid, "name": p.get("name") or pick_display_name(pid),
                     "category": category})
     return out
