@@ -44422,6 +44422,37 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
     el.textContent = (stale ? 'Last good data · Updated ' : 'Updated ') + new Date(stamp).toLocaleString();
     el.hidden = false;
   }
+  // Postseason fallback: the summary's postseason fields come from
+  // the Postgres summary cache, and a summary built while the playoff
+  // sim was cold (or before the fields existed) stores them as "none"
+  // even when the brackets say otherwise -- the strip then never
+  // renders. The card's matchup payload computes the same state fresh
+  // from the real brackets on every request (payload.postseason, from
+  // the same postseason_card_info the summary build uses), so when
+  // the summary lacks a bracket kind, map the matchup object onto the
+  // summary field names and render exactly what the summary path
+  // renders. The summary stays primary whenever it carries a kind;
+  // kind/round/seed/bye/placement in both sources come from the same
+  // postseason_card_info over the same brackets.
+  function poEffectiveData(card, data) {
+    if (!data || data.postseason_kind) return data;
+    var po = card && card._pfPoMatchup;
+    if (!po || !po.kind) return data;
+    var merged = Object.assign({}, data);
+    merged.postseason_kind = po.kind;
+    merged.postseason_round = po.round != null ? po.round : null;
+    merged.postseason_round_label = po.round_label || null;
+    merged.postseason_is_bye = !!po.is_bye;
+    merged.postseason_placement = po.placement || null;
+    if (po.seed != null) merged.playoff_seed = po.seed;
+    merged.playoffs_started = true;
+    // Alive mirrors the summary semantics the strip gate and the
+    // eliminated dim read: a final placement shows regardless; a
+    // decided non-final loss (the payload's eliminated flag) is the
+    // alive=false state -- no strip, eliminated treatment.
+    merged.playoff_alive = po.placement ? true : (po.eliminated ? false : true);
+    return merged;
+  }
   // Postseason banner strip (Priority 2), mirror of the server render
   // in build_portfolio_body: navy + sky dot for playoffs, muted gray
   // for the toilet bowl, gold accents on a bye, full treatments for
@@ -44464,6 +44495,14 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
     if (!data) return false;
     var stats = card.querySelector('[data-summary-stats]');
     if (!stats) return false;
+    // Keep the raw summary so a matchup payload that lands later can
+    // re-run this render with its postseason fallback (renderMatchup);
+    // the handled marker records that this summary already rendered
+    // with a fallback stash available, so the re-run fires only when
+    // the stash arrived after the summary did.
+    card._pfLastSummary = data;
+    if (card._pfPoMatchup) card._pfPoSummaryHandled = data;
+    data = poEffectiveData(card, data);
     var retry = card.querySelector('[data-summary-retry]');
     // A partial summary with no record is not a success: the record section
     // failed transiently and should be retried, not rendered as '-'.
@@ -44897,6 +44936,21 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
       armPendingExpiry(slot);
       return false;
     }
+    // Postseason fallback stash: this payload's bracket state is the
+    // freshest the card gets. Keep it on the card so renderSummary can
+    // fall back to it when the cached summary lacks the postseason
+    // fields, and re-run the summary render once if the summary
+    // already landed without a stash to fall back to.
+    if (data.postseason) {
+      var _poFbCard = slot.closest ? slot.closest('.pf-lg-card') : null;
+      if (_poFbCard) {
+        _poFbCard._pfPoMatchup = data.postseason;
+        if (_poFbCard._pfLastSummary
+            && _poFbCard._pfPoSummaryHandled !== _poFbCard._pfLastSummary) {
+          renderSummary(_poFbCard, _poFbCard._pfLastSummary);
+        }
+      }
+    }
     if (slot._pfPendingTimer) { clearTimeout(slot._pfPendingTimer); slot._pfPendingTimer = null; }
     delete slot.dataset.pendingSince;
     if (data.failed || data.state === 'error' || data.state === 'unavailable' && data.applicable !== false) {
@@ -45045,8 +45099,33 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
   }
   function applyCard(owner, card, payload) {
     if (!owner.alive() || !card.isConnected) return { summary: false, matchup: false, pending: false };
+    // Postseason fallback: stash the matchup payload's fresh bracket
+    // state BEFORE the summary renders, so renderSummary falls back to
+    // it in this same pass when the cached summary lacks the fields.
+    if (payload.matchup && payload.matchup.postseason) {
+      card._pfPoMatchup = payload.matchup.postseason;
+    }
     var summaryOK = payload.summary ? renderSummary(card, payload.summary) : false;
     var slot = card.querySelector('[data-lg-live]');
+    if (!slot && payload.matchup && !payload.matchup.pending
+        && payload.matchup.postseason && payload.matchup.postseason.placement) {
+      // The shell rendered the season-over block from a summary whose
+      // alive=false predates the bracket fields (a pre-strip cache
+      // entry for a team that went on to reach the final), leaving no
+      // live slot for the final to render into. Swap the block for a
+      // live slot so the placement renders the way the summary path
+      // renders it (verdict banner + scores), and drop the elim
+      // Autopilot line that came with the block.
+      var finBlock = card.querySelector('[data-lg-final]');
+      if (finBlock) {
+        slot = document.createElement('div');
+        slot.className = 'pf-lg-live';
+        slot.setAttribute('data-lg-live', '');
+        finBlock.replaceWith(slot);
+        var elimApLine = card.querySelector('.pf-ap-line--elim');
+        if (elimApLine) elimApLine.remove();
+      }
+    }
     var matchupOK = slot ? renderMatchup(slot, payload.matchup || (payload.pending ? { pending: true } : { failed: true })) : true;
     // Feed the summary receipts panel (v25): each hydrated card contributes
     // its projected final; the panel + projected tile render from these.

@@ -634,6 +634,12 @@ def playoff_state_for_ctx(ctx: dict, platform: str, roster_id,
         "postseason_kind": None, "postseason_round": None,
         "postseason_round_label": None, "playoff_seed": None,
         "postseason_is_bye": False, "postseason_placement": None,
+        # "Postseason unknown" is NOT "no postseason": when the sim is
+        # cold (or the brackets cannot be read at all) the fields above
+        # are undetermined, and the summary layer must not store them
+        # as a final answer -- see postseason_unknown handling in
+        # build_league_summary and _cached_summary_fresh.
+        "postseason_unknown": False,
     }
     if not ctx or roster_id in (None, ""):
         return out
@@ -644,6 +650,12 @@ def playoff_state_for_ctx(ctx: dict, platform: str, roster_id,
         rows = _playoff_sim_cached(ctx, str(platform or "sleeper"),
                                    block=False) or []
         if not rows:
+            # Cold sim (the read above backgrounds the build): every
+            # field is still unknown. Returning the defaults here used
+            # to lock a field-less summary into the SWR cache as ready,
+            # so the postseason card treatments never appeared even
+            # after the sim warmed.
+            out["postseason_unknown"] = True
             return out
         settings = ctx.get("league_settings") or {}
         pws = 0
@@ -691,6 +703,7 @@ def playoff_state_for_ctx(ctx: dict, platform: str, roster_id,
                 except (TypeError, ValueError):
                     out["title_pct"] = None
                 break
+        _brackets_seen = False
         try:
             from dashboard_services.platform_api import get_bracket
             from utils.standings import bracket_alive_rids
@@ -724,6 +737,7 @@ def playoff_state_for_ctx(ctx: dict, platform: str, roster_id,
                         str(ctx.get("resolved_league_id") or ctx.get("league_id") or ""),
                         "losers", int(ctx.get("season") or 0),
                     ) or []
+                _brackets_seen = bool(wb) or bool(lb)
                 _rounds = sorted({
                     int(b.get("r")) for b in list(wb) + list(lb)
                     if isinstance(b, dict) and str(b.get("r") or "").isdigit()
@@ -758,6 +772,14 @@ def playoff_state_for_ctx(ctx: dict, platform: str, roster_id,
                 pass
         except Exception:
             pass
+        if out["postseason_kind"] is None and not _brackets_seen:
+            # The playoffs have started (the sim rows say so) but no
+            # bracket could be read at all, so the card fields are
+            # undetermined rather than "no postseason" -- the same
+            # unknown marker as the cold-sim return above. (A team
+            # absent from brackets that DID load is a known state:
+            # kind stays None and this does not fire.)
+            out["postseason_unknown"] = True
         if out["alive"] is None:
             # Deterministic elimination, ahead of the title fallback:
             # once the regular season is complete, the viewer's own

@@ -306,6 +306,15 @@ def _kick_summary_refresh(account_id, membership, _attempt=0):
 
 def _cached_summary_fresh(cached, ttl_s):
     """True when the cached summary was generated within the TTL window."""
+    if isinstance(cached, dict) and cached.get("postseason_unknown"):
+        # Built while the playoff sim was cold (or with no bracket
+        # readable): its postseason fields are "unknown", not "none",
+        # so the entry must never read as final -- every read treats
+        # it as needing rebuild (single-flight coalesced) until a
+        # build lands with the sim warm and stamps the real fields.
+        # The summary still SERVES stale in the meantime; only its
+        # freshness is denied.
+        return False
     age_s = _summary_age_s(cached)
     return age_s is not None and 0 <= age_s <= ttl_s
 
@@ -5799,7 +5808,7 @@ def _portfolio_postseason(ctx, platform, league_id, season, viewer_rid, week):
     Returns {} outside the playoffs or when the brackets do not
     determine the viewer's state -- the card then renders exactly as a
     regular-season card. Otherwise {kind, round, round_label, seed,
-    is_bye, placement, feeding_game}: bracket kind/round come from the
+    is_bye, placement, eliminated, feeding_game}: bracket kind/round come from the
     real winners/losers brackets (never client-side guessing), and a
     bye team's feeding game carries the two teams playing this week
     plus which of them advances into the bye team's path ("winner" in
@@ -5845,6 +5854,10 @@ def _portfolio_postseason(ctx, platform, league_id, season, viewer_rid, week):
         "round_label": info.get("round_label"),
         "is_bye": bool(info.get("is_bye")),
         "placement": info.get("placement"),
+        # The card's postseason fallback maps this onto the summary's
+        # playoff_alive: a decided non-final loss is the eliminated
+        # state (no strip, eliminated dim), exactly as alive=False is.
+        "eliminated": bool(info.get("eliminated")),
         "seed": None,
         "feeding_game": None,
     }
