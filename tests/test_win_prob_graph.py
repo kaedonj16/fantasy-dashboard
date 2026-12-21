@@ -321,6 +321,77 @@ def test_key_play_is_top_scorer_on_the_play():
     assert key["text"] == "60 Yard Touchdown Catch"
 
 
+# ── key-play attribution: swing is play-points-only ─────────────────────
+# Kaedon's screenshot (2026-12-20): a 2-yard Javonte Williams run worth
+# +0.20 was labelled a +24% key play because the step's recompute also
+# applied the state changes since the previous point (clock plunge /
+# game flipping final). The fake model below prices BOTH banked points
+# (1% per point of margin) AND game state (up to +30% as the game clock
+# runs out / the game goes final), so a step where the two coincide
+# separates them: the old bundled delta fails, the isolated swing is
+# exactly the points term.
+
+def _fake_prob_state_and_points(left, right, status, proj_map,
+                                frac_lookup=None, **kw):
+    lb = sum(float(p.get("pts") or 0) for p in left["starters"])
+    rb = sum(float(p.get("pts") or 0) for p in right["starters"])
+    fracs = []
+    for team in (left, right):
+        for p in team["starters"]:
+            st = status.get(p["pid"])
+            if st == "final":
+                fracs.append(0.0)
+            elif st == "in_progress":
+                f = frac_lookup(p) if frac_lookup else None
+                fracs.append(1.0 if f is None else float(f))
+    state = 1.0 - (sum(fracs) / len(fracs)) if fracs else 0.0
+    prob = 0.5 + 0.01 * (lb - rb) + 0.30 * state
+    return max(0.0, min(1.0, prob))
+
+
+def test_tiny_play_at_a_big_state_change_is_not_a_key_play():
+    plays = [
+        _play("s1", 1, _ts(27, 13, 2), "1", "13:00", "LRB", "Left RB", "KC",
+              {"carries": 1, "rush_yds": 10}),
+        # +0.20 on a 2-yard run, but it is also the game's last starter
+        # play: at this step the game flips final and the state term
+        # jumps the full +30%. The bundled delta would be ~+29%.
+        _play("s2", 2, _ts(27, 16, 14), "4", "0:05", "LRB", "Left RB", "KC",
+              {"carries": 1, "rush_yds": 2}),
+    ]
+    out = _series(plays, win_prob_fn=_fake_prob_state_and_points)
+    assert out is not None
+    tiny = [p for p in out["points"] if p["seq_no"] == 1][0]
+    # The LINE still reflects the full state change...
+    assert tiny["left_prob"] == pytest.approx(0.812)
+    # ...but the play's credited swing is only its own points:
+    # 0.20 pts * 1% per point of margin.
+    assert tiny["swing"] == pytest.approx(0.002)
+    # And nothing in the series is a key play.
+    assert all(p["key"] is None for p in out["points"])
+
+
+def test_genuine_td_still_clears_key_bar_with_points_only_swing():
+    plays = [
+        _play("g1", 1, _ts(27, 13, 2), "2", "10:00", "RRB", "Right RB", "BUF",
+              {"carries": 1, "rush_yds": 2}),
+        _play("g2", 2, _ts(27, 13, 20), "2", "9:50", "LQB", "Left QB", "KC",
+              {"pass_yds": 60, "pass_td": 1, "pass_cmp": 1, "pass_att": 1},
+              "bomb TD", is_td=True),
+        _play("g2", 2, _ts(27, 13, 20), "2", "9:50", "LWR", "Left WR", "KC",
+              {"rec": 1, "rec_yds": 60, "rec_td": 1}, "bomb TD", is_td=True),
+    ]
+    out = _series(plays, win_prob_fn=_fake_prob_state_and_points)
+    assert out is not None
+    td = [p for p in out["points"] if p["seq_no"] == 1][0]
+    # Points on the play: LWR 13.0 + LQB 6.4 = 19.4 -> +19.4% at the
+    # fake model's 1% per point, with no state noise mixed in.
+    assert td["swing"] == pytest.approx(0.194)
+    assert td["key"] is not None
+    assert td["key"]["name"] == "Left WR"
+    assert td["key"]["text"] == "60 Yard Touchdown Catch"
+
+
 # ── TD + two-point conversion: ONE key play (Kaedon 2026-12-18) ──────────
 
 SCORING_2PT = {**SCORING, "pass_2pt": 2, "rec_2pt": 2, "rush_2pt": 2}
@@ -805,13 +876,19 @@ def test_key_markers_render_instantly_no_fade_or_stagger():
 def test_popover_delta_green_smaller_left_of_benefiting_pct():
     wpg = _wpg_js()
     css = (_ROOT / "static" / "dashboard.css").read_text(encoding="utf-8")
-    # The delta is computed from the previous point's probability and
-    # rendered inside a wrapper that sits the delta immediately left
-    # of the benefiting team's percentage (pctCell is used for both
-    # rows; the wrapper only appears on the key's side).
+    # The delta is the point's recorded play-points-only swing,
+    # signed from the left team's perspective and flipped for a
+    # right-side key play; it is NOT the displayed jump from the
+    # previous point (that bundles clock/status changes into the
+    # play's credit). A point with no recorded swing shows no delta.
+    # It renders inside a wrapper that sits the delta immediately
+    # left of the benefiting team's percentage (pctCell is used for
+    # both rows; the wrapper only appears on the key's side).
     assert "m-wpg-pop-delta" in wpg
     assert "m-wpg-pop-pctwrap" in wpg
-    assert "prevSrc.left_prob" in wpg
+    assert "key && p.swing != null" in wpg
+    assert "key.side === 'left' ? p.swing : -p.swing" in wpg
+    assert "prevSrc" not in wpg
     assert "key.sub_text" in wpg
     # Plain green text, smaller than the 15px percentage, centered
     # with it; no pill/background on the delta.

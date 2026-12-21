@@ -15,6 +15,14 @@ whose swing clears the site's turning-point threshold
 eight biggest. Because the rebuild always reads the current (corrected)
 play rows, the line ends at the official final score: nothing is frozen.
 
+A point's swing is PLAY-POINTS-ONLY: it is the probability change from
+banking that play's points, computed after the step's game-state updates
+(clock fraction, game started/final flips) are applied but before the
+points land. State changes still move the LINE (``left_prob`` is always
+the full recompute); they are simply never credited to a play, so a
+0.20-point run that happens to coincide with a clock plunge or a game
+flipping final cannot be labelled a +24% key play.
+
 A starter ruled out mid-game (Kaedon 2026-12-20) is a step of its own:
 the live slide poll that first observes the Out designation records a
 timestamped mark in ``sunday_drama``'s injury-marks store, and the
@@ -723,6 +731,12 @@ def build_series(
         frac = game_frac_remaining(slot.get("quarter"), slot.get("clock"))
         if frac is not None:
             game_frac[gid] = frac
+        # Attribution baseline: probability with this step's game-state
+        # updates (started/final flips, new clock fraction) applied but
+        # BEFORE this play's points are banked. The point's swing is
+        # measured from here, so state changes that merely coincide
+        # with the play move the line without being credited to it.
+        prob_state = _prob(i)
         # Score this play: bank each starter row's line; the key-play
         # hero is the starter who scored the most on the play.
         hero = None
@@ -777,6 +791,10 @@ def build_series(
         prob = _prob(i)
         if prob is None:
             continue
+        # Play-points-only swing (see prob_state above); the full
+        # point-to-point delta is only the fallback when the baseline
+        # recompute failed.
+        swing = prob - prob_state if prob_state is not None else prob - prev_prob
         points.append({
             "x": slot_x[i],
             "window": slot["window"],
@@ -784,7 +802,7 @@ def build_series(
             "left_prob": prob,
             "left_pts": round(sum(banked[p] for p in starters if side_of[p] == "left"), 2),
             "right_pts": round(sum(banked[p] for p in starters if side_of[p] == "right"), 2),
-            "swing": prob - prev_prob,
+            "swing": swing,
             "seq_no": i,
             "key": None,
             "_key_info": hero,
@@ -800,24 +818,18 @@ def build_series(
     # hundredths of a unit out of x order at a window boundary. A
     # stable sort by x restores axis order without inventing or
     # dropping any point (each point keeps its own computed prob and
-    # banked totals); swings are then recomputed against the displayed
-    # neighbour, so a key play's delta is exactly the jump the line
-    # shows into it -- never a delta inherited from a point the line
-    # no longer sits next to. Key selection runs on these recomputed
-    # swings below.
+    # banked totals). Swings are NOT recomputed against the displayed
+    # neighbour here: a play's swing is its play-points-only delta
+    # recorded during the sweep (state changes bundled into the
+    # displayed jump must never be credited to the play), and an
+    # injury step's swing is the isolated delta recorded at emission.
+    # Key selection runs on those recorded swings below.
     # The sweep's final state (the official final prob/totals) is the
     # last point EMITTED, which after the sort is not necessarily the
     # last point by x: the terminal flat point below must hold the
     # sweep-final prob, not the max-x point's.
     sweep_last = points[-1]
     points.sort(key=lambda p: float(p["x"]))
-    _prev_prob: Optional[float] = None
-    for p in points:
-        if _prev_prob is None:
-            p["swing"] = 0.0
-        else:
-            p["swing"] = float(p["left_prob"]) - _prev_prob
-        _prev_prob = float(p["left_prob"])
     last = sweep_last
     if not live_clip:
         # Terminal flat point: the line holds to the right edge at the
