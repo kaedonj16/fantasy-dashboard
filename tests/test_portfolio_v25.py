@@ -60,11 +60,14 @@ def test_cards_render_all_leagues_without_pager():
     assert "pfLgPager" not in html
     assert "pfLgPrev" not in html and "pfLgNext" not in html
     assert html.count("data-summary-card") >= 7
-    # Sort control: Urgency / Record / Standings (the Playoff odds mode
-    # left with the card stat, which never populated in production).
-    assert "id='pfSortSel'" in html
+    # Sort control: ONE visible chip holding its own state (2026-12-21:
+    # the hidden <select> sync target rendered as a second visible
+    # "Urgency" dropdown beside the chip on the live page -- Kaedon's
+    # dual-sort screenshot -- so the select is gone entirely).
+    assert "id='pfSortSel'" not in html
+    assert "id='pfSortChip'" in html
     assert "Urgency" in html and "Standings" in html
-    assert "<option value='standings'>Standings</option>" in html
+    assert "data-sortkey='standings'" in html
     assert "<option value='odds'>" not in html
 
 
@@ -75,8 +78,9 @@ def test_leagues_header_and_sort_share_one_line():
     assert "<div class='pf-sortbar'><span class='pf-sort-wrap'>" in html
     assert "id='pfSortChip'" in html and "id='pfSortMenu'" in html
     assert "<label for='pfSortSel'>Sort</label>" not in html
-    # The boxed select survives only as the hidden sync target.
-    assert "<select id='pfSortSel' class='pf-sort-sel' hidden>" in html
+    # One sort control only: no select anywhere in the header (2026-12-21).
+    assert "pfSortSel" not in html
+    assert "<select" not in html.split("pf-leagues-head")[1].split("</div></div>")[0]
     assert ".pf-leagues-head{flex-wrap:nowrap;}" in html
     assert ".pf-sortbar{display:flex;align-items:center;gap:8px;flex:0 0 auto;}" in html
     assert "justify-content:flex-end;padding:10px 2px 0" not in html

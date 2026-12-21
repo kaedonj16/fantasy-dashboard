@@ -294,12 +294,14 @@ def test_stage_treatments_render():
 
 
 def test_chip_sits_in_title_row_not_under_signed_in():
-    # Kaedon, Dec 16: the chip belongs beside the "My Leagues"
-    # heading, in every stage; under Signed in there is only the
-    # status line (stages 3-4) or nothing (stage 2).
+    # Kaedon, Dec 16: the chip belongs beside the summary heading, in
+    # every stage; under Signed in there is only the status line
+    # (stages 3-4) or nothing (stage 2). The heading itself was renamed
+    # "My Leagues" -> "Overview" on 2026-12-21 (the league cards card
+    # keeps "My Leagues"; two cards shared the name).
     html = _render([_league(
         "1", "Alpha", 9, 5, playoffs_started=True, playoff_alive=True)])
-    i_title = html.index("My Leagues</h1>")
+    i_title = html.index("Overview</h1>")
     i_chip = html.index("data-portfolio-stage-chip")
     i_line = html.index("data-portfolio-playoff-line")
     assert i_title < i_chip < i_line

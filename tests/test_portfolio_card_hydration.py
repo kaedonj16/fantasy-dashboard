@@ -80,11 +80,11 @@ def test_card_serves_stale_summary_and_kicks_background_refresh(offline_client, 
     request thread never runs build_league_summary inline, which could
     pin one of only four request threads for the full build."""
     from datetime import datetime, timedelta, timezone
-    # Recently stale: past the 60-min non-game-day SWR TTL but inside the
-    # bounded-stale window (TTL + 75s), so the card still reports pending
-    # while the kicked rebuild lands. (A summary stale for hours settles
-    # ready-with-stale instead -- see
-    # test_card_long_stale_summary_settles_ready_with_stale.)
+    # Recently stale: past the 60-min non-game-day SWR TTL but inside
+    # the bounded-stale window (TTL + 75s). Since the 2026-12-21
+    # decoupling the card settles on its matchup and reports the stale
+    # summary on summary_pending instead of holding the whole card
+    # pending while the kicked rebuild lands.
     stale = {"state": "ready", "record": "8-2", "league_id": "L1",
              "generated_at": (datetime.now(timezone.utc) - timedelta(seconds=3610)).isoformat()}
     pages = _wire_card(monkeypatch, stale)
@@ -102,10 +102,15 @@ def test_card_serves_stale_summary_and_kicks_background_refresh(offline_client, 
     response = offline_client.get("/api/portfolio/card?platform=sleeper&league_id=L1&season=2026")
     assert response.status_code == 200
     assert response.json["summary"]["record"] == "8-2"
-    # Not fresh-ready: the card reports pending so the client keeps
-    # polling, and exactly one background refresh was kicked.
-    assert response.json["pending"] is True
-    assert response.json["retry_after_ms"] == 3000
+    # Decoupled settle (2026-12-21): the summary is not fresh, and that
+    # is reported on its own flag -- but it no longer holds the card
+    # pending. The matchup in this stub is settled (not pending), so
+    # the card settles ready with the last-good summary while exactly
+    # one background refresh was kicked to revalidate it.
+    assert response.json["pending"] is False
+    assert response.json["state"] == "ready"
+    assert response.json["summary_pending"] is True
+    assert response.json["retry_after_ms"] is None
     assert kicks == ["L1"]
 
 

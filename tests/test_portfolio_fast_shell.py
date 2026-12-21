@@ -67,11 +67,12 @@ def test_account_portfolio_renders_complete_cross_league_data(offline_client, mo
 def test_account_portfolio_rooting_row_renders_on_game_day(offline_client, monkeypatch):
     response, seen = _setup_fast_portfolio(offline_client, monkeypatch, game_day=True)
     assert response.status_code == 200
-    # Game day: the Rooting Guide accordion row is present and renders
-    # OPEN by default (discovery fix, 2026-12-16), body visible.
+    # Game day: the Rooting Guide accordion row is present. It renders
+    # CLOSED and lazy since the 2026-12-21 load-order fix (it used to
+    # ship open and auto-hydrate on load, competing with the cards).
     assert b"Rooting Guide" in response.data
     assert b"id='pfSecRooting'" in response.data
-    assert b"id='pfRootingBody' hidden" not in response.data
+    assert b"id='pfRootingBody' hidden" in response.data
     assert b"NFL Exposure" not in response.data
     assert seen["kwargs"]["enrich_live"] is False
 
@@ -134,7 +135,9 @@ def test_fast_shell_keeps_card_seasons_in_navigation_without_pager(offline_clien
     # cards for navigation/hydration, and the sort control is present.
     assert response.data.count(b"data-summary-card") >= 5
     assert b"pfLgPager" not in response.data
-    assert b"pfSortSel" in response.data
+    # One visible sort control (the chip); the dual-sort select is gone.
+    assert b"pfSortChip" in response.data
+    assert b"pfSortSel" not in response.data
 
 
 def test_fast_shell_renders_all_cards_in_durable_order(offline_client, monkeypatch):

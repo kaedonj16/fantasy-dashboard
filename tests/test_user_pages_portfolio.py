@@ -89,7 +89,8 @@ def test_portfolio_body_includes_moves_card():
     fn = source.split("def build_portfolio_body")[1].split("\ndef ")[0]
     assert "pfMovesCard" in fn
     assert "moves_card" in fn
-    assert "top_strip + moves_card + league_card" in fn
+    # Load order (2026-12-21): league cards render BEFORE Front Office.
+    assert "top_strip + league_card + moves_card" in fn
     # The board bootstrap hands off to app.js; the fetch itself is lazy
     # (after the league cards settle), never inline in the page render.
     assert "__pfBoardInit" in fn
