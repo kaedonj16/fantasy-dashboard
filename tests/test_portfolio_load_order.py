@@ -232,8 +232,14 @@ def test_overview_heading_and_cards_keep_my_leagues():
 
 
 def test_league_cards_render_before_front_office():
+    # Superseded by Variant 4 (2026-12-21, follow-up PR): the Front
+    # Office rail now sits beside the cards in the two-column layout
+    # (first in DOM for the mobile order). The load-order invariant
+    # that survives is the board's strict primary-settled gate, pinned
+    # in test_front_office_strictly_gated_on_cards_settled below.
     html = _render([_league()])
-    assert html.index("pf-lg-grid") < html.index("id='pfMovesCard'")
+    assert "pf-layout" in html
+    assert html.index("id='pfMovesCard'") < html.index("pf-lg-grid")
 
 
 def test_proj_tile_paints_from_primed_receipts():

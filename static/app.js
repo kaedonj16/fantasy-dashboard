@@ -45464,7 +45464,7 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
       saveByeMoves(list);
     }
     if (window.brToast) window.brToast('Added to the board under ' + (mv.league_name || 'its league') + '.');
-    if (BOARD) renderBoard();
+    if (BOARD) renderRail();
     var card = document.getElementById('pfMovesCard');
     if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
@@ -45815,6 +45815,66 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
     } else {
       row.hidden = true;
     }
+  }
+
+  // Front Office rail (Variant 4, 2026-12-21): the board's data,
+  // condensed. Flat move rows in deadline order (lock_epoch, then the
+  // board rank), each with its league tag, kind and timing line; the
+  // header count is computed from the same visible set (a league with
+  // no open move counts toward the total but not the "across" count).
+  // The full board renderer below is no longer painted on /portfolio;
+  // the rail is the only Front Office on the page.
+  function renderRail() {
+    var body = document.getElementById('pfMovesBody');
+    if (!body || !BOARD) return;
+    var groups = sortedGroups(mergedGroups());
+    var scan = BOARD.scan || {};
+    var flat = [];
+    groups.forEach(function (g) {
+      g.moves.forEach(function (mv) {
+        if ((DISMISSED[pfScope(mv)] || {})[mv.move_key || pfKey(mv)]) return;
+        if (moveDoneState(g, mv)) return;
+        flat.push({ g: g, mv: mv });
+      });
+    });
+    flat.sort(function (a, b) {
+      var ea = Number(a.mv.lock_epoch), eb = Number(b.mv.lock_epoch);
+      ea = Number.isFinite(ea) && ea > 0 ? ea : Infinity;
+      eb = Number.isFinite(eb) && eb > 0 ? eb : Infinity;
+      if (ea !== eb) return ea - eb;
+      return (a.mv.rank || 999) - (b.mv.rank || 999);
+    });
+    var leaguesWith = {};
+    flat.forEach(function (x) { leaguesWith[pfScope(x.mv)] = true; });
+    var totalLeagues = Number(scan.total || groups.length || 0);
+    var countEl = document.getElementById('pfRailCount');
+    if (countEl) {
+      countEl.textContent = flat.length
+        ? flat.length + (flat.length === 1 ? ' move' : ' moves') + ' across ' +
+          Object.keys(leaguesWith).length + ' of ' + totalLeagues + ' leagues'
+        : 'No moves right now';
+    }
+    var genBtn = document.getElementById('pfGenBtn');
+    if (genBtn) genBtn.hidden = false;
+    if (!flat.length) {
+      body.innerHTML = '<div class="pf-rail-empty"><div class="pf-rail-empty-t">No moves right now</div>' +
+        '<div class="pf-rail-empty-s">All ' + totalLeagues + ' leagues scanned. Nothing beats what you have.</div></div>';
+      if (genBtn) { genBtn.disabled = true; genBtn.classList.add('pf-rail-cta--muted'); }
+      return;
+    }
+    if (genBtn) { genBtn.disabled = false; genBtn.classList.remove('pf-rail-cta--muted'); }
+    body.innerHTML = '<div class="pf-rail-rows">' + flat.map(function (x) {
+      var mv = x.mv, g = x.g;
+      var timing = mv.timing || {};
+      var when = timing.locked ? (timing.lock_label || 'Locked') : (timing.label || '');
+      var inner = '<div class="pf-rail-move-t">' + esc(mv.title || '') + '</div>' +
+        '<div class="pf-rail-move-meta"><span class="pf-rail-lg">' + esc(g.league_name || '') + '</span>' +
+        '<span class="pf-kind ' + esc(kindKey(mv.kind)) + '">' + esc(kindLabel(mv.kind)) + '</span></div>' +
+        (when ? '<div class="pf-rail-move-when">' + esc(when) + '</div>' : '');
+      return mv.href
+        ? '<a class="pf-rail-move" href="' + esc(mv.href) + '">' + inner + '</a>'
+        : '<div class="pf-rail-move">' + inner + '</div>';
+    }).join('') + '</div>';
   }
 
   function renderBoard() {
@@ -46189,7 +46249,7 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
         if (!dd) return;
         if (!dd.hidden && genBtn.textContent === 'Hide report') {
           dd.hidden = true;
-          genBtn.textContent = 'Generate full report';
+          genBtn.textContent = 'Open Front Office';
           return;
         }
         genBtn.disabled = true;
@@ -46265,11 +46325,11 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
           } else {
             dd.innerHTML = '<div class="pf-dd-b">Could not build the deep dive. The board above is current.</div>';
             dd.hidden = false;
-            genBtn.textContent = 'Generate full report';
+            genBtn.textContent = 'Open Front Office';
           }
           }).catch(function () {
             genBtn.disabled = false;
-            genBtn.textContent = 'Generate full report';
+            genBtn.textContent = 'Open Front Office';
             dd.innerHTML = '<div class="pf-dd-b">Could not build the deep dive. The board above is current.</div>';
             dd.hidden = false;
           });
@@ -46355,7 +46415,7 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
         BOARD = res.d || {};
         if (BOARD.week) WEEK = Number(BOARD.week) || WEEK;
         if (BOARD.season) SEASON = Number(BOARD.season) || SEASON;
-        loadDismissed().then(function () { wireBoard(); renderBoard(); });
+        loadDismissed().then(function () { wireBoard(); renderRail(); });
       })
       .catch(function () {
         if (attempt < PF_RETRY.length) {

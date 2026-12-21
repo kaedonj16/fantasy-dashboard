@@ -52966,6 +52966,35 @@ def build_portfolio_body(
     # ── v25 styles: board, receipts, compact cards, heatmap, rooting, byes ──
     v25_css = (
         "<style>"
+        # Two-column portfolio layout + Front Office rail (Variant 4):
+        # main column carries the league cards, the rail is sticky and
+        # scrolls internally so it never dictates page height. On
+        # mobile the rail (first in DOM) becomes a horizontal swipe row
+        # of move cards directly under the Overview card.
+        ".pf-layout{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);grid-template-areas:'main rail';gap:14px;align-items:start;margin-bottom:14px;}"
+        ".pf-layout-main{grid-area:main;min-width:0;}"
+        ".pf-layout-rail{grid-area:rail;min-width:0;position:sticky;top:12px;}"
+        ".pf-rail-card{margin-bottom:0;}"
+        ".pf-rail-count{display:block;color:var(--text-muted);font-size:12.5px;margin-top:2px;}"
+        ".pf-rail-body{padding-top:6px;}"
+        ".pf-rail-rows{display:flex;flex-direction:column;gap:8px;max-height:520px;overflow-y:auto;}"
+        ".pf-rail-move{display:block;padding:9px 10px;border:1px solid var(--grid);border-radius:var(--radius-sm);color:inherit;text-decoration:none;}"
+        "a.pf-rail-move:hover{border-color:var(--accent);}"
+        ".pf-rail-move-t{font-size:13px;font-weight:700;line-height:1.35;}"
+        ".pf-rail-move-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:5px;}"
+        ".pf-rail-lg{font-size:11px;font-weight:700;color:var(--text-muted);}"
+        ".pf-rail-move-when{font-size:11.5px;color:var(--text-muted);margin-top:4px;}"
+        ".pf-rail-empty-t{font-weight:800;font-size:14px;}"
+        ".pf-rail-empty-s{color:var(--text-muted);font-size:12.5px;margin-top:3px;}"
+        ".pf-rail-foot{padding:10px 14px 14px;}"
+        ".pf-rail-cta{width:100%;border-radius:var(--radius);}"
+        ".pf-rail-cta--muted{opacity:.55;}"
+        "@media (max-width:900px){"
+        ".pf-layout{grid-template-columns:minmax(0,1fr);grid-template-areas:'rail' 'main';}"
+        ".pf-layout-rail{position:static;}"
+        ".pf-rail-rows{flex-direction:row;max-height:none;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;padding-bottom:4px;}"
+        ".pf-rail-move{flex:0 0 76%;scroll-snap-align:start;}"
+        "}"
         ".pf-stat-bar--5{grid-template-columns:repeat(5,1fr);}"
         ".pf-stat-bar--4{grid-template-columns:repeat(4,1fr);}"
         ".pf-stat-btn{background:none;border:0;padding:13px 10px 11px;cursor:pointer;text-align:center;font:inherit;color:inherit;display:flex;flex-direction:column;align-items:center;gap:0;border-radius:8px;transition:background .12s;}"
@@ -53309,27 +53338,27 @@ def build_portfolio_body(
         "</style>"
     )
 
-    # ── Board card (v25): grouped Front Office board, filled async from
-    # /api/portfolio-actions by __pfBoardInit in static/app.js. The card
-    # renders its deterministic board first; the deep dive is additive.
-    # The card itself is NOT hidden: it paints immediately with the
-    # scanning loading state in pfMovesBody, so the section is visibly
-    # present (and holds its height) for the whole cold scan instead of
-    # popping in only when the board lands.
+    # ── Front Office rail card (Variant 4, Kaedon 2026-12-21): the
+    # board condensed into the sticky right rail of the two-column
+    # portfolio layout, filled async from /api/portfolio-actions by
+    # __pfBoardInit in static/app.js (renderRail). It is the ONLY Front
+    # Office on the page -- the full-width board card is gone. The rail
+    # paints immediately with the scanning loading state so the section
+    # is visibly present for the whole cold scan. The deep dive report
+    # (the CTA's target) renders full-width under the layout, below.
     moves_card = v25_css + (
-        "<div class='card pf-moves-card' id='pfMovesCard' style='margin-bottom:14px;'>"
+        "<div class='card pf-moves-card pf-rail-card' id='pfMovesCard'>"
         "<div class='card-header pf-moves-head'>"
         "<div><h2>Front Office</h2>"
-        "<span class='pf-moves-sub'>Do this first, across your leagues</span></div>"
-        "<div class='pf-moves-head-r'>"
-        "<span class='pf-done-pill' id='pfDonePill' hidden></span>"
-        "<button type='button' class='pf-gen-btn' id='pfGenBtn' hidden>Generate full report</button>"
-        "</div></div>"
+        "<span class='pf-moves-sub pf-rail-count' id='pfRailCount'>Moves load after your cards</span></div>"
+        "</div>"
         "<div class='pf-scanline' id='pfScanLine' hidden></div>"
-        "<div class='card-body' id='pfMovesBody'>"
+        "<div class='card-body pf-rail-body' id='pfMovesBody'>"
         "<div class='pf-moves-loading'><div class='pf-load' role='status'><span class='pf-load-dot'></span><div><div class='pf-load-title'>Scanning your leagues…</div><div class='pf-load-sub' id='pfLoadSub'>Checking lineups, waivers and deadlines across your leagues.</div></div></div><div class='pf-load-skel' aria-hidden='true'><div class='pf-load-row'><span class='pf-load-chip'></span><span class='pf-load-bar w-lg'></span></div><div class='pf-load-row'><span class='pf-load-chip'></span><span class='pf-load-bar w-md'></span></div><div class='pf-load-row'><span class='pf-load-chip'></span><span class='pf-load-bar w-sm'></span></div></div></div>"
         "</div>"
-        "<div class='pf-deepdive' id='pfDeepDive' hidden></div>"
+        "<div class='pf-rail-foot'>"
+        "<button type='button' class='pf-gen-btn pf-rail-cta' id='pfGenBtn' hidden>Open Front Office</button>"
+        "</div>"
         "<div class='pf-grade-line' id='pfGradeLine' hidden></div>"
         "<div class='pf-hidden-footer' id='pfHiddenFooter' hidden></div>"
         "</div>"
@@ -53338,6 +53367,9 @@ def build_portfolio_body(
         "if(document.readyState!=='loading')go();"
         "else document.addEventListener('DOMContentLoaded',go);})();</script>"
     )
+    # The deep dive brief the rail CTA generates: full-width, under the
+    # two-column layout (it used to live inside the board card).
+    deepdive_slot = "<div class='pf-deepdive' id='pfDeepDive' hidden></div>"
 
     # ── League list - standings-table ─────────────────────────────────────
     # Empty posture placeholder for shell cards: hydration fills the
@@ -54934,14 +54966,22 @@ def build_portfolio_body(
                     + _ms_launcher_html() + "</div>")
         except Exception:
             _ms_launcher = ""
-    # Load order (Kaedon, 2026-12-21): Overview header first, then the
-    # league cards with their matchup previews, then Front Office, then
-    # Portfolio Insights. Front Office used to sit between the header
-    # and the cards, so a landing user saw a big scanning board and
-    # could not tell the league cards were underneath it.
+    # Layout (Variant 4, Kaedon 2026-12-21, on top of the load-order
+    # PR): Overview header first, then a two-column layout -- league
+    # cards in the main column, the Front Office rail sticky in the
+    # right rail -- then the deep dive slot, then Portfolio Insights
+    # last. The rail is first in DOM so on mobile it lands directly
+    # under the Overview card (as a swipe row) with the league cards
+    # below; the grid areas place it right on desktop.
     return (css + '<div style="max-width:1040px;margin:0 auto;">'
             + _ms_launcher
-            + top_strip + league_card + moves_card
+            + top_strip
+            + "<div class='pf-layout'><div class='pf-layout-rail'>"
+            + moves_card
+            + "</div><div class='pf-layout-main'>"
+            + league_card
+            + "</div></div>"
+            + deepdive_slot
             + insights + '</div>')
 
 

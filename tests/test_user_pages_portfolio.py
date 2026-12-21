@@ -90,7 +90,9 @@ def test_portfolio_body_includes_moves_card():
     assert "pfMovesCard" in fn
     assert "moves_card" in fn
     # Load order (2026-12-21): league cards render BEFORE Front Office.
-    assert "top_strip + league_card + moves_card" in fn
+    # Variant 4 layout (2026-12-21): cards and rail card compose into
+    # the two-column pf-layout under the Overview strip.
+    assert "pf-layout" in fn and "moves_card" in fn and "league_card" in fn
     # The board bootstrap hands off to app.js; the fetch itself is lazy
     # (after the league cards settle), never inline in the page render.
     assert "__pfBoardInit" in fn

@@ -169,7 +169,8 @@ def test_board_card_shell_and_bootstrap():
     assert "id='pfMovesBody'" in html
     assert "id='pfScanLine'" in html
     assert "id='pfGenBtn'" in html
-    assert "Generate full report" in html
+    # Variant 4 (2026-12-21): the board's button is the rail CTA.
+    assert "Open Front Office" in html
     assert "id='pfGradeLine'" in html
     assert "id='pfHiddenFooter'" in html
     assert "__pfBoardInit" in html
