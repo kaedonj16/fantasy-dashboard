@@ -458,6 +458,13 @@ def build_league_summary(account_id, membership, context_loader):
             playoff_seed=_pstate.get("playoff_seed"),
             postseason_is_bye=bool(_pstate.get("postseason_is_bye")),
             postseason_placement=_pstate.get("postseason_placement"),
+            # Cold-sim / no-bracket builds carry postseason_unknown:
+            # the SWR layer treats such a summary as needing rebuild
+            # instead of final (see _cached_summary_fresh), so a
+            # field-less postseason state can no longer lock in for a
+            # whole TTL. The card's strip falls back to the matchup
+            # payload's fresh bracket state in the meantime.
+            postseason_unknown=bool(_pstate.get("postseason_unknown")),
             title_odds_pct=_pstate.get("title_pct"),
             playoff_race=bool(_pstate.get("race")),
             championship_week=bool(_pstate.get("championship_week")),
