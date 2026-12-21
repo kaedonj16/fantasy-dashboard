@@ -34133,6 +34133,7 @@ def api_players():
                 "sf_pos_rank_label": v.get("sf_pos_rank_label", ""),
                 "rank_change_7d": v.get("rank_change_7d"),
                 "espnHeadshot": meta.get("espnHeadshot", ""),
+                "espnID": meta.get("espnID", ""),
             })
 
         if limit > 0:
@@ -48088,7 +48089,9 @@ def api_trade_database():
                 return {"type": "player", "player_id": pid,
                         "name": info.get("name") or pid,
                         "position": info.get("pos") or "?",
-                        "team": info.get("team") or ""}
+                        "team": info.get("team") or "",
+                        "espnHeadshot": info.get("espnHeadshot") or "",
+                        "espnID": info.get("espnID") or ""}
             s = str(a["pick_season"]) if a["pick_season"] else "?"
             r = str(a["pick_round"]) if a["pick_round"] else "?"
             slot = a["pick_slot"]

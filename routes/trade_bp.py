@@ -396,7 +396,12 @@ def page_trade_database(platform: str, season: int, league_id: str):
                 <div id="tdbSideADropdown" class="tdb-dropdown" style="display:none;"></div>
               </div>
             </div>
-            <button type="button" class="tdb-side-sep" onclick="tdbSwapSides()" aria-label="Swap sides" title="Swap sides">&#8646;</button>
+            <div class="tdb-sep-wrap">
+              <div class="tdb-side-label tdb-sep-spacer" aria-hidden="true">&nbsp;</div>
+              <div class="tdb-sep-btn-row">
+                <button type="button" class="tdb-side-sep" onclick="tdbSwapSides()" aria-label="Swap sides" title="Swap sides"><i class="fa-solid fa-arrow-right-arrow-left" aria-hidden="true"></i></button>
+              </div>
+            </div>
             <div class="tdb-side-wrap">
               <div class="tdb-side-label">Side B<span id="tdbSideBCount" class="tdb-side-count" style="display:none;"></span></div>
               <div id="tdbSideBChip" class="tdb-chip-area" style="display:none;"></div>
@@ -553,18 +558,35 @@ def page_trade_database(platform: str, season: int, league_id: str):
         margin-left: 6px; font-weight: 600; text-transform: none;
         letter-spacing: 0; color: var(--accent, #60a5fa);
       }}
-      /* Swap button: a real button centered on the divider between the
-         two sides. Its negative margins pull it to zero net width so it
-         overlaps both sides equally and sits ON the seam. */
-      .tdb-side-sep {{
-        align-self: center; flex-shrink: 0; position: relative; z-index: 2;
-        width: 30px; height: 30px; margin: 0 -15px; padding: 0;
-        display: flex; align-items: center; justify-content: center;
-        border: 1px solid var(--border); border-radius: 50%;
-        background: var(--card); color: var(--text-muted);
-        font-size: 15px; line-height: 1; cursor: pointer; font-family: inherit;
+      /* Swap button: a navy filled button centered on the divider
+         between the two sides. The wrapper mirrors the side column
+         (hidden label spacer + a flex row), so the button centers on
+         the search INPUT row instead of floating up at the label row,
+         and its negative margins pull it to zero net width so it
+         overlaps both sides equally and sits ON the seam. The card
+         colored ring in the shadow keeps the navy disc readable in
+         light and dark mode alike. */
+      .tdb-sep-wrap {{
+        flex-shrink: 0; position: relative; z-index: 2;
+        width: 36px; margin: 0 -18px;
+        display: flex; flex-direction: column; gap: 6px;
       }}
-      .tdb-side-sep:hover {{ border-color: var(--accent, #60a5fa); color: var(--accent, #60a5fa); }}
+      .tdb-sep-spacer {{ visibility: hidden; }}
+      .tdb-sep-btn-row {{
+        flex: 1; display: flex; align-items: center; justify-content: center;
+      }}
+      .tdb-side-sep {{
+        flex-shrink: 0;
+        width: 36px; height: 36px; padding: 0;
+        display: flex; align-items: center; justify-content: center;
+        border: 1px solid #122d4b; border-radius: 50%;
+        background: #122d4b; color: #fff;
+        box-shadow: 0 0 0 2px var(--card), 0 2px 8px rgba(18,45,75,.35);
+        font-size: 15px; line-height: 1; cursor: pointer; font-family: inherit;
+        transition: background-color .15s ease, color .15s ease, border-color .15s ease;
+      }}
+      .tdb-side-sep:hover {{ background: var(--accent, #38bdf8); border-color: var(--accent, #38bdf8); color: #122d4b; }}
+      .tdb-side-sep:focus-visible {{ outline: 2px solid var(--accent, #38bdf8); outline-offset: 2px; }}
       .tdb-search-outer {{
         position: relative;
         border: 1px solid var(--border); border-radius: 8px;
@@ -724,7 +746,10 @@ def page_trade_database(platform: str, season: int, league_id: str):
            the two side blocks, overlapping each block's edge by 5px
            (negative vertical margins cancel the seam back out, so the
            button adds no net height and never covers input text). */
-        .tdb-side-sep {{ align-self: center; margin: -25px auto; font-size: 13px; }}
+        .tdb-sep-wrap {{ flex-direction: row; align-self: center; width: auto; height: 36px; margin: -28px auto; }}
+        .tdb-sep-spacer {{ display: none; }}
+        .tdb-sep-btn-row {{ flex: none; }}
+        .tdb-side-sep {{ transform: rotate(90deg); font-size: 14px; }}
         .tdb-filter-row {{ gap: 12px; margin-top: 10px; padding-top: 10px; }}
         .tdb-fgroup {{ width: 100%; }}
         .tdb-seg {{ width: 100%; display: flex; }}
@@ -859,7 +884,7 @@ def page_trade_database(platform: str, season: int, league_id: str):
           return `<span class="tdb-hs tdb-hs-def tdb-sel-hs"><img loading="lazy" alt="" src="/static/images/team_logos/${{encodeURIComponent(defTeam)}}.png" data-team="${{tdbEsc(defTeam)}}" data-init="${{tdbInitials(p.name)}}" onerror="tdbDefFallback(this)"></span>`;
         }}
         if (p.id) {{
-          return `<span class="tdb-hs tdb-sel-hs"><img loading="lazy" alt="" src="https://sleepercdn.com/content/nfl/players/thumb/${{encodeURIComponent(p.id)}}.jpg" data-init="${{tdbInitials(p.name)}}" onerror="tdbHsFallback(this)"></span>`;
+          return `<span class="tdb-hs tdb-sel-hs">${{tdbPlayerImg(p, String(p.id), p.name)}}</span>`;
         }}
         return `<span class="tdb-hs tdb-sel-hs"><span class="tdb-hs-init">${{tdbInitials(p.name)}}</span></span>`;
       }}
@@ -929,11 +954,11 @@ def page_trade_database(platform: str, season: int, league_id: str):
             item.className = 'tdb-dropdown-item';
             const pos = [p.position, p.team].filter(Boolean).join(' · ');
             const hs = p.player_id
-              ? `<span class="tdb-hs tdb-di-hs"><img loading="lazy" alt="" src="https://sleepercdn.com/content/nfl/players/thumb/${{encodeURIComponent(String(p.player_id))}}.jpg" data-init="${{tdbInitials(p.name)}}" onerror="tdbHsFallback(this)"></span>`
+              ? `<span class="tdb-hs tdb-di-hs">${{tdbPlayerImg(p, String(p.player_id), p.name)}}</span>`
               : '';
             item.innerHTML = `${{hs}}<span class="tdb-di-main"><span class="tdb-di-name">${{tdbEsc(p.name)}}</span>${{pos ? `<span class="tdb-di-pos">${{tdbEsc(pos)}}</span>` : ''}}</span>`;
             item.addEventListener('click', () => {{
-              const sel = {{ id: String(p.player_id), name: p.name, position: p.position || '', team: p.team || '', age: (p.age == null ? '' : p.age) }};
+              const sel = {{ id: String(p.player_id), name: p.name, position: p.position || '', team: p.team || '', age: (p.age == null ? '' : p.age), espnHeadshot: p.espnHeadshot || '', espnID: p.espnID || '' }};
               if (side === 'A') selectedA.push(sel);
               else              selectedB.push(sel);
               input.value = '';
@@ -976,7 +1001,7 @@ def page_trade_database(platform: str, season: int, league_id: str):
           const q = initQ.toLowerCase();
           const match = players.find(p => p.name && p.name.toLowerCase().includes(q));
           if (match) {{
-            selectedA = [{{ id: String(match.player_id), name: match.name, position: match.position || '', team: match.team || '', age: (match.age == null ? '' : match.age) }}];
+            selectedA = [{{ id: String(match.player_id), name: match.name, position: match.position || '', team: match.team || '', age: (match.age == null ? '' : match.age), espnHeadshot: match.espnHeadshot || '', espnID: match.espnID || '' }}];
             renderTDBChips('A');
             loadTDBPage(1);
           }}
@@ -1091,6 +1116,55 @@ def page_trade_database(platform: str, season: int, league_id: str):
         if (!parts.length) return '?';
         return (parts[0].charAt(0) + (parts.length > 1 ? parts[parts.length - 1].charAt(0) : '')).toUpperCase();
       }}
+      // Hi-res headshots: ESPN's stored full PNG (600x436) re-rendered
+      // by the ESPN combiner at 160px wide (the brPlayerThumbUrl width
+      // in app.js, about 5x the 31px frame), never Sleeper's small
+      // compressed thumb (350x254, only 250x181 for IDPs) as the primary
+      // source. tdbHiRes mirrors _hiResHeadshot in app.js exactly. The
+      // raw URL derives from espnID when no espnHeadshot string is
+      // stored, which is the case for every IDP in the index.
+      function tdbEspnRaw(p) {{
+        const stored = String((p && (p.espnHeadshot || p.espn_headshot)) || '').trim();
+        if (stored) return stored;
+        const eid = String((p && (p.espnID || p.espn_id)) || '').replace(/\\D/g, '');
+        return eid ? `https://a.espncdn.com/i/headshots/nfl/players/full/${{eid}}.png` : '';
+      }}
+      function tdbHiRes(url, width) {{
+        if (!url || typeof url !== 'string') return url || '';
+        if (url.indexOf('/combiner/') !== -1) return url;
+        const m = url.match(/espncdn\\.com(\\/i\\/headshots\\/[^?]+\\.(?:png|jpg|jpeg))/i);
+        if (!m) return url;
+        const w = Math.max(1, Math.round(width || 200));
+        return 'https://a.espncdn.com/combiner/i?img=' + m[1] + '&w=' + w + '&scale=crop&cquality=100';
+      }}
+      // One <img> for a player headshot carrying the full fallback
+      // chain: ESPN combiner -> raw ESPN URL -> Sleeper thumb ->
+      // initials (tdbHsFallback, only when every photo source fails).
+      function tdbPlayerImg(p, pid, name) {{
+        const raw = tdbEspnRaw(p);
+        const sleeper = pid ? `https://sleepercdn.com/content/nfl/players/thumb/${{encodeURIComponent(pid)}}.jpg` : '';
+        const init = tdbInitials(name);
+        if (raw) {{
+          return `<img loading="lazy" alt="" src="${{tdbHiRes(raw, 160)}}" data-raw="${{tdbEsc(raw)}}" data-sleeper="${{tdbEsc(sleeper)}}" data-init="${{init}}" onerror="tdbHsChainFallback(this)">`;
+        }}
+        if (sleeper) {{
+          return `<img loading="lazy" alt="" src="${{sleeper}}" data-init="${{init}}" onerror="tdbHsFallback(this)">`;
+        }}
+        return '';
+      }}
+      function tdbHsChainFallback(img) {{
+        if (img.dataset.raw && !img.dataset.rawTried && img.src !== img.dataset.raw) {{
+          img.dataset.rawTried = '1';
+          img.src = img.dataset.raw;
+          return;
+        }}
+        if (img.dataset.sleeper && !img.dataset.sleeperTried && img.src !== img.dataset.sleeper) {{
+          img.dataset.sleeperTried = '1';
+          img.src = img.dataset.sleeper;
+          return;
+        }}
+        tdbHsFallback(img);
+      }}
       // Headshots render WITHOUT initials layered behind the photo; the
       // monogram is only the fallback when the photo itself fails to load.
       function tdbHsFallback(img) {{
@@ -1123,6 +1197,7 @@ def page_trade_database(platform: str, season: int, league_id: str):
       // headshot fallbacks must live on window (until now they were
       // closure-only and a failed photo silently kept its broken img).
       window.tdbHsFallback = tdbHsFallback;
+      window.tdbHsChainFallback = tdbHsChainFallback;
       window.tdbDefFallback = tdbDefFallback;
       function tdbWhen(t) {{
         if (t.created_at) {{
@@ -1174,7 +1249,7 @@ def page_trade_database(platform: str, season: int, league_id: str):
             const hs = isDef && defTeam
               ? `<span class="tdb-hs tdb-hs-def"><img loading="lazy" alt="" src="/static/images/team_logos/${{encodeURIComponent(defTeam)}}.png" data-team="${{tdbEsc(defTeam)}}" data-init="${{tdbInitials(a.name)}}" onerror="tdbDefFallback(this)"></span>`
               : pid
-              ? `<span class="tdb-hs"><img loading="lazy" alt="" src="https://sleepercdn.com/content/nfl/players/thumb/${{encodeURIComponent(pid)}}.jpg" data-init="${{tdbInitials(a.name)}}" onerror="tdbHsFallback(this)"></span>`
+              ? `<span class="tdb-hs">${{tdbPlayerImg(a, pid, a.name)}}</span>`
               : `<span class="tdb-hs"><span class="tdb-hs-init">${{tdbInitials(a.name)}}</span></span>`;
             // Defenses show the full team name; everyone else gets the
             // initial-surname treatment.
@@ -1220,7 +1295,7 @@ def page_trade_database(platform: str, season: int, league_id: str):
             <div class="tdb-card-head"><span class="tdb-meta">${{meta}}</span></div>
             <div class="tdb-card-body">
               <div class="tdb-col">${{sideA}}</div>
-              <div class="tdb-swap"><span>&#8646;</span></div>
+              <div class="tdb-swap"><i class="fa-solid fa-arrow-right-arrow-left" aria-hidden="true"></i></div>
               <div class="tdb-col">${{sideB}}</div>
             </div>
             <a class="tdb-analyze" href="${{analyzeUrl}}"><i class="fa-solid fa-chart-simple"></i>Analyze</a>

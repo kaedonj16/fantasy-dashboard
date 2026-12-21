@@ -92,10 +92,12 @@ def test_phone_stacks_groups_full_width():
     # .tdb-toolbar (a separate one-liner block handles the card list).
     start = PAGE_SRC.find("@media(max-width: 600px) {{\n        .tdb-toolbar")
     assert start != -1, "toolbar phone media block not found"
-    block = PAGE_SRC[start:start + 1600]
+    block = PAGE_SRC[start:start + 2400]
     assert ".tdb-fgroup {{ width: 100%; }}" in block
     # Segmented groups go full width and their buttons share the row.
     assert ".tdb-seg {{ width: 100%;" in block
     assert ".tdb-seg > button {{ flex: 1;" in block
-    # The stacked sides stay joined: the swap button overlaps the seam.
-    assert ".tdb-side-sep {{ align-self: center; margin: -25px auto;" in block
+    # The stacked sides stay joined: the swap wrapper overlaps the seam
+    # and the button rotates to the vertical swap direction.
+    assert ".tdb-sep-wrap {{ flex-direction: row; align-self: center; width: auto; height: 36px; margin: -28px auto; }}" in block
+    assert ".tdb-side-sep {{ transform: rotate(90deg);" in block
