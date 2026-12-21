@@ -285,6 +285,40 @@ _LIS_STARTER_BAND = {"QB": 12, "RB": 30, "WR": 42, "TE": 12}
 # the cap is 24, and a top-6 print at 25th overall is a
 # cornerstone, not an untouchable.
 _BC_BOVR_CAP = 24
+# Blue Chip's quarterback price line (Kaedon ruling, Dec
+# 2026): a quarterback's best-of rank is carried by his
+# Superflex price -- his 1QB value sits far lower (the live
+# Jordan Love print: 258 in 1QB against 536 in Superflex,
+# a best-of rank of 23 against a positional QB8) -- so the
+# best-of scale overstates a quarterback's cross-format
+# untouchability, and quarterbacks "aren't that
+# disproportionately more valuable" (Kaedon). A QB must be
+# more elite on that scale than the overall cap: inside
+# _BC_QB_BOVR_CAP. The line sits in the empty stretch of the
+# live pool between the five keepers (best-of 15 and better)
+# and the Love print (23); the next quarterbacks on the
+# scale (17, 22) fail Blue Chip on other legs, so the line
+# moves exactly the one shape it exists for.
+_BC_QB_BOVR_CAP = 20
+# Blue Chip's quarterback cap (same ruling): at most
+# _BC_QB_CAP quarterbacks hold the tier in any snapshot,
+# however many pass every leg -- the tier is the untouchable
+# core of a roster, and a core that is one-third quarterbacks
+# (six of 17 on the Dec 2026 snapshot, against three running
+# backs and one tight end) is a Superflex price artifact,
+# not a core. When the cap binds, the demotion follows the
+# tier's own ordering -- the best-of overall value rank the
+# gate itself is built on, insulation as the tiebreak: the
+# lowest-priced qualifiers fall through to the next category
+# their profile earns. The ordering matters: insulation
+# would demote the pool's most valuable quarterback (the
+# live Josh Allen print: best-of 2, the group's LOWEST
+# insulation at 83.6 on the age leg) and keep the 23rd-priced
+# one (insulation 90.4), and the raw production rank would
+# demote Drake Maye (raw 9 on four missed games, healthy 5);
+# the price ordering demotes exactly the shape Kaedon ruled
+# out, an 8-spot gap behind the fifth keeper.
+_BC_QB_CAP = 5
 # Blue Chip's prior-season ceiling arm (Kaedon calibration,
 # Dec 2026): a demonstrated top-6 season is a demonstrated
 # ceiling, and the current season's raw rank is not the only
@@ -648,8 +682,10 @@ def _assign_category(r, season_key):
         and r.get("_pri_rank") is not None and r["_pri_rank"] <= 6
         and r.get("games_pri_h") is not None
         and r["games_pri_h"] >= _HEALTHY_MIN_GAMES)
-    if (ins >= 83 and r["_bovr"] <= _BC_BOVR_CAP and age <= _AGE_CAP[pos]
-            and realized and prod_ok and not job_lost):
+    bovr_cap = _BC_QB_BOVR_CAP if pos == "QB" else _BC_BOVR_CAP
+    if (ins >= 83 and r["_bovr"] <= bovr_cap and age <= _AGE_CAP[pos]
+            and realized and prod_ok and not job_lost
+            and not r.get("_bc_blocked")):
         return "Blue Chip"
     # Centerpiece's loosest band (best-of rank 36-45) carries the
     # highest insulation bar, 80: at 78 it admitted ~5 excess
@@ -1409,12 +1445,27 @@ def compute_player_categories(rows, *, season_key="2026"):
         known = [(w, v) for w, v in legs if v is not None]
         r["_ins"] = (sum(w * v for w, v in known)
                      / sum(w for w, _v in known))
+    assigned = [_assign_category(r, season_key) for r in rows]
+    # Blue Chip's quarterback cap (see _BC_QB_CAP): when more
+    # quarterbacks pass every Blue Chip leg than the tier
+    # holds, the lowest-priced of them (best-of rank, the
+    # tier's own ordering; insulation, then name, as
+    # tiebreaks) are re-read with the tier blocked and fall
+    # through to the next category their full profile earns.
+    bc_qbs = [i for i, r in enumerate(rows)
+              if r["position"] == "QB" and assigned[i] == "Blue Chip"]
+    if len(bc_qbs) > _BC_QB_CAP:
+        bc_qbs.sort(key=lambda i: (rows[i]["_bovr"], -rows[i]["_ins"],
+                                   rows[i]["name"]))
+        for i in bc_qbs[_BC_QB_CAP:]:
+            rows[i]["_bc_blocked"] = True
+            assigned[i] = _assign_category(rows[i], season_key)
     return [
         {"id": r.get("id"), "name": r["name"], "position": r["position"],
          "team": r.get("team"),
-         "category": _assign_category(r, season_key),
+         "category": assigned[k],
          "insulation": round(r["_ins"], 1)}
-        for r in rows
+        for k, r in enumerate(rows)
     ]
 
 

@@ -1556,20 +1556,75 @@ def test_blue_chip_cap_admits_bovr_24_not_25():
     # him set his best-of rank exactly. The cap was widened to
     # 26 for the Jordan Love print and reverted to 24 when
     # Kaedon's calibration round ruled that shape a
-    # Centerpiece (Dec 2026).
+    # Centerpiece (Dec 2026). The target is a WR: quarterbacks
+    # carry their own tighter price line (see the next test),
+    # so the overall cap is pinned here on a position it
+    # governs alone.
     def _target(n_above):
         fillers = [_row(id=f"f{i}", name=f"F{i}", position="RB",
                         age=30.0, value=200.0 + i, value_sf=200.0 + i,
                         value_rank=90, ppg=5.0, ppg_rank=90)
                    for i in range(n_above)]
-        t = _row(position="QB", age=28.0, value=100.0,
+        t = _row(position="WR", age=28.0, value=100.0,
                  value_sf=100.0, value_rank=5, ppg=24.0, ppg_rank=5,
                  roleq_pct=90.0, starter_seasons_prior=3)
         return _classify(fillers + [t])["Target"]
 
     assert _target(23) == "Blue Chip"   # best-of rank 24
     assert _target(24) == "Centerpiece"  # 25: the cap binds again
-    assert _target(25) == "Centerpiece"  # 26: the Love shape
+    assert _target(25) == "Centerpiece"  # 26: past every band's edge
+
+
+def test_blue_chip_qb_price_line_excludes_the_love_shape():
+    # Kaedon ruling (Dec 2026): a quarterback's best-of rank is
+    # carried by his Superflex price, so a QB must be more
+    # elite on that scale than the overall cap -- inside 20.
+    # The live shape it excludes: Jordan Love, insulation 90.4,
+    # a QB5 print, best-of 23 -- a Centerpiece. The same shape
+    # at RB keeps the tier (the line is the position's), and a
+    # QB inside the line is untouched.
+    def _target(n_above, pos="QB"):
+        fillers = [_row(id=f"f{i}", name=f"F{i}", position="RB",
+                        age=30.0, value=200.0 + i, value_sf=200.0 + i,
+                        value_rank=90, ppg=5.0, ppg_rank=90)
+                   for i in range(n_above)]
+        t = _row(position=pos, age=28.0, value=100.0,
+                 value_sf=100.0, value_rank=5, ppg=24.0, ppg_rank=5,
+                 roleq_pct=90.0, starter_seasons_prior=3)
+        return _classify(fillers + [t])["Target"]
+
+    assert _target(19) == "Blue Chip"    # QB at best-of 20: in
+    assert _target(22) == "Centerpiece"  # QB at best-of 23: the Love shape
+    assert _target(22, pos="WR") == "Blue Chip"  # same price, not a QB
+
+
+def test_blue_chip_qb_cap_demotes_the_sixth_quarterback():
+    # Kaedon ruling (Dec 2026): at most five quarterbacks hold
+    # Blue Chip in a snapshot, however many pass every leg.
+    # The demotion follows the tier's own ordering -- best-of
+    # overall rank -- so the lowest-priced qualifier falls
+    # through to the category his profile earns (Centerpiece),
+    # and at five qualifiers the cap does not bind at all.
+    # Every target here sits inside the QB price line (best-of
+    # 1-6), so the cap is the only leg that can move one.
+    def _pool(n_qbs):
+        fillers = [_row(id=f"q{i}", name=f"QF{i}", position="QB",
+                        age=30.0, value=10.0, value_sf=10.0,
+                        value_rank=90, ppg=5.0, ppg_rank=90)
+                   for i in range(30)]
+        targets = [
+            _row(id=f"t{i}", name=f"QB{i}", position="QB", age=26.0,
+                 value=600.0 - 10 * i, value_sf=600.0 - 10 * i,
+                 value_rank=i + 1, ppg=30.0 - i, ppg_rank=i + 1,
+                 roleq_pct=90.0, starter_seasons_prior=3)
+            for i in range(n_qbs)]
+        return _classify(fillers + targets)
+
+    got = _pool(6)
+    assert [got[f"QB{i}"] for i in range(5)] == ["Blue Chip"] * 5
+    assert got["QB5"] == "Centerpiece"  # the sixth, on price
+    got = _pool(5)
+    assert [got[f"QB{i}"] for i in range(5)] == ["Blue Chip"] * 5
 
 
 def test_build_around_tiers_require_holding_the_job():
@@ -1578,13 +1633,14 @@ def test_build_around_tiers_require_holding_the_job():
     # he lost the job -- third QB on his team, active, no injury
     # designation. Build-around tiers are closed to him; he
     # falls through to the starter tier his profile earns.
-    # 20 fillers put his best-of rank at 21, inside the
-    # Blue Chip cap (24 since the calibration round reverted
-    # the Love widening); the gate is the leg under test.
+    # 19 fillers put his best-of rank at 20, inside the
+    # quarterback price line (20; the overall cap is 24 since
+    # the calibration round reverted the Love widening); the
+    # gate is the leg under test.
     fillers = [_row(id=f"f{i}", name=f"F{i}", position="RB",
                     age=30.0, value=200.0 + i, value_sf=200.0 + i,
                     value_rank=90, ppg=5.0, ppg_rank=90)
-               for i in range(20)]
+               for i in range(19)]
     base = dict(position="QB", age=28.0, value=100.0, value_sf=100.0,
                 value_rank=5, ppg=24.0, ppg_rank=5, roleq_pct=90.0,
                 starter_seasons_prior=3)
@@ -2090,10 +2146,13 @@ def test_blue_chip_prior_season_ceiling_arm():
     # demonstrated ceiling, and with insulation at the tier's
     # elite end it satisfies Blue Chip's production leg even
     # though the current raw rank (20) does not.
+    # 19 fillers put his best-of rank at 20, inside the
+    # quarterback price line (see _BC_QB_BOVR_CAP): the arm is
+    # the leg under test, not the price.
     fillers = [_row(id=f"f{i}", name=f"F{i}", position="RB",
                     age=30.0, value=200.0 + i, value_sf=200.0 + i,
                     value_rank=90, ppg=5.0, ppg_rank=90)
-               for i in range(20)]
+               for i in range(19)]
     base = dict(position="QB", age=27.0, value=100.0,
                 value_sf=100.0, value_rank=5, ppg=24.0, ppg_rank=20,
                 ppg_pri_h=22.0, roleq_pct=90.0,
