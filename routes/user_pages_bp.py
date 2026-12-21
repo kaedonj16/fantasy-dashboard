@@ -493,6 +493,110 @@ def _run_with_budget(fn, budget_s, default):
     return box.get("value", default)
 
 
+def _pf_prime_live_matchups(leagues_data, season, week, account_id):
+    """Prime the live-matchup cache from the portfolio shell (2026-12-21).
+
+    For every league card the shell is about to render: peek the
+    per-worker live-matchup cache, and when the entry is usable (fresh,
+    or stale inside the SWR grace) build the stale-tolerant receipts
+    slice from it so the header's "This week (proj)" tile paints at
+    first load instead of waiting for every card's hydration. When the
+    entry is missing/unusable and a cache-only league context exists,
+    kick the background rebuild NOW, during the shell request, so the
+    build is already running when the client's first card poll lands
+    instead of starting from that poll.
+
+    Returns (manifest, receipt_rows): manifest maps
+    "platform|league_id|season" -> {"cached": bool, "fresh": bool} and
+    is embedded in the page for the card scheduler; receipt_rows are in
+    the exact shape the client's __pfReceiptPush consumes. Every step is
+    cache-only and per-league failure-isolated: priming must never slow
+    or break the shell it rides on.
+    """
+    manifest: dict = {}
+    receipt_rows: list = []
+    try:
+        nfl_state = get_nfl_state() or {}
+        if str(nfl_state.get("season_type") or "").lower() not in (
+                "reg", "regular", "post"):
+            return manifest, receipt_rows
+        week = int(week or 0)
+    except Exception:
+        return manifest, receipt_rows
+    if week < 1:
+        return manifest, receipt_rows
+    now = time.time()
+    for card in leagues_data or []:
+        if not isinstance(card, dict) or card.get("error"):
+            continue
+        platform = str(card.get("platform") or "sleeper").lower()
+        league_id = str(card.get("league_id") or "")
+        lg_season = int(card.get("season") or season or 0)
+        if not league_id:
+            continue
+        mkey = f"{platform}|{league_id}|{lg_season}"
+        try:
+            ctx = get_league_ctx_from_cache(
+                platform, league_id, lg_season, allow_build=False) or {}
+            resolved = str(ctx.get("resolved_league_id") or league_id)
+            hit = _live_matchup_cache_peek(platform, resolved, lg_season, week)
+            usable = False
+            fresh = False
+            if hit:
+                age = now - hit[0]
+                negative = len(hit) > 2 and bool(hit[2])
+                if negative:
+                    usable = age < _LIVE_MATCHUP_NEGATIVE_TTL
+                elif age < _LIVE_MATCHUP_TTL:
+                    usable = fresh = True
+                elif age <= _LIVE_MATCHUP_TTL + _LIVE_MATCHUP_STALE_GRACE:
+                    usable = True
+            manifest[mkey] = {"cached": bool(usable), "fresh": bool(fresh)}
+            if not ctx:
+                continue
+            if not usable:
+                # Kick the rebuild during the shell request (see above).
+                _schedule_live_matchup_rebuild(
+                    (platform, resolved, lg_season, week),
+                    platform, resolved, lg_season, week, ctx)
+                continue
+            viewer_rid = ""
+            if account_id:
+                try:
+                    from dashboard_services.accounts import (
+                        resolve_account_viewer_for_league)
+                    _av = resolve_account_viewer_for_league(
+                        int(account_id), platform, league_id, lg_season,
+                        ctx.get("users") or [], ctx.get("rosters") or [])
+                    viewer_rid = str((_av or {}).get("viewer_roster_id") or "")
+                except Exception:
+                    logger.debug("[portfolio] prime viewer resolve failed",
+                                 exc_info=True)
+            if not viewer_rid:
+                viewer_rid = str(
+                    (ctx.get("viewer") or {}).get("viewer_roster_id") or "")
+            if not viewer_rid:
+                continue
+            _slice = _portfolio_week_receipts(
+                platform, resolved, lg_season, week, ctx, viewer_rid,
+                current_leg=week)
+            if _slice and _slice.get("you") and _slice.get("opp"):
+                receipt_rows.append({
+                    "key": mkey,
+                    "name": card.get("name") or "",
+                    "opp": _slice["opp"].get("name") or "",
+                    "status": _slice.get("status") or "pre",
+                    "youScore": _slice["you"].get("score"),
+                    "oppScore": _slice["opp"].get("score"),
+                    "youProj": _slice["you"].get("proj"),
+                    "oppProj": _slice["opp"].get("proj"),
+                })
+        except Exception:
+            logger.debug("[portfolio] live matchup prime failed league=%s",
+                         league_id, exc_info=True)
+    return manifest, receipt_rows
+
+
 @user_pages_bp.route("/portfolio")
 def page_portfolio():
     # Per-phase shell timing (the portfolio_card line's sibling): the
@@ -1046,6 +1150,13 @@ def page_portfolio():
             if _embed_bye is not None or _embed_rooting is not None:
                 _embed_state = "embedded"
 
+    # Live-matchup priming (2026-12-21): peek the live cache for every
+    # card, kick rebuilds for misses while the shell is still being
+    # built, and seed the proj tile from last-good entries. See
+    # _pf_prime_live_matchups.
+    _prime_manifest, _prime_receipts = _pf_prime_live_matchups(
+        leagues_data, season, week, account_id)
+
     body = build_portfolio_body(
         portfolio_signed_in_label(),
         valid_leagues, leagues_data, season,
@@ -1053,7 +1164,16 @@ def page_portfolio():
         total_wins, total_losses, total_ties,
         current_week=current_week,
         holdings_deferred=_holdings_state == "deferred",
+        proj_receipts=_prime_receipts,
     )
+    if _prime_manifest:
+        body += ("<script type=\"application/json\" id=\"pf-live-primed\">"
+                 + json.dumps(_prime_manifest).replace("</", "<\\/")
+                 + "</script>")
+    if _prime_receipts:
+        body += ("<script type=\"application/json\" id=\"pf-receipts-embedded\">"
+                 + json.dumps(_prime_receipts).replace("</", "<\\/")
+                 + "</script>")
     if _embed_bye is not None:
         body += ("<script type=\"application/json\" id=\"pf-bye-embedded\">"
                  + json.dumps(_embed_bye).replace("</", "<\\/")
@@ -5091,8 +5211,18 @@ def _compute_live_matchups(key, platform, resolved_league_id, season, week, ctx)
     return result
 
 
+# Backoff ladder for queued retries of a heavy-gate-dropped live-matchup
+# rebuild. One retry was not enough on a cold portfolio load: the retry
+# landed in the same summary-refresh burst that dropped the original and
+# dropped again, after which the key waited for the next client poll --
+# which a hidden tab or an exhausted client ladder may never send. The
+# ladder keeps retrying on its own timers; the pending bound in
+# _build_live_matchups stays the backstop that surfaces an error.
+_LIVE_MATCHUP_RETRY_DELAYS_S = (3.0, 6.0, 12.0, 24.0)
+
+
 def _schedule_live_matchup_rebuild(key, platform, resolved_league_id, season, week, ctx,
-                                   _retried=False):
+                                   _retried=0):
     """Rebuild one league/week's live entry in a daemon thread (at most one
     in flight per key). The requesting thread never waits on this: callers
     serve the within-grace stale entry and let the rebuild land for the next
@@ -5111,12 +5241,15 @@ def _schedule_live_matchup_rebuild(key, platform, resolved_league_id, season, we
         _LIVE_MATCHUP_REBUILDING.add(key)
 
     def _queue_one_retry():
-        # A heavy-gate-dropped rebuild gets ONE queued retry on a timer
-        # (the _kick_summary_refresh cadence) instead of relying solely on
-        # the next client poll, which a hidden tab or an exhausted client
-        # ladder may never send. A retry that is itself dropped does not
-        # queue another: the pending bound in _build_live_matchups is the
+        # A heavy-gate-dropped rebuild queues its next retry on a timer
+        # (the _LIVE_MATCHUP_RETRY_DELAYS_S ladder) instead of relying
+        # solely on the next client poll. Retries stop at the top of the
+        # ladder: the pending bound in _build_live_matchups is the
         # backstop that eventually surfaces an error to the client.
+        _attempt = int(_retried or 0)
+        if _attempt >= len(_LIVE_MATCHUP_RETRY_DELAYS_S):
+            return
+        _delay = _LIVE_MATCHUP_RETRY_DELAYS_S[_attempt]
         with _LIVE_MATCHUP_LOCKS_GUARD:
             if key in _LIVE_MATCHUP_RETRY_SCHEDULED:
                 return
@@ -5125,12 +5258,21 @@ def _schedule_live_matchup_rebuild(key, platform, resolved_league_id, season, we
         def _retry():
             with _LIVE_MATCHUP_LOCKS_GUARD:
                 _LIVE_MATCHUP_RETRY_SCHEDULED.discard(key)
+                # Only a key still in its no-entry pending stretch is
+                # waiting on this retry. If the entry landed meanwhile
+                # (MISS_SINCE is cleared when a build stores one), the
+                # retry has nothing to do -- and a timer that outlives
+                # the page/test that scheduled it must not rebuild a
+                # league nobody is waiting for.
+                _still_waiting = key in _LIVE_MATCHUP_MISS_SINCE
+            if not _still_waiting:
+                return
             _schedule_live_matchup_rebuild(
                 key, platform, resolved_league_id, season, week, ctx,
-                _retried=True)
+                _retried=_attempt + 1)
 
         try:
-            timer = threading.Timer(3.0, _retry)
+            timer = threading.Timer(_delay, _retry)
             timer.daemon = True
             timer.start()
         except Exception:
@@ -5150,17 +5292,23 @@ def _schedule_live_matchup_rebuild(key, platform, resolved_league_id, season, we
             # one-in-flight PER KEY. An over-cap rebuild is dropped: the
             # rebuilding mark clears in the finally below, callers keep
             # serving the stale entry, and the next card poll re-kicks --
-            # plus the one queued retry queued below.
+            # plus the queued retry ladder queued below.
             from app import (
                 _heavy_job_end,
                 _heavy_job_start,
                 _heavy_kick_acquire,
             )
 
-            agg_token = _heavy_kick_acquire()
+            # Priority lane: this rebuild is what a visible card is
+            # waiting on, so it may wait briefly for a heavy slot to
+            # free instead of dropping instantly behind summary
+            # refreshes (which re-kick invisibly on the next poll).
+            try:
+                agg_token = _heavy_kick_acquire(priority=True)
+            except TypeError:
+                agg_token = _heavy_kick_acquire()
             if agg_token is None:
-                if not _retried:
-                    _queue_one_retry()
+                _queue_one_retry()
                 return
             prev = _heavy_job_start(agg_token)
             try:
@@ -5517,6 +5665,7 @@ def api_portfolio_card():
         except Exception:
             logger.debug("portfolio card freshness check failed", exc_info=True)
             _summary_fresh = False
+    _summary_busted = False
     if _summary_fresh:
         # A league bust (an explicit Refresh, a roster change) newer than
         # this summary's generation means a rebuild was already asked for
@@ -5526,6 +5675,10 @@ def api_portfolio_card():
         # settle on the pre-bust summary while its own rebuild was still
         # queued, and the card kept the old numbers. Mirrors the bust
         # checks in _league_ctx_cache_valid / _league_ctx_redis_load.
+        # A bust is NOT a plain TTL staleness: the decoupled settle below
+        # lets a TTL-stale summary settle with its matchup, but a busted
+        # summary was explicitly invalidated, so it keeps the card
+        # pending until its rebuild lands.
         try:
             from app import _league_bust_mtime
             _bust = _league_bust_mtime(platform, season, league_id)
@@ -5536,6 +5689,7 @@ def api_portfolio_card():
                     _gen = _gen.replace(tzinfo=timezone.utc)
                 if _gen.timestamp() < _bust:
                     _summary_fresh = False
+                    _summary_busted = True
         except Exception:
             logger.debug("portfolio card bust check failed", exc_info=True)
 
@@ -5589,6 +5743,7 @@ def api_portfolio_card():
                    "retry_after_ms": 3000, "reason": "ctx_miss",
                    "live_cached": bool(_live_peek)}
         state, pending = "pending", True
+        summary_pending = not _summary_fresh
     else:
         # Serve the persistent summary exactly as cached: fresh-ready
         # completes the card; stale/partial is served as last-good and
@@ -5608,13 +5763,21 @@ def api_portfolio_card():
             matchup_response = matchup_response[0]
         matchup = matchup_response.get_json() if hasattr(matchup_response, "get_json") else matchup_response
         matchup_ms = round((clock() - matchup_started) * 1000)
-        # A stale summary alone holds the card pending only inside the
-        # bounded window: past it (_summary_settle_stale) a card with a
-        # ready matchup settles ready-with-stale instead of polling
-        # forever on a rebuild that never lands.
-        pending = bool((matchup or {}).get("pending")) or (
-            not _summary_fresh and not _summary_settle_stale)
+        # Decoupled settle (2026-12-21): the card's pending state tracks
+        # the MATCHUP, not summary freshness. A TTL-stale summary no
+        # longer holds a ready matchup hostage -- the client already
+        # renders the last-good summary (flagged stale once past the
+        # settle bound) and the summary keeps revalidating in the
+        # background / on later loads, while the live slot the user is
+        # watching settles the moment its entry exists. The one summary
+        # state that still holds the card is a BUST (explicit Refresh /
+        # roster change): those numbers were invalidated on purpose, so
+        # settling on them would strand the refresh on pre-bust data.
+        # The two halves report their own pending flags below so the
+        # client can tell them apart.
+        pending = bool((matchup or {}).get("pending")) or _summary_busted
         state = "pending" if pending else "ready"
+        summary_pending = not _summary_fresh and not _summary_settle_stale
 
     total_ms = round((clock() - started) * 1000)
     logger.info(
@@ -5625,6 +5788,8 @@ def api_portfolio_card():
     )
     return jsonify({"ok": True, "state": state, "pending": pending,
                     "retry_after_ms": 3000 if pending else None,
+                    "summary_pending": bool(summary_pending),
+                    "matchup_pending": bool((matchup or {}).get("pending")),
                     "summary": summary, "matchup": matchup})
 
 

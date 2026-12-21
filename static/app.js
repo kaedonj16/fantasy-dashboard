@@ -44469,8 +44469,9 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
       // Standings sort reads data-rank off the cards, which only exists
       // once summaries land: re-apply the sort as each card hydrates so
       // the order corrects itself instead of waiting for a manual change.
-      var _sortSel = document.getElementById('pfSortSel');
-      if (_sortSel && _sortSel.value === 'standings' && window.__pfApplySort) window.__pfApplySort();
+      // The sort chip owns its state (window.__pfSortMode, set by the
+      // chip's inline script); there is no hidden select anymore.
+      if (window.__pfSortMode && window.__pfSortMode() === 'standings' && window.__pfApplySort) window.__pfApplySort();
       return true;
     }
     if (card.dataset.summaryGood !== 'true') setHtmlIfChanged(stats, '<span class="pf-lg-l">' + escapeHtml(data.message || 'Summary unavailable. Retry.') + '</span>');
@@ -45030,7 +45031,7 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
   function pump(owner) {
     if (!owner.alive() || document.hidden) return;
     while (owner.active < MAX_REQUESTS && owner.queue.length) requestCard(owner, owner.queue.shift());
-    if (!owner.active && !owner.queue.length) window.dispatchEvent(new CustomEvent('br:portfolio-primary-settled'));
+    if (!owner.active && !owner.queue.length) { window.__pfPrimarySettled = true; window.dispatchEvent(new CustomEvent('br:portfolio-primary-settled')); }
   }
   function startCountdown(owner) {
     function tick() {
@@ -45409,6 +45410,17 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
         panel.hidden = !open;
         tileBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
       });
+      // Stale-tolerant seed (2026-12-21): the shell primed last-good
+      // live-matchup entries and embedded their receipts rows; paint
+      // the tile + panel from them immediately. Fresh card pushes
+      // overwrite each league's row as its matchup lands.
+      try {
+        var _emb = document.getElementById('pf-receipts-embedded');
+        if (_emb) {
+          var _rows = JSON.parse(_emb.textContent || '[]');
+          if (Array.isArray(_rows)) _rows.forEach(function (r) { window.__pfReceiptPush(r); });
+        }
+      } catch (e) { /* embedded seed is best-effort */ }
     }
     if (document.readyState !== 'loading') wire();
     else document.addEventListener('DOMContentLoaded', wire);
@@ -46379,16 +46391,20 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
     started = true;
     startedCard = card;
     card.hidden = false;
-    // Lazy: start after the league cards settle, or after a bounded wait,
-    // so this best-effort scan never competes with the initial render.
+    // Strictly lazy (2026-12-21): start ONLY after the league cards
+    // settle, so this best-effort scan never competes with card /
+    // matchup hydration. The old flat 8s fallback fired the scan in
+    // the middle of exactly the slow loads where the cards needed the
+    // server's heavy-work slots most. If the cards already settled
+    // before this init ran, the owner's settled flag kicks it now.
     var kicked = false;
     function kick() {
       if (kicked) return;
       kicked = true;
       __pfMovesGo(0);
     }
-    document.addEventListener('br:portfolio-primary-settled', kick, { once: true });
-    setTimeout(kick, 8000);
+    if (window.__pfPrimarySettled) kick();
+    else document.addEventListener('br:portfolio-primary-settled', kick, { once: true });
   };
 
   // Whole-page refresh hook (B5): __pfBoardInit is one-shot via the

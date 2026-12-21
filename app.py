@@ -508,7 +508,16 @@ _BG_HEAVY_SEM = threading.BoundedSemaphore(5)
 _BG_HEAVY_LOCAL = threading.local()
 
 
-def _heavy_kick_acquire():
+# A priority kick (the live-matchup rebuild behind a My Leagues card) may
+# wait this long for a heavy slot to free instead of dropping instantly
+# like every other kick. The aggregate cap still bounds total concurrent
+# heavy work -- priority only decides WHO gets the next freed slot: the
+# card the user is staring at beats a summary refresh that can re-kick
+# on the next poll at no visible cost.
+_HEAVY_PRIORITY_WAIT_S = 2.0
+
+
+def _heavy_kick_acquire(priority=False):
     """Try to admit one heavy background kick on this worker.
 
     Returns "slot" when a new aggregate slot was taken (the worker body
@@ -517,12 +526,19 @@ def _heavy_kick_acquire():
     nothing to release), or None when the aggregate cap is full and the
     kick must be dropped (the caller clears its dedupe mark so a later
     read re-kicks).
+
+    priority=True (live-matchup rebuilds only): when the cap is full,
+    wait up to _HEAVY_PRIORITY_WAIT_S for a slot to free before giving
+    up, so a burst of summary refreshes cannot starve the rebuilds the
+    portfolio cards are visibly waiting on.
     """
     if getattr(_BG_HEAVY_LOCAL, "depth", 0) > 0:
         return "nested"
-    if not _BG_HEAVY_SEM.acquire(blocking=False):
-        return None
-    return "slot"
+    if _BG_HEAVY_SEM.acquire(blocking=False):
+        return "slot"
+    if priority and _BG_HEAVY_SEM.acquire(timeout=_HEAVY_PRIORITY_WAIT_S):
+        return "slot"
+    return None
 
 
 def _release_heavy_slot() -> None:
@@ -52454,6 +52470,7 @@ def build_portfolio_body(
         total_ties: int = 0,
         current_week: int = 0,
         holdings_deferred: bool = False,
+        proj_receipts: list = None,
 ) -> str:
     _POS_COLORS = {"QB": "#3b82f6", "RB": "#22c55e", "WR": "#f59e0b", "TE": "#8b5cf6"}
     _ARCH_COLORS = {"QB-Heavy": "#3b82f6", "RB Corps": "#22c55e", "WR-Spread": "#f59e0b", "TE-Premium": "#8b5cf6",
@@ -52888,13 +52905,34 @@ def build_portfolio_body(
     # counts appear in any cell. The empty context element stays so
     # the shared cell template (and its alignment) is unchanged.
     _lg_ctx = ""
+    # "This week (proj)" tile, stale-tolerant (2026-12-21): when the
+    # shell primed last-good live-matchup entries for the cards, the
+    # tile paints the projected W-L from those receipts at first load
+    # (same W/L rule as the client: >3 pts is a win, within 3 a
+    # toss-up counted in neither column) instead of sitting on "—"
+    # until every card's matchup hydration lands. Card pushes overwrite
+    # it per league as fresh matchups arrive.
+    _proj_tile_val = "—"
+    if proj_receipts:
+        _pw = _pl = 0
+        for _pr in proj_receipts:
+            try:
+                _d = float(_pr.get("youProj")) - float(_pr.get("oppProj"))
+            except (TypeError, ValueError):
+                continue
+            if _d > 3:
+                _pw += 1
+            elif _d < -3:
+                _pl += 1
+        if _pw or _pl:
+            _proj_tile_val = f"{_pw}-{_pl}"
     top_strip = (
         f"<div class='card pf-summary-card{_pf_card_stage_cls}' data-portfolio-stage='{_pf_stage}' style='margin-bottom:14px;'>"
         f"<div class='pf-summary'>"
         f"<div class='pf-summary-head{_pf_head_cls}' data-portfolio-summary-head style='display:flex;align-items:flex-start;justify-content:space-between;gap:10px;'>"
         f"<div>"
         f"<div style='display:flex;align-items:center;gap:2px;'>"
-        f"<h1 class='pf-summary-title page-head-title'>My Leagues</h1>{_pf_chip_html}</div>"
+        f"<h1 class='pf-summary-title page-head-title'>Overview</h1>{_pf_chip_html}</div>"
         f"<div class='pf-summary-sub'>Signed in as <strong>{_who}</strong>"
         f" · <a class='pf-reset-user' href='/reset-user'>Not me?</a></div>"
         f"{_pf_alive_html}"
@@ -52909,7 +52947,7 @@ def build_portfolio_body(
         f"{_rec_cell}"
         f"{_lw_cell}"
         f"<button type='button' class='pf-stat pf-stat-btn' id='pfProjTile' aria-expanded='false' title='Show the projected finals behind this record'>"
-        f"<span class='pf-stat-val' data-portfolio-proj-record>—</span><span class='pf-stat-label'>This week (proj)</span>"
+        f"<span class='pf-stat-val' data-portfolio-proj-record>{_proj_tile_val}</span><span class='pf-stat-label'>This week (proj)</span>"
         f"<span class='pf-stat-zone'><span class='pf-stat-split' data-portfolio-proj-split hidden><span class='pf-stat-split-fill' style='width:0%'></span></span>"
         f"<span class='pf-stat-ctx' data-portfolio-proj-ctx hidden></span></span></button>"
         f"<div class='pf-stat'><div class='pf-stat-val pf-stat-val--sm' data-portfolio-next-deadline>{_next_deadline}</div><div class='pf-stat-label'>Next deadline</div>"
@@ -54239,11 +54277,7 @@ def build_portfolio_body(
         "<button type='button' class='pf-sort-opt' data-sortkey='record' role='menuitemradio' aria-checked='false'>Record</button>"
         "<button type='button' class='pf-sort-opt' data-sortkey='standings' role='menuitemradio' aria-checked='false'>Standings</button>"
         "</div></span>"
-        "<select id='pfSortSel' class='pf-sort-sel' hidden>"
-        "<option value='urgency'>Urgency</option>"
-        "<option value='record'>Record</option>"
-        "<option value='standings'>Standings</option>"
-        "</select></div></div>"
+        "</div></div>"
         # One Updated line for the whole grid (Direction A): the per-card
         # stamps are gone; hydration fills this from the newest summary.
         f"<div class='pf-lg-updated' data-portfolio-updated hidden></div>"
@@ -54255,7 +54289,6 @@ def build_portfolio_body(
         # and links navigates to the league.
         "<script>(function(){"
         "var grid=document.querySelector('.pf-lg-grid');if(!grid)return;"
-        "var sel=document.getElementById('pfSortSel');"
         f"var KEY='pfFavLeagues',ACCOUNT={'true' if _can_unlink else 'false'};"
         "var cards=[].slice.call(grid.querySelectorAll('.pf-lg-card'));"
         "cards.forEach(function(c,i){c._ord=i;});"
@@ -54316,7 +54349,7 @@ def build_portfolio_body(
         "if(e.target.closest('a,button,input,select,textarea'))return;"
         "var card=e.target.closest('.pf-lg-card');if(!card)return;"
         "var href=card.getAttribute('data-href');if(href)window.location.href=href;});"
-        "if(sel)sel.addEventListener('change',function(){sortMode=sel.value;render();pfSyncSortChip();});"
+        "window.__pfSortMode=function(){return sortMode;};"
         "var pfChip=document.getElementById('pfSortChip'),pfMenu=document.getElementById('pfSortMenu'),pfChipLbl=document.getElementById('pfSortChipLabel');"
         "var PF_SORT_LBL={urgency:'Urgency',record:'Record',standings:'Standings'};"
         "function pfSyncSortChip(){if(pfChipLbl)pfChipLbl.textContent=PF_SORT_LBL[sortMode]||'Urgency';"
@@ -54327,7 +54360,7 @@ def build_portfolio_body(
         "pfMenu.style.display=show?'flex':'none';pfChip.setAttribute('aria-expanded',show?'true':'false');}"
         "if(pfChip)pfChip.addEventListener('click',function(e){e.stopPropagation();pfToggleSortMenu();});"
         "if(pfMenu)pfMenu.addEventListener('click',function(e){var b=e.target.closest('.pf-sort-opt');if(!b)return;"
-        "pfToggleSortMenu(false);if(sel){sel.value=b.getAttribute('data-sortkey');sel.dispatchEvent(new Event('change'));}});"
+        "pfToggleSortMenu(false);sortMode=b.getAttribute('data-sortkey');render();pfSyncSortChip();});"
         "document.addEventListener('click',function(e){var w=document.querySelector('.pf-sort-wrap');"
         "if(w&&!w.contains(e.target))pfToggleSortMenu(false);});"
         "pfSyncSortChip();"
@@ -54543,21 +54576,23 @@ def build_portfolio_body(
         _rooting_today = bool(_games_scheduled_today(season, current_week))
     except Exception:
         _rooting_today = False
-    # Rooting Guide renders OPEN by default on game days (2026-12-16
-    # discovery fixes): it is the one insights row whose value expires
-    # with the slate, so it should not sit collapsed behind a tap. The
-    # accordion script below hydrates it on load via __pfLoadSection;
-    # a manual close still works for the session. Other rows stay
-    # collapsed exactly as before.
+    # Rooting Guide renders CLOSED like every other insights row
+    # (2026-12-21 load-order fix): it used to ship open on game days and
+    # auto-hydrate on page load, which fired the heaviest insights scan
+    # in the middle of card hydration and starved the matchup previews
+    # it sits below. It now lazy-hydrates on first open via
+    # __pfLoadSection, exactly like Bye Watch and Player Holdings. (The
+    # shell's peek-only embed still paints it instantly when an earlier
+    # compute already cached the payload.)
     nfl_html = (
         (
-            "<div class='pf-acc open' id='pfSecRooting'>"
-            "<button type='button' class='pf-acc-h' data-pf-acc='pfSecRooting' aria-expanded='true'>"
+            "<div class='pf-acc' id='pfSecRooting'>"
+            "<button type='button' class='pf-acc-h' data-pf-acc='pfSecRooting' aria-expanded='false'>"
             "<span class='pf-acc-name'>Rooting Guide</span>"
             "<span class='pf-acc-sub'>your starters, game by game</span>"
             "<span class='pf-upd' data-rooting-upd></span>"
             "<span class='pf-acc-chev'>▾</span></button>"
-            "<div class='pf-acc-b' id='pfRootingBody'>"
+            "<div class='pf-acc-b' id='pfRootingBody' hidden>"
             "<div class='pf-ins-loading'>Loading your games…</div>"
             "</div></div>"
         ) if _rooting_today else ""
@@ -54863,14 +54898,9 @@ def build_portfolio_body(
         "document.querySelectorAll('[data-pf-acc]').forEach(function(btn){"
         "btn.addEventListener('click',function(){"
         "_pfToggle(btn.getAttribute('data-pf-acc'));});});"
-        # Rooting Guide ships open on game days: start its hydration on
-        # load (immediately, and again on DOMContentLoaded in case the
-        # app bundle's __pfLoadSection was not ready yet; the loader
-        # itself is once-only, so the second call is a no-op).
-        "var _rgSec=document.getElementById('pfSecRooting');"
-        "if(_rgSec&&_rgSec.classList.contains('open')){"
-        "var _rgLoad=function(){if(window.__pfLoadSection)window.__pfLoadSection('pfSecRooting');};"
-        "_rgLoad();document.addEventListener('DOMContentLoaded',_rgLoad);}"
+        # Rooting Guide is lazy like the other rows (2026-12-21): no
+        # auto-hydration on load; _pfToggle calls __pfLoadSection on
+        # first open.
         "})();</script>"
     )
     # Constrain to a centered column so the page doesn't stretch edge-to-edge on
@@ -54904,9 +54934,14 @@ def build_portfolio_body(
                     + _ms_launcher_html() + "</div>")
         except Exception:
             _ms_launcher = ""
+    # Load order (Kaedon, 2026-12-21): Overview header first, then the
+    # league cards with their matchup previews, then Front Office, then
+    # Portfolio Insights. Front Office used to sit between the header
+    # and the cards, so a landing user saw a big scanning board and
+    # could not tell the league cards were underneath it.
     return (css + '<div style="max-width:1040px;margin:0 auto;">'
             + _ms_launcher
-            + top_strip + moves_card + league_card
+            + top_strip + league_card + moves_card
             + insights + '</div>')
 
 

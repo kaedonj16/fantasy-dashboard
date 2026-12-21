@@ -77,26 +77,26 @@ def test_insights_one_card_four_collapsed_rows():
     assert "<div class='pf-ins-head'><h2>Portfolio insights</h2></div>" in html
     # No standalone section cards remain.
     assert "class='card' id='pfSec" not in html
-    # All four rows: accordion section, collapsed header button, except
-    # the Rooting Guide row, which renders open on game day (discovery
-    # fix, 2026-12-16) and hydrates on load.
-    for sec in ("pfSecHeat", "pfSecBye", "pfSecHoldings"):
+    # All four rows: accordion section, collapsed header button. The
+    # Rooting Guide row used to render open on game day and hydrate on
+    # load (2026-12-16 discovery fix); the 2026-12-21 load-order fix
+    # makes it lazy like the other rows so its scan never competes with
+    # the league cards' matchup hydration.
+    for sec in ("pfSecHeat", "pfSecRooting", "pfSecBye", "pfSecHoldings"):
         assert f"class='pf-acc' id='{sec}'" in html
         assert f"data-pf-acc='{sec}' aria-expanded='false'" in html
-    assert "class='pf-acc open' id='pfSecRooting'" in html
-    assert "data-pf-acc='pfSecRooting' aria-expanded='true'" in html
     assert html.count("data-pf-acc='") == 4
     # Row order: Strength, Rooting, Bye, Holdings.
     order = [html.index(f"id='{s}'") for s in
              ("pfSecHeat", "pfSecRooting", "pfSecBye", "pfSecHoldings")]
     assert order == sorted(order)
     # Bodies start hidden; section contents and ids are untouched.
-    # The Rooting Guide body starts visible on game day and its loader
-    # fires on page load instead of waiting for a first open.
+    # The Rooting Guide body starts hidden too and its loader fires on
+    # first open, not on page load (2026-12-21 load-order fix).
     assert "<div class='pf-acc-b' hidden>" in html  # heatmap + holdings
     assert "id='pfRootingBody'" in html
-    assert "id='pfRootingBody' hidden" not in html
-    assert "__pfLoadSection('pfSecRooting')" in html
+    assert "id='pfRootingBody' hidden" in html
+    assert "__pfLoadSection('pfSecRooting')" not in html
     assert "id='pfByeBody' hidden" in html
     assert "pf-hm-chip" in html
     assert "id='pfTable'" in html and "id='pfBody'" in html

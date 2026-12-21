@@ -141,7 +141,9 @@ def test_my_leagues_favorites_are_server_backed_and_pinned_without_pager():
     # control (Urgency / Record / Standings) drives the order instead.
     assert "pfLgPager" not in fn
     assert "var PAGE=4" not in fn
-    assert "pfSortSel" in fn
+    # One sort control: the chip owns the state, no pfSortSel select.
+    assert "pfSortChip" in fn
+    assert "pfSortSel" not in fn
     assert "data-rank=" in fn
     assert "data-odds" not in fn
 
