@@ -1372,7 +1372,24 @@ class FleaflickerProvider(ProviderAdapter):
     @staticmethod
     def _slot_group_label(group_label: str, slot: dict) -> str:
         pos = slot.get("position") or {}
-        return str(_get(pos, "group") or group_label or "").upper()
+        group = str(_get(pos, "group") or group_label or "").upper()
+        if group:
+            return group
+        # FetchLeagueBoxscore's bench group arrives with no group label at
+        # either level (verified live, league 92916 Week 15 2026): the group
+        # dict omits "group" entirely and each slot's position carries only
+        # its display label, e.g. {"label": "BN", "max": 10}. Without this
+        # fallback the bucket is "" and _starters_from_boxscore skips every
+        # bench slot, so a team with no IR/taxi players ends up with
+        # players == starters and the matchup builder mistakes its real
+        # lineup for a full-roster dump and deletes it (opponent shows
+        # 0.0). Fall back to the label only when it names a known bucket;
+        # starter slots carry position labels (QB, RB, ...) that are in no
+        # bucket set, so they are unaffected.
+        label = str(_get(pos, "label") or "").upper()
+        if label in (_START_GROUPS | _BENCH_GROUPS | _IR_GROUPS | _TAXI_GROUPS):
+            return label
+        return ""
 
     def _parse_fetch_roster_groups(
         self, detail: dict, xwalk: dict, by_name: dict,
