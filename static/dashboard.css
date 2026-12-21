@@ -44974,13 +44974,20 @@ button:disabled {
        peeking card's names. The left arrow, once it appears after
        scrolling, overlays the left edge fade. The phone media query
        below uses this same padding (arrows hidden there, swipe only). */
-    padding: 6px 40px 2px 0;
+    padding: 14px 40px 2px 0;
     /* scroll-padding matches the gutters, so each card's snap position is
        its offsetLeft minus the left gutter (0) -- exactly the target the
        shared strip helper scrolls to (it derives the gutter from the
        computed paddingLeft). Without it the snap positions sat one
        gutter past the targets, the row settled at scrollLeft 40
-       on load, and a landed click never matched its recorded target. */
+       on load, and a landed click never matched its recorded target.
+       The 14px top padding is NOT spacing: it is the headroom the
+       corner status pill needs. The pill straddles the strip's top
+       border at top:-8px, and this row's overflow-x:auto clips
+       anything above its padding box, so a top padding under the
+       pill's protrusion (the 6px desktop tightening of 2026-12-17)
+       flat-tops the pill. Phone keeps the same 14px for the same
+       reason; never tighten the top value below 14px. */
     scroll-padding-inline: 0 40px;
     overflow-x: auto;
     scroll-behavior: smooth;
