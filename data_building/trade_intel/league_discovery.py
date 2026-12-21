@@ -596,6 +596,8 @@ def seed_from_stored_users(batch_size: int = 200, season: Optional[int] = None) 
 
     known = _already_known(season)
     to_save: list[dict] = []
+    total_saved = 0
+    users_done = 0
 
     for row in rows:
         user_id = row["user_id"]
@@ -628,7 +630,19 @@ def seed_from_stored_users(batch_size: int = 200, season: Optional[int] = None) 
                 (user_id,)
             )
 
-    n = _save_leagues(to_save)
+        # Flush incrementally: this loop is thousands of serial Sleeper
+        # calls, and saving only at the end means a killed run loses every
+        # league it found (observed 2026-12-20/21: repeated 6900s cron
+        # timeouts left zero discovery progress for a full day).
+        if len(to_save) >= 200:
+            total_saved += _save_leagues(to_save)
+            to_save = []
+        users_done += 1
+        if users_done % 100 == 0:
+            logger.info("[seed_from_stored_users] progress: %d/%d users, %d leagues saved so far",
+                        users_done, len(rows), total_saved)
+
+    n = total_saved + _save_leagues(to_save)
     logger.info("[seed_from_stored_users] %d users → %d new leagues", len(rows), n)
     return n
 
@@ -670,6 +684,7 @@ def walk_history_chains(max_depth: int = 12, season: Optional[int] = None) -> in
 
     visited: Set[str] = set()
     to_save: List[Dict] = []
+    total_saved = 0
 
     for start_id in starts:
         current: Optional[str] = start_id
@@ -695,7 +710,14 @@ def walk_history_chains(max_depth: int = 12, season: Optional[int] = None) -> in
             prev = meta.get("previous_league_id")
             current = str(prev) if prev else None
 
-    n = _save_leagues(to_save)
+        # Flush incrementally: the unknown-ancestor backlog is tens of
+        # thousands of serial fetches, and saving only at the end means a
+        # killed run restarts the whole walk from zero next time.
+        if len(to_save) >= 500:
+            total_saved += _save_leagues(to_save)
+            to_save = []
+
+    n = total_saved + _save_leagues(to_save)
     logger.info("[walk_history_chains] %d ancestor leagues added (%d chains walked).",
                 n, len(starts))
     return n

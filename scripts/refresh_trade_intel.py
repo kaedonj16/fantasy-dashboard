@@ -34,6 +34,7 @@ import logging
 import os
 import subprocess
 import sys
+import time
 
 # Running `python scripts/refresh_trade_intel.py` puts scripts/ on sys.path, not
 # the project root, so `import data_building` fails with ModuleNotFoundError. Add
@@ -54,14 +55,26 @@ def _run_discovery(target: int) -> int:
         walk_history_chains,
     )
 
+    # Time each sub-step separately: discovery is three very different jobs
+    # (user seeding, BFS expansion, history-chain walk) and a run that dies
+    # mid-stage otherwise leaves no trace of where the window went.
+    t0 = time.monotonic()
     logger.info("Discovery: seeding from stored users...")
     seed_from_stored_users(batch_size=1000)
+    logger.info("Discovery sub-stage timing: seed_from_stored_users %.1fs",
+                time.monotonic() - t0)
+    t0 = time.monotonic()
     logger.info("Discovery: targeting %d new leagues...", target)
     discovered = run_discovery(target=target)
     logger.info("Discovery: %d new leagues added.", discovered)
+    logger.info("Discovery sub-stage timing: run_discovery %.1fs",
+                time.monotonic() - t0)
+    t0 = time.monotonic()
     logger.info("Discovery: walking previous_league_id history chains...")
     ancestors = walk_history_chains()
     logger.info("Discovery: %d ancestor leagues added from history chains.", ancestors)
+    logger.info("Discovery sub-stage timing: walk_history_chains %.1fs",
+                time.monotonic() - t0)
     return 0
 
 
@@ -107,7 +120,10 @@ def _spawn_stage(stage: str, extra: list[str]) -> int:
     env = os.environ.copy()
     env["PYTHONPATH"] = ROOT + os.pathsep + env.get("PYTHONPATH", "")
     logger.info("Starting %s stage: %s", stage, " ".join(cmd))
+    t0 = time.monotonic()
     result = subprocess.run(cmd, cwd=ROOT, env=env)
+    logger.info("Stage timing: %s took %.1fs (rc=%d)",
+                stage, time.monotonic() - t0, result.returncode)
     return result.returncode
 
 
