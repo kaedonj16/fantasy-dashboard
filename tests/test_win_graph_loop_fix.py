@@ -10,8 +10,11 @@ defects, three fixes:
    late-prob point appended mid-list, and the client drew the line
    backwards to reach it. Steps now plot at their sweep position
    (clamped between the previous point and the next play), and
-   build_series guarantees an x-monotonic series (stable sort by x,
-   swings recomputed against the displayed neighbour).
+   build_series guarantees an x-monotonic series (stable sort by x).
+   (Swing semantics changed 2026-12-20 with the key-play attribution
+   fix: a play's swing is its play-points-only delta recorded during
+   the sweep, NOT the displayed jump into it -- see
+   tests/test_win_prob_graph.py.)
 2. The client never draws a backtracking path: renderChart drops
    out-of-order pixel points and smoothPath filters them before
    smoothing.
@@ -205,12 +208,11 @@ def test_mixed_thu_sat_sun_series_is_x_sorted():
     assert "Saturday" in out["windows"]
     xs = _xs(out)
     assert xs == sorted(xs), f"series backtracks: {xs}"
-    # Every point's swing is the displayed jump into it (the last
-    # point is the terminal flat point, swing 0 by construction).
-    pts = out["points"]
-    for i in range(1, len(pts) - 1):
-        assert pts[i]["swing"] == pytest.approx(
-            pts[i]["left_prob"] - pts[i - 1]["left_prob"], abs=0.0011)
+    # Swing is deliberately NOT asserted against the displayed jump
+    # into each point: since the 2026-12-20 key-play attribution fix a
+    # play's swing is its play-points-only delta (state changes bundled
+    # into the displayed jump are not credited to the play). The x
+    # ordering above is this test's invariant now.
 
 
 # ── client: smoothPath never backtracks ────────────────────────────────────

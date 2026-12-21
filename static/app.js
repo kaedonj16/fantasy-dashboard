@@ -43296,17 +43296,18 @@ window.brWinGraph = (function () {
     // current percentage and centered with it. Key plays clear a 5%
     // swing, so the delta is always positive for that team; the other
     // team gets nothing, and nothing shows on the graph itself.
+    // The delta is the point's recorded swing (Kaedon 2026-12-20):
+    // play-points-only, isolated from the clock/status changes that
+    // also move the line at that step. It is signed from the left
+    // team's perspective, so the benefiting team's share flips it
+    // when the key side is right. A point with no recorded swing
+    // shows no delta: never fall back to the displayed jump from the
+    // previous point, which bundles those state changes back in.
     var deltaHtml = '';
-    if (key) {
-      var pixIdx = st.pix ? st.pix.indexOf(pixPoint) : -1;
-      var prevSrc = pixIdx > 0 ? st.pix[pixIdx - 1].src : null;
-      if (prevSrc) {
-        var dProb = key.side === 'left'
-          ? (p.left_prob - prevSrc.left_prob)
-          : (prevSrc.left_prob - p.left_prob);
-        deltaHtml = '<span class="m-wpg-pop-delta">+'
-          + (Math.round(Math.abs(dProb * 100) * 10) / 10) + '%</span>';
-      }
+    if (key && p.swing != null) {
+      var dProb = key.side === 'left' ? p.swing : -p.swing;
+      deltaHtml = '<span class="m-wpg-pop-delta">+'
+        + (Math.round(Math.abs(dProb * 100) * 10) / 10) + '%</span>';
     }
     function pctCell(side, val) {
       if (key && key.side === side && deltaHtml) {
