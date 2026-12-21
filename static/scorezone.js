@@ -624,6 +624,19 @@
   function _pos(pid)  { return ((_state.player_info || {})[pid] || {}).pos  || ''; }
   function _team(pid) { return ((_state.player_info || {})[pid] || {}).team || ''; }
   function _statLine(pid) { return ((_state.player_info || {})[pid] || {}).stat_line || null; }
+  // ESPN-first headshot for a ScoreZone player: player_info already
+  // carries the server-stamped espnHeadshot (derived from espnID), and
+  // brPlayerThumbUrl upgrades it through the hi-res combiner (w=160),
+  // exactly like the field-board pin. Sleeper's thumb is only the
+  // fallback for a pid with no ESPN entry.
+  function _headshot(pid, pos) {
+    if (!pid) return '';
+    var p = (_state.player_info || {})[pid] || {};
+    if (typeof window !== 'undefined' && typeof window.brPlayerThumbUrl === 'function') {
+      return window.brPlayerThumbUrl({ id: pid, position: pos || p.pos || '', espnHeadshot: p.espnHeadshot || '' });
+    }
+    return p.espnHeadshot || ('https://sleepercdn.com/content/nfl/players/thumb/' + pid + '.jpg');
+  }
 
   // Normalized NFL game status resolver. `g` is an _nflGameInfo() row keyed by
   // game_id -- the authoritative game-level snapshot. The server pre-normalizes
@@ -4407,9 +4420,11 @@
       return '<img class="rz-moment-poster" src="' + _esc(ev.clipPosterUrl) + '" alt="" loading="lazy">';
     }
     // Clip but no poster: the player's headshot, resolved exactly like
-    // the feed avatar (Sleeper thumb, team logo for DEF), layered over
-    // the initials so a failed image falls back to them, never to a
-    // black box.
+    // the feed avatar (ESPN-first through brPlayerThumbUrl, team logo
+    // for DEF), layered over the initials so a failed image falls back
+    // to them, never to a black box. Resolved inline here (not via the
+    // shared _headshot helper) because this renderer is extracted and
+    // exercised on its own by the Moments harness.
     var isDef = String(ev.pos || '').toUpperCase() === 'DEF';
     var src, onErr;
     if (isDef) {
@@ -4418,7 +4433,10 @@
       src = '/static/images/team_logos/' + dt + '.png';
       onErr = "this.style.display='none'";
     } else {
-      src = 'https://sleepercdn.com/content/nfl/players/thumb/' + ev.pid + '.jpg';
+      var mp = (typeof _state !== 'undefined' && _state.player_info && _state.player_info[ev.pid]) || {};
+      src = (typeof window !== 'undefined' && typeof window.brPlayerThumbUrl === 'function')
+        ? window.brPlayerThumbUrl({ id: ev.pid, position: ev.pos || mp.pos || '', espnHeadshot: mp.espnHeadshot || '' })
+        : (mp.espnHeadshot || ('https://sleepercdn.com/content/nfl/players/thumb/' + ev.pid + '.jpg'));
       onErr = "this.style.display='none'";
     }
     return '<span class="rz-moment-initials" aria-hidden="true">' + _esc(initials) + '</span>'
@@ -6043,7 +6061,14 @@
       avSrc = '/static/images/team_logos/' + _dt + '.png';
       avOnErr = "var t=this.getAttribute('data-team');if(t&&!this._espnFallback){this._espnFallback=1;this.src='https://a.espncdn.com/i/teamlogos/nfl/500/'+(String(t).toUpperCase()==='WAS'?'wsh':String(t).toLowerCase())+'.png';}else{this.parentNode.classList.add('img-err');}";
     } else {
-      avSrc = 'https://sleepercdn.com/content/nfl/players/thumb/' + (stHead ? stHead.pid : ev.pid) + '.jpg';
+      // Guarded: several test harnesses extract _eventHtml on its own,
+      // without the _headshot helper, so fall back to the Sleeper thumb
+      // there instead of throwing. Production always has the helper and
+      // stays ESPN-first.
+      avSrc = (typeof _headshot === 'function')
+        ? _headshot(stHead ? stHead.pid : ev.pid, ev.pos)
+        : 'https://sleepercdn.com/content/nfl/players/thumb/'
+          + (stHead ? stHead.pid : ev.pid) + '.jpg';
       avOnErr = "this.parentNode.classList.add('img-err')";
     }
     var avInner = avBadgeHtml

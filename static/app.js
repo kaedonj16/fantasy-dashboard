@@ -41979,7 +41979,7 @@ window.__brSzLiveCache = (function () {
     } else if (String(ev.pos || '').toUpperCase() === 'DEF' && ev.nflTeam && window.brTeamLogoLocal) {
       avInner = '<img class="rz-headshot rz-team-logo" src="' + esc(window.brTeamLogoLocal(ev.nflTeam)) + '" alt="" onerror="this.parentNode.classList.add(\'img-err\')">';
     } else {
-      avInner = '<img class="rz-headshot" src="https://sleepercdn.com/content/nfl/players/thumb/' + esc(ev.pid) + '.jpg" alt="" onerror="this.parentNode.classList.add(\'img-err\')">';
+      avInner = '<img class="rz-headshot" src="' + esc(gsHeadshot(ev.pid, ev.pos)) + '" alt="" onerror="this.parentNode.classList.add(\'img-err\')">';
     }
     var dd = gsDownDist(ev);
     var situation = [dd, ev.yardLine].filter(Boolean).join(' @ ');
@@ -42077,6 +42077,20 @@ window.__brSzLiveCache = (function () {
       + num(c.rec) + num(c.rec_yds) / 10 + num(c.rec_td) * 6
       - num(c.fum_lost) * 2;
   }
+  // ESPN-first headshot for a game-sheet player: the full ScoreZone
+  // payload's player_info carries the server-stamped espnHeadshot
+  // (derived from espnID), and brPlayerThumbUrl upgrades it through
+  // the hi-res combiner (w=160), exactly like the field-board pin.
+  // Sleeper's thumb is only the fallback for a pid with no ESPN entry.
+  function gsHeadshot(pid, pos) {
+    if (!pid) return '';
+    var info = ((gsSheet && gsSheet.full && gsSheet.full.player_info) || {})[pid] || {};
+    if (typeof window !== 'undefined' && typeof window.brPlayerThumbUrl === 'function') {
+      return window.brPlayerThumbUrl({ id: pid, position: pos || info.pos || '', espnHeadshot: info.espnHeadshot || '' });
+    }
+    return info.espnHeadshot || ('https://sleepercdn.com/content/nfl/players/thumb/' + pid + '.jpg');
+  }
+
   function gsBoxBodyHtml() {
     var box = gsSheet.box;
     if (box.error) {
@@ -42166,7 +42180,7 @@ window.__brSzLiveCache = (function () {
           return '<td>' + (v === null || v === undefined || v === '' ? '–' : esc(String(v))) + '</td>';
         }).join('');
         var ini = (p.name || '?').trim().split(/\s+/).map(function (w) { return w[0] || ''; }).join('').slice(0, 2).toUpperCase();
-        var hs = p.id ? '<span class="gs-hs" data-init="' + esc(ini) + '"><img class="rz-headshot" src="https://sleepercdn.com/content/nfl/players/thumb/' + esc(p.id) + '.jpg" alt="" loading="lazy" onerror="this.parentNode.classList.add(\'img-err\')"></span>' : '';
+        var hs = p.id ? '<span class="gs-hs" data-init="' + esc(ini) + '"><img class="rz-headshot" src="' + esc(gsHeadshot(p.id, gr.pos)) + '" alt="" loading="lazy" onerror="this.parentNode.classList.add(\'img-err\')"></span>' : '';
         return '<tr data-pid="' + esc(p.id || '') + '" data-pname="' + esc(p.name || '') + '">'
           + '<td class="rz-bs-pname"><span class="gs-prow">' + hs
           + '<span class="gs-pname">' + esc(p.name || '–') + '</span></span></td>'

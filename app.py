@@ -29579,6 +29579,11 @@ def _face_html(p: dict, tone: str) -> str:
             if not espn:
                 meta = (get_players_index_global() or {}).get(pid) or {}
                 espn = str(meta.get("espnHeadshot") or "").strip()
+            if not espn:
+                # espnID-only index entries (IDPs, newer rookie classes)
+                # carry no stored URL string; derive the canonical ESPN
+                # URL the same way ScoreZone does.
+                espn = _rz_espn_headshot(pid)
             hi = _hires_headshot_url(espn, 160)
             if hi:
                 url = hi
@@ -37671,7 +37676,7 @@ def _slv_roster_snapshot(ctx: dict, roster_id: str, is_sf: bool) -> list:
             "name": name or spid,
             "pos": meta.get("position") or meta.get("pos") or "",
             "team": meta.get("team") or "",
-            "headshot": meta.get("espnHeadshot") or "",
+            "headshot": _rz_espn_headshot(spid, pidx) or meta.get("espnHeadshot") or "",
             "value": value,
             "injury": injury if inj_active else "",
         })
@@ -40431,7 +40436,7 @@ def api_player_details(player_id: str):
             "scoring_format_ranks": _scoring_format_ranks,
             "pos_rank": player_value.get("pos_rank"),
             "pos_rank_label": player_value.get("pos_rank_label"),
-            "espnHeadshot": player_meta.get("espnHeadshot"),
+            "espnHeadshot": _rz_espn_headshot(player_id) or player_meta.get("espnHeadshot"),
             "fantasy_team": fantasy_team,
             "ownership_unknown": ownership_unknown,
             "fantasy_team_owner": fantasy_team_owner,
