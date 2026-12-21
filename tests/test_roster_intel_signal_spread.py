@@ -154,24 +154,28 @@ def test_past_prime_starter_with_rank_spike_still_sell_high(monkeypatch):
     assert out["rb15"]["signal"] == "Sell High"
 
 
-def test_past_prime_starter_with_market_gap_still_sell_high(monkeypatch):
-    """RB15 at 27 with the market ranking him 6 spots above our model
-    (fc pos_rank 9 vs our 15) has the market second signal -> Sell High,
-    and the response exposes the gap."""
+def test_past_prime_starter_with_market_gap_is_no_longer_sell_high(monkeypatch):
+    """Market-gap legs killed 2026-12-21: RB15 at 27 with FC ranking him
+    6 spots above the served board (fc pos_rank 9 vs board 15) no longer
+    gets a Sell High second signal from that gap alone -- the board is
+    itself market-derived, so the gap is blend-vs-its-own-input. With no
+    age (prime + 2) or spike second signal he falls through to Hold.
+    The response still exposes the gap as display context."""
     players = [_row("rb15m", "RB", 15, 27.0, value=350.0, rank_chg=0)]
     fc = {"rb15m": {"pos_rank": 9, "adp_rank": 40, "position": "RB"}}
     out = _compute(monkeypatch, players, players, fc_adp=fc)
-    assert out["rb15m"]["signal"] == "Sell High"
+    assert out["rb15m"]["signal"] == "Hold"
     assert out["rb15m"]["mkt_gap"] == 6
 
 
-def test_sleeper_leg_fires_on_market_gap(monkeypatch):
-    """Our model well above the market (fc pos_rank 30 vs our WR20),
-    mid-tier, in prime -> Sleeper."""
+def test_former_sleeper_case_now_falls_through_to_hold(monkeypatch):
+    """The old Sleeper case (fc pos_rank 30 vs board WR20, mid-tier, in
+    prime) used to tag Sleeper on the market gap alone. That leg is
+    dead: the same player now falls through to Hold."""
     players = [_row("wr20", "WR", 20, 26.0, value=300.0)]
     fc = {"wr20": {"pos_rank": 30, "adp_rank": 90, "position": "WR"}}
     out = _compute(monkeypatch, players, players, fc_adp=fc)
-    assert out["wr20"]["signal"] == "Sleeper"
+    assert out["wr20"]["signal"] == "Hold"
 
 
 def test_past_prime_productive_body_is_hold_not_cut(monkeypatch):
@@ -320,23 +324,23 @@ def test_no_redraft_rank_is_never_downgrade(monkeypatch):
     assert out["wr18n"]["signal"] == "Hold"
 
 
-def test_market_sell_high_beats_downgrade(monkeypatch):
-    """Both apply (market gap 9, which clears the prime-age non-elite
-    bar of 8, and production gap 18): Sell High wins."""
+def test_market_gap_no_longer_beats_downgrade(monkeypatch):
+    """Same setup that used to tag Sell High on the market leg (market
+    gap 9, production gap 18): with the market leg dead, the Downgrade
+    leg -- the more specific sell -- is what fires."""
     cand = _row("wr18m", "WR", 18, 27.0, value=380.0, redraft_value=100.0)
     rows = [cand] + _fillers("WR", 35)
     fc = {"wr18m": {"pos_rank": 9, "adp_rank": 60, "position": "WR"}}
     out = _compute(monkeypatch, [cand], rows, fc_adp=fc)
-    assert out["wr18m"]["signal"] == "Sell High"
+    assert out["wr18m"]["signal"] == "Downgrade"
 
 
-# ── Market Sell High guard: the gap bar scales with potential ───────────
+# ── Market gap is dead: no gap, at any size, produces a signal ─────────
 
-def test_young_player_small_market_gap_is_not_sell_high(monkeypatch):
-    """Egbuka case: WR23 at 24.1 (potential territory, WR prime 28) with
-    the market 11 spots above our model. Gap 11 < the potential bar of
-    15, so no Sell High -- he falls through to Upgrade (surplus behind
-    the starting WRs)."""
+def test_young_player_market_gap_is_not_sell_high(monkeypatch):
+    """Egbuka case: WR23 at 24.1 with FC 11 spots above the board.
+    No Sell High at any gap size now -- he falls through to Upgrade
+    (surplus behind the starting WRs)."""
     players = _starters_core() + [_row("wr23g", "WR", 23, 24.1, value=345.0)]
     fc = {"wr23g": {"pos_rank": 12, "adp_rank": 50, "position": "WR"}}
     out = _compute(monkeypatch, players, players, fc_adp=fc)
@@ -344,21 +348,20 @@ def test_young_player_small_market_gap_is_not_sell_high(monkeypatch):
     assert out["wr23g"]["mkt_gap"] == 11
 
 
-def test_young_player_big_market_gap_still_sell_high(monkeypatch):
-    """Same young WR23, but the market is 16 spots above our model:
-    gap 16 clears the potential bar of 15 -> Sell High."""
+def test_young_player_big_market_gap_is_not_sell_high(monkeypatch):
+    """Same young WR23 with FC 16 spots above the board: still no
+    Sell High at any gap size -- he falls through to Upgrade, exactly
+    like the 11-spot gap case."""
     players = _starters_core() + [_row("wr23b", "WR", 23, 24.1, value=345.0)]
     fc = {"wr23b": {"pos_rank": 7, "adp_rank": 30, "position": "WR"}}
     out = _compute(monkeypatch, players, players, fc_adp=fc)
-    assert out["wr23b"]["signal"] == "Sell High"
+    assert out["wr23b"]["signal"] == "Upgrade"
 
 
 def test_elite_player_market_gap_is_not_sell_high(monkeypatch):
-    """Achane case: RB11 is elite value (elite is RB11) at 25.1, market
-    6 spots above us. Elite needs a 15-spot gap -- and since a market
-    rank cannot go below 1, an RB11's largest possible gap is 10, so
-    the market leg can never fire on him; he stays Core even at the
-    maximum possible gap."""
+    """Achane case: RB11 is elite value (elite is RB11) at 25.1, FC
+    6 spots above the board, and even at the maximum possible gap
+    (FC rank 1) he stays Core -- there is no market leg left to fire."""
     players = [_row("rb11", "RB", 11, 25.1, value=500.0)]
     fc = {"rb11": {"pos_rank": 5, "adp_rank": 20, "position": "RB"}}
     out = _compute(monkeypatch, players, players, fc_adp=fc)
@@ -369,10 +372,9 @@ def test_elite_player_market_gap_is_not_sell_high(monkeypatch):
     assert out["rb11"]["signal"] == "Core"
 
 
-def test_prime_age_non_elite_market_gap_bar_is_8(monkeypatch):
-    """Prime-age non-elite starter (WR18 at 27, WR prime 28): a 6-spot
-    market gap no longer sells (bar is 8, up from the old flat 5);
-    a 9-spot gap does."""
+def test_prime_age_non_elite_market_gap_never_sells(monkeypatch):
+    """Prime-age non-elite starter (WR18 at 27, WR prime 28): neither a
+    6-spot nor a 9-spot FC gap tags Sell High any more."""
     players = [_row("wr18p", "WR", 18, 27.0, value=380.0)]
     fc6 = {"wr18p": {"pos_rank": 12, "adp_rank": 60, "position": "WR"}}
     out = _compute(monkeypatch, players, players, fc_adp=fc6)
@@ -380,16 +382,7 @@ def test_prime_age_non_elite_market_gap_bar_is_8(monkeypatch):
 
     fc9 = {"wr18p": {"pos_rank": 9, "adp_rank": 45, "position": "WR"}}
     out = _compute(monkeypatch, players, players, fc_adp=fc9)
-    assert out["wr18p"]["signal"] == "Sell High"
-
-
-def test_past_prime_market_gap_bar_stays_5(monkeypatch):
-    """Past-prime starter (RB15 at 27, RB prime 26) with a 6-spot
-    market gap still tags Sell High: the past-prime bar stays 5."""
-    players = [_row("rb15g", "RB", 15, 27.0, value=350.0, rank_chg=0)]
-    fc = {"rb15g": {"pos_rank": 9, "adp_rank": 40, "position": "RB"}}
-    out = _compute(monkeypatch, players, players, fc_adp=fc)
-    assert out["rb15g"]["signal"] == "Sell High"
+    assert out["wr18p"]["signal"] == "Hold"
 
 
 # ── server ADP fallback: derive pos_rank from overall ADP ───────────────
@@ -397,7 +390,9 @@ def test_past_prime_market_gap_bar_stays_5(monkeypatch):
 def test_server_adp_fallback_derives_pos_rank(monkeypatch):
     """resolve_market_adp returns {id: overall ADP float} only. The
     roster-intel fallback must derive per-position ranks by ordering
-    ADP within position, so the market legs can fire server-side."""
+    ADP within position, so the fc_pos_rank / mkt_gap display context
+    exists server-side too (the market-gap signal legs are dead; the
+    payload fields stay)."""
     import dashboard_services.adp_service as adp_service
 
     monkeypatch.setattr(
