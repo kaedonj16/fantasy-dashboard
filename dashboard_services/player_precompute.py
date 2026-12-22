@@ -45,7 +45,13 @@ FRESH_TTL_SECONDS = 900          # matches _PLAYER_DETAILS_TTL in app.py
 STALE_TTL_SECONDS = 6 * 3600     # stale-while-recompute bound (see above)
 STORE_TTL_SECONDS = STALE_TTL_SECONDS
 DEFAULT_MAX_PER_PASS = 60        # players per pass (each in DEFAULT_COMBOS)
-DEFAULT_COMBOS = (("1qb", 10), ("sf", 10))  # the modal's default formats
+# The modal's formats: both scoring types at BOTH common league sizes.
+# Size-12 leagues used to get no bundles at all (only size 10 was
+# precomputed), so every modal open in a 12-team league paid the cold
+# deferred build. The per-pass player cap above still bounds a pass;
+# the jobs-app precompute pass (scripts/precompute_portfolio_players.py)
+# is what drains the larger combo set off-web.
+DEFAULT_COMBOS = (("1qb", 10), ("sf", 10), ("1qb", 12), ("sf", 12))
 
 _BUNDLE_NS = "pdb"               # bundle payloads (exact + latest keys)
 _PROGRESS_NS = "pdp"             # pass progress

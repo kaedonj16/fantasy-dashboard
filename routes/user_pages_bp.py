@@ -5445,6 +5445,26 @@ def api_portfolio_summary():
         build_league_summary, classify_failure, get_cached_summary, ContextPending,
     )
     stale = get_cached_summary(account_id, platform, league_id, season)
+    # A fresh cached ready summary IS what the inline build below would
+    # re-derive from the cached context (the /api/portfolio/card rule),
+    # so serve it without paying the derivation on the request thread.
+    # The jobs-app precompute pass (scripts/precompute_portfolio_players)
+    # keeps these entries fresh off-web. Anything not fresh-ready falls
+    # through to the existing paths: pending on a cold context, the
+    # inline build on a warm one (a warm-ctx caller with no usable cache
+    # entry still gets a real summary synchronously -- that contract is
+    # pinned by test_summary_endpoint_replaces_shell_even_when_matchup_
+    # is_not_live, so the endpoint is deliberately NOT fully cache-only).
+    if isinstance(stale, dict) and stale.get("state") == "ready":
+        try:
+            _nfl = get_nfl_state() or {}
+            _ttl = _portfolio_swr_ttl_s(
+                int(_nfl.get("season") or season), int(_nfl.get("week") or 0))
+            if _cached_summary_fresh(stale, _ttl):
+                return jsonify({"ok": True, **stale})
+        except Exception:
+            logger.debug("portfolio summary fresh check failed",
+                         exc_info=True)
     try:
         # Portfolio hydration is a passive reader.  A cold provider context is
         # warmed by get_league_ctx_from_cache, never built on this web worker.

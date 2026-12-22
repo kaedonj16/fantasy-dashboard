@@ -1048,6 +1048,36 @@ def get_saved_league_name(account_id, platform, league_id) -> str:
     return str((row or {}).get("name") or "").strip()
 
 
+def list_account_ids_with_leagues() -> list[int]:
+    """Every account id that has at least one linked league.
+
+    Used by the off-web precompute job (scripts/precompute_portfolio_players)
+    to enumerate its work; per-account leagues then come from
+    resolve_account_leagues, the same resolver the endpoints use.
+    Fail-soft like the other cache helpers: [] when the DB is unavailable.
+    """
+    try:
+        init_accounts_tables()
+        from dashboard_services.db import get_conn
+        with get_conn() as conn:
+            rows = conn.execute(
+                "SELECT DISTINCT account_id FROM user_leagues"
+                " ORDER BY account_id",
+            ).fetchall()
+        out = []
+        for r in rows or []:
+            raw = r.get("account_id") if hasattr(r, "get") else r[0]
+            try:
+                out.append(int(raw))
+            except (TypeError, ValueError):
+                continue
+        return out
+    except Exception:
+        logger.debug("list_account_ids_with_leagues unavailable",
+                     exc_info=True)
+        return []
+
+
 def list_user_leagues(account_id: int) -> list[dict]:
     """Every league linked to an account, across platforms. Newest first."""
     if not account_id:
