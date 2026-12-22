@@ -34980,9 +34980,85 @@ def _lp_payload_write_disk(key: bool, model_ts, adp_sig, payload, weekly_sig=())
 # memoized pool. Cached separately because that work used to run on every
 # /api/league-players hit even after the base pool was warm -- the cheat sheet's
 # first paint paid it in full. Board JSON is the slim view=board body.
-_LP_OVERLAY_CACHE: dict = {}
+_LP_OVERLAY_CACHE: "OrderedDict" = OrderedDict()
 _LP_OVERLAY_LOCK = threading.Lock()
-_LP_BOARD_JSON_CACHE: dict = {}
+# Overlay entries are full league-players payloads (measured Dec 22, 2026
+# on a production-shape 5,925-player pool: ~2.5 MB serialized each). The
+# old bound was a literal `if len > 12: clear()` at insert time -- the
+# 13th league wiped the other 12. Now LRU-bounded by count AND by total
+# serialized bytes, whichever binds first: at the measured entry size the
+# 32 MB byte budget binds at ~13 entries, so the count raise to 24 only
+# helps when entries are smaller than the full-pool shape.
+_LP_OVERLAY_CACHE_MAX = 24
+_LP_OVERLAY_CACHE_MAX_BYTES = 32 * 1024 * 1024
+_LP_OVERLAY_BYTES: dict = {}
+_LP_BOARD_JSON_CACHE: "OrderedDict" = OrderedDict()
+# Board bodies are serialized strings (measured Dec 22, 2026 on the same
+# production-shape pool: board ~0.27 MB, rankings ~0.62 MB, draft
+# ~1.31 MB). 96 entries at the small end is ~26 MB; the 64 MB byte
+# budget binds first for draft/trade-sized bodies (~49 entries).
+_LP_BOARD_JSON_CACHE_MAX = 96
+_LP_BOARD_JSON_CACHE_MAX_BYTES = 64 * 1024 * 1024
+
+
+def _lp_overlay_payload_bytes(payload) -> int:
+    """Serialized-size estimate for one overlay payload (the byte-budget
+    unit for _LP_OVERLAY_CACHE). Falls back to 0 (count bound only) when
+    the payload cannot be serialized."""
+    try:
+        return len(json.dumps(payload, default=str))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _lp_overlay_cache_prune() -> None:
+    """LRU-evict overlay entries until the count and byte bounds hold.
+
+    Caller must hold _LP_OVERLAY_LOCK (direct external writes/clears are
+    reconciled by dropping size records for keys no longer present).
+    """
+    for stale in [k for k in _LP_OVERLAY_BYTES if k not in _LP_OVERLAY_CACHE]:
+        _LP_OVERLAY_BYTES.pop(stale, None)
+    total = sum(_LP_OVERLAY_BYTES.values())
+    while len(_LP_OVERLAY_CACHE) > 1 and (
+        len(_LP_OVERLAY_CACHE) > _LP_OVERLAY_CACHE_MAX
+        or total > _LP_OVERLAY_CACHE_MAX_BYTES
+    ):
+        evicted_key, _evicted = _LP_OVERLAY_CACHE.popitem(last=False)
+        total -= _LP_OVERLAY_BYTES.pop(evicted_key, 0)
+
+
+def _lp_overlay_cache_put(key, payload) -> None:
+    """Insert an overlay payload under the LRU + byte bounds.
+
+    Caller must hold _LP_OVERLAY_LOCK.
+    """
+    _LP_OVERLAY_CACHE[key] = {"key": key, "payload": payload}
+    _LP_OVERLAY_CACHE.move_to_end(key)
+    _LP_OVERLAY_BYTES[key] = _lp_overlay_payload_bytes(payload)
+    _lp_overlay_cache_prune()
+
+
+def _lp_board_json_cache_get(cache_key):
+    body = _LP_BOARD_JSON_CACHE.get(cache_key)
+    if body is not None:
+        _LP_BOARD_JSON_CACHE.move_to_end(cache_key)
+    return body
+
+
+def _lp_board_json_cache_put(cache_key, body) -> None:
+    """Insert a serialized board body under LRU count + byte bounds
+    (replaces the timestamp-arbitrary _prune_ttl_cache(..., 64): board
+    values are bare strings with no 'ts', so every entry aged as 0)."""
+    _LP_BOARD_JSON_CACHE[cache_key] = body
+    _LP_BOARD_JSON_CACHE.move_to_end(cache_key)
+    total = sum(len(v) for v in _LP_BOARD_JSON_CACHE.values())
+    while len(_LP_BOARD_JSON_CACHE) > 1 and (
+        len(_LP_BOARD_JSON_CACHE) > _LP_BOARD_JSON_CACHE_MAX
+        or total > _LP_BOARD_JSON_CACHE_MAX_BYTES
+    ):
+        _evicted_key, evicted = _LP_BOARD_JSON_CACHE.popitem(last=False)
+        total -= len(evicted)
 # ETag versions for /api/league-players default-path responses:
 # version_key -> etag. The key embeds every input that determines the body
 # (overlay cache key incl. model_ts + adp_sig, superflex flip, view, and the
@@ -35800,6 +35876,7 @@ def _lp_background_rebuild(key: bool) -> None:
         _lp_build_and_store(key, model_ts, adp_sig, weekly_sig,
                             builder=builder)
     _LP_OVERLAY_CACHE.clear()
+    _LP_OVERLAY_BYTES.clear()
     _LP_BOARD_JSON_CACHE.clear()
     _LP_ETAG_CACHE.clear()
 
@@ -36834,6 +36911,7 @@ def _overlay_league_players_payload(
     with _LP_OVERLAY_LOCK:
         cached = _LP_OVERLAY_CACHE.get(key)
         if cached and cached.get("key") == key:
+            _LP_OVERLAY_CACHE.move_to_end(key)
             return cached["payload"]
 
         payload = dict(payload or {})
@@ -36956,9 +37034,7 @@ def _overlay_league_players_payload(
             logger.debug("[api/league-players] ROS stamp skipped", exc_info=True)
 
         _LP_BOARD_JSON_CACHE.clear()
-        if len(_LP_OVERLAY_CACHE) > 12:
-            _LP_OVERLAY_CACHE.clear()
-        _LP_OVERLAY_CACHE[key] = {"key": key, "payload": payload}
+        _lp_overlay_cache_put(key, payload)
         return payload
 
 
@@ -37030,15 +37106,14 @@ def _board_league_players_response(payload: dict, *, overlay_key, is_sf: bool,
         if not_modified is not None:
             return not_modified
     cache_key = overlay_key + (bool(is_sf),)
-    cached = _LP_BOARD_JSON_CACHE.get(cache_key)
+    cached = _lp_board_json_cache_get(cache_key)
     if cached is not None:
         body = cached
     else:
         from dashboard_services.league_players_board import slim_board_payload
         slim = slim_board_payload(payload, is_superflex=is_sf)
         body = _dumps_league_players(slim)
-        _LP_BOARD_JSON_CACHE[cache_key] = body
-        _prune_ttl_cache(_LP_BOARD_JSON_CACHE, 64)
+        _lp_board_json_cache_put(cache_key, body)
     if version_key is not None:
         return _lp_cacheable_response(body, version_key)
     resp = app.response_class(body, mimetype="application/json")
@@ -37060,7 +37135,7 @@ def _rankings_league_players_response(payload: dict, *, overlay_key, is_sf: bool
         if not_modified is not None:
             return not_modified
     cache_key = ("rankings", overlay_key, bool(is_sf))
-    cached = _LP_BOARD_JSON_CACHE.get(cache_key)
+    cached = _lp_board_json_cache_get(cache_key)
     if cached is not None:
         body = cached
     else:
@@ -37070,8 +37145,7 @@ def _rankings_league_players_response(payload: dict, *, overlay_key, is_sf: bool
         # slimming or rankings rows lose headshots the full view has.
         payload = _stamp_espn_headshot(payload)
         body = _dumps_league_players(slim_rankings_payload(payload))
-        _LP_BOARD_JSON_CACHE[cache_key] = body
-        _prune_ttl_cache(_LP_BOARD_JSON_CACHE, 64)
+        _lp_board_json_cache_put(cache_key, body)
     if version_key is not None:
         return _lp_cacheable_response(body, version_key)
     resp = app.response_class(body, mimetype="application/json")
@@ -37093,7 +37167,7 @@ def _draft_league_players_response(payload: dict, *, overlay_key, is_sf: bool,
         if not_modified is not None:
             return not_modified
     cache_key = ("draft", overlay_key, bool(is_sf))
-    cached = _LP_BOARD_JSON_CACHE.get(cache_key)
+    cached = _lp_board_json_cache_get(cache_key)
     if cached is not None:
         body = cached
     else:
@@ -37103,8 +37177,7 @@ def _draft_league_players_response(payload: dict, *, overlay_key, is_sf: bool,
         # slimming or Draft Room rows lose headshots the full view has.
         payload = _stamp_espn_headshot(payload)
         body = _dumps_league_players(slim_draft_payload(payload))
-        _LP_BOARD_JSON_CACHE[cache_key] = body
-        _prune_ttl_cache(_LP_BOARD_JSON_CACHE, 64)
+        _lp_board_json_cache_put(cache_key, body)
     if version_key is not None:
         return _lp_cacheable_response(body, version_key)
     resp = app.response_class(body, mimetype="application/json")
@@ -37124,7 +37197,7 @@ def _trade_league_players_response(payload: dict, *, overlay_key, is_sf: bool,
         if not_modified is not None:
             return not_modified
     cache_key = ("trade", overlay_key, bool(is_sf), league_type, league_size)
-    cached = _LP_BOARD_JSON_CACHE.get(cache_key)
+    cached = _lp_board_json_cache_get(cache_key)
     if cached is not None:
         body = cached
     else:
@@ -37170,8 +37243,7 @@ def _trade_league_players_response(payload: dict, *, overlay_key, is_sf: bool,
                                   delta_map=delta_map,
                                   indicator_sets=indicator_sets)
         body = _dumps_league_players(slim)
-        _LP_BOARD_JSON_CACHE[cache_key] = body
-        _prune_ttl_cache(_LP_BOARD_JSON_CACHE, 64)
+        _lp_board_json_cache_put(cache_key, body)
     if version_key is not None:
         return _lp_cacheable_response(body, version_key)
     resp = app.response_class(body, mimetype="application/json")
@@ -37273,7 +37345,7 @@ def api_league_players():
         if ((not _sc_season or not _sc_cur or _sc_season == _sc_cur)
                 and _sc_adp not in _sc_labels
                 and not (_sc_plat == "yahoo" and _sc_lg)):
-            _sc_body = _LP_BOARD_JSON_CACHE.get(
+            _sc_body = _lp_board_json_cache_get(
                 ("rankings", overlay_key, bool(_mi_is_sf)))
             if _sc_body is not None:
                 return _lp_cacheable_response(
@@ -37302,7 +37374,7 @@ def api_league_players():
     # for signed-in league users, whose PPG overlay used to force the trade
     # response to no-store on every hit.
     if _view_trade:
-        _trade_body = _LP_BOARD_JSON_CACHE.get(
+        _trade_body = _lp_board_json_cache_get(
             ("trade", overlay_key, bool(_mi_is_sf),
              _trade_league_type, _trade_league_size))
         if _trade_body is not None:

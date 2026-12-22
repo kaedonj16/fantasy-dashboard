@@ -275,9 +275,28 @@ def glob_json_files(pattern: str) -> list:
 
 # --- utils/utils.py L332 ---
 try:
-    _JSON_CACHE_MAX = max(1, int(os.getenv("JSON_CACHE_MAX", "16")))
+    _JSON_CACHE_MAX = max(1, int(os.getenv("JSON_CACHE_MAX", "32")))
 except (TypeError, ValueError):
-    _JSON_CACHE_MAX = 16
+    _JSON_CACHE_MAX = 32
+
+# Byte budget on the same cache, enforced from the file size already in
+# each entry's signature (st.st_size) -- no deep-size walking. The count
+# alone was not a memory bound: single cached files can be tens of MB, so
+# 32 entries at the old count-only rule could retain 32 x tens of MB.
+# Inventory of what actually flows through read_json_cached (measured
+# Dec 22, 2026): players_index.json 1.12 MB, players_index_relevant.json
+# 0.59 MB, idp_players_index.json 0.43 MB, teams_index.json 0.015 MB, and
+# sleeper_stats weekly files ~0.7-0.8 MB each -- a full season of weekly
+# stats plus every index is ~17-20 MB of file bytes. 64 MB is ~3x that
+# working set (headroom for several seasons in flight) while keeping the
+# pathological worst case bounded; the budget, not the count, binds
+# first whenever an entry is large.
+try:
+    _JSON_CACHE_MAX_BYTES = max(
+        1, int(os.getenv("JSON_CACHE_MAX_BYTES", str(64 * 1024 * 1024)))
+    )
+except (TypeError, ValueError):
+    _JSON_CACHE_MAX_BYTES = 64 * 1024 * 1024
 
 # --- utils/utils.py L336 ---
 _JSON_CACHE: Dict[str, tuple] = _OrderedDict()
@@ -304,8 +323,17 @@ def read_json_cached(path: str) -> Optional[dict]:
         with _JSON_CACHE_LOCK:
             _JSON_CACHE[path] = (sig, data)
             _JSON_CACHE.move_to_end(path)
-            while len(_JSON_CACHE) > _JSON_CACHE_MAX:
-                _JSON_CACHE.popitem(last=False)
+            # Evict LRU until BOTH bounds hold: the entry count and the
+            # total file bytes (sig[1] is st.st_size). The just-inserted
+            # entry is never evicted by its own insert, so a single file
+            # larger than the budget is still served and cached alone.
+            total_bytes = sum(entry[0][1] for entry in _JSON_CACHE.values())
+            while len(_JSON_CACHE) > 1 and (
+                len(_JSON_CACHE) > _JSON_CACHE_MAX
+                or total_bytes > _JSON_CACHE_MAX_BYTES
+            ):
+                _evicted = _JSON_CACHE.popitem(last=False)[1]
+                total_bytes -= _evicted[0][1]
     return data
 
 # --- utils/utils.py L363 ---
