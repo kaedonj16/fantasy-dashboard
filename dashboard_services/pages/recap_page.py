@@ -406,6 +406,34 @@ _RECAP_ACTIVITY_CSS = """<style>
   .rc-act-team-inline { font-weight:700; }
   .rc-act-asset { color:var(--text); font-weight:600; }
   .rc-act-meta { color:var(--muted); font-weight:500; font-size:11px; margin-left:4px; }
+  .rc-act-impact { color:var(--win); font-weight:700; font-size:12px; }
+</style>"""
+
+
+_RECAP_RAIL_CARDS_CSS = """<style>
+  .rc-odds-row { display:flex; align-items:center; gap:9px; padding:6px 0;
+                 border-bottom:1px solid var(--border); min-width:0; }
+  .rc-odds-row:last-child { border-bottom:none; }
+  .rc-odds-name { flex:1; min-width:0; font-size:13px; font-weight:650;
+                  white-space:normal; overflow-wrap:anywhere; }
+  .rc-odds-bar { width:64px; flex-shrink:0; height:5px; border-radius:3px;
+                 background:var(--border); overflow:hidden; }
+  .rc-odds-bar span { display:block; height:100%; background:var(--accent); }
+  .rc-odds-pct { font-size:13px; font-weight:800; font-variant-numeric:tabular-nums;
+                 white-space:nowrap; min-width:52px; text-align:right; }
+  .rc-odds-out { font-size:11px; font-weight:800; letter-spacing:.05em; text-transform:uppercase;
+                 color:var(--text-subtle); white-space:nowrap; }
+  .rc-form-row { display:flex; align-items:center; gap:9px; padding:6px 0;
+                 border-bottom:1px solid var(--border); min-width:0; }
+  .rc-form-row:last-child { border-bottom:none; }
+  .rc-form-name { flex:1; min-width:0; font-size:13px; font-weight:650;
+                  white-space:normal; overflow-wrap:anywhere; }
+  .rc-form-streak { font-size:11px; font-weight:800; padding:2px 7px;
+                    border-radius:var(--radius-sm); white-space:nowrap; flex-shrink:0; }
+  .rc-form-streak--w { color:var(--win); background:color-mix(in srgb, var(--win) 14%, transparent); }
+  .rc-form-streak--l { color:var(--loss); background:color-mix(in srgb, var(--loss) 14%, transparent); }
+  .rc-form-streak--t { color:var(--muted); background:color-mix(in srgb, var(--muted) 14%, transparent); }
+  .rc-form-avg { font-size:13px; font-weight:800; font-variant-numeric:tabular-nums; white-space:nowrap; }
 </style>"""
 
 
@@ -488,6 +516,7 @@ def _recap_standings_rows(df_weekly, division_by_rid, has_divisions, *, median_m
             "ties": _ties,
             "losses": _losses,
             "pf": float(grp["points"].sum()),
+            "pa": float(grp["points_against"].sum()),
             "division": division_by_rid.get(int(rid)) if str(rid).isdigit() else None,
             "div_record": _div_rec,
             "record": format_record(_wins, _losses, _ties, _div_rec),
@@ -990,26 +1019,208 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
     except Exception:
         logger.debug("recap: wrapped launcher build failed", exc_info=True)
 
+    # The header itself is built after the bracket fetch below: it is a
+    # slim navy hero carrying the title, this selector, the Wrapped
+    # launcher, History and Share, plus a headline and stat strip that
+    # key off the verified playoff state.
+
+    # ── Playoff bracket, from the bracket-set week on: the site's own
+    # bracket, and the verified playoff field the redesign keys off.
+    # The platform bracket is the verified format: no bracket, no field,
+    # and every playoff treatment below stays off (fail-closed). Fetched
+    # before the headline cards because a confirmed playoff week drops
+    # the scoreboard and the High/Low glance cards, and before the
+    # standings rows because the standings freeze reads the field.
+    _bracket_html = ""
+    _playoff_field: set = set()
+    _bracket_matches: list = []
+    _bracket_spans: dict = {}
+    if not preview_mode and selected_week >= playoff_start - 1:
+        try:
+            from dashboard_services.pages.history_page import _ctx_playoff_bracket
+            _bracket_data = _ctx_playoff_bracket(ctx,
+                                                 view_week=selected_week)
+            _bracket_html = _bracket_data.get("html") or ""
+            _playoff_field = _bracket_data.get("field") or set()
+            _bracket_matches = _bracket_data.get("matches") or []
+            _bracket_spans = _bracket_data.get("spans") or {}
+        except Exception:
+            _bracket_html, _playoff_field, _bracket_matches = "", set(), []
+    _is_playoff_week = bool(_playoff_field) and selected_week >= playoff_start
+
+    # ── Slim navy hero: the page's only header ─────────────────────────
+    # Title, week selector, Weekly Wrapped launcher, History and Share
+    # live INSIDE the hero (Kaedon, 2026-12-22: no second pale bar under
+    # the site nav, and no tall hero either — one control row, a
+    # headline at header size, one short line of copy, a stat strip).
+    # The eyebrow carries the phase/round only: the week is already
+    # stated by the title and the selector, never a third time. Round
+    # names come from the shared matchup_round_name helper (last round
+    # Championship, second-to-last Semifinals, earlier Round N,
+    # fail-closed on an unconfirmed total). Headline, copy and stats
+    # come only from data computed above; anything without data is
+    # dropped, never faked. (The variable keeps its historical name:
+    # the assembly-order contract keys off it.)
+    _hero_eyebrow = "Regular Season"
+    _hero_headline = ""
+    _hero_copy = ""
+    _hero_stats: list = []
+    _cur_round = None
+    _round_name = None
+    _total_rounds = None
+    if _is_playoff_week:
+        for _r, _span in _bracket_spans.items():
+            if _span and _span[0] <= selected_week <= _span[1]:
+                _cur_round = int(_r)
+                break
+        _rounds_seen = [int(m.get("r")) for m in _bracket_matches
+                        if isinstance(m, dict) and m.get("r")]
+        _total_rounds = max(_rounds_seen) if _rounds_seen else None
+        if _cur_round is not None:
+            try:
+                from dashboard_services.matchups import (
+                    confirmed_bracket_total_rounds, matchup_round_name)
+                _round_name = matchup_round_name({
+                    "bracket": "winners",
+                    "bracket_round": _cur_round,
+                    "bracket_total_rounds":
+                        confirmed_bracket_total_rounds(_bracket_matches),
+                })
+            except Exception:
+                _round_name = None
+        _hero_eyebrow = (f"Playoffs · {_round_name}" if _round_name
+                         else "Playoffs")
+    _decided = []
+    if _cur_round is not None:
+        _decided = [m for m in _bracket_matches
+                    if isinstance(m, dict) and m.get("r") == _cur_round
+                    and m.get("w") is not None
+                    and not isinstance(m.get("w"), dict)]
+    if _decided:
+        _by_winner = {m["w_rid"]: m for m in matchups}
+        _win_names = [team_name("", str(m.get("w"))) for m in _decided]
+        _score_lines = []
+        for _m in _decided:
+            _gm = _by_winner.get(str(_m.get("w")))
+            if _gm:
+                _score_lines.append(
+                    f"{team_name(_gm['winner'], _gm['w_rid'])} beat "
+                    f"{team_name(_gm['loser'], _gm['l_rid'])} "
+                    f"{_gm['w_pts']:.1f} to {_gm['l_pts']:.1f}")
+        if _total_rounds is not None and _cur_round == _total_rounds \
+                and len(_win_names) == 1:
+            _hero_headline = f"{_win_names[0]} wins the championship"
+            _hero_copy = ". ".join(_score_lines)
+            if _hero_copy:
+                _hero_copy += "."
+        else:
+            _next_name = None
+            try:
+                from dashboard_services.matchups import (
+                    confirmed_bracket_total_rounds, matchup_round_name)
+                _next_name = matchup_round_name({
+                    "bracket": "winners",
+                    "bracket_round": _cur_round + 1,
+                    "bracket_total_rounds":
+                        confirmed_bracket_total_rounds(_bracket_matches),
+                })
+            except Exception:
+                _next_name = None
+            if len(_win_names) == 1:
+                _who = _win_names[0]
+            elif len(_win_names) == 2:
+                _who = f"{_win_names[0]} and {_win_names[1]}"
+            else:
+                _who = (f"{_win_names[0]}, {_win_names[1]} and "
+                        f"{len(_win_names) - 2} more")
+            if _next_name in ("Semifinals", "Championship"):
+                _hero_headline = f"{_who} move on to the {_next_name.lower()}"
+            elif _next_name:
+                _hero_headline = f"{_who} move on to {_next_name}"
+            else:
+                _hero_headline = f"{_who} advance"
+            _lose_names = [team_name("", str(_m.get("l")))
+                           for _m in _decided if _m.get("l") is not None]
+            _copy_bits = []
+            if _score_lines:
+                _copy_bits.append(". ".join(_score_lines))
+            if _lose_names:
+                _copy_bits.append(
+                    f"{' and '.join(_lose_names)} "
+                    f"{'are' if len(_lose_names) > 1 else 'is'} done")
+            _hero_copy = ". ".join(_copy_bits)
+            if _hero_copy:
+                _hero_copy += "."
+    if not _hero_headline:
+        _hero_headline = (
+            f"{team_name(high_row['owner'], str(high_row.get('roster_id', '')))} "
+            f"led the league with {float(high_row['points']):.1f}")
+        _copy_bits = []
+        if blowout:
+            _copy_bits.append(
+                f"Blowout: {team_name(blowout['winner'], blowout['w_rid'])} "
+                f"by {blowout['margin']:.1f}")
+        if closest and closest is not blowout:
+            _copy_bits.append(
+                f"Closest: {team_name(closest['winner'], closest['w_rid'])} "
+                f"by {closest['margin']:.1f}")
+        _hero_copy = " · ".join(_copy_bits)
+    _hero_stats.append(("League avg", f"{league_avg:.1f}", False))
+    _hero_stats.append(("Total points", f"{league_total:.1f}", False))
+    if _is_playoff_week:
+        if _cur_round is not None:
+            _round_games = [m for m in _bracket_matches
+                            if isinstance(m, dict)
+                            and m.get("r") == _cur_round]
+            if _round_games:
+                _hero_stats.append(("Games", str(len(_round_games)), False))
+        if _playoff_field:
+            _lost_rids = {str(m.get("l")) for m in _bracket_matches
+                          if isinstance(m, dict) and m.get("l") is not None
+                          and not isinstance(m.get("l"), dict)}
+            _alive = len([r for r in _playoff_field if r not in _lost_rids])
+            _hero_stats.append(("Still alive", str(_alive), False))
+    elif matchups:
+        _hero_stats.append(("Games", str(len(matchups)), False))
+    if not generic and _viewer_rid:
+        for _m in matchups:
+            if _m["w_rid"] == _viewer_rid:
+                _hero_stats.append(
+                    ("Your result", f"W {_m['w_pts']:.1f}–{_m['l_pts']:.1f}",
+                     True))
+                break
+            if _m["l_rid"] == _viewer_rid:
+                _hero_stats.append(
+                    ("Your result", f"L {_m['l_pts']:.1f}–{_m['w_pts']:.1f}",
+                     True))
+                break
+    _hero_stats_html = "".join(
+        f'<div class="rc-hstat{" rc-hstat--mine" if _mine else ""}">'
+        f'<span class="rc-hstat-label">{_label}</span>'
+        f'<span class="rc-hstat-value">{_value}</span></div>'
+        for _label, _value, _mine in _hero_stats)
+
     week_selector = f"""
-<div style="display:flex;align-items:center;gap:10px;margin-bottom:20px;flex-wrap:wrap;">
-  <div style="flex:1;min-width:160px;">
-    <h1 class="page-head-title">Week {selected_week} Recap</h1>
+<header class="recap-hero">
+  <div class="recap-hero-top">
+    <h1 class="recap-hero-title">Week {selected_week} Recap</h1>
+    <div class="recap-hero-controls">
+      <select class="recap-hero-select" aria-label="Choose week" onchange="window.location.search='?week='+this.value">
+        {week_opts}
+      </select>
+      {_weekly_wrapped_html}
+      {f'<a class="recap-history-link" href="{history_url}">History</a>' if history_url else ''}
+      <button type="button" id="recapShareBtn" class="recap-hero-share">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg> Share
+      </button>
+      <script type="application/json" id="recapShareData">{_recap_share_json}</script>
+    </div>
   </div>
-  <select onchange="window.location.search='?week='+this.value"
-          style="padding:5px 10px;border-radius:6px;border:1px solid var(--border);
-                 background:var(--card);color:var(--text);font-size:13px;cursor:pointer;">
-    {week_opts}
-  </select>
-  {_weekly_wrapped_html}
-  {f'<a class="recap-history-link" href="{history_url}">History</a>' if history_url else ''}
-  <button type="button" id="recapShareBtn"
-          style="display:flex;align-items:center;gap:5px;padding:5px 12px;border-radius:6px;
-                 border:1px solid var(--border);background:var(--card);color:var(--text);
-                 font-size:13px;cursor:pointer;font-weight:600;">
-    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg> Share
-  </button>
-  <script type="application/json" id="recapShareData">{_recap_share_json}</script>
-</div>"""
+  <div class="recap-hero-eyebrow">{html.escape(_hero_eyebrow)}</div>
+  <div class="recap-hero-headline">{_hero_headline}</div>
+  {f'<p class="recap-hero-copy">{_hero_copy}</p>' if _hero_copy else ''}
+  {f'<div class="recap-hero-stats">{_hero_stats_html}</div>' if _hero_stats_html else ''}
+</header>"""
 
     # ── Headline cards ─────────────────────────────────────────────────────
     def _scorer_opp(row):
@@ -1127,19 +1338,90 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
     high_sub = "Season high" if season_high else f"+{float(high_row['points']) - league_avg:.1f} vs avg"
     low_sub = f"{float(low_row['points']) - league_avg:.1f} vs avg"
 
+    # ── Award cards + Luck check ───────────────────────────────────────────
+    # Playoff weeks with a verified field drop the four award cards: the
+    # bracket up top is the story, and High/Low in a two-game week just
+    # restates it. The Luck check is a regular-season element: the week's
+    # all-play record (each team's score against every other team's,
+    # from the standings all-play helper) against the actual result.
+    awards_html = ""
+    luck_html = ""
+    if not _is_playoff_week:
+        awards_html = f"""
+<div class="rc-awards">
+  {scorer_card("fa-solid fa-fire", "HIGH SCORER", high_row["owner"],
+               float(high_row["points"]), str(high_row.get("roster_id", "")),
+               high_sub, "var(--win)", medal_rank=1)}
+  {scorer_card("fa-solid fa-arrow-trend-down", "LOW SCORER", low_row["owner"],
+               float(low_row["points"]), str(low_row.get("roster_id", "")),
+               low_sub, "var(--loss)" )}
+  {matchup_card("fa-solid fa-trophy", "BIGGEST WIN", blowout, "var(--accent)") if blowout else '<div class="card rc-award"><div class="rc-award-h"><span class="rc-award-lbl">BIGGEST WIN</span></div><div class="rc-award-foot">No decisive result</div></div>'}
+  {matchup_card("fa-solid fa-bolt", "CLOSEST GAME", closest, "var(--warning)", loser_first=True) if closest else ""}
+</div>"""
+        if not preview_mode and len(scored_week_df) >= 4:
+            try:
+                from utils.standings import all_play_analysis
+                _week_scores = {}
+                _week_results = {}
+                for _, _r in scored_week_df.iterrows():
+                    _rid = str(_r.get("roster_id", ""))
+                    _pts = float(_r["points"])
+                    _pa = _r.get("points_against")
+                    if not _rid or _pa is None or (isinstance(_pa, float) and math.isnan(_pa)):
+                        continue
+                    _week_scores[_rid] = _pts
+                    _week_results[_rid] = (1.0 if _pts > float(_pa)
+                                           else 0.5 if _pts == float(_pa) else 0.0)
+                _all_play = all_play_analysis(
+                    {selected_week: _week_scores}, _week_results)
+                _n_opp = max(len(_week_scores) - 1, 0)
+                _unlucky = None  # lost the head-to-head, best all-play record
+                _lucky = None    # won the head-to-head, worst all-play record
+                for _rid, _res in _week_results.items():
+                    _ap = _all_play.get(_rid) or {}
+                    _apw = _ap.get("all_play_wins")
+                    if _apw is None:
+                        continue
+                    if _res == 0.0 and (_unlucky is None or _apw > _unlucky[1]):
+                        _unlucky = (_rid, _apw)
+                    if _res == 1.0 and (_lucky is None or _apw < _lucky[1]):
+                        _lucky = (_rid, _apw)
+                _luck_bits = []
+                if _unlucky is not None and _unlucky[1] >= 1:
+                    _u_name = team_by_rid.get(_unlucky[0], "")
+                    _u_w = int(_unlucky[1]) if float(_unlucky[1]).is_integer() else _unlucky[1]
+                    _luck_bits.append(
+                        f'{team_link(_u_name, _unlucky[0])} went {_u_w}-{_n_opp - _u_w} '
+                        f'against the whole league and still lost')
+                if _lucky is not None and _lucky[1] <= _n_opp - 1:
+                    _l_name = team_by_rid.get(_lucky[0], "")
+                    _l_w = int(_lucky[1]) if float(_lucky[1]).is_integer() else _lucky[1]
+                    _luck_bits.append(
+                        f'{team_link(_l_name, _lucky[0])} won while beating only '
+                        f'{_l_w} of {_n_opp}')
+                if _luck_bits:
+                    luck_html = ('<div class="rc-luck"><span class="rc-luck-lbl">Luck check</span>'
+                                 f'<span>{" &middot; ".join(_luck_bits)}</span></div>')
+            except Exception:
+                luck_html = ""
+
     # ── Top scorers by position (inside Week at a Glance) ──────────────────
     pos_scorers_html = ""
     if position_scorers:
         pos_cols = []
         for pos, players in position_scorers:
+            _pos_top = max((p["pts"] for p in players), default=0.0)
             pos_rows = []
             for rank, p in enumerate(players, 1):
+                _bar_pct = (p["pts"] / _pos_top * 100) if _pos_top > 0 else 0
+                _nfl_html = (f'{html.escape(p["nfl"])} &middot; ' if p.get("nfl") else "")
                 pos_rows.append(f"""
       <div class="rc-pos-row">
         <span class="rc-pos-rank">{rank}</span>
         <div class="rc-pos-main">
           <div class="rc-pos-name">{player_span(p["name"], p["pid"])}</div>
-          <div class="rc-pos-team">{team_name("", p["rid"])}</div>
+          <div class="rc-pos-team">{_nfl_html}{team_name("", p["rid"])}</div>
+          <div class="rc-pos-bar"><span style="width:{_bar_pct:.0f}%;"></span></div>
         </div>
         <span class="rc-pos-pts">{p["pts"]:.1f}</span>
       </div>""")
@@ -1187,18 +1469,19 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
   .rc-pos-name {{ font-size:13px; font-weight:600; white-space:normal; overflow:visible; text-overflow:clip; overflow-wrap:anywhere; }}
   .rc-pos-team {{ font-size:11px; color:var(--muted); white-space:normal; overflow:visible; text-overflow:clip; overflow-wrap:anywhere; }}
   .rc-pos-pts {{ font-size:15px; font-weight:800; font-variant-numeric:tabular-nums; flex-shrink:0; }}
+  .rc-pos-row {{ flex:1 1 auto; }}
+  .rc-pos-bar {{ height:4px; margin-top:4px; border-radius:2px; background:var(--border); overflow:hidden; }}
+  .rc-pos-bar span {{ display:block; height:100%; background:var(--accent); }}
+  .rc-luck {{ display:flex; align-items:baseline; gap:10px; margin-top:12px; padding:10px 12px;
+              background:var(--card); border:1px solid var(--border); border-radius:10px;
+              font-size:13px; min-width:0; }}
+  .rc-luck-lbl {{ font-size:11px; font-weight:800; letter-spacing:.07em; text-transform:uppercase;
+                  color:var(--muted); flex-shrink:0; }}
 </style>
 <section class="recap-section"><div class="recap-section-heading"><h2>Week at a Glance</h2></div>
-<div class="rc-awards">
-  {scorer_card("fa-solid fa-fire", "HIGH SCORER", high_row["owner"],
-               float(high_row["points"]), str(high_row.get("roster_id", "")),
-               high_sub, "var(--win)", medal_rank=1)}
-  {scorer_card("fa-solid fa-arrow-trend-down", "LOW SCORER", low_row["owner"],
-               float(low_row["points"]), str(low_row.get("roster_id", "")),
-               low_sub, "var(--loss)" )}
-  {matchup_card("fa-solid fa-trophy", "BIGGEST WIN", blowout, "var(--accent)") if blowout else '<div class="card rc-award"><div class="rc-award-h"><span class="rc-award-lbl">BIGGEST WIN</span></div><div class="rc-award-foot">No decisive result</div></div>'}
-  {matchup_card("fa-solid fa-bolt", "CLOSEST GAME", closest, "var(--warning)", loser_first=True) if closest else ""}
-</div>{pos_scorers_html}</section>"""
+{awards_html}{luck_html}{pos_scorers_html}</section>"""
+    if _is_playoff_week and not pos_scorers_html:
+        cards_html = ""
 
     # ── Scoreboard ─────────────────────────────────────────────────────────
     def top_performer_html(rid: str) -> str:
@@ -1293,23 +1576,8 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
             capped_ctx["df_weekly"], division_by_rid, bool(division_info),
             median_match=_recap_median_match)
 
-    # ── Playoff bracket, from the bracket-set week on: the site's own
-    # bracket for the section above Standings & Power Rankings, and the
-    # playoff field for the Power Rankings cut line below. The platform
-    # bracket is the verified format: no bracket, no section, no cut,
-    # and the page behaves exactly as before. Fetched before the
-    # standings rows because the standings freeze below reads the field.
-    _bracket_html = ""
-    _playoff_field: set = set()
-    if not preview_mode and selected_week >= playoff_start - 1:
-        try:
-            from dashboard_services.pages.history_page import _ctx_playoff_bracket
-            _bracket_data = _ctx_playoff_bracket(ctx,
-                                                 view_week=selected_week)
-            _bracket_html = _bracket_data.get("html") or ""
-            _playoff_field = _bracket_data.get("field") or set()
-        except Exception:
-            _bracket_html, _playoff_field = "", set()
+    # (The playoff bracket is fetched earlier, before the headline cards:
+    # see _bracket_html / _playoff_field above the Week at a Glance build.)
 
     # ── Playoff weeks: the standings table is the FINAL regular-season
     # table. Playoff games (and the meaningless bye-week matchups
@@ -1424,6 +1692,11 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
     </span>
   </div>
 <div class="card recap-scoreboard-card">{scoreboard_rows}</div></section>"""
+    if _is_playoff_week:
+        # Playoff weeks: the bracket at the front of the page shows every
+        # game and score, so the scoreboard section is dropped entirely
+        # rather than restating it below the bracket.
+        scoreboard_html = ""
 
     # ── Lineup efficiency ─────────────────────────────────────────────────
     def efficiency_team_row(row, rank=None):
@@ -1493,6 +1766,76 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
     from dashboard_services.recap_calculations import scoped_rank_movement
     standings_movement = scoped_rank_movement(standings_rows_data, prior_standings)
 
+    # ── Playoff Picture slide, computed here (it used to be built after
+    # the standings): the Status column below reads its settled groups,
+    # and the Playoff Picture section further down renders it. The
+    # helper returns None outside the stretch window or before anything
+    # settles, and the section renders nothing then.
+    playoff_slide = None
+    playoff_html = ""
+    if not preview_mode:
+        try:
+            from dashboard_services.pages.history_page import (
+                _weekly_wrapped_playoff_slide,
+            )
+            playoff_slide = _weekly_wrapped_playoff_slide(ctx, selected_week)
+            playoff_html = _playoff_picture_section_html(playoff_slide)
+        except Exception:
+            playoff_slide, playoff_html = None, ""
+    if selected_week >= playoff_start - 1:
+        # From the bracket-set week on there is no race left to picture:
+        # the Playoff Picture section is gone, replaced by the bracket
+        # itself (the scenario helper already returns no slide in these
+        # weeks; this keeps the contract explicit).
+        playoff_html = ""
+
+    # ── Status column: clinch / elimination / bracket state ────────────
+    # Playoff weeks: state from the verified field and bracket results
+    # (a recorded loss is out; a field team that skipped the first round
+    # in the opening week has the bye). Regular season: the settled
+    # groups from the Playoff Picture slide, mapped back to rosters by
+    # team name. Nothing settled anywhere, no column (fail-closed).
+    _status_by_rid: dict = {}
+    if _playoff_field and selected_week >= playoff_start - 1:
+        # Recorded bracket results only count once the playoffs have
+        # actually started: at the bracket-set week the raw bracket can
+        # already carry w/l fields, but no game has been played, so a
+        # "loss" there must not mark anyone Out (the bracket renderer
+        # applies the same as-of rule to its own strikes).
+        _lost_rids = ({str(m.get("l")) for m in _bracket_matches
+                       if isinstance(m, dict)
+                       and m.get("l") is not None
+                       and not isinstance(m.get("l"), dict)}
+                      if selected_week >= playoff_start else set())
+        _round1_rids = {str(m.get(s)) for m in _bracket_matches
+                        if isinstance(m, dict) and m.get("r") == 1
+                        for s in ("t1", "t2") if m.get(s) is not None}
+        for _s in standings_rows_data:
+            _rid = _s["rid"]
+            if _rid not in _playoff_field or _rid in _lost_rids:
+                _status_by_rid[_rid] = ("out", "Out")
+            elif selected_week <= playoff_start and _rid not in _round1_rids:
+                _status_by_rid[_rid] = ("bye", "Bye")
+            else:
+                _status_by_rid[_rid] = ("in", "In")
+    elif playoff_slide:
+        _name_to_rid = {name: rid for rid, name in team_by_rid.items()}
+        for _sec in playoff_slide.get("sections") or []:
+            _title = str(_sec.get("title") or "").upper()
+            if "BYE" in _title:
+                _st = ("bye", "Bye")
+            elif "CLINCH" in _title:
+                _st = ("in", "Clinched")
+            elif "ELIMINAT" in _title:
+                _st = ("out", "Out")
+            else:
+                continue
+            for _row in _sec.get("rows") or []:
+                _rid = _name_to_rid.get(str(_row.get("n") or ""))
+                if _rid:
+                    _status_by_rid[_rid] = _st
+    _status_active = bool(_status_by_rid)
+
     def standing_row(rank, s):
         bar_pct = s["pf"] / max(r["pf"] for r in standings_rows_data) * 100 if standings_rows_data else 0
         lead = " lead" if rank == 1 else ""
@@ -1507,6 +1850,11 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
                                         and selected_week >= playoff_start - 1
                                         and s["rid"] not in _playoff_field)
                     else "")
+        _st = _status_by_rid.get(s["rid"])
+        _status_html = ""
+        if _status_active:
+            _status_html = (f'<span class="rc-status rc-status--{_st[0]}">{_st[1]}</span>'
+                            if _st else '<span class="rc-status"></span>')
         return f"""
 <div class="st-row{_out_cls}" data-rid="{s['rid']}">
   <div class="st-rank{lead}">{rank}</div>
@@ -1518,13 +1866,24 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
   <div class="st-rec">
     <div class="wl">{s['record']}</div>
     <div class="pf">{s['pf']:.1f} PF</div>
+    <div class="st-pa">{s.get('pa', 0.0):.1f} PA</div>
   </div>
+  {_status_html}
   {movement}
 </div>"""
 
     standing_parts, division_rank = [], {}
     last_div = object()
-    for s in standings_rows_data:
+    # The standings Playoff line (pp-cut), mirroring the Power card: after
+    # the last verified-field team, only for a single-table (no-division)
+    # standings list and only when someone sits below the line.
+    _cut_after_idx = None
+    if _playoff_field and not division_info:
+        _field_idx = [i for i, s in enumerate(standings_rows_data)
+                      if s["rid"] in _playoff_field]
+        if _field_idx and max(_field_idx) < len(standings_rows_data) - 1:
+            _cut_after_idx = max(_field_idx)
+    for _s_idx, s in enumerate(standings_rows_data):
         div = s.get("division")
         if div != last_div and div:
             standing_parts.append(f'<div class="st-division">{html.escape(division_names.get(div) or f"Division {div}")}</div>')
@@ -1532,6 +1891,8 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
         rank = peers.index(s) + 1
         division_rank[s["rid"]] = rank if div else None
         standing_parts.append(standing_row(rank, s))
+        if _cut_after_idx is not None and _s_idx == _cut_after_idx:
+            standing_parts.append("<div class='pp-cut'>Playoff line</div>")
         last_div = div
     standing_rows_html = "".join(standing_parts)
     standings_html = f"""
@@ -1595,27 +1956,8 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
             item.update(power_rank=power.get("power_rank"), power_score=power.get("power_score"))
         recap_team_context[rid] = {k: v for k, v in item.items() if v is not None}
 
-    # ── Playoff Picture: the Weekly Wrapped slide's settled race, rendered
-    # as a Recap section (league-wide data, so the generic cached body
-    # carries it too). The helper returns None outside the stretch window
-    # or before anything settles, and the section renders nothing then.
-    playoff_slide = None
-    playoff_html = ""
-    if not preview_mode:
-        try:
-            from dashboard_services.pages.history_page import (
-                _weekly_wrapped_playoff_slide,
-            )
-            playoff_slide = _weekly_wrapped_playoff_slide(ctx, selected_week)
-            playoff_html = _playoff_picture_section_html(playoff_slide)
-        except Exception:
-            playoff_slide, playoff_html = None, ""
-    if selected_week >= playoff_start - 1:
-        # From the bracket-set week on there is no race left to picture:
-        # the Playoff Picture section is gone, replaced by the bracket
-        # itself (the scenario helper already returns no slide in these
-        # weeks; this keeps the contract explicit).
-        playoff_html = ""
+    # (The Playoff Picture slide and its section HTML are built above the
+    # standings now: the Status column reads the same settled groups.)
 
     # ── AI weekly storyline column + next-week game-of-the-week ────────────
     if preview_mode:
@@ -1789,6 +2131,35 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
                             else " via another team")
             return f'<span class="rc-act-asset">{html.escape(label)}{via_html}</span>'
 
+        # Waiver impact: what an added player actually did for the team
+        # that added him in this week's (historical) lineup: started and
+        # scored, or scored from the bench. Keyed by (rid, pid) off the
+        # acquiring team's own side, so a player who started the week for
+        # his previous team is never credited here. Unknown stays unsaid.
+        _started_pts: dict = {}
+        _bench_pts: dict = {}
+        for _m in normalized_matchups:
+            for _side in (_m.get("left") or {}, _m.get("right") or {}):
+                if _side.get("lineup_is_historical") is not True:
+                    continue
+                _srid = str(_side.get("roster_id") or "")
+                for _p in _side.get("starters") or []:
+                    if _p and _p.get("pid") is not None and isinstance(_p.get("pts"), (int, float)):
+                        _started_pts[(_srid, str(_p["pid"]))] = float(_p["pts"])
+                for _p in _side.get("bench") or []:
+                    if _p and _p.get("pid") is not None and isinstance(_p.get("pts"), (int, float)):
+                        _bench_pts[(_srid, str(_p["pid"]))] = float(_p["pts"])
+
+        def act_impact(rid, p) -> str:
+            _key = (str(rid or ""), str(p.get("pid") or ""))
+            if _key in _started_pts:
+                return (f'<span class="rc-act-impact">Started &middot; scored '
+                        f'{_started_pts[_key]:.1f}</span>')
+            if _key in _bench_pts:
+                return (f'<span class="rc-act-impact">Scored {_bench_pts[_key]:.1f} '
+                        f'from the bench</span>')
+            return ""
+
         act_items = []
         for row in recent_activity:
             data = row["data"] if isinstance(row.get("data"), dict) else {}
@@ -1814,13 +2185,17 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
                         f'<div class="rc-act-sides">{"".join(sides)}</div></div>')
             elif row["kind"] == "waiver":
                 adds = [act_asset(p) for p in data.get("adds") or []]
+                impacts = "".join(
+                    f'<div class="rc-act-line">{act_impact(data.get("rid"), p)}</div>'
+                    for p in data.get("adds") or []
+                    if act_impact(data.get("rid"), p))
                 if adds:
                     act_items.append(
                         f'<div class="rc-act-item"><div class="rc-act-head">'
                         f'<span class="rc-act-kind rc-act-kind--waiver">Waiver add</span>{ts_html}</div>'
                         f'<div class="rc-act-line"><span class="rc-act-team-inline">'
                         f'{team_link(str(data.get("name") or ""), data.get("rid"))}</span> added '
-                        f'{", ".join(adds)}</div></div>')
+                        f'{", ".join(adds)}</div>{impacts}</div>')
             elif row["kind"] == "injury":
                 pl = data.get("player") or {}
                 pname = str(pl.get("name") or "Unknown player")
@@ -1912,6 +2287,119 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
         )
         up_next_html = '<div data-recap-upnext-slot></div>'
 
+    # ── Rail cards from existing systems (latest week only: both read
+    # current-state data, so a historical recap never dresses today's
+    # odds or form up as that week's). Playoff Odds comes from the
+    # site's odds sim (warm cache only: a cold sim never blocks or
+    # fabricates, the card simply does not render); once the playoffs
+    # start it switches to Title Odds from the championship sim, with
+    # eliminated teams at 0. Last 3 Form reads the same finalized
+    # weekly scores the rest of the page uses.
+    odds_html = ""
+    form_html = ""
+    if not preview_mode and available_weeks and selected_week == available_weeks[-1]:
+        try:
+            _form_src = fin_df[fin_df["week"] < playoff_start] if _is_playoff_week else fin_df
+            _form_weeks = sorted(_form_src["week"].unique().tolist())[-3:]
+            if _form_weeks:
+                _recent = _form_src[_form_src["week"].isin(_form_weeks)]
+                _avgs = (_recent.groupby("roster_id")["points"].mean()
+                         .sort_values(ascending=False))
+                _results_by_rid: dict = {}
+                _hist = _form_src[_form_src["week"] <= max(_form_weeks)].sort_values("week")
+                for _, _r in _hist.iterrows():
+                    _pa = _r.get("points_against")
+                    if _pa is None or (isinstance(_pa, float) and math.isnan(_pa)):
+                        continue
+                    _res = ("W" if float(_r["points"]) > float(_pa)
+                            else "L" if float(_r["points"]) < float(_pa) else "T")
+                    _results_by_rid.setdefault(str(_r.get("roster_id", "")), []).append(_res)
+                _form_rows = []
+                for _rid, _avg in list(_avgs.items())[:8]:
+                    _rid = str(_rid)
+                    _seq = _results_by_rid.get(_rid) or []
+                    _streak_html = ""
+                    if _seq:
+                        _last = _seq[-1]
+                        _run = 0
+                        for _x in reversed(_seq):
+                            if _x == _last:
+                                _run += 1
+                            else:
+                                break
+                        _streak_html = (f'<span class="rc-form-streak rc-form-streak--{_last.lower()}">'
+                                        f'{_last}{_run}</span>')
+                    _form_rows.append(
+                        f'<div class="rc-form-row"><span class="rc-form-name">'
+                        f'{team_link(team_by_rid.get(_rid, ""), _rid)}</span>'
+                        f'{_streak_html}<span class="rc-form-avg">{_avg:.1f}</span></div>')
+                if _form_rows:
+                    form_html = (
+                        '<section class="recap-section recap-form">'
+                        '<div class="recap-section-heading"><h2>Last 3 Form</h2>'
+                        '<small>Avg points, last 3</small></div>'
+                        f'{_RECAP_RAIL_CARDS_CSS}<div class="card" style="padding:8px 14px;">'
+                        f'{"".join(_form_rows)}</div></section>')
+        except Exception:
+            form_html = ""
+        try:
+            from app import (
+                _championship_sim_cached,
+                _fmt_playoff_pct_display,
+                _playoff_sim_cached,
+                _playoffs_started,
+            )
+            _odds_rows = _playoff_sim_cached(ctx, _platform, block=False) or []
+            if _odds_rows:
+                _started = _playoffs_started(
+                    _odds_rows, current_week=selected_week,
+                    playoff_week_start=playoff_start)
+                if _started:
+                    _champ_rows = _championship_sim_cached(ctx, _platform, _odds_rows) or []
+                    if _champ_rows:
+                        _champ_rows = sorted(
+                            _champ_rows,
+                            key=lambda r: -(float(r.get("title_pct") or 0.0)))
+                        _odds_body = []
+                        for _r in _champ_rows:
+                            _tpct = float(_r.get("title_pct") or 0.0)
+                            _rid = str(_r.get("roster_id") or "")
+                            _pct_html = ('<span class="rc-odds-out">Out</span>'
+                                         if _tpct <= 0 else
+                                         f'<span class="rc-odds-pct">{_fmt_playoff_pct_display(_tpct)}%</span>')
+                            _odds_body.append(
+                                f'<div class="rc-odds-row"><span class="rc-odds-name">'
+                                f'{team_link(str(_r.get("team_name") or ""), _rid)}</span>'
+                                f'<span class="rc-odds-bar"><span style="width:{_tpct:.0f}%;"></span></span>'
+                                f'{_pct_html}</div>')
+                        odds_html = (
+                            '<section class="recap-section recap-odds">'
+                            '<div class="recap-section-heading"><h2>Title Odds</h2>'
+                            '<small>Championship sim</small></div>'
+                            f'{_RECAP_RAIL_CARDS_CSS}<div class="card" style="padding:8px 14px;">'
+                            f'{"".join(_odds_body)}</div></section>')
+                else:
+                    _sorted_odds = sorted(
+                        _odds_rows,
+                        key=lambda r: -(float(r.get("playoff_pct") or 0.0)))
+                    _odds_body = []
+                    for _r in _sorted_odds:
+                        _ppct = float(_r.get("playoff_pct") or 0.0)
+                        _rid = str(_r.get("roster_id") or "")
+                        _odds_body.append(
+                            f'<div class="rc-odds-row"><span class="rc-odds-name">'
+                            f'{team_link(str(_r.get("team_name") or ""), _rid)}</span>'
+                            f'<span class="rc-odds-bar"><span style="width:{_ppct:.0f}%;"></span></span>'
+                            f'<span class="rc-odds-pct">{_fmt_playoff_pct_display(_ppct)}%</span></div>')
+                    odds_html = (
+                        '<section class="recap-section recap-odds">'
+                        '<div class="recap-section-heading"><h2>Playoff Odds</h2>'
+                        '<small>Odds sim</small></div>'
+                        f'{_RECAP_RAIL_CARDS_CSS}<div class="card" style="padding:8px 14px;">'
+                        f'{"".join(_odds_body)}</div></section>')
+        except Exception:
+            odds_html = ""
+
     # Playoff Bracket section: the site's own bracket at full width,
     # present from the bracket-set week on (see _bracket_html above),
     # sitting above Standings & Power Rankings where the Playoff
@@ -1931,18 +2419,25 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
     # section builder above is unchanged.
     # The recap-* markers delimit the per-viewer sections the section APIs
     # extract from a viewer-built body; they are invisible HTML comments.
+    # Playoff weeks: the bracket takes the front of the main column
+    # (the scoreboard is already dropped above) and leaves the below
+    # flow; every other week keeps the Mock A order unchanged.
+    _front_bracket_html = bracket_section_html if _is_playoff_week else ""
+    _below_bracket_html = "" if _is_playoff_week else bracket_section_html
     body = ('<main class="weekly-recap">' + week_selector + preview_banner + history_banner
             + '<div class="recap-layout"><div class="recap-main">'
-            + scoreboard_html + cards_html
+            + _front_bracket_html + scoreboard_html + cards_html
             + '</div><aside class="recap-rail">'
             + efficiency_html
+            + odds_html
+            + form_html
             + '<!--recap-activity-start-->' + activity_html + '<!--recap-activity-end-->'
             + injuries_html
             + '</aside></div>'
             + '<div class="recap-below">'
             + lineup_html
             + '<!--recap-ai-start-->' + story_html + '<!--recap-ai-end-->'
-            + bracket_section_html
+            + _below_bracket_html
             + standings_html
             + playoff_html
             + '<!--recap-upnext-start-->' + up_next_html + '<!--recap-upnext-end-->'
@@ -2007,6 +2502,23 @@ def _recap_client_script(platform, season, league_id, week, *, generic: bool) ->
         el.classList.add('recap-viewer-team');
       }}
     }});
-  }}{fill_js}
+  }}
+  // Tall-rail sticky: the rail is taller than the viewport in most
+  // weeks, so a plain top:76px pin would strand its bottom cards.
+  // When it overflows, offset the stick point so the rail scrolls
+  // with the page until its bottom reaches the viewport bottom,
+  // then sticks there; a short rail keeps the plain top pin.
+  var rail = document.querySelector('.weekly-recap .recap-rail');
+  function fitRail() {{
+    if (!rail) return;
+    if (window.innerWidth <= 1024) {{ rail.style.top = ''; return; }}
+    var h = rail.offsetHeight, vh = window.innerHeight;
+    rail.style.top = (h > vh - 92) ? (vh - h - 16) + 'px' : '76px';
+  }}
+  fitRail();
+  window.addEventListener('resize', fitRail);
+  setTimeout(fitRail, 600);
+  setTimeout(fitRail, 2500);
+{fill_js}
 }})();
 </script>"""

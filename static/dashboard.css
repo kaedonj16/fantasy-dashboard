@@ -39699,6 +39699,35 @@ button:disabled {
 .weekly-recap .recap-section-heading h2 { margin:0; color:var(--text); font-size:18px; font-weight:800; letter-spacing:-.01em; }
 .weekly-recap .recap-section-heading small { color:var(--muted); font-size:11px; font-weight:600; }
 .weekly-recap .recap-history-link { color:var(--accent); font-size:13px; font-weight:650; text-decoration:none; }
+/* Slim navy hero: the recap's only header (Kaedon, 2026-12-22: no second
+   pale bar under the site nav). Title, week selector, Weekly Wrapped,
+   History and Share live inside it on one row; Stadium grammar via the
+   shared --hero-* tokens, sky only as the eyebrow / own-result accent. */
+.weekly-recap .recap-hero { background: radial-gradient(ellipse 72% 60% at 90% -10%, var(--hero-glow), transparent 58%), var(--hero-surface); border:1px solid var(--hero-border); border-radius:var(--radius); color:#fff; padding:14px 18px 12px; margin-bottom:20px; }
+.weekly-recap .recap-hero-top { display:flex; align-items:center; justify-content:space-between; gap:10px 16px; flex-wrap:wrap; }
+.weekly-recap .recap-hero-title { margin:0; font-size:20px; font-weight:800; letter-spacing:-.01em; color:#fff; }
+.weekly-recap .recap-hero-title::after { content:none; display:none; }
+.weekly-recap .recap-hero-controls { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.weekly-recap .recap-hero-select { padding:5px 10px; border-radius:var(--radius-sm); border:1px solid rgba(255,255,255,.28); background:rgba(255,255,255,.08); color:#fff; font-size:13px; cursor:pointer; }
+.weekly-recap .recap-hero-select option { color:var(--text); background:var(--card); }
+.weekly-recap .recap-hero .recap-history-link { color:#fff; }
+.weekly-recap .recap-hero-share { display:flex; align-items:center; gap:5px; padding:5px 12px; border-radius:var(--radius-sm); border:1px solid rgba(255,255,255,.28); background:rgba(255,255,255,.08); color:#fff; font-size:13px; cursor:pointer; font-weight:600; }
+.weekly-recap .recap-hero-eyebrow { margin-top:12px; font-size:11px; font-weight:800; letter-spacing:.14em; text-transform:uppercase; color:#38bdf8; }
+.weekly-recap .recap-hero-headline { margin-top:4px; font-size:30px; line-height:1.15; font-weight:800; letter-spacing:-.01em; color:#fff; }
+.weekly-recap .recap-hero-copy { margin:6px 0 0; font-size:13.5px; line-height:1.45; color:rgba(255,255,255,.85); }
+.weekly-recap .recap-hero-stats { display:flex; flex-wrap:wrap; margin-top:12px; }
+.weekly-recap .rc-hstat { display:flex; flex-direction:column; gap:1px; padding:0 16px; border-left:1px solid rgba(255,255,255,.18); }
+.weekly-recap .rc-hstat:first-child { padding-left:0; border-left:none; }
+.weekly-recap .rc-hstat-label { font-size:10.5px; font-weight:700; letter-spacing:.09em; text-transform:uppercase; color:rgba(255,255,255,.55); }
+.weekly-recap .rc-hstat-value { font-size:15px; font-weight:800; font-variant-numeric:tabular-nums; color:#fff; }
+.weekly-recap .rc-hstat--mine .rc-hstat-value { color:#38bdf8; }
+@media (max-width: 640px) {
+    .weekly-recap .recap-hero { padding:12px 14px 10px; }
+    .weekly-recap .recap-hero-headline { font-size:26px; }
+    .weekly-recap .recap-hero-stats { display:grid; grid-template-columns:1fr 1fr; gap:10px 0; }
+    .weekly-recap .rc-hstat { padding:0 12px; }
+    .weekly-recap .rc-hstat:nth-child(odd) { padding-left:0; border-left:none; }
+}
 .weekly-recap .recap-story > .card { width:100%; max-width:none; border-left:3px solid var(--accent); box-sizing:border-box; }
 .weekly-recap .recap-story [data-br-reveal-text],
 .weekly-recap .recap-story [data-br-reveal-text] > * { width:auto; max-width:none; overflow-wrap:anywhere; }
@@ -39775,6 +39804,14 @@ button:disabled {
 .weekly-recap .st-division { padding:9px 16px 5px; color:var(--muted); font-size: 11px; font-weight:800; text-transform:uppercase; }
 .weekly-recap .st-movement { min-width:25px; font-size:11px; font-weight:800; text-align:right; }
 .weekly-recap .st-movement.up { color:var(--win); } .weekly-recap .st-movement.down { color:var(--loss); } .weekly-recap .st-movement.flat { color:var(--muted); }
+.weekly-recap .st-pa { color:var(--muted); font-size:11px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+/* Recap standings Status column: settled playoff state only (the column
+   renders only when at least one team has a settled status). One shared
+   pill; the modifier carries the standings pp-status palette. */
+.weekly-recap .rc-status { min-width:64px; text-align:center; font-size:11px; font-weight:800; letter-spacing:.04em; padding:2px 8px; border-radius:var(--radius-sm); white-space:nowrap; }
+.weekly-recap .rc-status--bye { color:var(--pp-bye); background:color-mix(in srgb, var(--pp-bye) 14%, transparent); }
+.weekly-recap .rc-status--in { color:var(--win); background:color-mix(in srgb, var(--win) 14%, transparent); }
+.weekly-recap .rc-status--out { color:var(--text-subtle); background:color-mix(in srgb, var(--text-subtle) 14%, transparent); }
 .weekly-recap .recap-lineup-card { overflow:hidden; }
 .weekly-recap .recap-lineup-cols { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; }
 .weekly-recap .rlc-section { min-width:0; }
