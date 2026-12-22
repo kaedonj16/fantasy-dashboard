@@ -173,6 +173,8 @@ _PAGES = [
     f"{_LEAGUE}/draft/cheat-sheet",
     "/players", "/prospects", "/compare", "/trade", "/trade-database",
     "/keeper", "/draft", "/dynasty-trade-value-chart", "/rankings/dynasty",
+    "/rankings/dynasty-qb", "/rankings/dynasty-rb", "/rankings/dynasty-wr",
+    "/rankings/dynasty-te",
     "/top-movers", "/oline-rankings",
     "/about", "/glossary", "/guides", "/faq", "/pricing", "/privacy",
     "/terms", "/support", "/contact",

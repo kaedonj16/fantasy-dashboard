@@ -2926,6 +2926,9 @@ window.brHaptic = function (pattern) {
     trade: 1, 'trade-database': 1, prospects: 1, draft: 1,
     'cheat-sheet': 1, watchlist: 1, portfolio: 1, 'top-movers': 1,
     'oline-rankings': 1, 'dynasty-trade-value-chart': 1, dynasty: 1,
+    'dynasty-qb': 1, 'dynasty-rb': 1, 'dynasty-wr': 1, 'dynasty-te': 1,
+    'rest-of-season': 1, 'rest-of-season-qb': 1, 'rest-of-season-rb': 1,
+    'rest-of-season-wr': 1, 'rest-of-season-te': 1,
     'share-card': 1, about: 1, glossary: 1, guides: 1, faq: 1,
     pricing: 1, privacy: 1, terms: 1, support: 1, contact: 1,
   };

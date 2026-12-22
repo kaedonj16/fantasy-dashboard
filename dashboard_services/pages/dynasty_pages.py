@@ -227,7 +227,7 @@ def build_dynasty_value_chart_body(value_table: list[dict], as_of_date: str | No
   </div>
 </div>
 
-<script>
+<script data-br-rerun>
 (function() {{
   var search = document.getElementById("dvtSearch");
   var body   = document.getElementById("dvtBody");
@@ -1005,8 +1005,12 @@ def _position_analysis_html(pos_filter: str | None) -> str:
 # a pinned divider and the block stays put when columns are re-sorted.
 # Dismissal is session-scoped (sessionStorage) and reversible: hiding the
 # block reveals an Undo row (site rule: dismissible needs Undo).
+# The script carries data-br-rerun: it is a self-contained IIFE with no
+# top-level let/const, so the guest lite swapper (lite_nav.js) may
+# re-execute it after a swap instead of refusing the rankings pages
+# outright. The attribute is inert on a normal full load.
 _RANKINGS_CTA_SCRIPT = """
-<script>
+<script data-br-rerun>
 (function () {
   var KEY = 'br_rnk_cta_dismissed';
   var row = document.querySelector('.rnk-cta-row');
