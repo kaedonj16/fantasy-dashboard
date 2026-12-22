@@ -270,7 +270,12 @@ def build_feed():
             if arr is not None:
                 subjects.append(arr)
         if ev.get("qb_change"):
-            subjects.extend(_qb_subjects(system, ev))
+            # The QB-change ripple grades the incoming QB as a part; when
+            # he is also the event's primary he must not appear twice
+            # with two different labels (Cousins/Mendoza/Willis bug).
+            seen = {s["name"] for s in subjects}
+            subjects.extend(s for s in _qb_subjects(system, ev)
+                            if s["name"] not in seen)
         if p["kind"] == "mover":
             moved.add(p["gsis"])
         built.append({
