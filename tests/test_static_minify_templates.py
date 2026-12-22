@@ -186,12 +186,34 @@ def test_served_name_rebuilds_stale_pre_guard_min(monkeypatch, tmp_path):
 
 
 def test_served_name_declines_to_original_for_tagged_template(monkeypatch, tmp_path):
+    """Without esbuild, a tagged template must decline to the original:
+    rjsmin cannot be trusted near one, and safe_jsmin refuses it. (With
+    esbuild available the same file minifies fine -- see the next test.)"""
+    (tmp_path / "tagged.js").write_text(
+        "const s = String.raw`a\\n${x}`;\n", encoding="utf-8")
+    monkeypatch.setattr(static_minify, "STATIC_DIR", tmp_path)
+    monkeypatch.setattr(static_minify, "_esbuild_bin", lambda: None)
+    static_minify._CACHE.clear()
+    try:
+        assert static_minify.served_name("tagged.js") == "tagged.js"
+        assert not (tmp_path / "tagged.min.js").exists()
+    finally:
+        static_minify._CACHE.clear()
+
+
+def test_served_name_minifies_tagged_template_with_esbuild(monkeypatch, tmp_path):
+    """esbuild is a real parser: a tagged template is no obstacle, and
+    the tag must stay bound to its literal in the output."""
+    if static_minify._esbuild_bin() is None:
+        import pytest
+        pytest.skip("esbuild binary not installed")
     (tmp_path / "tagged.js").write_text(
         "const s = String.raw`a\\n${x}`;\n", encoding="utf-8")
     monkeypatch.setattr(static_minify, "STATIC_DIR", tmp_path)
     static_minify._CACHE.clear()
     try:
-        assert static_minify.served_name("tagged.js") == "tagged.js"
-        assert not (tmp_path / "tagged.min.js").exists()
+        assert static_minify.served_name("tagged.js") == "tagged.min.js"
+        out = (tmp_path / "tagged.min.js").read_text(encoding="utf-8")
+        assert "String.raw`a\\n${x}`" in out
     finally:
         static_minify._CACHE.clear()
