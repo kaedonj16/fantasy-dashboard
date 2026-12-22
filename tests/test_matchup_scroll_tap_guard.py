@@ -276,7 +276,20 @@ def test_carousel_view_preserved_across_repaints():
     capture = js[js.index("window.brCaptureCarouselView"):]
     assert 'getAttribute("data-mb-left-rid")' in capture[:900]
     restore = js[js.index("window.brRestoreCarouselView"):]
-    assert "track.scrollLeft = slides[target].offsetLeft" in restore[:1400]
+    restore = restore[:2600]
+    # The restore jump is INSTANT (Kaedon 2026-12-21): the track's CSS
+    # scroll-behavior: smooth would otherwise animate a plain
+    # scrollLeft assignment from slide 0 through every intermediate
+    # slide on each repaint, and the Win % Graph's close-on-scroll
+    # listener would read an early slide as nearest mid-animation and
+    # close a graph that had just been transplanted onto a later
+    # slide. The restore suppresses smooth for the one jump, stamps
+    # the track so the listener ignores the scroll it fires, and puts
+    # the CSS behavior back.
+    assert "track.style.scrollBehavior = 'auto'" in restore
+    assert "track.scrollLeft = slides[target].offsetLeft" in restore
+    assert "track.__brCarouselRestoredAt = Date.now();" in restore
+    assert "track.style.scrollBehavior = prevBehavior" in restore
     # Both hub repaint paths (week-change handler incl. pull-to-refresh,
     # and the 20 s live auto-refresh) capture before and restore after.
     page = (ROOT / "dashboard_services" / "pages" / "weekly_hub_page.py").read_text(

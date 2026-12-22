@@ -291,6 +291,46 @@ def test_series_live_mon_night_has_no_next_window():
     assert all(w <= 5 for w in out["elapsed_windows"])
 
 
+def _mon_night_plays():
+    mon_game = "20260928_KC@BUF"  # Monday 2026-09-28
+    plays = [
+        _play("m1", 1, _ts(28, 20, 20), "1", "13:00", "LQB", "Left QB", "KC",
+              {"pass_yds": 12, "pass_cmp": 1, "pass_att": 1}, "complete 12"),
+        _play("m1", 1, _ts(28, 20, 20), "1", "13:00", "LWR", "Left WR", "KC",
+              {"rec": 1, "rec_yds": 12}, "complete 12"),
+        _play("m2", 2, _ts(28, 21, 20), "3", "7:30", "LQB", "Left QB", "KC",
+              {"pass_yds": 60, "pass_td": 1, "pass_cmp": 1, "pass_att": 1},
+              "bomb TD", is_td=True),
+        _play("m2", 2, _ts(28, 21, 20), "3", "7:30", "LWR", "Left WR", "KC",
+              {"rec": 1, "rec_yds": 60, "rec_td": 1}, "bomb TD", is_td=True),
+    ]
+    for p in plays:
+        p["game_id"] = mon_game
+    return plays
+
+
+def test_series_live_mon_night_last_point_stays_inside_the_axis():
+    # Kaedon 2026-12-21: mid-Q3 on Monday night, the newest point sat
+    # exactly ON the axis max (6.0 of 6.0) -- its dot half-clipped off
+    # the board and the Mon window read as finished while the game
+    # still had a quarter and a half left. The window span is built
+    # from captured plays only, so the newest play always landed at
+    # fx = 1.0; with no next window to pad it, that is the edge. The
+    # live span now extends to the game's expected end, so the last
+    # point sits where the game clock puts it: Q3 7:30 left is 62.5%
+    # of the game gone, ~60% across the window.
+    out = _series(_mon_night_plays(), now_ts=_ts(28, 21, 30), is_final=False)
+    assert out is not None
+    assert out["live"] is True
+    assert out["axis_units"] == 6
+    last = out["points"][-1]
+    assert last["window"] == 5
+    assert last["x"] < out["axis_units"]
+    assert 5.5 < last["x"] < 5.75
+    assert out["current_x"] == pytest.approx(last["x"])
+    assert all(p["x"] < out["axis_units"] for p in out["points"])
+
+
 def test_series_final_with_now_keeps_full_graph():
     out = _series(_comeback_plays(), now_ts=_ts(29, 12, 0), is_final=True)
     assert out is not None
@@ -1609,6 +1649,66 @@ process.exit(0);
 """
     with tempfile.TemporaryDirectory() as td:
         fp = os.path.join(td, "off_slide_check.js")
+        with open(fp, "w", encoding="utf-8") as fh:
+            fh.write(harness)
+        res = subprocess.run(["node", fp], capture_output=True, text=True, timeout=25)
+    assert res.returncode == 0, res.stderr or res.stdout
+
+
+def test_close_graphs_off_slide_ignores_carousel_restore():
+    """Behavioral (node): a carousel-view restore stamps the track
+    (__brCarouselRestoredAt); while that stamp is fresh,
+    closeGraphsOffSlide is a no-op even if the track momentarily reads
+    an early slide as nearest -- the restore's own scroll must never
+    close the graph that was just transplanted onto the viewed slide
+    (Kaedon 2026-12-21). Once the stamp is stale, the normal
+    off-slide close applies again."""
+    import os
+    import shutil
+    import subprocess
+    import tempfile
+
+    if shutil.which("node") is None:
+        pytest.skip("Node.js not available")
+    if os.environ.get("SKIP_NODE") == "1":
+        pytest.skip("node skipped")
+    wpg = _wpg_js()
+    fn = wpg[wpg.index("function closeGraphsOffSlide(track)"):]
+    fn = fn[:fn.index("\n  }\n") + len("\n  }\n")]
+    harness = fn + r"""
+var closed = [];
+function closeGraph(host) { closed.push(host._name); }
+function slide(off) { return { offsetLeft: off }; }
+function host(name, itsSlide) {
+  return { _name: name, closest: function () { return itsSlide; } };
+}
+var s0 = slide(0), s1 = slide(400);
+var g1 = host('g1', s1);
+var track = {
+  scrollLeft: 0,
+  __brCarouselRestoredAt: Date.now(),
+  querySelectorAll: function (sel) {
+    return sel === '.m-slide' ? [s0, s1] : [g1];
+  },
+};
+// Mid-restore: nearest reads slide 0, but the stamp is fresh, so the
+// slide-1 graph must NOT close.
+closeGraphsOffSlide(track);
+if (closed.length !== 0) process.exit(2);
+// Stamp stale: the same geometry closes the off-slide graph as usual.
+closed = [];
+track.__brCarouselRestoredAt = Date.now() - 10000;
+closeGraphsOffSlide(track);
+if (closed.join(',') !== 'g1') process.exit(3);
+// No stamp at all (ordinary user scroll): closes as usual.
+closed = [];
+delete track.__brCarouselRestoredAt;
+closeGraphsOffSlide(track);
+if (closed.join(',') !== 'g1') process.exit(4);
+process.exit(0);
+"""
+    with tempfile.TemporaryDirectory() as td:
+        fp = os.path.join(td, "off_slide_restore_check.js")
         with open(fp, "w", encoding="utf-8") as fh:
             fh.write(harness)
         res = subprocess.run(["node", fp], capture_output=True, text=True, timeout=25)
