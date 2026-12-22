@@ -33,6 +33,7 @@ CRON_STEPS = (
     "fetch_weekly_projections",
     "save_pregame_snapshot",
     "build_weekly_metrics",
+    "precompute_usage_trends",
     "sync_nflverse_weekly_metrics",
     "build_daily_advanced_metrics",
     "sync_nflverse_season_metrics",
@@ -1100,6 +1101,26 @@ else:
     n = build_weekly_metrics(current_season, force_weeks=_force)
 print(f"[cron] Weekly metrics: {n} rows upserted")
 """, "build_weekly_metrics")
+
+        # Usage-trend maps only change when the step above rebuilds
+        # player_weekly_metrics, so compute them once here and publish to
+        # the shared Redis store; web workers then read the store instead
+        # of repaying the full-season scan (the 28s cold waiver load) per
+        # worker / TTL expiry. Fail-soft: without Redis the step still
+        # computes and the web path falls back to its own scan.
+        _run_step("""
+from dotenv import load_dotenv; load_dotenv()
+from datetime import datetime
+from dashboard_services.api import get_nfl_state
+from data_building.weekly_metrics import precompute_usage_trends
+
+nfl_state = get_nfl_state() or {}
+season_type = str(nfl_state.get("season_type", "")).lower().strip()
+current_season = int(nfl_state.get("season") or datetime.now().year)
+target_season = current_season - 1 if season_type == "off" else current_season
+trends = precompute_usage_trends(target_season)
+print(f"[cron] Usage trends precomputed: {len(trends)} players for season {target_season}")
+""", "precompute_usage_trends")
 
         # Per-week rows run daily. Providers publish on different schedules and a
         # missed Tuesday deployment must not postpone Week 1 until the next week.

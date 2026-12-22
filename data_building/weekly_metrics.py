@@ -573,28 +573,119 @@ def _compute_usage_trends(season: int) -> Dict[str, Dict[str, Any]]:
 # The waiver page and the /api/weekly-trends endpoint call get_usage_trends()
 # on every request; the underlying query is a full table scan of
 # player_weekly_metrics (the 28s cold waiver load). Usage data only changes
-# when the daily cron rebuilds the table, so a short per-worker TTL kills the
-# per-request scan. Keyed by season; clear via clear_usage_trends_cache().
+# when the daily cron rebuilds the table, so:
+#   * the daily cron precomputes the map into the shared Redis store
+#     (dashboard_services.usage_trends_store) via precompute_usage_trends();
+#   * a cold worker reads that store before ever scanning the table;
+#   * the per-worker TTL cache keeps repeat requests in-process;
+#   * a per-season singleflight lock means one thread rebuilds on expiry
+#     while concurrent callers are served the stale map (or, with no map
+#     yet, wait for the leader) instead of stampeding the scan together.
+# Any store failure degrades to the compute path. Keyed by season; clear
+# via clear_usage_trends_cache().
 _USAGE_TRENDS_TTL = 600.0
 _USAGE_TRENDS_CACHE: Dict[int, tuple] = {}
 _USAGE_TRENDS_LOCK = threading.Lock()
+_USAGE_TRENDS_KEY_LOCKS: Dict[int, threading.Lock] = {}
+
+
+def _usage_trends_key_lock(key: int) -> threading.Lock:
+    with _USAGE_TRENDS_LOCK:
+        lock = _USAGE_TRENDS_KEY_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _USAGE_TRENDS_KEY_LOCKS[key] = lock
+        return lock
+
+
+def _usage_trends_cache_put(key: int, result: Dict[str, Dict[str, Any]]) -> None:
+    with _USAGE_TRENDS_LOCK:
+        _USAGE_TRENDS_CACHE[key] = (time.monotonic(), result)
+        if len(_USAGE_TRENDS_CACHE) > 8:
+            oldest = min(_USAGE_TRENDS_CACHE, key=lambda k: _USAGE_TRENDS_CACHE[k][0])
+            del _USAGE_TRENDS_CACHE[oldest]
+
+
+def _load_usage_trends_from_store(key: int):
+    """Shared-store read for the cold path; None on any miss/failure."""
+    try:
+        from dashboard_services import usage_trends_store
+
+        loaded = usage_trends_store.load(key)
+    except Exception:
+        return None
+    if not loaded:
+        return None
+    _saved_at, data = loaded
+    return data if isinstance(data, dict) else None
+
+
+def _save_usage_trends_to_store(key: int, result) -> None:
+    try:
+        from dashboard_services import usage_trends_store
+
+        usage_trends_store.save(key, result)
+    except Exception:
+        pass
+
+
+def precompute_usage_trends(season: int) -> Dict[str, Dict[str, Any]]:
+    """Compute the season map once and publish it to the shared store.
+
+    Called by the daily cron right after build_weekly_metrics rebuilds
+    player_weekly_metrics, so every worker's next cold read is a Redis
+    hit instead of a full-season scan. Also refreshes this process's
+    in-process cache. Returns the computed map.
+    """
+    key = int(season)
+    result = _compute_usage_trends(key)
+    _save_usage_trends_to_store(key, result)
+    _usage_trends_cache_put(key, result)
+    return result
 
 
 def get_usage_trends(season: int) -> Dict[str, Dict[str, Any]]:
-    """Cached wrapper around _compute_usage_trends (10-minute per-worker TTL)."""
+    """Cached wrapper around _compute_usage_trends.
+
+    Fresh in-process hit returns immediately. On a miss/expiry the
+    per-season singleflight lock elects one leader: the leader rebuilds
+    (shared-store read first on a truly cold cache, table scan as the
+    fallback) while concurrent callers with a stale map are served that
+    stale map at once, and callers with no map wait for the leader.
+    """
     key = int(season)
     now = time.monotonic()
     with _USAGE_TRENDS_LOCK:
         entry = _USAGE_TRENDS_CACHE.get(key)
         if entry is not None and now - entry[0] < _USAGE_TRENDS_TTL:
             return entry[1]
-    result = _compute_usage_trends(key)
-    with _USAGE_TRENDS_LOCK:
-        _USAGE_TRENDS_CACHE[key] = (time.monotonic(), result)
-        if len(_USAGE_TRENDS_CACHE) > 8:
-            oldest = min(_USAGE_TRENDS_CACHE, key=lambda k: _USAGE_TRENDS_CACHE[k][0])
-            del _USAGE_TRENDS_CACHE[oldest]
-    return result
+        stale = entry[1] if entry is not None else None
+    key_lock = _usage_trends_key_lock(key)
+    if stale is not None and not key_lock.acquire(blocking=False):
+        # Another thread is already rebuilding; serve stale, never stampede.
+        return stale
+    if stale is None:
+        key_lock.acquire()
+    try:
+        # Double-check under the singleflight lock: the previous leader
+        # may have just refreshed the entry.
+        with _USAGE_TRENDS_LOCK:
+            entry = _USAGE_TRENDS_CACHE.get(key)
+            if entry is not None and time.monotonic() - entry[0] < _USAGE_TRENDS_TTL:
+                return entry[1]
+            had_stale = entry is not None
+        if had_stale:
+            result = _compute_usage_trends(key)
+            _save_usage_trends_to_store(key, result)
+        else:
+            result = _load_usage_trends_from_store(key)
+            if result is None:
+                result = _compute_usage_trends(key)
+                _save_usage_trends_to_store(key, result)
+        _usage_trends_cache_put(key, result)
+        return result
+    finally:
+        key_lock.release()
 
 
 def clear_usage_trends_cache() -> None:
