@@ -67,6 +67,13 @@ and the tier decides how loudly it ships.
 CHANGELOG = [
     {
         "date": "2026-12-22",
+        "tag": "update",
+        "title": "Weekly Recap, redesigned",
+        "text": "The Weekly Recap is rebuilt around the games: the header now sits in one slim navy hero with the week's headline and key numbers, a Playoff Odds card and Last 3 Form join the rail, standings carry PA and a Status column with the Playoff line in both tables, and in the playoffs the bracket moves to the front of the page and the scoreboard steps aside. A Luck check in Week at a Glance shows who won ugly and who got robbed.",
+        "link": "/dashboard"
+    },
+    {
+        "date": "2026-12-22",
         "tag": "feature",
         "title": "Wrapped hold-to-pause, postseason recap",
         "text": "Wrapped slides now run 7 seconds each, with extra time when a bracket animation needs it, the bracket replays when you come back to it, and press-and-hold pauses any deck while the buttons fade away. My Season Wrapped also ends with your real postseason recount: playoffs, semifinals, championship games, and titles across your leagues.",
