@@ -537,6 +537,23 @@ if (navigator.serviceWorker) {
     } catch (e) {}
     return false;
   }
+  // Weekly Recap is a static reading page for a completed week: its
+  // content does not change mid-read, so no automatic swap may reload
+  // it out from under the reader. The recap render is slow enough to
+  // lose the SW navigation race, so the cached shell paints, the fresh
+  // copy lands with a newer league build stamp, and the dataChanged
+  // swap below fired a hard reload seconds after the page rendered
+  // (Kaedon, 2026-12-22). The SW still updates the page cache, so the
+  // next open is fresh; an explicit Refresh (brUserRefresh) still
+  // swaps, and the per-viewer sections load through their own APIs.
+  function brIsRecapNav() {
+    try {
+      if (typeof document.querySelector === 'function'
+          && document.querySelector('.page-shell[data-page="recap"]')) return true;
+    } catch (e) {}
+    try { return /\/recap\/?$/.test(new URL(location.href).pathname); } catch (e) {}
+    return false;
+  }
   if (typeof addEventListener === 'function') {
     var brMarkInteracted = function () { brInteracted = true; };
     addEventListener('pointerdown', brMarkInteracted, { passive: true });
@@ -567,6 +584,7 @@ if (navigator.serviceWorker) {
     if (document.visibilityState !== 'visible') return;
     var userRefresh = false;
     try { userRefresh = sessionStorage.getItem('brUserRefresh') === '1'; } catch (e) {}
+    if (!userRefresh && brIsRecapNav()) return;
     if (!userRefresh && d.viewerChanged === true) {
       var swapKey = 'brViewerSwapAt';
       var lastSwap = {};
@@ -1655,10 +1673,13 @@ window.brHaptic = function (pattern) {
   function onVersionMismatch(serverVersion) {
     // Guide articles are static reading pages: never auto-reload one out
     // from under the reader because a deploy landed mid-read. The tap
-    // prompt still offers the update, like any mid-session page.
+    // prompt still offers the update, like any mid-session page. The
+    // Weekly Recap is the same shape (a completed week does not change
+    // mid-read), so it gets the same stand-down.
     var onGuidePage = false;
     try {
-      onGuidePage = !!document.querySelector('.page-shell[data-page="guides"]');
+      onGuidePage = !!document.querySelector('.page-shell[data-page="guides"]')
+        || !!document.querySelector('.page-shell[data-page="recap"]');
     } catch (_) {}
     if (!onGuidePage && withinLoadWindow() && tryAutoApply(serverVersion)) return;
     showPrompt(serverVersion);
@@ -7304,8 +7325,15 @@ function showLoginGate(target, opts) {
   // filters the user set) -- the page reads as if it refreshed itself.
   // The background pass still revalidates the league's due sections for
   // these pages; only the in-place swap is skipped, so the next load is fresh.
+  // Weekly Recap joins the list: it is a static page for a completed week
+  // (nothing on it changes mid-read), its inline bootstrap re-runs on a
+  // root swap, and canSwapInPlace() cannot see it as swap-unsafe (its only
+  // scripts are inline), so a silent swap read as the page reloading
+  // itself seconds after it rendered.
   function autoSwapBlocked() {
-    return !!document.getElementById('amCmdBar') || !!document.getElementById('tdbList');
+    return !!document.getElementById('amCmdBar') || !!document.getElementById('tdbList')
+      || (typeof document.querySelector === 'function'
+          && !!document.querySelector('.page-shell[data-page="recap"]'));
   }
 
   async function autoRevalidate() {
