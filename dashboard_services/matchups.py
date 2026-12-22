@@ -1456,7 +1456,7 @@ def build_matchup_preview(
             idx = min(week_offset, len(rounds_present) - 1)
             current_round = rounds_present[idx]
 
-            def _build_round_matchups(bracket_list: List[dict], bracket_kind: str) -> List[dict]:
+            def _build_round_matchups(bracket_list: List[dict], bracket_kind: str, bracket_total_rounds=None) -> List[dict]:
                 # Feeder results scoped to THIS bracket list: the winners
                 # and losers brackets both number their matches from 1, so
                 # one shared result map keyed by match id alone lets a
@@ -1528,6 +1528,12 @@ def build_matchup_preview(
                         # placement games, e.g. 3rd/5th Place).
                         "bracket": bracket_kind,
                         "bracket_round": current_round,
+                        # Confirmed total rounds for THIS bracket (None
+                        # when the bracket does not positively identify
+                        # its own final): the shared round-name helper
+                        # only names Semifinals/Championship/Final off
+                        # a confirmed total, never a counted guess.
+                        "bracket_total_rounds": bracket_total_rounds,
                         "placement": _to_int(b.get("p")),
                         "left": left,
                         "right": right,
@@ -1535,8 +1541,12 @@ def build_matchup_preview(
                 return out_matches
 
             playoff_out: List[dict] = []
-            playoff_out.extend(_build_round_matchups(winners_bracket, "winners"))
-            playoff_out.extend(_build_round_matchups(losers_bracket, "losers"))
+            playoff_out.extend(_build_round_matchups(
+                winners_bracket, "winners",
+                confirmed_bracket_total_rounds(winners_bracket)))
+            playoff_out.extend(_build_round_matchups(
+                losers_bracket, "losers",
+                confirmed_bracket_total_rounds(losers_bracket)))
 
             # In playoffs we want all games we can render. No capping.
             return playoff_out
@@ -4672,9 +4682,16 @@ def render_matchup_slide(
     if _bracket_tag:
         div_badge_html = ""
         _is_losers = m.get("bracket") == "losers"
-        _banner_text = _bracket_tag.replace(" Rd ", " · Round ")
-        if _banner_text.endswith(" Place"):
-            _banner_text += " Game"
+        # The banner text is built from the SAME shared round name the
+        # League Scores tag formats (matchup_round_name), so the two
+        # surfaces can never disagree on what a game is called; only
+        # the banner's own prefix/separator formatting differs.
+        _round_name = matchup_round_name(m) or ""
+        if _round_name.endswith(" Place"):
+            _banner_text = f"{_round_name} Game"
+        else:
+            _banner_prefix = "Toilet Bowl" if _is_losers else "Playoffs"
+            _banner_text = f"{_banner_prefix} · {_round_name}"
         _banner_icon = "" if _is_losers else (
             "<i class='fa-solid fa-trophy' aria-hidden='true'></i>"
         )
@@ -4783,16 +4800,30 @@ def _ordinal(n: int) -> str:
     return f"{n}{suffix}"
 
 
-def matchup_bracket_tag(matchup) -> Optional[str]:
-    """Bracket/context tag for one preview matchup, or None.
+def matchup_round_name(matchup) -> Optional[str]:
+    """The canonical round NAME for one bracket matchup, or None.
 
-    Reads the bracket provenance ``build_matchup_preview`` stamps on
-    playoff-week matchups (``bracket`` / ``bracket_round`` / ``placement``
-    from the provider's winners/losers brackets). Winners-bracket games
-    read "Playoffs Rd N", losers-bracket games "Toilet Bowl Rd N", and a
-    recorded placement (the site's own bracket naming, e.g. Sleeper's
-    ``p``) reads "3rd Place" instead. Regular-season matchups and any
-    matchup without bracket data get no tag -- never a guessed one.
+    THE shared label every matchup-card surface renders (Kaedon,
+    2026-12-22: League Scores and the Weekly Hub carousel must always
+    agree -- there is no reason they should differ). Surfaces format
+    around this name (League Scores' short tag, the carousel's banner)
+    but never derive their own.
+
+    The name is dynamic, driven by the game's round within its bracket
+    AND the bracket's confirmed total rounds (``bracket_total_rounds``,
+    stamped by ``build_matchup_preview`` only when the provider bracket
+    positively identifies its own final -- see
+    ``confirmed_bracket_total_rounds``):
+
+    - last round: "Championship" (winners) / "Final" (losers)
+    - second-to-last round: "Semifinals"
+    - earlier rounds: "Round N"
+
+    Fail-closed: with no confirmed total the name stays "Round N" --
+    a semifinal/final claim is never manufactured from a partial
+    bracket. A recorded placement (the site's own bracket naming,
+    e.g. Sleeper's ``p``) reads "3rd Place" instead and is never
+    overridden by the round names.
     """
     if not isinstance(matchup, dict):
         return None
@@ -4805,7 +4836,82 @@ def matchup_bracket_tag(matchup) -> Optional[str]:
     rnd = matchup.get("bracket_round")
     if not isinstance(rnd, int) or isinstance(rnd, bool) or rnd < 1:
         return None
-    return f"Playoffs Rd {rnd}" if kind == "winners" else f"Toilet Bowl Rd {rnd}"
+    total = matchup.get("bracket_total_rounds")
+    if isinstance(total, int) and not isinstance(total, bool) and total >= rnd:
+        if rnd == total:
+            return "Championship" if kind == "winners" else "Final"
+        if rnd == total - 1:
+            return "Semifinals"
+    return f"Round {rnd}"
+
+
+def matchup_bracket_tag(matchup) -> Optional[str]:
+    """Bracket/context tag for one preview matchup, or None.
+
+    Reads the bracket provenance ``build_matchup_preview`` stamps on
+    playoff-week matchups (``bracket`` / ``bracket_round`` /
+    ``bracket_total_rounds`` / ``placement`` from the provider's
+    winners/losers brackets) and formats the shared round name from
+    ``matchup_round_name`` in League Scores' short tag style:
+    winners-bracket games read "Playoffs Rd N" for numbered rounds and
+    the round name itself ("Semifinals" / "Championship") for the
+    named rounds, losers-bracket games "Toilet Bowl Rd N" /
+    "Toilet Bowl Semifinals" / "Toilet Bowl Final", and a recorded
+    placement reads "3rd Place" instead. Regular-season matchups and
+    any matchup without bracket data get no tag -- never a guessed one.
+    """
+    name = matchup_round_name(matchup)
+    if name is None:
+        return None
+    if name.endswith(" Place"):
+        return name
+    kind = matchup.get("bracket")
+    rnd = matchup.get("bracket_round")
+    if name == f"Round {rnd}":
+        return f"Playoffs Rd {rnd}" if kind == "winners" else f"Toilet Bowl Rd {rnd}"
+    return name if kind == "winners" else f"Toilet Bowl {name}"
+
+
+def confirmed_bracket_total_rounds(bracket_list) -> Optional[int]:
+    """Total rounds of one provider bracket, or None when unconfirmed.
+
+    Fail-closed (Kaedon, 2026-12-21): a total is returned only when
+    the bracket positively identifies its own final -- the last
+    round's lone match, or a last-round match carrying the provider's
+    final placement (``p == 1``) -- the same gate
+    ``utils.standings.postseason_card_info`` puts on named rounds.
+    A partially materialized bracket (ESPN posts rounds as they are
+    played) yields None, so callers keep numbered round labels rather
+    than manufacturing a semifinal/final out of a counted total.
+    Placement games (``p`` > 1) never count as rounds.
+    """
+    matches = []
+    for b in bracket_list or []:
+        if not isinstance(b, dict):
+            continue
+        p = b.get("p")
+        if isinstance(p, int) and not isinstance(p, bool) and p > 1:
+            continue
+        matches.append(b)
+    rounds = sorted({r for r in (_bracket_round_of(b) for b in matches)
+                     if r is not None})
+    if not rounds:
+        return None
+    last_matches = [b for b in matches if _bracket_round_of(b) == rounds[-1]]
+    if len(last_matches) == 1:
+        return len(rounds)
+    if any(isinstance(b.get("p"), int) and not isinstance(b.get("p"), bool)
+           and b.get("p") == 1 for b in last_matches):
+        return len(rounds)
+    return None
+
+
+def _bracket_round_of(bracket_match) -> Optional[int]:
+    try:
+        r = int(bracket_match.get("r"))
+    except (TypeError, ValueError):
+        return None
+    return r if r >= 1 else None
 
 
 def league_scores_seed_map(rosters, div_by_rid=None, div_records=None):

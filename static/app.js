@@ -47424,7 +47424,7 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
       // the payload carries them (real bracket / GOTW / division data).
       var head = '';
       if (statusLabel) head += '<span class="ls-status' + (m.status === 'in' ? ' is-live' : '') + '">' + escapeHtml(statusLabel) + '</span>';
-      if (m.bracket_tag) head += '<span class="ls-tag' + (String(m.bracket_tag).indexOf('Playoffs') === 0 ? ' is-playoff' : '') + '">' + escapeHtml(m.bracket_tag) + '</span>';
+      if (m.bracket_tag) head += '<span class="ls-tag' + (String(m.bracket_tag).indexOf('Playoffs') === 0 || m.bracket_tag === 'Semifinals' || m.bracket_tag === 'Championship' ? ' is-playoff' : '') + '">' + escapeHtml(m.bracket_tag) + '</span>';
       if (m.is_gotw) head += '<span class="m-gotw-badge"><i class="fa-solid fa-fire" aria-hidden="true"></i>GOTW</span>';
       if (m.is_div_game) head += '<span class="div-badge">Div game</span>';
       if (m.is_you) head += '<span class="ls-you-badge">Your matchup</span>';
