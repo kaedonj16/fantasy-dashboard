@@ -733,12 +733,15 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
     league in page_html: no viewer highlight (rows carry data-rid and the
     client adds the class from window._viewerRid), no premium AI column
     (a slot the client fills from /api/recap-ai-column), no viewer lineup
-    banner, and no inline activity sweep (a slot filled from
-    /api/recap-activity once the background fill lands).
+    banner, no inline activity sweep (a slot filled from
+    /api/recap-activity once the background fill lands), and no League /
+    My Team toggle or My Team view (an empty slot the client fills from
+    /api/recap-my-team for viewers whose team is known).
     """
     from app import (  # noqa: E402  (lazy: avoids a circular import at module load)
         _build_lineup_analysis_html,
         _build_next_week_ctx,
+        _face_html,
         _build_recap_preview_df,
         build_standings_as_of_week,
         _mock_lineup_analysis_html,
@@ -1212,7 +1215,7 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
       {f'<a class="recap-history-link" href="{history_url}">History</a>' if history_url else ''}
       <button type="button" id="recapShareBtn" class="recap-hero-share">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg> Share
-      </button>
+      </button><!--recap-toggle-slot-->
       <script type="application/json" id="recapShareData">{_recap_share_json}</script>
     </div>
   </div>
@@ -2297,6 +2300,12 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
     # weekly scores the rest of the page uses.
     odds_html = ""
     form_html = ""
+    # The viewer's own odds / form entries, captured while the rail cards
+    # are built so the My Team view (below) can carry the same numbers
+    # without re-running the sims. Viewer builds only; the generic body
+    # never sees them.
+    _viewer_odds = None
+    _viewer_form = None
     if not preview_mode and available_weeks and selected_week == available_weeks[-1]:
         try:
             _form_src = fin_df[fin_df["week"] < playoff_start] if _is_playoff_week else fin_df
@@ -2340,6 +2349,21 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
                         '<small>Avg points, last 3</small></div>'
                         f'{_RECAP_RAIL_CARDS_CSS}<div class="card" style="padding:8px 14px;">'
                         f'{"".join(_form_rows)}</div></section>')
+                if not generic and _viewer_rid:
+                    _avg_map = {str(k): float(v) for k, v in _avgs.items()}
+                    if _viewer_rid in _avg_map:
+                        _seq = _results_by_rid.get(_viewer_rid) or []
+                        _streak = ""
+                        if _seq:
+                            _last = _seq[-1]
+                            _run = 0
+                            for _x in reversed(_seq):
+                                if _x == _last:
+                                    _run += 1
+                                else:
+                                    break
+                            _streak = f"{_last}{_run}"
+                        _viewer_form = (_avg_map[_viewer_rid], _streak)
         except Exception:
             form_html = ""
         try:
@@ -2378,6 +2402,15 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
                             '<small>Championship sim</small></div>'
                             f'{_RECAP_RAIL_CARDS_CSS}<div class="card" style="padding:8px 14px;">'
                             f'{"".join(_odds_body)}</div></section>')
+                        if not generic and _viewer_rid:
+                            for _r in _champ_rows:
+                                if str(_r.get("roster_id") or "") == _viewer_rid:
+                                    _tp = float(_r.get("title_pct") or 0.0)
+                                    _viewer_odds = (
+                                        "Title odds",
+                                        "Out" if _tp <= 0 else
+                                        f"{_fmt_playoff_pct_display(_tp)}%")
+                                    break
                 else:
                     _sorted_odds = sorted(
                         _odds_rows,
@@ -2397,6 +2430,13 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
                         '<small>Odds sim</small></div>'
                         f'{_RECAP_RAIL_CARDS_CSS}<div class="card" style="padding:8px 14px;">'
                         f'{"".join(_odds_body)}</div></section>')
+                    if not generic and _viewer_rid:
+                        for _r in _odds_rows:
+                            if str(_r.get("roster_id") or "") == _viewer_rid:
+                                _viewer_odds = (
+                                    "Playoff odds",
+                                    f"{_fmt_playoff_pct_display(float(_r.get('playoff_pct') or 0.0))}%")
+                                break
         except Exception:
             odds_html = ""
 
@@ -2412,6 +2452,296 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
             f'<div class="card" style="padding:14px 16px;">{_bracket_html}</div>'
             '</section>')
 
+    # ── My Team view (viewer builds only) ─────────────────────────────
+    # The League / My Team toggle's personal view: the viewer's own cut
+    # of this week, assembled only from data already computed above —
+    # their matchup (the scoreboard's own row renderer), their Lineup
+    # Review cut (the shared build_lineup_analysis plus their Lineup
+    # Efficiency row), and their standing / status / odds / form
+    # context. It never enters the generic cached body: the cached page
+    # carries an empty slot and the client fills it from
+    # /api/recap-my-team, whose response is built from a viewer body and
+    # served private/no-store. Anything without data is omitted, never
+    # faked: a bye week has no matchup card, an unsettled status shows
+    # no pill, and playoff advancement claims come only from decided
+    # bracket games (the same _decided set the hero headline reads).
+    myteam_html = ""
+    _hero_toggle_html = ""
+    if not generic and not preview_mode and _viewer_rid \
+            and _viewer_rid in team_by_rid:
+        try:
+            _mt_idx = None
+            _mt_won = None
+            for _i, _m in enumerate(matchups):
+                if _m["w_rid"] == _viewer_rid:
+                    _mt_idx, _mt_won = _i, True
+                    break
+                if _m["l_rid"] == _viewer_rid:
+                    _mt_idx, _mt_won = _i, False
+                    break
+            _mt_m = matchups[_mt_idx] if _mt_idx is not None else None
+            _mt_eff = next((r for r in efficiency_rows
+                            if r["rid"] == _viewer_rid), None)
+            _mt_standing = next((s for s in standings_rows_data
+                                 if s["rid"] == _viewer_rid), None)
+            _mt_gems: list = []
+            _mt_missed = None
+            try:
+                from dashboard_services.recap_calculations import (
+                    build_lineup_analysis)
+                _mt_analysis = build_lineup_analysis(
+                    ctx.get("matchups_by_week") or {}, selected_week,
+                    roster_positions=ctx.get("roster_positions") or [])
+            except Exception:
+                _mt_analysis = {}
+            if _mt_analysis.get("available"):
+                _mt_gems = [p for p in _mt_analysis.get("bench_gems") or []
+                            if str(p.get("rid") or "") == _viewer_rid][:3]
+                _mt_missed = next(
+                    (x for x in _mt_analysis.get("missed_opportunities") or []
+                     if str(x.get("rid") or "") == _viewer_rid), None)
+
+            _mt_parts: list = []
+            if _mt_m is not None:
+                _mt_parts.append(
+                    '<section class="recap-section recap-myteam-matchup">'
+                    '<div class="recap-section-heading"><h2>Your Matchup</h2></div>'
+                    '<div class="card recap-scoreboard-card">'
+                    + matchup_result_row(_mt_m, _mt_idx)
+                    + '</div></section>')
+
+            def _mt_player_name(p, fallback="Unknown player", cls="rc-name"):
+                _nm = str(p.get("name") or fallback)
+                _pid = str(p.get("pid") or p.get("player_id") or "")
+                if not _pid:
+                    return html.escape(_nm)
+                return (f'<span class="{cls} player-clickable" tabindex="0" '
+                        f'role="button" data-player-id="{html.escape(_pid, quote=True)}" '
+                        f'data-player-name="{html.escape(_nm, quote=True)}">'
+                        f'{html.escape(_nm)}</span>')
+
+            def _mt_gem_row(p):
+                _meta = " · ".join(b for b in (
+                    str(p.get("pos") or ""), str(p.get("nfl") or "")) if b)
+                return (f'<div class="rc-row rc-player-row rc-player-row--solo">'
+                        f'{_face_html(p, "win")}<div class="rc-main">'
+                        f'{_mt_player_name(p)}'
+                        f'<div class="rc-meta">{html.escape(_meta)}</div></div>'
+                        f'<div class="rc-score"><div class="v win">'
+                        f'{float(p["pts"]):.2f}</div>'
+                        f'<div class="t">GEM</div></div></div>')
+
+            def _mt_swap_player(p, label, tone):
+                _meta = " · ".join(b for b in (
+                    str(p.get("pos") or ""), str(p.get("nfl") or "")) if b)
+                return (f'<div class="rc-swap-player rc-swap-player--{tone}">'
+                        f'{_face_html(p, tone)}<div class="rc-swap-copy">'
+                        f'<span class="rc-swap-label">{label}</span>'
+                        f'<span class="rc-swap-name">'
+                        f'{_mt_player_name(p, cls="rc-swap-name")}</span>'
+                        f'<span class="rc-meta">{html.escape(_meta)}</span></div>'
+                        f'<strong class="rc-swap-points">'
+                        f'{float(p["pts"]):.2f}</strong></div>')
+
+            _mt_grid: list = []
+            _mt_lineup_secs: list = []
+            if _mt_gems:
+                _mt_lineup_secs.append(
+                    '<section class="rlc-section"><div class="rlc-head">'
+                    '<h3>Bench Gems</h3><span>Your bench, this week</span></div>'
+                    '<div class="rlc-rows">'
+                    + "".join(_mt_gem_row(p) for p in _mt_gems)
+                    + '</div></section>')
+            if _mt_missed is not None:
+                _rot_in = _mt_missed.get("rotation_in") or [_mt_missed["bench_player"]]
+                _rot_out = _mt_missed.get("rotation_out") or [_mt_missed["starter"]]
+                if len(_rot_in) > 1 or len(_rot_out) > 1 or not _rot_out:
+                    _ins = ", ".join(
+                        str(p.get("name") or "Bench player") for p in _rot_in)
+                    _missed_html = (
+                        '<div class="recap-lineup-empty">Best legal hindsight '
+                        f'lineup: {html.escape(_ins)} in '
+                        f'(+{_mt_missed["gap"]:.2f}).</div>')
+                else:
+                    _pair = (
+                        _mt_swap_player(_mt_missed["starter"], "Started", "loss")
+                        + '<i class="fa-solid fa-arrow-right rc-swap-arrow" '
+                          'aria-hidden="true"></i>'
+                        + _mt_swap_player(_mt_missed["bench_player"], "Benched", "win"))
+                    _missed_html = (
+                        '<div class="rc-swap-row"><div class="rc-swap-team">'
+                        + team_link("", _viewer_rid)
+                        + '</div><div class="rc-swap-pair">' + _pair + '</div>'
+                        '<div class="rc-swap-gain"><strong>'
+                        f'+{_mt_missed["gap"]:.2f}</strong>'
+                        '<span>Potential gain</span></div></div>')
+                _mt_lineup_secs.append(
+                    '<section class="rlc-section"><div class="rlc-head">'
+                    '<h3>Missed Opportunity</h3>'
+                    '<span>Best legal hindsight swap</span></div>'
+                    '<div class="rlc-rows">' + _missed_html + '</div></section>')
+            _mt_eff_html = ""
+            if _mt_eff is not None:
+                _mt_eff_html = ('<div class="rc-mt-eff">'
+                                + efficiency_team_row(_mt_eff) + '</div>')
+            if _mt_eff_html or _mt_lineup_secs:
+                _mt_grid.append(
+                    '<section class="recap-section recap-myteam-lineup">'
+                    '<div class="recap-section-heading">'
+                    '<h2>Your Lineup Review</h2></div>'
+                    '<div class="card recap-lineup-card">'
+                    + _mt_eff_html + "".join(_mt_lineup_secs)
+                    + '</div></section>')
+
+            _mt_ctx_rows: list = []
+            if _mt_standing is not None:
+                _rank = (recap_team_context.get(_viewer_rid) or {}).get(
+                    "standing_rank")
+                _rank_txt = f"#{_rank} · " if _rank else ""
+                _mt_ctx_rows.append(
+                    ("Standing", f"{_rank_txt}{_mt_standing['record']}"))
+                _mt_ctx_rows.append(
+                    ("Points for", f"{_mt_standing['pf']:.1f}"))
+            _mt_status = _status_by_rid.get(_viewer_rid)
+            if _mt_status:
+                _mt_ctx_rows.append((
+                    "Status",
+                    f'<span class="rc-status rc-status--{_mt_status[0]}">'
+                    f'{_mt_status[1]}</span>'))
+            if _viewer_odds:
+                _mt_ctx_rows.append(_viewer_odds)
+            if _viewer_form:
+                _avg, _streak = _viewer_form
+                _streak_html = (
+                    f' <span class="rc-form-streak '
+                    f'rc-form-streak--{_streak[0].lower()}">{_streak}</span>'
+                    if _streak else "")
+                _mt_ctx_rows.append(
+                    ("Last 3 form", f"{_avg:.1f} avg{_streak_html}"))
+            if _mt_ctx_rows:
+                _rows_html = "".join(
+                    f'<div class="rc-mt-row"><span class="rc-mt-label">'
+                    f'{html.escape(_label)}</span>'
+                    f'<span class="rc-mt-value">{_value}</span></div>'
+                    for _label, _value in _mt_ctx_rows)
+                _mt_grid.append(
+                    '<section class="recap-section recap-myteam-context">'
+                    '<div class="recap-section-heading"><h2>Your Team</h2></div>'
+                    f'{_RECAP_RAIL_CARDS_CSS}'
+                    '<div class="card" style="padding:8px 14px;">'
+                    + _rows_html + '</div></section>')
+            if _mt_grid:
+                _mt_parts.append('<div class="recap-myteam-grid">'
+                                 + "".join(_mt_grid) + '</div>')
+
+            # Personal hero text: swapped in client-side when the My
+            # Team view is active (the league hero stays the cached
+            # default). Built from the same fail-closed sources as the
+            # league headline: the viewer's matchup, and decided
+            # bracket games for any advancement claim.
+            _mt_eyebrow = "Playoffs · My Team" if _is_playoff_week else "My Team"
+            _mt_headline = ""
+            _mt_copy = ""
+            if _mt_m is not None:
+                _opp_rid = _mt_m["l_rid"] if _mt_won else _mt_m["w_rid"]
+                _opp = team_by_rid.get(_opp_rid, "")
+                _w, _l = _mt_m["w_pts"], _mt_m["l_pts"]
+                if _mt_m.get("tied"):
+                    _mt_headline = f"You tied {_opp}"
+                    _mt_copy = f"Final {_w:.1f} to {_l:.1f}."
+                elif _mt_won and _is_playoff_week:
+                    _my_dec = next(
+                        (m for m in _decided
+                         if str(m.get("w")) == _viewer_rid), None)
+                    if _my_dec is not None and _total_rounds is not None \
+                            and _cur_round == _total_rounds:
+                        _mt_headline = "You win the championship"
+                    elif _my_dec is not None:
+                        _nx = None
+                        try:
+                            from dashboard_services.matchups import (
+                                confirmed_bracket_total_rounds,
+                                matchup_round_name)
+                            _nx = matchup_round_name({
+                                "bracket": "winners",
+                                "bracket_round": _cur_round + 1,
+                                "bracket_total_rounds":
+                                    confirmed_bracket_total_rounds(
+                                        _bracket_matches),
+                            })
+                        except Exception:
+                            _nx = None
+                        if _nx in ("Semifinals", "Championship"):
+                            _mt_headline = f"You move on to the {_nx.lower()}"
+                        elif _nx:
+                            _mt_headline = f"You move on to {_nx}"
+                        else:
+                            _mt_headline = "You advance"
+                    else:
+                        _mt_headline = f"You beat {_opp}"
+                    _mt_copy = f"You beat {_opp} {_w:.1f} to {_l:.1f}."
+                elif _mt_won:
+                    _mt_headline = f"You beat {_opp}"
+                    _mt_copy = f"Final {_w:.1f} to {_l:.1f}."
+                else:
+                    _mt_headline = f"You lose to {_opp}"
+                    _mt_copy = f"{_opp} won {_w:.1f} to {_l:.1f}."
+            elif _is_playoff_week \
+                    and _status_by_rid.get(_viewer_rid, (None,))[0] == "bye":
+                _mt_headline = "You're on a bye"
+                _mt_copy = "Your playoff run starts next week."
+            elif _mt_standing is not None:
+                _mt_headline = team_by_rid.get(_viewer_rid, "")
+                _mt_copy = (f"{_mt_standing['record']} · "
+                            f"{_mt_standing['pf']:.1f} points for.")
+            _mt_extra = ""
+            if _mt_missed is not None:
+                _rot_in = _mt_missed.get("rotation_in") or [_mt_missed["bench_player"]]
+                _rot_out = _mt_missed.get("rotation_out") or [_mt_missed["starter"]]
+                if len(_rot_in) > 1 or len(_rot_out) > 1 or not _rot_out:
+                    _ins = ", ".join(
+                        str(p.get("name") or "Bench player") for p in _rot_in)
+                    _mt_extra = (f"Best hindsight lineup: {_ins} in "
+                                 f"(+{_mt_missed['gap']:.1f}).")
+                else:
+                    _mt_extra = (
+                        f"Best hindsight swap: "
+                        f"{_mt_missed['bench_player'].get('name') or 'Bench player'} "
+                        f"for {_mt_missed['starter'].get('name') or 'starter'} "
+                        f"(+{_mt_missed['gap']:.1f}).")
+            elif _mt_eff is not None and _mt_eff["missed"] >= 0.05:
+                _mt_extra = (f"You left {_mt_eff['missed']:.1f} points "
+                             f"on the bench.")
+            if _mt_extra:
+                _mt_copy = (_mt_copy + " " + _mt_extra).strip()
+
+            if _mt_parts:
+                myteam_html = (
+                    '<div class="recap-view recap-view-myteam" '
+                    'data-recap-view="mine" hidden '
+                    f'data-hero-eyebrow="{html.escape(_mt_eyebrow, quote=True)}" '
+                    f'data-hero-headline="{html.escape(_mt_headline, quote=True)}" '
+                    f'data-hero-copy="{html.escape(_mt_copy, quote=True)}">'
+                    '<div class="recap-myteam-herostats" hidden>'
+                    f'{_hero_stats_html}</div>'
+                    + "".join(_mt_parts) + '</div>')
+                _hero_toggle_html = (
+                    '<!--recap-toggle-start-->'
+                    '<div class="recap-view-toggle" role="group" '
+                    'aria-label="Recap view">'
+                    '<button type="button" data-recap-view="league" '
+                    'class="is-active" aria-pressed="true">League</button>'
+                    '<button type="button" data-recap-view="mine" '
+                    'aria-pressed="false">My Team</button></div>'
+                    '<!--recap-toggle-end-->')
+        except Exception as exc:
+            logger.warning(
+                "weekly recap my-team view failed league=%s season=%s "
+                "week=%s: %s", ctx.get("league_id"), ctx.get("season"),
+                selected_week, exc)
+            myteam_html = ""
+            _hero_toggle_html = ""
+
     # Mock A layout (approved 2026-10-13): Scoreboard + Week at a Glance in
     # the main column, Lineup Efficiency / League Activity / Injury Report
     # in a 336px right rail, and Lineup Review, Weekly Story, Standings &
@@ -2424,7 +2754,21 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
     # flow; every other week keeps the Mock A order unchanged.
     _front_bracket_html = bracket_section_html if _is_playoff_week else ""
     _below_bracket_html = "" if _is_playoff_week else bracket_section_html
+    # The League / My Team toggle exists only alongside a built My Team
+    # view (viewer builds); the placeholder in the hero is swapped for
+    # the real control here, or removed. Generic bodies instead carry
+    # the empty slot the client fills from /api/recap-my-team.
+    week_selector = week_selector.replace("<!--recap-toggle-slot-->",
+                                          _hero_toggle_html)
+    if myteam_html:
+        _myteam_placed = ('<!--recap-myteam-start-->' + myteam_html
+                          + '<!--recap-myteam-end-->')
+    elif generic and not preview_mode:
+        _myteam_placed = '<div data-recap-myteam-slot></div>'
+    else:
+        _myteam_placed = ""
     body = ('<main class="weekly-recap">' + week_selector + preview_banner + history_banner
+            + _myteam_placed
             + '<div class="recap-layout"><div class="recap-main">'
             + _front_bracket_html + scoreboard_html + cards_html
             + '</div><aside class="recap-rail">'
@@ -2453,9 +2797,10 @@ def _recap_client_script(platform, season, league_id, week, *, generic: bool) ->
     Always: add the recap-viewer-team highlight to the rows whose data-rid
     matches window._viewerRid (the highlight used to be baked server-side
     from the session, which is exactly what kept this body out of the
-    per-league cache). Generic bodies additionally fill the activity and
-    AI-column slots from the cache-only section APIs, polling briefly while
-    the server reports the section still warming.
+    per-league cache), and wire the League / My Team toggle when a My
+    Team view is present. Generic bodies additionally fill the activity,
+    AI-column and My Team slots from the cache-only section APIs, polling
+    briefly while the server reports the section still warming.
     """
     import json as _json
 
@@ -2491,7 +2836,27 @@ def _recap_client_script(platform, season, league_id, week, *, generic: bool) ->
       }});
       fill('/api/recap-activity', 0, function(d) {{
         swapIn('[data-recap-activity-slot]', d.html || '');
-      }});"""
+      }});
+      if (rid) {{
+        fill('/api/recap-my-team', 0, function(d) {{
+          var slot = document.querySelector('[data-recap-myteam-slot]');
+          if (!d.has_team) {{ if (slot) slot.remove(); return; }}
+          swapIn('[data-recap-myteam-slot]', d.html || '');
+          if (d.toggle_html) {{
+            var controls = document.querySelector('.recap-hero-controls');
+            if (controls && !controls.querySelector('.recap-view-toggle')) {{
+              var t = document.createElement('div');
+              t.innerHTML = d.toggle_html;
+              var tg = t.firstElementChild;
+              if (tg) {{
+                var sc = controls.querySelector('script');
+                controls.insertBefore(tg, sc || null);
+              }}
+            }}
+          }}
+          wireViewToggle();
+        }});
+      }}"""
     return f"""
 <script>
 (function() {{
@@ -2519,6 +2884,71 @@ def _recap_client_script(platform, season, league_id, week, *, generic: bool) ->
   window.addEventListener('resize', fitRail);
   setTimeout(fitRail, 600);
   setTimeout(fitRail, 2500);
+  // League / My Team toggle: present only when a My Team view exists
+  // (server-rendered in viewer builds, injected by the my-team fill in
+  // generic bodies). Switching hides the league layout and swaps the
+  // hero's eyebrow / headline / copy / stat strip for the personal set
+  // carried on the view root; switching back restores them exactly.
+  var leagueHero = null;
+  function wireViewToggle() {{
+    var toggle = document.querySelector('.weekly-recap .recap-view-toggle');
+    var mine = document.querySelector('.weekly-recap .recap-view-myteam');
+    if (!toggle || !mine || toggle.__wired) return;
+    toggle.__wired = true;
+    var eb = document.querySelector('.recap-hero-eyebrow');
+    var hd = document.querySelector('.recap-hero-headline');
+    var cp = document.querySelector('.recap-hero-copy');
+    var st = document.querySelector('.recap-hero-stats');
+    function setView(name) {{
+      var isMine = name === 'mine';
+      // Inline display, not just the hidden attribute: the layout's
+      // own display rules would override [hidden] and leave the league
+      // view on screen under the personal one.
+      document.querySelectorAll('.weekly-recap .recap-layout, .weekly-recap .recap-below').forEach(function(el) {{ el.hidden = isMine; el.style.display = isMine ? 'none' : ''; }});
+      mine.hidden = !isMine;
+      mine.style.display = isMine ? '' : 'none';
+      toggle.querySelectorAll('button').forEach(function(b) {{
+        var on = b.getAttribute('data-recap-view') === name;
+        b.classList.toggle('is-active', on);
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      }});
+      if (!leagueHero) {{
+        leagueHero = {{
+          eyebrow: eb ? eb.innerHTML : null,
+          headline: hd ? hd.innerHTML : null,
+          copy: cp ? cp.innerHTML : null,
+          stats: st ? st.innerHTML : null
+        }};
+      }}
+      if (isMine) {{
+        if (eb) eb.textContent = mine.getAttribute('data-hero-eyebrow') || '';
+        if (hd) hd.textContent = mine.getAttribute('data-hero-headline') || '';
+        var copyText = mine.getAttribute('data-hero-copy') || '';
+        if (!cp && copyText && hd) {{
+          cp = document.createElement('p');
+          cp.className = 'recap-hero-copy';
+          hd.after(cp);
+        }}
+        if (cp) {{
+          cp.textContent = copyText;
+          cp.style.display = copyText ? '' : 'none';
+        }}
+        var hs = mine.querySelector('.recap-myteam-herostats');
+        if (st && hs) st.innerHTML = hs.innerHTML;
+      }} else {{
+        if (eb && leagueHero.eyebrow !== null) eb.innerHTML = leagueHero.eyebrow;
+        if (hd && leagueHero.headline !== null) hd.innerHTML = leagueHero.headline;
+        if (cp && leagueHero.copy === null) {{ cp.remove(); cp = null; }}
+        else if (cp && leagueHero.copy !== null) {{ cp.innerHTML = leagueHero.copy; cp.style.display = ''; }}
+        if (st && leagueHero.stats !== null) st.innerHTML = leagueHero.stats;
+      }}
+      fitRail();
+    }}
+    toggle.querySelectorAll('button').forEach(function(b) {{
+      b.addEventListener('click', function() {{ setView(b.getAttribute('data-recap-view')); }});
+    }});
+  }}
+  wireViewToggle();
 {fill_js}
 }})();
 </script>"""

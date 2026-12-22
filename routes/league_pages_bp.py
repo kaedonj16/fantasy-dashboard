@@ -608,6 +608,46 @@ def api_recap_activity():
     })
 
 
+@league_pages_bp.route("/api/recap-my-team")
+def api_recap_my_team():
+    """Per-viewer League / My Team toggle + My Team view for the cached
+    recap body.
+
+    The toggle and the personal view exist only when this request's
+    viewer has a team in the league: the viewer build renders both (the
+    hero control between the recap-toggle markers, the view between the
+    recap-myteam markers) and this endpoint returns them for the client
+    to inject. ``has_team`` is false whenever the viewer build produced
+    no view (anonymous, unlinked, or another league's team), and the
+    client then drops its slot and shows no toggle. Cache-only like the
+    other section APIs; the response is per-viewer and never cached.
+    """
+    params = _recap_section_params()
+    if params is None:
+        return _private_json({"ready": False, "error": "bad params"}, 400)
+    platform, season, league_id, week = params
+    ctx = get_league_ctx_from_cache(platform, league_id, season, allow_build=False)
+    if not ctx:
+        return _private_json({"ready": False, "pending": True})
+    try:
+        ensure_weekly_bits(ctx)
+        # defer_activity: the My Team view reads lineups and standings,
+        # not the transactions sweep.
+        body = build_recap_body(ctx, selected_week=week,
+                                viewer_snapshot=_recap_snapshot(),
+                                defer_activity=True)
+    except Exception as e:
+        logger.warning("[recap-my-team] render failed: %s", e, exc_info=True)
+        return _private_json({"ready": False, "error": "render failed"}, 500)
+    view_html = _extract_marked(body, "myteam")
+    return _private_json({
+        "ready": True,
+        "has_team": bool(view_html),
+        "html": view_html,
+        "toggle_html": _extract_marked(body, "toggle") if view_html else "",
+    })
+
+
 # ── Advanced metrics leaderboard ──────────────────────────────────────────────
 
 @league_pages_bp.route("/metrics")

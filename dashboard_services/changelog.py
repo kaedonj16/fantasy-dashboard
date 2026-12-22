@@ -69,7 +69,7 @@ CHANGELOG = [
         "date": "2026-12-22",
         "tag": "update",
         "title": "Weekly Recap, redesigned",
-        "text": "The Weekly Recap is rebuilt around the games: the header now sits in one slim navy hero with the week's headline and key numbers, a Playoff Odds card and Last 3 Form join the rail, standings carry PA and a Status column with the Playoff line in both tables, and in the playoffs the bracket moves to the front of the page and the scoreboard steps aside. A Luck check in Week at a Glance shows who won ugly and who got robbed.",
+        "text": "The Weekly Recap is rebuilt around the games: the header now sits in one slim navy hero with the week's headline and key numbers, a Playoff Odds card and Last 3 Form join the rail, standings carry PA and a Status column with the Playoff line in both tables, and in the playoffs the bracket moves to the front of the page and the scoreboard steps aside. A Luck check in Week at a Glance shows who won ugly and who got robbed. A League / My Team toggle in the hero switches to your own cut of the week: your matchup, your lineup review, and your standing, odds and form.",
         "link": "/dashboard"
     },
     {
