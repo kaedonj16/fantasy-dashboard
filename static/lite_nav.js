@@ -15,11 +15,17 @@
  *   - the fetched document carries the lite-shell marker (so the target
  *     is also a lite guest page, not a signed-in or full-bundle page);
  *   - the fetched #page-root exists and contains no <script> beyond
- *     JSON-LD blocks (a page whose body carries scripts that must
+ *     JSON-LD blocks and inline scripts explicitly marked
+ *     data-br-rerun (a page whose body carries scripts that must
  *     execute is always full-loaded, never half-initialised);
  *   - ad eligibility matches the current page (ad containers live
  *     outside #page-root; a mismatch needs the server's fresh slots).
- * Scripts in swapped content are NEVER executed here.
+ * Scripts in swapped content are never executed here, with one opt-in
+ * exception: an inline script marked data-br-rerun is a self-contained,
+ * re-runnable IIFE (no src, no top-level let/const), and it is
+ * re-created after the swap so it executes exactly once against the
+ * new content, mirroring its full-load run. External scripts and
+ * unmarked inline scripts still block the swap entirely.
  *
  * SEO/meta: document.title, meta description and the canonical link
  * are swapped from the fetched document when present. Open Graph tags
@@ -58,6 +64,26 @@
     }
   }
 
+  // innerHTML-inserted <script> elements never execute, so a marked
+  // data-br-rerun script in swapped content is re-created in place --
+  // the replacement parses and runs like a freshly loaded script.
+  // Only called on content that already passed the script gate above,
+  // so every script seen here is JSON-LD (skipped) or a marked inline
+  // script. Order is preserved.
+  function rerunMarkedScripts(root) {
+    var scripts = root.querySelectorAll('script[data-br-rerun]');
+    for (var i = 0; i < scripts.length; i++) {
+      var old = scripts[i];
+      if (old.getAttribute('src')) continue;
+      var s = document.createElement('script');
+      for (var j = 0; j < old.attributes.length; j++) {
+        s.setAttribute(old.attributes[j].name, old.attributes[j].value);
+      }
+      s.textContent = old.textContent;
+      old.parentNode.replaceChild(s, old);
+    }
+  }
+
   function softNav(url, isPop) {
     var mine = ++token;
     var curRoot = document.getElementById(ROOT_ID);
@@ -82,18 +108,24 @@
         if (!isLiteDoc(doc)) throw new Error('target is not a lite shell');
         var newRoot = doc.getElementById(ROOT_ID);
         if (!newRoot) throw new Error('no page-root');
-        // Conservative script gate: JSON-LD is data, anything else must
-        // execute to be correct, so those pages keep full navigation.
+        // Conservative script gate: JSON-LD is data and needs no
+        // execution; an inline script marked data-br-rerun is
+        // re-executed after the swap (see rerunMarkedScripts). Anything
+        // else must execute to be correct, so those pages keep full
+        // navigation.
         var scripts = newRoot.querySelectorAll('script');
         for (var i = 0; i < scripts.length; i++) {
           var type = (scripts[i].getAttribute('type') || '').toLowerCase();
-          if (type !== 'application/ld+json') throw new Error('page-root script');
+          if (type === 'application/ld+json') continue;
+          if (scripts[i].hasAttribute('data-br-rerun') && !scripts[i].getAttribute('src')) continue;
+          throw new Error('page-root script');
         }
         var incomingAds = newRoot.dataset.adEligible === 'true';
         var currentAds = curRoot.dataset.adEligible === 'true';
         if (incomingAds !== currentAds) throw new Error('ad eligibility changed');
 
         curRoot.innerHTML = newRoot.innerHTML;
+        rerunMarkedScripts(curRoot);
         if (newRoot.dataset.adEligible != null) curRoot.dataset.adEligible = newRoot.dataset.adEligible;
         if (newRoot.dataset.premium != null) curRoot.dataset.premium = newRoot.dataset.premium;
         if (doc.title) document.title = doc.title;

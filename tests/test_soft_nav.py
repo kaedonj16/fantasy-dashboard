@@ -80,6 +80,15 @@ _CASES = [
     ("/oline-rankings", True),
     ("/dynasty-trade-value-chart", True),
     ("/rankings/dynasty", True),
+    ("/rankings/dynasty-qb", True),
+    ("/rankings/dynasty-rb", True),
+    ("/rankings/dynasty-wr", True),
+    ("/rankings/dynasty-te", True),
+    ("/rankings/rest-of-season", True),
+    ("/rankings/rest-of-season-qb", True),
+    ("/rankings/rest-of-season-rb", True),
+    ("/rankings/rest-of-season-wr", True),
+    ("/rankings/rest-of-season-te", True),
     ("/players", True),
     ("/sleeper/2026/abc/share-card", True),
     ("/about", True),
@@ -100,6 +109,11 @@ _CASES = [
     ("/wrapped/sometoken", False),
     ("/t/abc123", False),
     ("/espn/2026/12345", False),
+    # Draft Database stays native for now: its inline bootstrap declares a
+    # top-level const (DDB_SEASON), which throws on re-execution, and its
+    # page script registers an unguarded document-level keydown listener.
+    ("/draft-database", False),
+    ("/sleeper/2026/abc/draft-database", False),
 ]
 
 
