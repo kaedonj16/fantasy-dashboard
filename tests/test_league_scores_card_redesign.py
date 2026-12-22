@@ -246,6 +246,10 @@ def test_preview_playoff_week_stamps_bracket_provenance():
     ]
     losers = [
         {"m": 1, "r": 1, "t1": 5, "t2": 6, "w": None, "l": None},
+        # The losers bracket's round-2 final (feeder-fed): without it
+        # the one-match stub bracket would read as a confirmed 1-round
+        # bracket whose only game is its final.
+        {"m": 2, "r": 2, "t1_from": {"w": 1}, "t2": 7, "w": None, "l": None},
     ]
     brackets = {"winners": winners, "losers": losers}
     users = [{"user_id": f"o{i}", "roster_id": i, "display_name": f"U{i}"}
@@ -272,7 +276,16 @@ def test_preview_playoff_week_stamps_bracket_provenance():
     assert len(by_kind["losers"]) == 1
     assert all(m["bracket_round"] == 1 for m in preview)
     tags = {matchup_bracket_tag(m) for m in preview}
-    assert tags == {"Playoffs Rd 1", "Toilet Bowl Rd 1"}
+    # The losers bracket is a confirmed 2-round bracket, so its round
+    # 1 IS the semifinal under the dynamic labels (Kaedon, 2026-12-22);
+    # the winners stub bracket confirms no total, so it stays numbered.
+    assert tags == {"Playoffs Rd 1", "Toilet Bowl Semifinals"}
+    # Confirmed totals stamp per bracket: the losers bracket's final
+    # is positively identified (2 rounds); the winners stub bracket
+    # shows no final, so its total stays unconfirmed (None) and its
+    # round-1 label stays numbered rather than manufactured.
+    assert all(m["bracket_total_rounds"] is None for m in by_kind["winners"])
+    assert all(m["bracket_total_rounds"] == 2 for m in by_kind["losers"])
 
 
 # ── client rendering (Node harness, same pattern as hub LS tests) ───
