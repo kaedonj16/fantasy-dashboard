@@ -24,7 +24,7 @@ def _system():
 def test_engine_parity_movers():
     s = _system()
     # Frozen v2 label-check calls (label_check_system_calls_v2.json).
-    assert s.judge_mover("00-0034827", "BUF", asof=ASOF)["label"] == "Stock Down"   # Moore
+    assert s.judge_mover("00-0034827", "BUF", asof=ASOF)["label"] == "Stock Up"      # Moore: BUF WR1 (peak-share insertion; Kaedon ruling 2026-12-22)
     assert s.judge_mover("00-0035676", "NE", asof=ASOF)["label"] == "Balanced"      # Brown
     assert s.judge_mover("00-0038134", "KC", asof=ASOF)["label"] == "Balanced"      # Walker
     assert s.judge_mover("00-0035228", "MIN", asof=ASOF)["label"] == "Stock Down"   # Kyler
@@ -116,7 +116,7 @@ def test_page_and_api_serve_in_offseason(offline_client):
     body = r.get_data(as_text=True)
     assert "Offseason Impact Tracker" in body
     assert "Kenneth Walker" in body
-    assert "PREVIEW DUMMY" not in body  # dummy data is preview-only, never public
+    assert "Depth Receiver signs" not in body  # mock data is preview-only, never public
     api = offline_client.get("/api/impact-tracker")
     assert api.status_code == 200
     payload = api.get_json()
@@ -142,9 +142,20 @@ def test_preview_dummy_data_isolated_from_stored_feed():
     merged = preview_data.preview_feed(stored)
     assert merged["preview"] is True
     assert merged["events"][0]["id"].startswith("preview-")
-    labels = {sub["label"] for ev in merged["events"][:2] for sub in ev["subjects"]}
-    assert labels == ALLOWED_LABELS  # dummy set covers every pill state
-    for ev in merged["events"][:2]:
+    preview_evs = [ev for ev in merged["events"]
+                   if ev["id"].startswith("preview-")]
+    labels = {sub["label"] for ev in preview_evs for sub in ev["subjects"]}
+    assert labels == ALLOWED_LABELS  # mock set covers every pill state
+    # The preview carries the mock's own sample transactions.
+    headlines = " ".join(ev["headline"] for ev in preview_evs)
+    assert "Kenneth Walker III signs with Kansas City" in headlines
+    assert "Jeremiyah Love drafted by Arizona" in headlines
+    assert "George Pickens franchise tagged by Dallas" in headlines
+    assert "Carolina hires a pass-first head coach" in headlines
+    love = next(ev for ev in preview_evs if ev["id"] == "preview-mock-love")
+    assert [s["name"] for s in love["subjects"]] == [
+        "Jeremiyah Love", "Trey Benson", "Tyler Allgeier", "Kyler Murray"]
+    for ev in preview_evs:
         for sub in ev["subjects"]:
             assert sub["evidence"] and sub["trigger"]
             assert not any("delta" in k for k in sub)
@@ -162,13 +173,17 @@ def test_page_matches_mock_layout(offline_client):
     assert "it-filterbar" in body and "All moves" in body and "Signings" in body
     assert "Search a player or team" in body
     assert "Showing 38 of 38 transactions" in body
-    assert "113 player stock calls" in body
+    assert "110 player stock calls" in body
     # Collapsed heads carry affected counts and the main player's pill.
     assert "affected" in body and "it-pill-head" in body
     assert "FREE AGENT SIGNING" in body or "TRADE" in body
     # Sections derived from the stored feed, below the cards.
     assert "Stock board" in body and "Team impact" in body
     assert "How stock calls are made" in body
+    # Mock section order: How comes before the board and team sections.
+    assert (body.index("How stock calls are made")
+            < body.index("Stock board") < body.index("Team impact"))
+    assert "Step 1 · Role" in body and "Ripples face a higher bar" in body
     # At a Glance is real feed aggregates only; no invented team grades.
     assert "At a Glance" in body and "Transactions tracked" in body
     assert "it-team-grade" not in body
@@ -176,7 +191,16 @@ def test_page_matches_mock_layout(offline_client):
     # My leagues only, and the from-to meta line on card heads.
     assert "Superflex" in body and "My leagues only" in body
     assert 'data-filter="Coaching"' in body and 'data-filter="Status"' in body
-    assert "Indianapolis to Kansas City" in body
+    assert "Indianapolis" in body and "it-meta-arrow" in body
+    assert "Kansas City" in body
+
+
+def test_meta_line_renders_mock_style():
+    from dashboard_services.pages.impact_tracker_page import _meta_html
+    ev = {"detail": "In-season trade, Indianapolis to Kansas City, for a pick."}
+    out = _meta_html(ev)
+    assert "it-meta-arrow" in out and "<strong" in out
+    assert "Indianapolis" in out and "Kansas City" in out
 
 
 def test_board_and_teams_derive_from_feed():
@@ -187,7 +211,7 @@ def test_board_and_teams_derive_from_feed():
     board = _board_html(data["events"])
     n_up = sum(1 for ev in data["events"] for s in ev["subjects"]
                if s["label"] == "Stock Up")
-    assert board.count("Stock Up") >= 1 and n_up == 46
+    assert board.count("Stock Up") >= 1 and n_up == 44
     teams = _teams_html(data["events"])
     assert "KC" in teams and "Counts only, no grades" in teams
 
@@ -201,8 +225,10 @@ def test_page_and_api_admin_preview_in_season(offline_client, monkeypatch):
     assert r.status_code == 200
     body = r.get_data(as_text=True)
     assert "Admin preview" in body
-    assert "PREVIEW DUMMY" in body
-    assert "Kenneth Walker" in body  # stored feed still renders below the dummies
+    assert "mock's sample data" in body
+    assert "it-wrap" in body  # centered column, never full width
+    assert "Jeremiyah Love drafted by Arizona" in body
+    assert "Kenneth Walker" in body  # stored feed still renders below the mock data
     api = offline_client.get("/api/impact-tracker")
     assert api.status_code == 200
     payload = api.get_json()

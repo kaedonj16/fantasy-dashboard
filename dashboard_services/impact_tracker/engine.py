@@ -4,7 +4,10 @@ Ported from the validated backtest system
 (~/workspace/impact-tracker-backtest/verdict_system.py, run 5 chain plus
 the 2026-12-15 fix pass). The chain, exactly as validated:
 
-  Stage 1 Role (representative depth charts) originates; Stage 2
+  Stage 1 Role (representative depth charts) originates; the mover's
+  insertion rank in the destination room uses his best share of the
+  last three seasons (never for QBs, whose rooms are single-starter),
+  so one suppressed season cannot bury a proven top option; Stage 2
   Opportunity Translation (repriced in v2: the projection is built from
   the player's own prior share adjusted by the slot change; the
   destination chair's prior usage only dampens and can never originate
@@ -299,7 +302,19 @@ class System:
         old_room = self.room(E - 1, from_team, pos)
         new_room = self.room(E - 1, to_team, pos)
         base_slot = next((i + 1 for i, (g, _, _) in enumerate(old_room) if g == gsis), None)
-        proj_slot = 1 + sum(1 for _, s, _ in new_room if s > base_share)
+        # Insertion rank uses his best share of the last three seasons,
+        # not only the latest: a single suppressed season (a new alpha
+        # drafted over him, a lost year) must not bury a proven WR1/RB1
+        # under the destination room's incumbents. Stage 2 still prices
+        # off the latest season's actual share.
+        rank_share = base_share
+        # QB rooms are single-starter: the chart, not share, orders them,
+        # and a QB's share is team pass volume, not depth position.
+        for _szn in ((E - 2, E - 3) if pos != "QB" else ()):
+            _r = self._srow(_szn, gsis)
+            if _r is not None:
+                rank_share = max(rank_share, float(_r.opp_share))
+        proj_slot = 1 + sum(1 for _, s, _ in new_room if s > rank_share)
         bc = self.rep_slot(E - 1, from_team, pos, gsis)
         # after-state: his slot in the destination's current room (the
         # representative chart) with the event applied (chart order,
@@ -308,7 +323,7 @@ class System:
         dest_chart = self.rep_chart(E - 1, to_team, pos)
         shares = {g: s for g, s, _ in new_room}
         ordered = sorted([g for g in dest_chart if g in shares] + [gsis],
-                         key=lambda g: -(base_share if g == gsis else shares[g]))
+                         key=lambda g: -(rank_share if g == gsis else shares[g]))
         pc = ordered.index(gsis) + 1 if gsis in ordered else proj_slot
         if bc is not None:
             s1 = 1 if pc < bc else -1 if pc > bc else 0

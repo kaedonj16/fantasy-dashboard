@@ -1,7 +1,7 @@
 {
  "asof_season": 2026,
  "data_through_season": 2025,
- "generated_at": "2026-12-16T01:14:27Z",
+ "generated_at": "2026-12-22T18:49:47Z",
  "events": [
   {
    "id": "downs-kc",
@@ -97,23 +97,6 @@
       "Stage 1 Role: representative 2025 chart ATL QB2 -> projected MIN QB2 in the destination's current room.",
       "Stage 2 Translation (repriced): his 28.1 adjusted by the slot change 2 -> 2 (curve ratio 1.00), chair 27.3 dampens the projection halfway -> projected 27.7 (-0.4 pts, band 2.76)",
       "Stage 3 Situation at MIN: no components read -> no dampen"
-     ]
-    },
-    {
-     "name": "Kirk Cousins",
-     "pos": "QB",
-     "team": "MIN",
-     "role": "qb_change",
-     "call": 1,
-     "label": "Stock Up",
-     "reason": "the incoming QB was not a QB1 at his prior team and takes the vacated QB1 slot -> Stock Up.",
-     "trigger": "Changes if he does not hold the QB1 job into Week 1.",
-     "evidence": [
-      "QB change at MIN (as of 2026, data through 2025).",
-      "Outgoing QB1 relocates to a new starting job -> no displaced call.",
-      "Inheritor QB: the incoming QB was not a QB1 at his prior team and takes the vacated QB1 slot -> Stock Up.",
-      "Pass catchers: incoming line 9.97 pts/gm (2025, 281 att) vs outgoing 10.41 pts/gm (2025, 177 att) -> delta -0.44 vs band 1.5 -> Balanced.",
-      "Lead receiving RB (A.Jones, 41 targets in 2025): checkdown 18.8 -> 18.7, QB rush share 14.8 -> 5.0 -> score -9.7 vs band 8.0 -> Stock Up."
      ]
     },
     {
@@ -456,23 +439,6 @@
       "Stage 1 Role: projected LV QB2 by expected share.",
       "Stage 2 Translation: room-adjusted 29.9 vs expectation 29.9 (+0.0 pts).",
       "Stage 3 Situation at LV: no components read -> no dampen"
-     ]
-    },
-    {
-     "name": "Fernando Mendoza",
-     "pos": "QB",
-     "team": "LV",
-     "role": "qb_change",
-     "call": 1,
-     "label": "Stock Up",
-     "reason": "rookie Fernando Mendoza takes the vacated QB1 slot -> Stock Up.",
-     "trigger": "Changes if he does not hold the QB1 job into Week 1.",
-     "evidence": [
-      "QB change at LV (as of 2026, data through 2025).",
-      "Outgoing QB1 relocates to a new starting job -> no displaced call.",
-      "Inheritor QB: rookie Fernando Mendoza takes the vacated QB1 slot -> Stock Up.",
-      "Pass catchers: incoming QB is a rookie -> production delta unmeasurable -> Balanced.",
-      "Lead receiving RB (A.Jeanty): a QB style profile is unmeasurable (in: None, out: (career_att 3846, rush_share 5.0, checkdown_rate 18.7, pbp_targets 3666)) -> Balanced."
      ]
     },
     {
@@ -1195,12 +1161,12 @@
      "role": "primary",
      "call": 0,
      "label": "Balanced",
-     "reason": "representative 2025 chart TB RB2 -> projected WAS RB2 in the destination's current room.",
+     "reason": "representative 2025 chart TB RB2 -> projected WAS RB1 in the destination's current room.",
      "trigger": "Moves off Balanced if the role read or the projected share crosses the position band once the official depth chart publishes.",
      "evidence": [
       "As of the 2026 offseason (data through 2025): Rachaad White leaves TB for WAS.",
-      "Stage 1 Role: representative 2025 chart TB RB2 -> projected WAS RB2 in the destination's current room.",
-      "Stage 2 Translation (repriced): his 20.0 adjusted by the slot change 2 -> 2 (curve ratio 1.00), chair 18.5 dampens the projection halfway -> projected 19.2 (-0.8 pts, band 4.18)",
+      "Stage 1 Role: representative 2025 chart TB RB2 -> projected WAS RB1 in the destination's current room.",
+      "Stage 2 Translation (repriced): his 20.0 adjusted by the slot change 2 -> 1 (curve ratio 1.94), chair 21.9 dampens the projection halfway -> projected 30.3 (+10.3 pts, band 4.18)",
       "Stage 3 Situation at WAS: env +0, gap -1, script -1 -> dampens an Up call (RB environment index (PPG / rush success / line yards percentiles) 58.1, pass environment index (context only for an RB) 23.7, gap O-line (interior) percentile 22.6, trailing-share percentile 87.1)"
      ],
      "contract": {
@@ -1356,14 +1322,14 @@
      "pos": "TE",
      "team": "LAC",
      "role": "primary",
-     "call": -1,
-     "label": "Stock Down",
-     "reason": "representative 2025 chart CLE TE1 -> projected LAC TE2 in the destination's current room.",
-     "trigger": "Flips if the official depth chart orders the room differently than the prior season's representative chart, or if his projected share crosses the position band.",
+     "call": 0,
+     "label": "Balanced",
+     "reason": "representative 2025 chart CLE TE1 -> projected LAC TE1 in the destination's current room.",
+     "trigger": "Moves off Balanced if the role read or the projected share crosses the position band once the official depth chart publishes.",
      "evidence": [
       "As of the 2026 offseason (data through 2025): David Njoku leaves CLE for LAC.",
-      "Stage 1 Role: representative 2025 chart CLE TE1 -> projected LAC TE2 in the destination's current room.",
-      "Stage 2 Translation (repriced): his 14.3 adjusted by the slot change 1 -> 2 (curve ratio 0.47), chair 5.9 dampens the projection halfway -> projected 6.4 (-8.0 pts, band 2.19)",
+      "Stage 1 Role: representative 2025 chart CLE TE1 -> projected LAC TE1 in the destination's current room.",
+      "Stage 2 Translation (repriced): his 14.3 adjusted by the slot change 1 -> 1 (curve ratio 1.00) -> projected 14.3 (+0.0 pts, band 2.19)",
       "Stage 3 Situation at LAC: env +0, script +0 -> no dampen (pass environment index 40.9, RB environment index (context only) 17.2, trailing-share percentile 54.8)"
      ],
      "contract": {
@@ -1588,14 +1554,14 @@
      "pos": "WR",
      "team": "WAS",
      "role": "primary",
-     "call": -1,
-     "label": "Stock Down",
-     "reason": "representative 2025 chart NE WR1 -> projected WAS WR3 in the destination's current room.",
-     "trigger": "Flips if the official depth chart orders the room differently than the prior season's representative chart, or if his projected share crosses the position band.",
+     "call": 0,
+     "label": "Balanced",
+     "reason": "representative 2025 chart NE WR1 -> projected WAS WR1 in the destination's current room.",
+     "trigger": "Moves off Balanced if the role read or the projected share crosses the position band once the official depth chart publishes.",
      "evidence": [
       "As of the 2026 offseason (data through 2025): Stefon Diggs leaves NE for WAS.",
-      "Stage 1 Role: representative 2025 chart NE WR1 -> projected WAS WR3 in the destination's current room.",
-      "Stage 2 Translation (repriced): his 21.4 adjusted by the slot change 1 -> 3 (curve ratio 0.48) -> projected 10.2 (-11.2 pts, band 3.29)",
+      "Stage 1 Role: representative 2025 chart NE WR1 -> projected WAS WR1 in the destination's current room.",
+      "Stage 2 Translation (repriced): his 21.4 adjusted by the slot change 1 -> 1 (curve ratio 1.00) -> projected 21.4 (+0.0 pts, band 3.29)",
       "Stage 3 Situation at WAS: env +0, script +1 -> no dampen (pass environment index 31.2, RB environment index (context only) 58.1, trailing-share percentile 87.1)"
      ],
      "contract": {
@@ -1690,14 +1656,14 @@
      "pos": "WR",
      "team": "PIT",
      "role": "primary",
-     "call": -1,
-     "label": "Stock Down",
-     "reason": "representative 2025 chart IND WR1 -> projected PIT WR2 in the destination's current room.",
-     "trigger": "Flips if the official depth chart orders the room differently than the prior season's representative chart, or if his projected share crosses the position band.",
+     "call": 0,
+     "label": "Balanced",
+     "reason": "representative 2025 chart IND WR1 -> projected PIT WR1 in the destination's current room.",
+     "trigger": "Moves off Balanced if the role read or the projected share crosses the position band once the official depth chart publishes.",
      "evidence": [
       "As of the 2026 offseason (data through 2025): Michael Pittman leaves IND for PIT.",
-      "Stage 1 Role: representative 2025 chart IND WR1 -> projected PIT WR2 in the destination's current room.",
-      "Stage 2 Translation (repriced): his 22.8 adjusted by the slot change 1 -> 2 (curve ratio 0.71), chair 14.7 dampens the projection halfway -> projected 15.4 (-7.3 pts, band 3.29)",
+      "Stage 1 Role: representative 2025 chart IND WR1 -> projected PIT WR1 in the destination's current room.",
+      "Stage 2 Translation (repriced): his 22.8 adjusted by the slot change 1 -> 1 (curve ratio 1.00) -> projected 22.8 (+0.0 pts, band 3.29)",
       "Stage 3 Situation at PIT: env +0, script +0 -> no dampen (pass environment index 38.7, RB environment index (context only) 67.7, trailing-share percentile 41.9)"
      ],
      "contract": {
@@ -1846,14 +1812,14 @@
      "pos": "WR",
      "team": "BUF",
      "role": "primary",
-     "call": -1,
-     "label": "Stock Down",
-     "reason": "representative 2025 chart CHI WR2 -> projected BUF WR3 in the destination's current room.",
+     "call": 1,
+     "label": "Stock Up",
+     "reason": "representative 2025 chart CHI WR2 -> projected BUF WR1 in the destination's current room.",
      "trigger": "Flips if the official depth chart orders the room differently than the prior season's representative chart, or if his projected share crosses the position band.",
      "evidence": [
       "As of the 2026 offseason (data through 2025): D.J. Moore leaves CHI for BUF.",
-      "Stage 1 Role: representative 2025 chart CHI WR2 -> projected BUF WR3 in the destination's current room.",
-      "Stage 2 Translation (repriced): his 18.5 adjusted by the slot change 2 -> 3 (curve ratio 0.67), chair 11.5 dampens the projection halfway -> projected 12.0 (-6.5 pts, band 3.29)",
+      "Stage 1 Role: representative 2025 chart CHI WR2 -> projected BUF WR1 in the destination's current room.",
+      "Stage 2 Translation (repriced): his 18.5 adjusted by the slot change 2 -> 1 (curve ratio 1.41), chair 22.5 dampens the projection halfway -> projected 24.3 (+5.8 pts, band 3.29)",
       "Stage 3 Situation at BUF: env +0, script +0 -> no dampen (pass environment index 46.2, RB environment index (context only) 92.5, trailing-share percentile 51.6)"
      ]
     },
@@ -1948,12 +1914,12 @@
      "role": "primary",
      "call": -1,
      "label": "Stock Down",
-     "reason": "representative 2025 chart KC RB1 -> projected DET RB3 in the destination's current room.",
+     "reason": "representative 2025 chart KC RB1 -> projected DET RB2 in the destination's current room.",
      "trigger": "Flips if the official depth chart orders the room differently than the prior season's representative chart, or if his projected share crosses the position band.",
      "evidence": [
       "As of the 2026 offseason (data through 2025): Isiah Pacheco leaves KC for DET.",
-      "Stage 1 Role: representative 2025 chart KC RB1 -> projected DET RB3 in the destination's current room.",
-      "Stage 2 Translation (repriced): his 20.0 adjusted by the slot change 1 -> 3 (curve ratio 0.27) -> projected 5.5 (-14.5 pts, band 4.18)",
+      "Stage 1 Role: representative 2025 chart KC RB1 -> projected DET RB2 in the destination's current room.",
+      "Stage 2 Translation (repriced): his 20.0 adjusted by the slot change 1 -> 2 (curve ratio 0.52) -> projected 10.3 (-9.7 pts, band 4.18)",
       "Stage 3 Situation at DET: env +0, gap +0, script +0 -> no dampen (RB environment index (PPG / rush success / line yards percentiles) 55.9, pass environment index (context only for an RB) 57.0, gap O-line (interior) percentile 29.0, trailing-share percentile 38.7)"
      ],
      "contract": {
@@ -2430,37 +2396,6 @@
       "signed": "2026-03-13",
       "source": "One year at the veteran minimum, as reported Mar 13, 2026 (Yardbarker and Pro Football Rumors). The exact figure was not in the reports.",
       "apy_rank": null,
-      "guarantee_rank": null,
-      "label": null
-     }
-    },
-    {
-     "name": "Malik Willis",
-     "pos": "QB",
-     "team": "MIA",
-     "role": "qb_change",
-     "call": 1,
-     "label": "Stock Up",
-     "reason": "the incoming QB was not a QB1 at his prior team and takes the vacated QB1 slot -> Stock Up.",
-     "trigger": "Changes if he does not hold the QB1 job into Week 1.",
-     "evidence": [
-      "QB change at MIA (as of 2026, data through 2025).",
-      "Displaced QB: the outgoing QB1 does not relocate to a new starting job in this event set -> Stock Down.",
-      "Inheritor QB: the incoming QB was not a QB1 at his prior team and takes the vacated QB1 slot -> Stock Up.",
-      "Pass catchers: one of the QBs has no qualifying passing season (in: None, out: (season 2025, att 415, games 14, pts_per_game 10.91)) -> production delta unmeasurable -> Balanced.",
-      "Lead receiving RB (D.Achane, 85 targets in 2025): checkdown 21.0 -> 13.0, QB rush share 6.5 -> 30.7 -> score +32.2 vs band 8.0 -> Stock Down."
-     ],
-     "contract": {
-      "player": "Malik Willis",
-      "pos": "QB",
-      "team": "MIA",
-      "years": 3,
-      "total_m": 67.5,
-      "apy_m": 22.5,
-      "guaranteed_m": 45.0,
-      "signed": "2026-03-09",
-      "source": "Reuters, Mar 9, 2026, per NFL Network: $45M guaranteed.",
-      "apy_rank": 11,
       "guarantee_rank": null,
       "label": null
      }

@@ -48,6 +48,9 @@ _TYPE_LABEL = {
     "Signing": "Free agent signing",
     "Trade": "Trade",
     "Draft pick": "Draft landing spot",
+    "Extension": "Extension",
+    "Status": "Status update",
+    "Coaching": "Coaching change",
 }
 
 _FILTER_TYPES = [
@@ -165,7 +168,12 @@ def _meta_line(ev):
     detail = (ev.get("detail") or "").strip()
     if not detail:
         return ""
-    first = detail.split(". ")[0].rstrip(".")
+    sentences = detail.split(". ")
+    first = sentences[0].rstrip(".")
+    # Draft details carry the pick line as the second sentence; the
+    # mock's meta line includes it ("... -> Team · Pick 1.03 · grade").
+    if len(sentences) > 1 and sentences[1].startswith("Pick "):
+        first = first + " · " + sentences[1].rstrip(".")
     # Drop the leading move-type prefix ("In-season trade, X to Y" keeps
     # the part from the origin on; "Draft, first round, pick 1.01, ..."
     # is already a meta line).
@@ -175,13 +183,28 @@ def _meta_line(ev):
     return first
 
 
-def _read_text(ev):
-    detail = (ev.get("detail") or "").strip()
+def _meta_html(ev):
+    """Meta line as the mock renders it: origin, sky arrow, bold
+    destination, then the remaining terms (pick, grade, contract)."""
     meta = _meta_line(ev)
-    if meta and detail.startswith(meta):
-        return detail
+    if " to " not in meta:
+        return html.escape(meta)
+    left, rest = meta.split(" to ", 1)
+    dest, sep, tail = rest.partition(",")
+    out = (f'{html.escape(left)} <span class="it-meta-arrow" aria-hidden="true">→</span> '
+           f'<strong class="it-meta-dest">{html.escape(dest)}</strong>')
+    if sep:
+        out += html.escape(sep + tail)
+    return out
+
+
+def _read_text(ev):
+    """The Read: the stored detail minus its first sentence, which the
+    card head already shows as the meta line."""
+    detail = (ev.get("detail") or "").strip()
     parts = detail.split(". ")
-    return ". ".join(parts[1:]) if len(parts) > 1 else detail
+    drop = 2 if len(parts) > 1 and parts[1].startswith("Pick ") else 1
+    return ". ".join(parts[drop:]) if len(parts) > drop else detail
 
 
 def _event_html(ev, idx, first):
@@ -209,7 +232,7 @@ def _event_html(ev, idx, first):
       <div class="it-head-main">
         <div class="it-kicker">{html.escape(date_label)} · {html.escape(type_label.upper())}</div>
         <div class="it-headline">{html.escape(ev.get('headline') or '')}</div>
-        <div class="it-meta-line">{html.escape(_meta_line(ev))}</div>
+        <div class="it-meta-line">{_meta_html(ev)}</div>
       </div>
       <div class="it-head-side">
         <div class="it-head-top">
@@ -241,7 +264,8 @@ def _board_html(events):
       <div class="it-board-row">
         <span class="pos-badge {html.escape(s.get('pos') or '')}">{html.escape(s.get('pos') or '')}</span>
         <span class="it-board-id"><span class="it-name">{html.escape(s.get('name') or '')}</span>
-        <span class="it-meta">{html.escape(s.get('team') or '')} · {html.escape(headline)}</span></span>
+        <span class="it-meta">{html.escape(s.get('team') or '')} · {html.escape(headline)}</span>
+        <span class="it-board-read">{html.escape(s.get('reason') or '')}</span></span>
         {_pill_html(s.get('label'))}
       </div>""" for s, headline in rows[:14])
     return f"""
@@ -320,12 +344,83 @@ def _teams_html(events):
   </section>"""
 
 
+_HOW_ROWS = [
+    ("Direction, not size", "Calls say up, down or balanced, never how much. "
+     "There is no number attached to a move."),
+    ("Balanced is the starting point", "Every player starts at Balanced. "
+     "A call has to be earned by the steps below."),
+    ("A chain, not a vote", "The steps run in order because role and "
+     "opportunity are correlated signals; adding them up would double-count."),
+    ("Primary: role changes", "Job gained, lost, blocked or opened. Only "
+     "this step can start a call."),
+    ("Translation: role becomes opportunity", "The role change is turned "
+     "once into snaps, targets and carries in the new room."),
+    ("Modifiers: situation scales it", "Quarterback, line, team, money and "
+     "path scale the call. They cannot create one alone, except a big "
+     "contract event, and an extreme environment can start a Down."),
+    ("Coaching: only what travels", "A coaching call uses the new coach's "
+     "own tendencies - pace, pass rate, positional target shares - delta'd "
+     "against the outgoing staff."),
+    ("Fit: path and passing map", "A rookie blocked by an entrenched alpha "
+     "has a path problem; an aging or expiring alpha makes him the heir."),
+    ("Running backs: gap fit and situation", "Where a back runs and where "
+     "the line blocks have to match, and team scoring and scripts decide "
+     "how much rushing volume exists at all."),
+    ("Contract: money is commitment and insulation", "A big deal at his "
+     "position entrenches a player; a franchise tag is not a commitment "
+     "and insulates nobody past the season."),
+    ("Veto check: profile and age", "Profile and age can cap a call or "
+     "pull it back to Balanced. They never create one."),
+    ("Draft capital supports, never carries", "Capital backs a role "
+     "projection; it does not rescue a bad landing spot on its own."),
+    ("Ripples face a higher bar", "Players around the move need stronger "
+     "evidence than the mover himself; most ripples stay Balanced."),
+    ("One row per transaction", "Every subject of a move gets exactly one "
+     "row with exactly one call, with its evidence and its trigger."),
+    ("Unresolved news stays a lean", "Retirements, holdouts and pending "
+     "decisions post as leans that flip when the news settles."),
+]
+
+_CHAIN_STEPS = [
+    ("Start · Balanced", "Every player starts here. A call has to be earned."),
+    ("Step 1 · Role", "Job gained, lost, blocked, or opened. Only this can start a call."),
+    ("Step 2 · Translation", "Role turned once into snaps, targets, and carries."),
+    ("Steps 3-4 · Modifiers", "Situation, contract and fit scale the call."),
+    ("Step 5 · Stock call", "Profile and age can cap or pull it back. Then the direction is set."),
+]
+
+
+def _how_html(generated, data_through):
+    steps = "".join(
+        f'<div class="it-chain-step{" final" if i == len(_CHAIN_STEPS) - 1 else ""}">'
+        f'<div class="it-chain-title">{html.escape(title)}</div>'
+        f'<div class="it-chain-text">{html.escape(text)}</div></div>'
+        + ('<div class="it-chain-arrow" aria-hidden="true">→</div>'
+           if i < len(_CHAIN_STEPS) - 1 else "")
+        for i, (title, text) in enumerate(_CHAIN_STEPS))
+    rows = "".join(
+        f'<div class="it-how-row"><div class="it-how-label">{html.escape(label)}</div>'
+        f'<p class="it-how-text">{html.escape(text)}</p></div>'
+        for label, text in _HOW_ROWS)
+    return f"""
+<section class="it-section">
+  <div class="it-section-head">
+    <h2 class="it-section-title">How stock calls are made</h2>
+    <span class="it-section-note">Direction only, built as a chain, not a vote. Balanced is where every call starts.</span>
+  </div>
+  <div class="it-chain">{steps}</div>
+  <div class="it-how-rows">{rows}</div>
+  <p class="it-asof">Calls computed {html.escape(generated)} from data through the
+  {html.escape(str(data_through))} season, stored with their evidence and not recomputed.</p>
+</section>"""
+
+
 def _header_html(season, updated_label, preview):
     updated = (f'<div class="it-updated">Calls updated '
                f'<strong>{html.escape(updated_label)}</strong></div>') if updated_label else ""
     banner = ('<div class="it-preview-banner">Admin preview: this page is not live. '
-              'The PREVIEW DUMMY cards at the top are invented test data, shown only '
-              'on this preview. The stored calls below them are the real feed.</div>'
+              'The cards at the top are the mock\'s sample data, shown only on this '
+              'preview. The stored calls below them are the real feed.</div>'
               ) if preview else ""
     return f"""
 <div class="it-page-head">
@@ -349,6 +444,7 @@ def _header_html(season, updated_label, preview):
 
 def _empty_html(season, preview=False):
     return f"""
+<div class="it-wrap">
 {_header_html(season, "", preview)}
 <div class="card central">
   <div class="card-body">
@@ -363,6 +459,7 @@ def _empty_html(season, preview=False):
       reason, never a guess.</p>
     </div>
   </div>
+</div>
 </div>"""
 
 
@@ -386,6 +483,7 @@ def build_impact_tracker_body(season=None, preview=False) -> str:
         f'data-filter="{key}" onclick="itSetFilter(this)">{label}</button>'
         for key, label in _FILTER_TYPES)
     return f"""
+<div class="it-wrap">
 {_header_html(season, generated, preview)}
 <div class="it-filterbar">
   <div class="it-filters">{filter_pills}</div>
@@ -404,22 +502,12 @@ def build_impact_tracker_body(season=None, preview=False) -> str:
 {cards}
 </div>
 <p class="it-counts-line" id="itNoResults" hidden>No moves match that filter.</p>
+{_how_html(generated, data_through)}
 <div class="it-glance-board">
 {_glance_html(events)}
 {_board_html(events)}
 </div>
 {_teams_html(events)}
-<section class="it-section">
-  <h2 class="it-section-title">How stock calls are made</h2>
-  <p class="it-method">Each move is graded on role first, then on how that role
-  translates into opportunity. A bad enough destination environment can start a Stock
-  Down call on its own; a quarterback change ripples to his pass catchers and his lead
-  receiving back. Calls are directional only, never a number. Contract details from our
-  own table of reported signings appear in each call's evidence as context; they never
-  change a call.</p>
-  <p class="it-asof">Calls computed {html.escape(generated)} from data through the
-  {html.escape(str(data_through))} season, stored with their evidence and not recomputed.</p>
-</section>
 <script>
 function itToggleCard(id, btn) {{
   var el = document.getElementById(id);
@@ -463,4 +551,5 @@ function itApplyFilters() {{
   var none = document.getElementById('itNoResults');
   if (none) none.hidden = shown !== 0;
 }}
-</script>"""
+</script>
+</div>"""
