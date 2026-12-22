@@ -83,6 +83,83 @@ def championship_hero_tile(viewer_roster_id, final_rids, left_rid,
     return ("Championship", f"{pct}%", sub)
 
 
+def no_matchup_postseason_plan(info, *, winners_complete=False,
+                                 losers_complete=False):
+    """Dashboard no-matchup state from a ``postseason_card_info`` read.
+
+    ``info`` is the fail-closed bracket state for the viewer (see
+    utils.standings.postseason_card_info): every state returned here
+    is positively confirmed by the bracket, and anything else (a team
+    with a current-round match the provider did not serve, an
+    appearance only in a future match or feeder spec, a partial
+    bracket) returns None so the dashboard renders no postseason card
+    at all rather than a manufactured one.
+
+    ``winners_complete`` / ``losers_complete`` say the bracket's own
+    final is decided; they are what turns a confirmed elimination
+    into Season Over (and unlocks the league Season Recap). Returns a
+    dict with ``state`` in playoff_bye / toilet_bye / eliminated /
+    season_over plus the bracket facts the card renders.
+    """
+    if not info:
+        return None
+    kind = info.get("kind")
+    complete = losers_complete if kind == "losers" else winners_complete
+    if info.get("placement"):
+        return {"state": "season_over", "kind": kind,
+                "placement": info["placement"]}
+    if info.get("is_bye"):
+        return {
+            "state": "toilet_bye" if kind == "losers" else "playoff_bye",
+            "kind": kind,
+            "feeding_match": info.get("feeding_match"),
+            "feeding_advances": info.get("feeding_advances"),
+            "next_opponent_rid": info.get("next_opponent_rid"),
+            "enter_round": info.get("round"),
+            "enter_round_label": info.get("round_label") or "",
+        }
+    if info.get("eliminated"):
+        if complete:
+            return {"state": "season_over", "kind": kind, "placement": None}
+        return {"state": "eliminated", "kind": kind,
+                "last_round_label": info.get("round_label") or ""}
+    return None
+
+
+def render_no_matchup_card(*, title, subtitle, body_html="",
+                           extra_html="", href="", link_text="View all"):
+    """The dashboard no-matchup card: the SAME shell as the matchup
+    preview card (os-card os-matchup-preview + os-section-head), with
+    the state as the title instead of a fake "This Week's Matchup".
+    One shared renderer for every no-matchup state; states differ
+    only in title, subtitle and the body/extra HTML they pass in.
+    """
+    import html as _html
+
+    link = ""
+    if href:
+        link = (
+            f'<a class="os-section-link" '
+            f'href="{_html.escape(str(href), quote=True)}">'
+            f'{_html.escape(str(link_text))} &rarr;</a>'
+        )
+    return f"""
+    <section class="os-card os-matchup-preview" id="dash-sec-matchup">
+      <div class="os-section-head">
+        <div class="os-section-head-content">
+          <h2 class="os-section-title">{_html.escape(str(title))}</h2>
+          <div class="os-section-subtitle">{_html.escape(str(subtitle))}</div>
+        </div>
+        <div class="os-section-head-actions">
+          {link}
+        </div>
+      </div>
+      {body_html}
+      {extra_html}
+    </section>
+    """
+
+
 def _hero_record_details(team_rows, viewer_owner, owner_to_rid=None,
                          by_rid=None, div_records=None):
     """Shared math for the dashboard hero's "Your record" card.
@@ -266,6 +343,7 @@ def build_dashboard_body(ctx: dict, defer_injury: bool = False) -> str:
         _championship_sim_cached,
         _render_season_review_card,
         _render_usage_movers,
+        _nfl_offseason_mode,
         _losing_streak_trade_html,
         _nav_icon,
         _section_title_link,
@@ -385,7 +463,37 @@ def build_dashboard_body(ctx: dict, defer_injury: bool = False) -> str:
         key=lambda m: 0 if _dash_vid and _dash_vid in (str((m.get("left") or {}).get("roster_id", "")),
                                                        str((m.get("right") or {}).get("roster_id", ""))) else 1,
     ) if _show_matchup_preview else []
+    _viewer_in_dash = bool(_dash_vid) and any(
+        _dash_vid in (
+            str((m.get("left") or {}).get("roster_id", "")),
+            str((m.get("right") or {}).get("roster_id", "")),
+        )
+        for m in _dash_matchups
+    )
     _dash_win_prob: dict = {}
+
+    def _render_dash_slide_week(_m, _week):
+        # Same compact slide for another week (a no-matchup state's
+        # next-week game or final game). Defined beside _render_dash_slide
+        # for the same reason: the preview block below keeps exactly
+        # ONE direct slide render, of the viewer's own matchup.
+        return render_matchup_slide(
+            season,
+            _m,
+            _week,
+            last_final_week,
+            status_by_pid=(statuses.get(_week) or statuses.get(str(_week)) or {}).get("statuses", {}) or {},
+            projections=proj_by_week,
+            players=players_index,
+            teams=teams_index,
+            team_game_lookup=team_game_lookup,
+            fpts_against=_fpts_against_dash,
+            compact=True,
+            scoring_settings=ctx.get("raw_scoring_settings") or ctx.get("scoring_settings"),
+            div_records=_dash_div_records,
+            div_by_rid=_dash_div_by_rid,
+            league_id=str(league_id),
+        )
 
     def _render_dash_slide(_m):
         # Bye-week feeding slide renderer, defined outside the preview
@@ -474,6 +582,7 @@ def build_dashboard_body(ctx: dict, defer_injury: bool = False) -> str:
     # as it was.
     _dash_next_line = ""
     _dash_bye_feeding = False
+    _dash_bye_enter_label = ""
     try:
         _pws_dash = int((ctx.get("league_settings") or {}).get(
             "playoff_week_start") or 0)
@@ -523,6 +632,7 @@ def build_dashboard_body(ctx: dict, defer_injury: bool = False) -> str:
                                 _rn = _brn_dash(
                                     _step_dash.get("current_round"),
                                     _step_dash.get("total_rounds"))
+                                _dash_bye_enter_label = _rn
                                 _dash_next_line = (
                                     "Your next opponent: winner faces you"
                                     + (f" in the {_rn}" if _rn else "")
@@ -573,6 +683,311 @@ def build_dashboard_body(ctx: dict, defer_injury: bool = False) -> str:
     except Exception:
         logger.debug("dashboard opponent updates failed", exc_info=True)
         _dash_opp_updates = []
+
+    # ---- No-matchup states (Kaedon, 2026-12-22) ----
+    # When the viewer has NO matchup for the resolved week, the card
+    # must not present another team's game as "This Week's Matchup".
+    # It renders a state card in the same shell instead (see
+    # render_no_matchup_card), derived fail-closed: postseason states
+    # come only from postseason_card_info's positive bracket
+    # confirmation, and when nothing is confirmed the card is hidden
+    # outright rather than filled with someone else's slide.
+    _nomatch_plan = None
+    _nomatch_slide = ""
+    _nomatch_pre = ""
+    _nomatch_extra = ""
+    _nomatch_title = ""
+    _nomatch_subtitle = ""
+    _nomatch_href = ""
+    _nomatch_link_text = "View all"
+    _dash_hide_matchup_card = False
+    if viewer_roster_id and _show_matchup_preview and not _viewer_in_dash:
+        _dash_hide_matchup_card = True
+        try:
+            _nomatch_href = url_for(
+                "page_weekly", platform=platform, season=season,
+                league_id=str(league_id),
+            )
+        except Exception:
+            _nomatch_href = ""
+        _names_nm = ctx.get("roster_map") or {}
+
+        def _nm_name(_r):
+            return str(_names_nm.get(str(_r)) or _names_nm.get(_r) or "")
+
+        def _nm_line(_text, locked=False):
+            _cls = "os-matchup-next os-matchup-next-locked" if locked \
+                else "os-matchup-next"
+            return f'<div class="{_cls}">{html.escape(str(_text))}</div>'
+
+        def _nm_tracker_line():
+            # The Offseason Impact Tracker exists only in NFL
+            # offseason mode (its page redirects and its API 404s
+            # outside it), so it is a link ONLY when that signal is
+            # actually on; otherwise a locked line, never a next step.
+            try:
+                from dashboard_services.api import (
+                    get_nfl_state as _get_nfl_state_nm,
+                )
+                if _nfl_offseason_mode(_get_nfl_state_nm() or {}, season):
+                    _th = url_for(
+                        "page_impact_tracker", platform=platform,
+                        season=season, league_id=str(league_id),
+                    )
+                    return (
+                        '<div class="os-matchup-next">'
+                        f'<a class="os-section-link" '
+                        f'href="{html.escape(str(_th), quote=True)}">'
+                        "Offseason Impact Tracker &rarr;</a></div>"
+                    )
+            except Exception:
+                logger.debug("dashboard tracker gate failed", exc_info=True)
+            return _nm_line(
+                "Offseason Tracker is not available yet. It turns on "
+                "only when NFL offseason mode starts.", locked=True)
+
+        try:
+            if _dash_bye_feeding:
+                # Winners-bracket bye, already confirmed above: the
+                # feeding game is the rendered slide. The bye is
+                # stated once, in the title.
+                _nomatch_plan = {"state": "playoff_bye"}
+                _nomatch_slide = _dash_preview_slide
+                _nomatch_title = "On Bye"
+                _nomatch_subtitle = f"Week {int(matchup_week)} · Playoffs"
+                _nomatch_link_text = "View bracket"
+                _adv = "You advance straight to the next round."
+                if _dash_bye_enter_label:
+                    _adv = (f"You advance straight to the "
+                            f"{_dash_bye_enter_label} in Week "
+                            f"{int(matchup_week) + 1}.")
+                _nomatch_pre = (
+                    _nm_line(_adv)
+                    + _nm_line("The feeding game below decides who "
+                               "you get next.")
+                )
+            elif _dash_playoff_week:
+                from dashboard_services.platform_api import (
+                    get_bracket as _get_bracket_nm,
+                )
+                from utils.standings import (
+                    bracket_final_match as _bfm_nm,
+                    postseason_card_info as _pci_nm,
+                )
+                _wb_nm = _get_bracket_nm(
+                    platform, str(league_id), "winners", int(season)) or []
+                _lb_nm = _get_bracket_nm(
+                    platform, str(league_id), "losers", int(season)) or []
+                _rounds_nm = sorted({
+                    int(b.get("r")) for b in list(_wb_nm) + list(_lb_nm)
+                    if isinstance(b, dict)
+                    and str(b.get("r") or "").isdigit()
+                })
+                _info_nm = None
+                _cur_nm = None
+                if _rounds_nm:
+                    _off_nm = max(
+                        0, int(matchup_week or 0) - int(_pws_slide or 0))
+                    _cur_nm = _rounds_nm[min(_off_nm, len(_rounds_nm) - 1)]
+                    _info_nm = _pci_nm(
+                        _wb_nm, _lb_nm, _dash_vid, _cur_nm)
+
+                def _bracket_complete(_bracket):
+                    _fin = _bfm_nm(_bracket)
+                    return bool(_fin and _fin.get("w") is not None)
+
+                _plan_nm = no_matchup_postseason_plan(
+                    _info_nm,
+                    winners_complete=_bracket_complete(_wb_nm),
+                    losers_complete=_bracket_complete(_lb_nm),
+                )
+                if _plan_nm is not None:
+                    _state_nm = _plan_nm["state"]
+                    _nomatch_plan = _plan_nm
+                    if _state_nm in ("playoff_bye", "toilet_bye"):
+                        _nomatch_title = "On Bye"
+                        _nomatch_link_text = "View bracket"
+                        _enter_nm = _plan_nm.get("enter_round")
+                        _enter_week_nm = None
+                        try:
+                            _enter_week_nm = int(matchup_week) + (
+                                int(_enter_nm) - int(_cur_nm))
+                        except (TypeError, ValueError):
+                            _enter_week_nm = None
+                        _label_nm = _plan_nm.get("enter_round_label") or ""
+                        if _state_nm == "playoff_bye":
+                            _nomatch_subtitle = (
+                                f"Week {int(matchup_week)} · Playoffs")
+                            _adv_nm = "You advance straight to the next round."
+                            if _label_nm and _enter_week_nm:
+                                _adv_nm = (
+                                    f"You advance straight to the "
+                                    f"{_label_nm} in Week {_enter_week_nm}.")
+                            elif _label_nm:
+                                _adv_nm = (f"You advance straight to "
+                                           f"the {_label_nm}.")
+                            elif _enter_week_nm:
+                                _adv_nm = (f"You advance straight to "
+                                           f"Week {_enter_week_nm}.")
+                            _nomatch_pre = _nm_line(_adv_nm)
+                            _feed_nm = _plan_nm.get("feeding_match")
+                            if _feed_nm:
+                                _fpair_nm = {
+                                    str(_feed_nm.get("t1")),
+                                    str(_feed_nm.get("t2")),
+                                }
+                                _feed_mu_nm = next(
+                                    (m for m in _dash_matchups
+                                     if {str((m.get("left") or {}).get("roster_id", "")),
+                                         str((m.get("right") or {}).get("roster_id", ""))}
+                                     == _fpair_nm),
+                                    None,
+                                )
+                                if _feed_mu_nm is not None:
+                                    _nomatch_slide = _render_dash_slide(
+                                        _feed_mu_nm)
+                                    _nomatch_pre += _nm_line(
+                                        "The feeding game below decides "
+                                        "who you get next.")
+                            elif _plan_nm.get("next_opponent_rid"):
+                                _opp_nm = _nm_name(
+                                    _plan_nm["next_opponent_rid"])
+                                if _opp_nm:
+                                    _nomatch_pre += _nm_line(
+                                        f"Next opponent: {_opp_nm}")
+                            else:
+                                _nomatch_pre += _nm_line(
+                                    "Feeding game not confirmed in the "
+                                    "bracket yet, so no opponent preview "
+                                    "is shown.")
+                        else:
+                            _nomatch_subtitle = (
+                                f"Week {int(matchup_week)} · Toilet Bowl")
+                            _next_nm = "Next game: "
+                            if _enter_nm:
+                                _next_nm += f"Losers Round {int(_enter_nm)}"
+                            if _enter_week_nm:
+                                _next_nm += (
+                                    f"{', ' if _enter_nm else ''}"
+                                    f"Week {_enter_week_nm}")
+                            _nomatch_pre = _nm_line(_next_nm + ".")
+                            _feed_nm = _plan_nm.get("feeding_match")
+                            if _feed_nm:
+                                _fpair_nm = {
+                                    str(_feed_nm.get("t1")),
+                                    str(_feed_nm.get("t2")),
+                                }
+                                _feed_mu_nm = next(
+                                    (m for m in _dash_matchups
+                                     if {str((m.get("left") or {}).get("roster_id", "")),
+                                         str((m.get("right") or {}).get("roster_id", ""))}
+                                     == _fpair_nm),
+                                    None,
+                                )
+                                if _feed_mu_nm is not None:
+                                    _nomatch_slide = _render_dash_slide(
+                                        _feed_mu_nm)
+                    elif _state_nm == "eliminated":
+                        # The final game really happened: render it as
+                        # the compact slide it was. Your Recap (the
+                        # personal Season in Review card on this
+                        # dashboard) opens at elimination; the league
+                        # Season Recap stays locked until the
+                        # Championship is final.
+                        for _w_nm in range(int(last_final_week or 0), 0, -1):
+                            _found_nm = None
+                            for _m_nm in (
+                                    matchups_by_week.get(_w_nm, [])
+                                    or matchups_by_week.get(str(_w_nm), [])
+                                    or []):
+                                if _dash_vid in (
+                                        str((_m_nm.get("left") or {}).get("roster_id", "")),
+                                        str((_m_nm.get("right") or {}).get("roster_id", ""))):
+                                    _found_nm = _m_nm
+                                    break
+                            if _found_nm is not None:
+                                _nomatch_slide = _render_dash_slide_week(
+                                    _found_nm, _w_nm)
+                                break
+                        _nomatch_title = "Your Recap"
+                        _nomatch_subtitle = f"Week {int(matchup_week)}"
+                        if _plan_nm.get("last_round_label"):
+                            _nomatch_subtitle += (
+                                f" · {_plan_nm['last_round_label']} · Final")
+                        _nomatch_link_text = "View recap"
+                        _nomatch_href = "#dash-sec-season-review"
+                        _nomatch_extra = (
+                            _nm_line(
+                                "Your Recap is ready. It only covers "
+                                "your team, so it opens the moment you "
+                                "are eliminated.")
+                            + '<div class="os-matchup-next">'
+                            '<a class="os-section-link" '
+                            'href="#dash-sec-season-review">'
+                            "View Your Recap &rarr;</a></div>"
+                            + _nm_line(
+                                "League Season Recap unlocks after "
+                                "the Championship.", locked=True)
+                            + _nm_tracker_line()
+                        )
+                    elif _state_nm == "season_over":
+                        _nomatch_title = "Season Recap"
+                        _nomatch_subtitle = (
+                            f"Week {int(matchup_week)} · Final")
+                        _nomatch_link_text = "View recap"
+                        try:
+                            _nomatch_href = url_for(
+                                "league_pages.page_history",
+                                platform=platform, season=season,
+                                league_id=str(league_id),
+                            )
+                        except Exception:
+                            _nomatch_href = ""
+                        _place_nm = {
+                            "champion": "Champion",
+                            "runner_up": "Runner-Up",
+                            "toilet_champion": "Toilet Bowl Champion",
+                        }.get(_plan_nm.get("placement") or "")
+                        if _place_nm:
+                            _nomatch_extra = _nm_line(_place_nm)
+                        _nomatch_extra += _nm_line(
+                            "The Championship is final, so the full "
+                            "league recap is live now.")
+                        _nomatch_extra += _nm_tracker_line()
+            elif _dash_matchups:
+                # Regular-season bye (odd-team league): other games
+                # exist this week, the viewer simply has none. The
+                # rest of the card is next week only.
+                _nomatch_plan = {"state": "regular_bye"}
+                _nomatch_title = "On Bye"
+                _nomatch_subtitle = (
+                    f"Week {int(matchup_week)} · Odd-team league")
+                _nomatch_link_text = "View schedule"
+                _next_week_nm = int(matchup_week) + 1
+                _next_mu_nm = None
+                for _m_nm in (
+                        matchups_by_week.get(_next_week_nm, [])
+                        or matchups_by_week.get(str(_next_week_nm), [])
+                        or []):
+                    if _dash_vid in (
+                            str((_m_nm.get("left") or {}).get("roster_id", "")),
+                            str((_m_nm.get("right") or {}).get("roster_id", ""))):
+                        _next_mu_nm = _m_nm
+                        break
+                if _next_mu_nm is not None:
+                    _nomatch_slide = _render_dash_slide_week(
+                        _next_mu_nm, _next_week_nm)
+                    _nomatch_pre = _nm_line(
+                        f"Next up · Week {_next_week_nm}")
+                else:
+                    _nomatch_pre = _nm_line(
+                        "Next opponent not posted yet.")
+        except Exception:
+            logger.debug("dashboard no-matchup state failed", exc_info=True)
+            _nomatch_plan = None
+            _nomatch_slide = ""
+            _nomatch_pre = ""
+            _nomatch_extra = ""
 
     # League Awards: all-time history across seasons; fall back to the
     # single-season card if the all-time computation has nothing (or fails).
@@ -1025,7 +1440,16 @@ def build_dashboard_body(ctx: dict, defer_injury: bool = False) -> str:
 
     # ---- Matchup preview card (dashboard redesign) ----
     _matchup_preview_html = ""
-    if _dash_preview_slide:
+    if _nomatch_plan is not None:
+        _matchup_preview_html = render_no_matchup_card(
+            title=_nomatch_title,
+            subtitle=_nomatch_subtitle,
+            body_html=_nomatch_pre + _nomatch_slide,
+            extra_html=_nomatch_extra,
+            href=_nomatch_href,
+            link_text=_nomatch_link_text,
+        )
+    elif _dash_preview_slide and not _dash_hide_matchup_card:
         _mp_href = ""
         try:
             _mp_href = url_for(
@@ -1940,7 +2364,7 @@ def build_dashboard_body(ctx: dict, defer_injury: bool = False) -> str:
     # once the section fills. Front Office has no real count to show
     # (its card is a generate prompt), so its chip carries none.
     _jump_chips = []
-    if _dash_preview_slide:
+    if _matchup_preview_html:
         _jump_chips.append(("Matchup", "dash-sec-matchup", None))
     _jump_chips.append(("Next Steps", "os-jump-actions", None))
     if _tools_html:

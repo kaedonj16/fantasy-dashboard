@@ -11973,6 +11973,11 @@ select:focus {
     color: var(--text);
 }
 
+.os-matchup-next-locked {
+    font-weight: 500;
+    color: var(--text-muted);
+}
+
 /* One spacing rhythm for every hub panel stack (in-season + offseason):
    the layout/column flex gap is the ONLY space between panels. Each
    panel family used to add its own bottom margin on top of the gap
