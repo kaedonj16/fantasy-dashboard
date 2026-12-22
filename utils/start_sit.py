@@ -756,6 +756,119 @@ def feed_priced_replacement(proj_pts, lead_proj_pts, lead_season_ppg):
     return proj >= PROJ_CAP_RATIO * lead_ppg
 
 
+#: Fill-in floor (Kaedon, 2026-12-21): the minimum touches (carries +
+#: targets) over his own prior 3 PLAYED games for a team's RB room to
+#: have a touch lead at all. Below it the room has no established
+#: lead, so nobody in it is a fill-in.
+RB_TOUCH_LEAD_MIN_TOUCHES = 20.0
+#: Played games in the touch-lead window. The window is the PLAYER's
+#: own last played games, not his team's last games: a lead who has
+#: been out for weeks is still the lead on the strength of his last
+#: 3 appearances, which is the world his backup steps into when the
+#: lead is ruled out. (The team-games reading forgets a multi-week
+#: absence after ~2 missed games — the case stops firing — and
+#: graded clearly worse in the backtest below.)
+RB_TOUCH_LEAD_WINDOW = 3
+
+
+def rb_touch_lead_pid(usage_by_pid, window: int = RB_TOUCH_LEAD_WINDOW):
+    """The touch lead of one team's RB room, or None.
+
+    ``usage_by_pid`` maps each RB in the room to his chronological
+    per-played-week usage values (for RBs the rating's usage metric
+    is carries + targets — see :func:`usage_value_from_stats`). The
+    lead is the back with the most touches summed over his OWN last
+    ``window`` played games; ties break on player id so the answer
+    is deterministic. No lead exists — and None is returned — when
+    the room's best total is under
+    :data:`RB_TOUCH_LEAD_MIN_TOUCHES`: a room with no established
+    lead has no fill-ins either. Derived alongside the other rating
+    inputs in
+    ``data_building.start_score_bundle.derive_start_sit_inputs`` and
+    carried on each non-lead RB's bundle / derivation entry as
+    ``rb_touch_lead_pid``.
+    """
+    best_pid = None
+    best_total = None
+    for pid, usage in (usage_by_pid or {}).items():
+        vals = []
+        for u in (usage or []):
+            if u is None:
+                continue
+            try:
+                vals.append(float(u))
+            except (TypeError, ValueError):
+                continue
+        if not vals:
+            continue
+        total = sum(vals[-window:]) if window and window > 0 else sum(vals)
+        if (best_total is None or total > best_total
+                or (total == best_total and str(pid) < str(best_pid))):
+            best_pid, best_total = str(pid), total
+    if best_total is None or best_total < RB_TOUCH_LEAD_MIN_TOUCHES:
+        return None
+    return best_pid
+
+
+def rb_fillin_floor(score, proj_pts, *, touch_lead_pid=None,
+                    lead_status=None, lead_proj_pts=None):
+    """Floor a fill-in RB's start score at his own projection.
+
+    A FILL-IN is a playing RB whose room's touch lead (see
+    :func:`rb_touch_lead_pid`) is not playing this week: the lead is
+    pool-excluded by status (IR / Out / PUP / NFI — see
+    :func:`start_sit_pool_excluded`), or the projection feed carries
+    NO line at all for him (``lead_proj_pts`` None or non-positive —
+    the feed has already moved the role, the same signal
+    :func:`feed_priced_replacement` reads). A lead who is merely
+    Questionable WITH a line keeps the handcuff world: no floor.
+
+    The failure this guards against is the rating's own adjustments
+    judging a fill-in off his backup history: his form, bust rate,
+    usage trend and role confidence are all read off cameo weeks, so
+    the stack drags him below the projection the feed set for the
+    role he is actually stepping into — undoing information the
+    projection already had (Week 15, 2026: Sean Tucker, priced 13.7
+    with Bucky Irving out, scored 11.70 and sat RB25 on the Sunday
+    board; he finished RB6). The floor is deliberately the weakest
+    medicine that fixes it: the score becomes
+    ``max(score, proj_pts)`` — downward net adjustments are
+    neutralized, any upward adjustment stands, and the rule can
+    never move a player down or add information of its own.
+
+    Backtest (2026-12-21, Weeks 6-15, posted-board pools): RB tier
+    pairwise 69.5 vs the board's 68.7 and the raw projection sort's
+    69.4; on the 17 dragged fill-in cases the floored score's
+    projection error equalled the raw projection's exactly (MAE
+    4.98, vs the board score's 5.80). Collateral was asserted zero:
+    QB / WR / TE rows are numerically identical, because the marker
+    is only ever derived for RB rooms.
+
+    Callers pass the player's RAW projection (the bundle's
+    ``proj_pts``, before the cap / return / lead adjustments) — the
+    line the board displays and the backtest floored at. Missing
+    decision inputs fail closed: no touch lead, no floor.
+    """
+    if not touch_lead_pid:
+        return score
+    if not start_sit_pool_excluded(lead_status):
+        # The lead carries a line this week: he is playing, or at
+        # worst a game-time decision the feed still prices — either
+        # way this is the handcuff world, not the fill-in one. Only
+        # a lead with NO line at all counts as out alongside the
+        # pool-excluded statuses above.
+        if lead_proj_pts is not None:
+            try:
+                if float(lead_proj_pts) > 0:
+                    return score
+            except (TypeError, ValueError):
+                return score
+    try:
+        return max(float(score or 0), float(proj_pts or 0))
+    except (TypeError, ValueError):
+        return score
+
+
 #: Projection sanity cap (Kaedon, 2026-11-20): when a player's
 #: expected points on his recent workload fall below this ratio of
 #: his projection, the projection is capped at exp / PROJ_CAP_RATIO
