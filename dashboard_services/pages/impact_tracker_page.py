@@ -150,8 +150,13 @@ def _empty_html(season):
 </div>"""
 
 
-def build_impact_tracker_body(season=None) -> str:
+def build_impact_tracker_body(season=None, preview=False) -> str:
     feed = _feed.load_feed()
+    if preview:
+        # Admin preview only: dummy events ride on top of the stored feed
+        # in memory. The stored feed is never mutated or written back.
+        from ..impact_tracker.preview_data import preview_feed
+        feed = preview_feed(feed)
     if not feed or not feed.get("events"):
         return _empty_html(season or "")
     season = season or feed.get("asof_season") or ""
@@ -168,6 +173,10 @@ def build_impact_tracker_body(season=None) -> str:
     </div>
   </div>
   <div class="card-body" style="padding-top:0;">
+    {('<div class="it-preview-banner">Admin preview: this page is not live. '
+      'The PREVIEW DUMMY cards at the top are invented test data, shown only '
+      'on this preview. The stored calls below them are the real feed.</div>')
+     if preview else ''}
     <p class="it-method">Each move is graded on role first, then on how that role
     translates into opportunity. A bad enough destination environment can start a Stock
     Down call on its own; a quarterback change ripples to his pass catchers and his lead
