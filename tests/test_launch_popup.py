@@ -217,16 +217,16 @@ def test_non_launch_top_entry_does_not_block_a_later_launch(notify):
 
 def test_win_pct_graph_is_the_only_launch_entry_and_it_is_timed():
     # The Win % Graph launch (2026-12-17) is the one live launch entry:
-    # top of the list, launch tier, and gated by a live_at on Sunday
-    # Dec 20, 2026 at 11:30 AM ET, before the 1 PM slate (the graph
-    # only exists once games start). Any future launch entry must be
-    # added deliberately, not by accident.
+    # launch tier, and gated by a live_at on Sunday Dec 20, 2026 at
+    # 11:30 AM ET, before the 1 PM slate (the graph only exists once
+    # games start). Any future launch entry must be added deliberately,
+    # not by accident. (Newer non-launch entries may sit above it: the
+    # list is newest-first, and only the launch tier drives the popup.)
     import dashboard_services.changelog as changelog_mod
     launches = [e for e in changelog_mod.CHANGELOG
                 if e.get("tier") == "launch"]
     assert len(launches) == 1
     entry = launches[0]
-    assert changelog_mod.CHANGELOG[0] == entry
     assert entry["date"] == "2026-12-20"
     assert entry["title"] == "Win % Graph is live"
     assert entry["live_at"] == "2026-12-20T11:30:00-05:00"

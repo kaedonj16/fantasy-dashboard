@@ -52056,6 +52056,33 @@ table.rz-bs-table tr[data-pid]:not([data-pid=""]) td.rz-bs-pname { cursor: point
     display: none;
 }
 
+/* Press-and-hold pause (2026-12-22): while the deck is held, every
+   piece of chrome fades out and stops taking taps; releasing fades it
+   back. The progress bars stay: they are the frozen clock itself. */
+.wrapped-overlay .wrapped-share,
+.wrapped-overlay .wrapped-link,
+.wrapped-overlay .wrapped-pause,
+.wrapped-overlay .wrapped-close,
+.wrapped-overlay .wrapped-hint,
+.wrapped-overlay .wrapped-scope {
+    transition: opacity .3s ease;
+}
+
+.wrapped-overlay.wrapped-hold .wrapped-share,
+.wrapped-overlay.wrapped-hold .wrapped-link,
+.wrapped-overlay.wrapped-hold .wrapped-pause,
+.wrapped-overlay.wrapped-hold .wrapped-close,
+.wrapped-overlay.wrapped-hold .wrapped-hint,
+.wrapped-overlay.wrapped-hold .wrapped-scope {
+    opacity: 0;
+    pointer-events: none;
+}
+
+.wrapped-overlay.wrapped-hold {
+    -webkit-touch-callout: none;
+    user-select: none;
+}
+
 @keyframes wrapFade {
     from {
         opacity: 0;
@@ -69214,6 +69241,50 @@ html.br-scroll-locked {
     letter-spacing: .12em;
     text-transform: uppercase;
     opacity: .7;
+}
+
+/* My Season postseason recap slide: one shared row template, label
+   left, big count-up number right (same type pairing as .tw-count). */
+.tw-psrows {
+    display: flex;
+    flex-direction: column;
+    margin-top: 3cqw;
+}
+
+.tw-psrow {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 3cqw;
+    padding: 2.2cqw 0;
+    border-bottom: 1.5px solid rgba(127, 140, 160, .35);
+}
+
+.tw-psrow:last-child {
+    border-bottom: none;
+}
+
+.tw-ps-label {
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: clamp(10px, 2.8cqw, 12px);
+    font-weight: 600;
+    letter-spacing: .12em;
+    text-transform: uppercase;
+    opacity: .75;
+}
+
+.tw-ps-num {
+    font-family: "Anton", sans-serif;
+    font-weight: 400;
+    font-size: clamp(26px, 8cqw, 36px);
+    line-height: 1;
+    white-space: nowrap;
+}
+
+.tw-ps-num .tw-ps-suffix {
+    font-size: .5em;
+    opacity: .65;
+    margin-left: 1.2cqw;
 }
 
 .tw-body-playoffs .tw-sec { margin-top: 2.6cqw; }

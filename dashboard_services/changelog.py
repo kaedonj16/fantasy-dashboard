@@ -66,6 +66,13 @@ and the tier decides how loudly it ships.
 
 CHANGELOG = [
     {
+        "date": "2026-12-22",
+        "tag": "feature",
+        "title": "Wrapped hold-to-pause, postseason recap",
+        "text": "Wrapped slides now run 7 seconds each, with extra time when a bracket animation needs it, the bracket replays when you come back to it, and press-and-hold pauses any deck while the buttons fade away. My Season Wrapped also ends with your real postseason recount: playoffs, semifinals, championship games, and titles across your leagues.",
+        "link": "/portfolio"
+    },
+    {
         "date": "2026-12-20",
         "tag": "feature",
         "tier": "launch",
