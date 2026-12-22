@@ -248,3 +248,146 @@ def test_waiver_impact_line_credits_the_adding_team(monkeypatch):
             body = recap_page.build_recap_body(ctx, selected_week=13)
     assert "Waiver add" in body
     assert "Started &middot; scored 21.5" in body
+
+
+# ── League / My Team toggle ─────────────────────────────────────────────
+# The toggle and the personal view are viewer-build content only: the
+# generic cached body carries an empty slot plus the section-API URL,
+# never the control or any personal cut. The view itself is the
+# viewer's own matchup / lineup review / team context, from the same
+# data the league view renders.
+
+_EMPTY_EFF = {"by_rid": {}, "state": "complete",
+              "completed_weeks": [], "incomplete": {}}
+
+
+def _viewer_body(ctx, week, rid, monkeypatch, bracket=None, eff=None):
+    if bracket is not None:
+        def _get(platform, league_id, bracket_type, season=None):
+            return bracket if bracket_type == "winners" else []
+        monkeypatch.setattr(H, "get_bracket", _get)
+    monkeypatch.setattr(app_module, "has_premium_for_viewer",
+                        lambda *a, **k: False)
+    snap = {"viewer_roster_id": rid} if rid else {}
+    with mock.patch(
+            "dashboard_services.season_efficiency."
+            "compute_league_season_efficiency",
+            return_value=eff if eff is not None else _EMPTY_EFF):
+        with app_module.app.test_request_context("/"):
+            return recap_page.build_recap_body(
+                ctx, selected_week=week, viewer_snapshot=snap,
+                defer_activity=True)
+
+
+def _myteam(body):
+    if "<!--recap-myteam-start-->" not in body:
+        return ""
+    return body.split("<!--recap-myteam-start-->", 1)[1].split(
+        "<!--recap-myteam-end-->", 1)[0]
+
+
+def _set_lineup(ctx, week, rid, starters, bench):
+    for m in ctx["matchups_by_week"][week]:
+        for side in (m["left"], m["right"]):
+            if side["roster_id"] == str(rid):
+                side["starters"] = starters
+                side["bench"] = bench
+                return
+    raise AssertionError(f"no side for rid {rid} in week {week}")
+
+
+def _p(pid, name, pos, pts, nfl="KC"):
+    return {"pid": pid, "name": name, "pos": pos, "nfl": nfl, "pts": pts}
+
+
+def test_myteam_toggle_and_view_only_in_viewer_build(monkeypatch):
+    generic = _body(_ctx(), 13, monkeypatch)
+    # Generic (cached) body: no toggle, no personal view — just the
+    # slot and the per-viewer API the client fills it from. (The client
+    # script legitimately names the classes as selectors; the rendered
+    # markup must not carry them.)
+    assert 'class="recap-view-toggle"' not in generic
+    assert 'class="recap-view recap-view-myteam"' not in generic
+    assert "data-recap-myteam-slot" in generic
+    assert "/api/recap-my-team" in generic
+    # League default is unchanged.
+    assert "recap-scoreboard-section" in generic
+
+    body = _viewer_body(_ctx(), 13, "3", monkeypatch)
+    hero = body.split('class="recap-hero"')[1].split("</header>")[0]
+    assert "recap-view-toggle" in hero
+    assert 'data-recap-view="league"' in hero
+    assert 'data-recap-view="mine"' in hero
+    view = _myteam(body)
+    assert view
+    assert 'data-hero-eyebrow="My Team"' in view
+    assert "Your Matchup" in view
+    assert "Charlie" in view
+
+    # No viewer team, no toggle and no view.
+    anon = _viewer_body(_ctx(), 13, None, monkeypatch)
+    assert 'class="recap-view-toggle"' not in anon
+    assert not _myteam(anon)
+    stranger = _viewer_body(_ctx(), 13, "99", monkeypatch)
+    assert 'class="recap-view-toggle"' not in stranger
+    assert not _myteam(stranger)
+
+
+def test_myteam_view_is_the_viewers_own_cut(monkeypatch):
+    ctx = _ctx()
+    _set_lineup(ctx, 13, 3,
+                starters=[_p("c1", "Charlie QB", "QB", 20.0),
+                          _p("c2", "Charlie RB", "RB", 10.0),
+                          _p("c3", "Charlie WR", "WR", 12.0),
+                          _p("c4", "Charlie Flex", "RB", 8.0)],
+                bench=[_p("c9", "Charlie Gem", "WR", 25.0),
+                       _p("c8", "Charlie Bench RB", "RB", 4.0)])
+    _set_lineup(ctx, 13, 4,
+                starters=[_p("d1", "Delta QB", "QB", 18.0),
+                          _p("d2", "Delta RB", "RB", 9.0),
+                          _p("d3", "Delta WR", "WR", 11.0),
+                          _p("d4", "Delta Flex", "RB", 7.0)],
+                bench=[_p("d9", "Delta Gem", "WR", 22.0)])
+    eff = {"by_rid": {"3": {"weeks": [{"week": 13, "eff": 80.0,
+                                       "actual": 120.0, "optimal": 150.0}]}},
+           "state": "complete", "completed_weeks": [], "incomplete": {}}
+    view = _myteam(_viewer_body(ctx, 13, "3", monkeypatch, eff=eff))
+    # Your lineup: started vs optimal from the efficiency row.
+    assert "Your Lineup Review" in view
+    assert "120.0 / 150.0 possible" in view
+    # Your bench gem and your missed opportunity (the gem should have
+    # started over the flex).
+    assert "Charlie Gem" in view
+    assert "Missed Opportunity" in view
+    assert "Charlie Flex" in view
+    # Your team context: standing and points for.
+    assert "Your Team" in view
+    assert "Points for" in view
+    # Another team's personal cut never leaks into your view.
+    assert "Delta Gem" not in view
+
+    other = _myteam(_viewer_body(ctx, 13, "4", monkeypatch, eff=eff))
+    assert "Delta Gem" in other
+    assert "Charlie Gem" not in other
+
+
+def test_myteam_playoff_headline_and_status(monkeypatch):
+    ctx = _ctx(with_playoffs=True)
+    bracket = _bracket(decided=True)
+    view = _myteam(_viewer_body(ctx, 14, "3", monkeypatch,
+                                bracket=bracket))
+    # Charlie won his quarterfinal: the personal headline advances him,
+    # off the decided bracket games only.
+    assert 'data-hero-eyebrow="Playoffs · My Team"' in view
+    assert "You move on to the semifinals" in view
+    assert "Your Matchup" in view
+    assert "Foxtrot" in view
+    # His settled status pill rides along (round 1 player, not out).
+    assert "rc-status--in" in view
+
+    loser = _myteam(_viewer_body(ctx, 14, "6", monkeypatch,
+                                 bracket=bracket))
+    # Foxtrot lost: no advancement claim, and the settled Out status.
+    assert "You lose to Charlie" in loser
+    assert "move on" not in loser.split('data-hero-headline="')[1].split('"')[0]
+    assert "rc-status--out" in loser
