@@ -170,6 +170,22 @@ def test_chooser_css_shared_and_no_banned_radius():
     assert "var(--radius" in block
 
 
+def test_chooser_overlay_never_in_nav_flow():
+    # Kaedon (2026-12-21): the inline chooser widened the whole Weekly
+    # dropdown and shifted it. The popover/sheet variants must be
+    # absolutely positioned overlays anchored to the toggle row, inset
+    # to their container's width, and nothing in the chooser block may
+    # force a minimum width on the menu.
+    css = (ROOT / "static" / "dashboard.css").read_text(encoding="utf-8")
+    block = css[css.index(".ap-chooser-anchor {"):css.index("button.br-sheet-link {")]
+    assert "min-width" not in block
+    overlay = block[block.index(".ap-chooser-popover,"):]
+    assert "position: absolute" in overlay
+    assert "left: 8px" in overlay and "right: 8px" in overlay
+    anchor = block[:block.index(".ap-chooser {")]
+    assert "position: relative" in anchor and "display: block" in anchor
+
+
 # ── Nav matrix (desktop dropdown + phone sheet) ──────────────────────
 
 @pytest.fixture()
@@ -219,6 +235,13 @@ def test_nav_pro_sleeper_two_leagues_gets_chooser(nav_env, monkeypatch):
     assert "Autopilot is ESPN only" in menu
     assert "data-ap-chooser-select" in menu
     assert "showPaywall('autopilot')" not in menu
+    # The toggle and chooser share one anchor span, and the chooser is
+    # the overlay variant: it floats over the items below the row
+    # instead of sitting in the menu's flow.
+    assert "ap-chooser-anchor" in menu
+    assert "ap-chooser-popover" in menu
+    assert menu.index("ap-chooser-anchor") < menu.index("data-ap-chooser-toggle")
+    assert menu.index("data-ap-chooser-toggle") < menu.index("ap-chooser-popover")
     # Same slot and size as before: after Lineup Lab, before Opponent Scout.
     assert menu.index("Lineup Lab") < menu.index("Autopilot") < menu.index("Opponent Scout")
 
@@ -287,6 +310,10 @@ def test_sheet_pro_sleeper_two_leagues_gets_chooser(nav_env, monkeypatch):
     panel = _sheet_panel(nav_env)
     assert "data-ap-chooser-toggle" in panel
     assert "data-ap-chooser-select" in panel
+    # Same overlay principle as the desktop menu: anchor span plus the
+    # sheet overlay variant, never an in-flow block in the panel.
+    assert "ap-chooser-anchor" in panel
+    assert "ap-chooser-sheet" in panel
     assert "showPaywall('autopilot')" not in panel
     assert panel.index("Lineup Lab") < panel.index("Autopilot") < panel.index("Opponent Scout")
 
