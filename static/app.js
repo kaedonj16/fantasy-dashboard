@@ -11548,7 +11548,23 @@ window.brRestoreCarouselView = function (root, views) {
     }
     if (target < 0) target = Math.min(v.idx || 0, slides.length - 1);
     if (target >= 0 && slides[target]) {
+      // Instant restore (Kaedon 2026-12-21): the track's CSS sets
+      // scroll-behavior: smooth, so a plain scrollLeft assignment
+      // ANIMATES from slide 0 through every intermediate slide on
+      // every repaint -- the hub visibly scrolls through the carousel
+      // on each poll, and the Win % Graph's close-on-scroll listener
+      // reads an early slide as nearest mid-animation and closes a
+      // graph that was just transplanted onto a later slide. Same
+      // pattern as the ScoreZone strip restore: suppress smooth for
+      // this one jump, land, put the behavior back. The timestamp
+      // flags the jump so closeGraphsOffSlide can ignore the scroll
+      // event it fires (belt-and-braces).
+      var prevBehavior = track.style.scrollBehavior;
+      track.style.scrollBehavior = 'auto';
+      track.__brCarouselRestoredAt = Date.now();
       track.scrollLeft = slides[target].offsetLeft;
+      void track.offsetWidth; // force reflow: the jump lands now
+      track.style.scrollBehavior = prevBehavior;
     }
     syncCarouselDots(card);
   });
@@ -44013,6 +44029,11 @@ window.brWinGraph = (function () {
   // a partial swipe that snaps back to the same slide never crosses
   // it, so the graph only closes once another slide is the nearest.
   function closeGraphsOffSlide(track) {
+    // A carousel-view restore (hub repaint) just jumped this track
+    // straight to the slide the user was already viewing: the scroll
+    // it fires is the repaint landing, not the user swiping away, so
+    // it must never close a graph (Kaedon 2026-12-21).
+    if (track.__brCarouselRestoredAt && Date.now() - track.__brCarouselRestoredAt < 600) return;
     var slides = track.querySelectorAll('.m-slide');
     if (!slides.length) return;
     var idx = 0, best = Infinity;

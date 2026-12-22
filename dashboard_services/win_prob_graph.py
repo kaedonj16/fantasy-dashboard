@@ -73,6 +73,12 @@ WINDOWS_SAT = ["Pregame", "Thu night", "Saturday", "Sun 1 PM", "Sun 4 PM", "Sun 
 KEY_MIN_SWING = 0.05
 KEY_CAP = 8
 
+# A regulation NFL game's typical wall-clock length. Used ONLY as the
+# live-span fallback when a current-window game's clock cannot be read
+# (see the live span extension in build_series): it places points on
+# the axis, it never feeds a probability or a score.
+LIVE_GAME_WALL_SECONDS = 3.25 * 3600.0
+
 
 def window_for_ts(ts: Any, has_sat: bool = False) -> Optional[int]:
     """Axis window for a play observed at epoch ``ts`` (ET rules).
@@ -637,6 +643,48 @@ def build_series(
         ts = float(slot["ts"])
         lo, hi = spans.get(w, (ts, ts))
         spans[w] = (min(lo, ts), max(hi, ts))
+
+    if live_clip:
+        # Live span extension (Kaedon 2026-12-21): a span built only
+        # from captured plays puts the newest play of the CURRENT
+        # window at fx = 1.0 -- the window's right edge -- no matter
+        # how much of its game is left. In the last window (Mon night,
+        # no next window to stand empty) that edge IS the axis max:
+        # the point's dot clipped half off the board, the window read
+        # as finished from its first play, and the span re-stretched
+        # on every poll as the max ts grew. Extend the current
+        # window's hi out to its games' expected end instead: a game
+        # whose latest captured play still has a fraction of its clock
+        # left scales the captured span out by that fraction (a
+        # mid-Q3 Monday point then sits ~60% across the window, where
+        # the game clock says it is); a game with no readable clock
+        # falls back to a regulation game's wall length from its first
+        # play. Final series are untouched: their terminal point
+        # belongs at the right edge.
+        cur_w = window_for_ts(now_ts, has_sat)
+        if cur_w is not None and cur_w in spans:
+            lo, hi = spans[cur_w]
+            last_slot: Dict[str, dict] = {}
+            for slot in placed:
+                if slot["window"] != cur_w:
+                    continue
+                gid = slot["game_id"]
+                if gid not in last_slot or float(slot["ts"]) > float(
+                    last_slot[gid]["ts"]
+                ):
+                    last_slot[gid] = slot
+            ext = hi
+            for gid, slot in last_slot.items():
+                frac = game_frac_remaining(slot.get("quarter"), slot.get("clock"))
+                if frac is not None and 0.0 < frac < 1.0 and hi > lo:
+                    ext = max(ext, lo + (hi - lo) / (1.0 - frac))
+                else:
+                    ext = max(
+                        ext,
+                        float(first_ts.get(gid, lo)) + LIVE_GAME_WALL_SECONDS,
+                    )
+            if ext > hi:
+                spans[cur_w] = (lo, ext)
 
     # Each placed play's axis x, computed once: an injury step emitted
     # just before a play clamps into the sweep interval ending at this
