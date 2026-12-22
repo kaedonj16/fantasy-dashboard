@@ -300,12 +300,20 @@ class TestProspectTag:
     @pytest.mark.parametrize("score,label", [
         (99.9, "Elite Prospect"),
         (94.0, "Elite Prospect"),      # top edge of the elite band
-        (93.99, "Great Prospect"),
+        # Bands read off the displayed (one-decimal) grade, so a raw
+        # score that prints as the next band's floor bands there:
+        # 93.99 prints 94.0, 89.99 prints 90.0, 79.99 prints 80.0.
+        (93.99, "Elite Prospect"),
+        (93.94, "Great Prospect"),     # prints 93.9
         (90.0, "Great Prospect"),      # top edge of the great band
-        (89.99, "Good Prospect"),
+        (89.99, "Great Prospect"),
+        (89.94, "Good Prospect"),      # prints 89.9
         (80.0, "Good Prospect"),       # top edge of the good band
-        (79.99, "Average Prospect"),
+        (79.99, "Good Prospect"),
+        (79.94, "Average Prospect"),   # prints 79.9
         (70.0, "Average Prospect"),    # top edge of the average band
+        (69.96, "Average Prospect"),   # prints 70.0
+        (69.94, "Day 3"),              # prints 69.9
         (69.9, "Day 3"),
         (12.0, "Day 3"),
     ])
