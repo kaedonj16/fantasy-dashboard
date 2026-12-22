@@ -209,6 +209,52 @@ def _best_single_swap(team, slots):
     return best
 
 
+def _paired_out(primary_in, optimal, actual_ids, rotation_out,
+                positions, slots):
+    """The starter the headline pair names as displaced by primary_in.
+
+    The pair must be a move that could actually happen: prefer the
+    outgoing starter who held the very slot primary_in fills in the
+    optimal lineup, then a starter whose own slot primary_in is
+    eligible for, then a starter eligible for primary_in's new slot,
+    and only then the lowest-scoring outgoing starter (the old
+    unconditional rule). That old rule printed illegal pairs
+    (Blackedraw Week 15, 2026: bench QB Caleb Williams headlined as
+    replacing WR Drake London -- a QB cannot take a WR/FLEX slot in a
+    1QB league; Williams' real counterpart was the starting QB).
+    """
+    fallback = min(rotation_out, key=lambda p: float(p["pts"]))
+    try:
+        from utils.lineups import assign_fixed_lineup
+        opt_slots = list(optimal.get("slots") or [])
+        assignment = list(optimal.get("assignment") or [])
+        in_pid = str(primary_in.get("pid") or "")
+        if in_pid not in assignment or not opt_slots:
+            return fallback
+        opt_slot = opt_slots[assignment.index(in_pid)]
+        actual = assign_fixed_lineup(actual_ids, positions, slots) or []
+        act_slot = {str(pid): opt_slots[i]
+                    for i, pid in enumerate(actual)
+                    if pid and i < len(opt_slots)}
+        in_pos = str(primary_in.get("pos") or "")
+
+        def rank(p):
+            a = act_slot.get(str(p.get("pid") or ""))
+            if a is not None and a == opt_slot:
+                r = 0
+            elif a is not None and _eligible(a, in_pos):
+                r = 1
+            elif _eligible(opt_slot, str(p.get("pos") or "")):
+                r = 2
+            else:
+                r = 3
+            return (r, float(p["pts"]))
+
+        return min(rotation_out, key=rank)
+    except Exception:
+        return fallback
+
+
 def _optimal_rotation(team, slots):
     """The team's exact optimal lineup change, or None when the optimizer
     cannot produce a complete legal lineup from the scored pool."""
@@ -248,7 +294,8 @@ def _optimal_rotation(team, slots):
         return None
     primary_in = max(rotation_in, key=lambda p: float(p["pts"]))
     if rotation_out:
-        primary_out = min(rotation_out, key=lambda p: float(p["pts"]))
+        primary_out = _paired_out(primary_in, optimal, actual_ids,
+                                  rotation_out, positions, slots)
     else:
         # A bench player filled a slot nobody scored in: there is no
         # displaced starter, so the pair reads as the empty slot itself.

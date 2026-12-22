@@ -1293,14 +1293,12 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
             capped_ctx["df_weekly"], division_by_rid, bool(division_info),
             median_match=_recap_median_match)
 
-    standings_rows_data = _standings_rows(historical_ctx)
-    _record_by_rid = {s["rid"]: s["record"] for s in standings_rows_data}
-
     # ── Playoff bracket, from the bracket-set week on: the site's own
     # bracket for the section above Standings & Power Rankings, and the
     # playoff field for the Power Rankings cut line below. The platform
     # bracket is the verified format: no bracket, no section, no cut,
-    # and the page behaves exactly as before.
+    # and the page behaves exactly as before. Fetched before the
+    # standings rows because the standings freeze below reads the field.
     _bracket_html = ""
     _playoff_field: set = set()
     if not preview_mode and selected_week >= playoff_start - 1:
@@ -1312,6 +1310,26 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
             _playoff_field = _bracket_data.get("field") or set()
         except Exception:
             _bracket_html, _playoff_field = "", set()
+
+    # ── Playoff weeks: the standings table is the FINAL regular-season
+    # table. Playoff games (and the meaningless bye-week matchups
+    # Sleeper schedules for bye teams) must not move a record or a
+    # points-for total once the regular season is over -- Kaedon's
+    # Week 15 recap showed reg season warriors at 10-5 and I love Riley
+    # at 11-4 off their Week 15 playoff/bye games. With a verified
+    # field, standings rows are built from the frame capped at the
+    # last regular-season week; no field, no freeze (fail-closed, the
+    # same rule the Power Rankings cut line follows). The frozen rows
+    # also feed the scoreboard records and the AI team context, which
+    # is what those surfaces should show in the playoffs: the record
+    # each team carried in.
+    _frozen_final = bool(_playoff_field) and selected_week >= playoff_start
+    _standings_ctx = historical_ctx
+    if _frozen_final:
+        _standings_ctx = build_standings_as_of_week(
+            recap_ctx, playoff_start - 1, include_team_stats=False)
+    standings_rows_data = _standings_rows(_standings_ctx)
+    _record_by_rid = {s["rid"]: s["record"] for s in standings_rows_data}
 
     badge_map = _matchup_badges(matchups)
     # Game of the Week: the pre-week AI pick cached for this target week gets a
@@ -1461,6 +1479,12 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
         prior_ctx = build_standings_as_of_week(
             recap_ctx, selected_week - 1, include_team_stats=not _power_is_live)
         prior_standings = _standings_rows(prior_ctx)
+        if _frozen_final and playoff_start - 2 >= 1:
+            # Frozen table: movement is measured through the final
+            # regular-season week, so the baseline is the week before
+            # it, not the week before the playoff recap.
+            prior_standings = _standings_rows(build_standings_as_of_week(
+                recap_ctx, playoff_start - 2, include_team_stats=False))
         # Same split as the current week (like-for-like movement): when the
         # recap week is live, standings movement also baselines on the
         # blended list capped to last week; for a historical recap both
@@ -1476,8 +1500,15 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
         movement = (f'<span class="st-movement up">↑{move}</span>' if move and move > 0 else
                     f'<span class="st-movement down">↓{abs(move)}</span>' if move and move < 0 else
                     '<span class="st-movement flat">—</span>' if prior_standings else '')
+        # From the bracket-set week on, a team outside the verified
+        # field carries the same eliminated treatment the Power
+        # Rankings card already gives it (rc-power-out).
+        _out_cls = (" rc-power-out" if (_playoff_field
+                                        and selected_week >= playoff_start - 1
+                                        and s["rid"] not in _playoff_field)
+                    else "")
         return f"""
-<div class="st-row" data-rid="{s['rid']}">
+<div class="st-row{_out_cls}" data-rid="{s['rid']}">
   <div class="st-rank{lead}">{rank}</div>
   {ava_img(s["owner"], s["rid"], 28)}
   <div class="st-main">
@@ -1550,7 +1581,9 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
                               "<div class='pp-cut'>Playoff line</div>")
     power_html = f'<div class="card recap-rank-card" style="overflow:hidden"><div class="card-header"><h3>Power Rankings</h3>' \
                  f'<a href="/{_platform}/{_season}/{_league_id}/teams" style="font-size:13px;color:var(--accent)">View power rankings</a></div>{"".join(power_rows)}</div>'
-    standings_html = f'<section class="recap-section recap-changes"><div class="recap-section-heading"><h2>Standings &amp; Power Rankings</h2><small>Through Week {selected_week}</small></div><div class="recap-rank-grid">{standings_html}{power_html}</div></section>'
+    _through_label = (f"Through Week {selected_week} · Final standings"
+                      if _frozen_final else f"Through Week {selected_week}")
+    standings_html = f'<section class="recap-section recap-changes"><div class="recap-section-heading"><h2>Standings &amp; Power Rankings</h2><small>{_through_label}</small></div><div class="recap-rank-grid">{standings_html}{power_html}</div></section>'
 
     power_by_rid = {str(p.get("roster_id")): p for p in power_teams}
     recap_team_context = {}
