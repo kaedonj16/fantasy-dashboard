@@ -170,6 +170,15 @@ from typing import Dict, List, Optional, Tuple
 logger = logging.getLogger(__name__)
 
 ROS_POSITIONS = ("QB", "RB", "WR", "TE")
+# Defenses and kickers carry ROS pages of their own (Kaedon, 2026-12-22:
+# the public ROS link is shared in posts that tell readers to claim a
+# Week 17 defense, so a defense has to be viewable there). They are
+# ranked positionally by the same forward-projection PPG, but they
+# stay OUT of the Overall board and every VOR / replacement read: a
+# defense or kicker is a streaming slot, not a value-over-replacement
+# asset, and mixing them into the combined list would bury the skill
+# order under two unrelated scales.
+ROS_ALL_POSITIONS = ROS_POSITIONS + ("DEF", "K")
 ROS_END_WEEK = 17
 PLAYOFF_START_WEEK = 15
 STRETCH_END_WEEK = 14
@@ -419,6 +428,8 @@ ROS_MODEL_WEIGHTS = {
     "RB": {"ppg": 1.0},
     "WR": {"ppg": 1.0},
     "TE": {"ppg": 1.0},
+    "DEF": {"ppg": 1.0},
+    "K": {"ppg": 1.0},
 }
 # The schedule factor's z-score contribution is clipped to +/- this
 # before weighting (v3): the factor reads Weeks 15-17 opponents only
@@ -669,6 +680,14 @@ def passes_role_gate(position: str, *, is_team_top: bool,
     if is_team_top:
         return True
     pos = str(position or "").upper()
+    if pos in ("DEF", "K"):
+        # A defense is its team's unit by construction, and a kicker
+        # with real played games (the caller's floor) and a live
+        # projection series holds his team's job: a backup kicker
+        # carries neither. No volume line exists for either unit, so
+        # the played-games floor plus the projection series are the
+        # gate, the same evidence the streaming rankers read.
+        return True
     if pos == "RB":
         return touches_per_game is not None and touches_per_game >= RB_MIN_TOUCHES_PER_GAME
     if pos in ("WR", "TE"):
@@ -901,7 +920,7 @@ def compute_player_ros(position: str, *, played_games: int,
     and season.
     """
     pos = str(position or "").upper()
-    if pos not in ROS_POSITIONS or season_out:
+    if pos not in ROS_ALL_POSITIONS or season_out:
         return None
     if int(played_games or 0) < MIN_GAMES_PLAYED:
         return None
@@ -1534,7 +1553,10 @@ _ROS_LAST_GOOD: dict = {"key": None, "payload": None}
 # v5: the overall fill goes per-game too (2026-12-08): the All
 # view's VOR drops its games multiplier (ros_vor_per_game), so the
 # cached tier thresholds rebuild on the per-game scale.
-ROS_BUILD_VERSION = 5
+# v6: DEF / K join the payload for their own positional pages
+# (2026-12-22); the skill pools, the Overall fill and the tier
+# thresholds are unchanged.
+ROS_BUILD_VERSION = 6
 
 
 def _ros_disk_cache_path(season: int) -> str:
@@ -1879,7 +1901,7 @@ def _build_ros_map(season: int, start_week: int, updated: str) -> Optional[dict]
                 if yr != season or not _played:
                     continue  # usage / team points are this season's played weeks
                 pos = str(meta.get("pos") or meta.get("position") or "").upper()
-                if pos not in ROS_POSITIONS:
+                if pos not in ROS_ALL_POSITIONS:
                     continue
                 u = usage.setdefault(pid, {"touches": 0.0, "targets": 0.0,
                                            "pass_att": 0.0})
@@ -2055,7 +2077,7 @@ def _build_ros_map(season: int, start_week: int, updated: str) -> Optional[dict]
                 continue
             pid = str(pid)
             pos = str(meta.get("pos") or meta.get("position") or "").upper()
-            if pos not in ROS_POSITIONS:
+            if pos not in ROS_ALL_POSITIONS:
                 continue
             played = played_inputs.get(pid) or {}
             played_games = int(played.get("played_games") or 0)
@@ -2143,11 +2165,19 @@ def _build_ros_map(season: int, start_week: int, updated: str) -> Optional[dict]
             model_scores.update(ros_model_scores(_fac_pool, _pos))
         assign_ros_ranks(ros_by_pid, positions_by_pid,
                          model_scores=model_scores)
+        # Tier thresholds feed the Overall / skill surfaces only, so
+        # they are computed on the skill pool exactly as before DEF/K
+        # joined the payload: their totals sit on a different scale
+        # and would move breaks on boards they never appear on.
+        _skill_ros = {pid: f for pid, f in ros_by_pid.items()
+                      if positions_by_pid.get(pid) in ROS_POSITIONS}
+        _skill_pos = {pid: p for pid, p in positions_by_pid.items()
+                      if p in ROS_POSITIONS}
         return {
             "players": ros_by_pid,
             "window": {"start_week": start_week, "end_week": ROS_END_WEEK},
-            "tier_thresholds_ros": compute_ros_tier_thresholds(ros_by_pid, positions_by_pid),
-            "tier_thresholds_ros_vor": compute_ros_vor_tier_thresholds(ros_by_pid, positions_by_pid),
+            "tier_thresholds_ros": compute_ros_tier_thresholds(_skill_ros, _skill_pos),
+            "tier_thresholds_ros_vor": compute_ros_vor_tier_thresholds(_skill_ros, _skill_pos),
             "updated": updated,
         }
     except Exception:

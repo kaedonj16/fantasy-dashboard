@@ -836,6 +836,10 @@ def test_model_weights_are_the_locked_set():
         "RB": {"ppg": 1.0},
         "WR": {"ppg": 1.0},
         "TE": {"ppg": 1.0},
+        # DEF / K joined 2026-12-22 for their own positional pages,
+        # on the same per-game rule: PPG alone, nothing else scored.
+        "DEF": {"ppg": 1.0},
+        "K": {"ppg": 1.0},
     }
     for pos, weights in ROS_MODEL_WEIGHTS.items():
         assert sum(weights.values()) == pytest.approx(1.0), pos

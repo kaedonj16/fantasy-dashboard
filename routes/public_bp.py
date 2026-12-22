@@ -254,6 +254,8 @@ def sitemap_xml():
         ("/rankings/rest-of-season-rb", "0.8", "weekly"),
         ("/rankings/rest-of-season-wr", "0.8", "weekly"),
         ("/rankings/rest-of-season-te", "0.8", "weekly"),
+        ("/rankings/rest-of-season-def", "0.8", "weekly"),
+        ("/rankings/rest-of-season-k", "0.8", "weekly"),
         ("/prospects", "0.8", "weekly"),
         ("/metrics", "0.8", "weekly"),
         ("/compare", "0.7", "weekly"),

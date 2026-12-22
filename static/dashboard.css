@@ -43853,7 +43853,6 @@ button:disabled {
     border: 1px solid var(--border);
     border-radius: var(--radius);
     background: var(--card);
-    max-width: 78ch;
 }
 
 .rnk-analysis-details {
