@@ -1556,7 +1556,12 @@ _ROS_LAST_GOOD: dict = {"key": None, "payload": None}
 # v6: DEF / K join the payload for their own positional pages
 # (2026-12-22); the skill pools, the Overall fill and the tier
 # thresholds are unchanged.
-ROS_BUILD_VERSION = 6
+# v7: the build reads ros_identity_index (2026-12-22): kickers
+# normalize from the stored index's "PK" to "K" and defenses are
+# synthesized from the teams index, so the v6 payload's DEF/K
+# boards, which built empty against the stored index, rebuild
+# with their rows.
+ROS_BUILD_VERSION = 7
 
 
 def _ros_disk_cache_path(season: int) -> str:
@@ -1719,6 +1724,50 @@ def _files_signature(season: int, start_week: int) -> tuple:
     return tuple(parts)
 
 
+def ros_identity_index() -> Dict[str, dict]:
+    """The players index as the ROS build and pages read it.
+
+    Two identity gaps in the stored index kept the DEF / K boards
+    empty in production (Kaedon, 2026-12-22: both pages rendered
+    their not-available state on live data):
+
+    * Kickers are stored as ``pos="PK"`` (the index's long-standing
+      taxonomy; the rest of the site normalizes PK -> K at read time,
+      see dashboard_services/draft_sync). The stored entries are
+      preserved verbatim by the daily index merge, so the ROS read
+      normalizes here instead of rewriting the index.
+    * Team defenses have no index entry at all: Sleeper's players
+      payload carries no DEF records, so the merge never adds one.
+      A defense's identity is its team, so one entry per franchise
+      is synthesized from the teams index (pid = team abbreviation,
+      the same pid the stat and projection feeds use for defenses).
+
+    Returns a fresh dict; the stored index is never mutated.
+    """
+    from utils.utils import load_players_index
+
+    out: Dict[str, dict] = {}
+    for pid, meta in (load_players_index() or {}).items():
+        if not isinstance(meta, dict):
+            continue
+        entry = dict(meta)
+        if str(entry.get("pos") or entry.get("position") or "").upper() == "PK":
+            entry["pos"] = "K"
+        out[str(pid)] = entry
+    try:
+        from utils.data_cache import load_teams_index
+        from utils.nfl import canon_team, get_team_full_name
+
+        for abbr in (load_teams_index() or {}):
+            team = canon_team(abbr) or str(abbr or "").strip().upper()
+            if team and team not in out:
+                out[team] = {"name": get_team_full_name(team),
+                             "team": team, "pos": "DEF"}
+    except Exception:
+        pass
+    return out
+
+
 def load_ros_map(season: Optional[int] = None) -> dict:
     """The full ROS payload block: per-player fields + window + thresholds.
 
@@ -1803,13 +1852,13 @@ def _build_ros_map(season: int, start_week: int, updated: str) -> Optional[dict]
         from utils.data_cache import _read_week_projection_file
         from utils.fantasy_scoring import week_stat_points
         from utils.projections import weekly_projection_points
-        from utils.utils import load_players_index, load_week_schedule
+        from utils.utils import load_week_schedule
         from utils.schedule_ease import norm_sched_team
         import glob as _glob
         import json as _json
         from utils.data_cache import CACHE_DIR
 
-        index = load_players_index() or {}
+        index = ros_identity_index()
         played_inputs = derive_start_sit_inputs(season, dict(PPR_SCORING)) or {}
 
         # Usage + team-points pass over the completed weeks' stat files:

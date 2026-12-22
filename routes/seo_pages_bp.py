@@ -712,18 +712,19 @@ def _ros_rankings_page(position: str | None = None):
     updated = ros_payload.get("updated") or datetime.now().strftime("%B %d, %Y")
     # Defenses and kickers carry no model value, so they never appear
     # in the value table the body reads names from: fill their identity
-    # (name / team / position) from the players index, or their rows
-    # would render as Unknown. Only pids the ROS payload actually
-    # carries and the table lacks are appended; fail-soft like the
-    # role labels below.
+    # (name / team / position) from the ROS identity index (kickers
+    # normalized from the stored "PK", defenses synthesized from the
+    # teams index), or their rows would render as Unknown. Only pids
+    # the ROS payload actually carries and the table lacks are
+    # appended; fail-soft like the role labels below.
     try:
         _known_ids = {str(r.get("id")) for r in value_table
                       if isinstance(r, dict) and r.get("id") is not None}
         _missing = [pid for pid in (ros_payload.get("players") or {})
                     if str(pid) not in _known_ids]
         if _missing:
-            from utils.utils import load_players_index
-            _index = load_players_index() or {}
+            from utils.ros_rankings import ros_identity_index
+            _index = ros_identity_index()
             value_table = list(value_table) + [
                 {"id": str(pid),
                  "name": (_index.get(str(pid)) or {}).get("name") or str(pid),

@@ -54,7 +54,8 @@ def test_def_k_season_out_still_excluded():
 
 # ── End-to-end build: DEF/K flow through _build_ros_map ─────────────────
 
-def _fixture_build(tmp_path, monkeypatch, *, index, rows_by_year, proj=9.0):
+def _fixture_build(tmp_path, monkeypatch, *, index, rows_by_year, proj=9.0,
+                   extra_proj_pids=()):
     """The shaped-stat-file build pattern from test_ros_rankings.py."""
     import json as _json
 
@@ -78,7 +79,7 @@ def _fixture_build(tmp_path, monkeypatch, *, index, rows_by_year, proj=9.0):
     monkeypatch.setattr("utils.data_cache.CACHE_DIR", str(tmp_path))
     monkeypatch.setattr(
         "utils.data_cache._read_week_projection_file",
-        lambda s, w: {pid: {} for pid in index})
+        lambda s, w: {pid: {} for pid in list(index) + list(extra_proj_pids)})
     monkeypatch.setattr(
         "utils.projections.weekly_projection_points",
         lambda week_map, p, scoring, pos: proj if str(p) in week_map else None)
@@ -101,6 +102,44 @@ def _def_line():
 def _k_line():
     return {"gp": 1, "gms_active": 1, "fgm": 2.0, "fga": 2.0,
             "xpm": 3.0, "xpa": 3.0, "pts_ppr": 9.0, "position": "K"}
+
+
+def test_identity_index_normalizes_pk_and_synthesizes_def(monkeypatch):
+    # The stored index's two gaps, exactly as production carries them:
+    # kickers stored as "PK", defenses absent entirely (Sleeper's
+    # players payload has no DEF records).
+    from utils.ros_rankings import ros_identity_index
+
+    stored = {"pk1": {"name": "Kicker One", "team": "DEN", "pos": "PK"},
+              "rb1": {"name": "Back One", "team": "DET", "pos": "RB"}}
+    monkeypatch.setattr("utils.utils.load_players_index", lambda: stored)
+    monkeypatch.setattr("utils.data_cache.load_teams_index",
+                        lambda: {"DEN": {}, "BUF": {}})
+    idx = ros_identity_index()
+    assert idx["pk1"]["pos"] == "K"
+    assert stored["pk1"]["pos"] == "PK"  # the stored index is not mutated
+    assert idx["DEN"] == {"name": "Denver Broncos", "team": "DEN",
+                          "pos": "DEF"}
+    assert idx["BUF"]["name"] == "Buffalo Bills"
+    assert idx["rb1"]["pos"] == "RB"
+
+
+def test_build_reads_pk_kickers_and_indexless_defenses(tmp_path, monkeypatch):
+    # Production shapes: the kicker's index entry says "PK" and the
+    # defense has no index entry at all; only its stat rows, its
+    # projections and the teams index know it exists.
+    weeks = {w: {"DEN": _def_line(), "pk1": _k_line()}
+             for w in range(1, 11)}
+    index = {"pk1": {"pos": "PK", "team": "DEN", "name": "Kicker One"}}
+    monkeypatch.setattr("utils.data_cache.load_teams_index",
+                        lambda: {"DEN": {}})
+    payload = _fixture_build(tmp_path, monkeypatch, index=index,
+                             rows_by_year={2026: weeks},
+                             extra_proj_pids=("DEN",))
+    players = payload["players"]
+    assert "pk1" in players
+    assert "DEN" in players
+    assert players["DEN"]["ros_pos_rank"] == 1
 
 
 def test_build_ros_map_includes_def_and_k(tmp_path, monkeypatch):
