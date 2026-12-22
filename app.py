@@ -4459,6 +4459,7 @@ def start_score_pool_scores(season, week, scoring_settings=None) -> dict:
                 feed_priced_replacement as _pool_released,
                 lead_adjusted_last4_ppg as _pool_lead_adj,
                 lead_adjusted_score_inputs as _pool_lead_inputs,
+                rb_fillin_floor as _pool_floor,
                 start_sit_pool_excluded as _pool_excluded,
             )
             by_pos: dict = {}
@@ -4509,6 +4510,11 @@ def start_score_pool_scores(season, week, scoring_settings=None) -> dict:
                 # is out / excluded or on bye, the raw last-4 stands.
                 _p_last4 = bundle.get("last4_ppg")
                 _p_proj = bundle.get("proj_pts") or 0.0
+                # The raw projection line, before the cap / return /
+                # lead adjustments below rewrite _p_proj: the fill-in
+                # floor at the end of the loop is measured against
+                # this line (the one the board displays).
+                _p_raw_proj = _p_proj
                 _p_recent = bundle.get("recent_ppg") or 0.0
                 _p_season = bundle.get("season_ppg") or 0.0
                 _p_usage = bundle.get("usage_delta")
@@ -4537,6 +4543,26 @@ def start_score_pool_scores(season, week, scoring_settings=None) -> dict:
                     _p_released = _pool_released(
                         _p_proj, _lead_bundle.get("proj_pts"),
                         _lead_bundle.get("season_ppg"))
+                # Fill-in floor inputs (2026-12-21): this RB's room
+                # touch lead (prior-3-played-games touches — a
+                # different lead from the season-usage lead above) and
+                # whether he is playing this week, read exactly as
+                # the season lead's are: live status over the index /
+                # bundle, and the lead's own bundle line. The floor
+                # itself is applied after scoring below; see
+                # utils.start_sit.rb_fillin_floor.
+                _tl_pid = (bundle.get("rb_touch_lead_pid")
+                           if pos == "RB" else None)
+                _tl_status = None
+                _tl_proj = None
+                if _tl_pid:
+                    _tl_bundle = bundles.get(str(_tl_pid)) or {}
+                    _tl_meta = index.get(str(_tl_pid))
+                    _tl_status = live_status_map.get(str(_tl_pid)) or (
+                        _tl_meta.get("injury_status")
+                        if isinstance(_tl_meta, dict) else None
+                    ) or _tl_bundle.get("injury_status")
+                    _tl_proj = _tl_bundle.get("proj_pts")
                 # Projection sanity cap (2026-11-20): an outlier
                 # projection -- one far above what the player's last-4
                 # workload was worth in the site's expected-points
@@ -4655,6 +4681,17 @@ def start_score_pool_scores(season, week, scoring_settings=None) -> dict:
                         low_total_team=bool(
                             bundle.get("low_total_team")),
                     )
+                    # Fill-in floor (2026-12-21): a fill-in RB — his
+                    # room's touch lead is not playing this week — is
+                    # floored at his raw projection, so the rating's
+                    # downward adjustments (read off his backup cameo
+                    # history) cannot drag him below the line the feed
+                    # set for the role he steps into. Never lowers a
+                    # score; a no-op for everyone else. See
+                    # utils.start_sit.rb_fillin_floor.
+                    score = _pool_floor(
+                        score, _p_raw_proj, touch_lead_pid=_tl_pid,
+                        lead_status=_tl_status, lead_proj_pts=_tl_proj)
                 except Exception:
                     continue
                 if score and score > 0:
@@ -21423,7 +21460,7 @@ def _build_start_sit_options(platform: str, league_id: str, season: int,
         from utils.start_sit_score import (
             cap_projection, compute_start_score, feed_priced_replacement,
             lead_adjusted_last4_ppg, lead_adjusted_score_inputs,
-            likely_range, return_adjusted_projection)
+            likely_range, rb_fillin_floor, return_adjusted_projection)
         if _bun is not None:
             _ut_ss = {"delta": _bun.get("usage_delta"),
                       "season_avg": _bun.get("usage_season_avg")}
@@ -21585,6 +21622,27 @@ def _build_start_sit_options(platform: str, league_id: str, season: int,
             snap_trend=_adj_trend,
             low_total_team=bool(_bun.get("low_total_team")) if _bun is not None else (team in _ss_low_total_teams),
         )
+        # Fill-in floor (2026-12-21): the same rule the ranked pools
+        # apply (utils.start_sit.rb_fillin_floor) — a fill-in RB whose
+        # room's touch lead is not playing this week scores no lower
+        # than his raw projection. The touch lead's status and line
+        # come from the same sources as the season lead's above: the
+        # full players map for status, his bundle / the week's
+        # projection map for the line. The factors above stay as
+        # computed; only the finished score is floored.
+        if pos == "RB" and _lead_src.get("rb_touch_lead_pid"):
+            _tl_pid_pg = str(_lead_src["rb_touch_lead_pid"])
+            _tl_full_pg = players_full.get(_tl_pid_pg) or {}
+            _tl_status_pg = (_tl_full_pg.get("injury_status")
+                             or _tl_full_pg.get("status"))
+            if _bun is not None:
+                _tl_proj_pg = (_ss_bundles.get(_tl_pid_pg)
+                               or {}).get("proj_pts")
+            else:
+                _tl_proj_pg = _lookup_proj(_tl_pid_pg, pos)
+            score = rb_fillin_floor(
+                score, proj_pts, touch_lead_pid=_tl_pid_pg,
+                lead_status=_tl_status_pg, lead_proj_pts=_tl_proj_pg)
         _form = _factors["form"]
         _mu = _factors["matchup"]
         _ug = _factors["usage"]

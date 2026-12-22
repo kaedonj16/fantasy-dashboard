@@ -457,6 +457,14 @@ def derive_start_sit_inputs(season: int, scoring_settings: dict) -> Dict[str, di
     replacement's form over that stretch is his own, not borrowed
     from the lead's absence, so no ``lead_pid`` / ``*_lead`` values
     are derived for the pair and both players score on raw inputs.
+    RB entries for non-leads also carry ``rb_touch_lead_pid``: the
+    room's touch lead under the fill-in floor's definition (most
+    touches — carries + targets — over his OWN prior 3 played games,
+    at least 20; see ``utils.start_sit.rb_touch_lead_pid``), a
+    different lead from the season-usage ``lead_pid`` above. Whether
+    the floor fires is a current-week decision (the touch lead must
+    not be playing) made by the scoring paths via
+    ``utils.start_sit.rb_fillin_floor``.
 
     The projection cap's evidence window carries one further
     exclusion of its own (the ramp-up exemption, Kaedon, 2026-12-17):
@@ -895,6 +903,44 @@ def derive_start_sit_inputs(season: int, scoring_settings: dict) -> Dict[str, di
         except Exception:
             logger.debug("start_score_bundle lead-form derivation failed",
                          exc_info=True)
+        # RB touch leads for the fill-in floor (Kaedon, 2026-12-21):
+        # for each team's RB room, name the touch lead under the
+        # floor's definition — most touches (the RB usage metric:
+        # carries + targets) over his OWN prior 3 played games, at
+        # least 20 — from the same played-week usage lists derived
+        # above, so no new data source enters the pipeline. Every
+        # other RB in the room carries ``rb_touch_lead_pid`` on his
+        # entry; the lead himself carries nothing, and a room whose
+        # best total is under the minimum has no touch lead and no
+        # fill-ins. Whether the floor fires is decided at scoring
+        # time (the lead must not be playing this week) via
+        # utils.start_sit.rb_fillin_floor.
+        try:
+            from utils.start_sit_score import rb_touch_lead_pid
+
+            _rb_rooms: Dict = {}
+            for _pid in played_points:
+                if (positions.get(_pid) or "").upper() != "RB":
+                    continue
+                _team = teams.get(_pid) or ""
+                if _team:
+                    _rb_rooms.setdefault(_team, []).append(_pid)
+            for _room_pids in _rb_rooms.values():
+                if len(_room_pids) < 2:
+                    continue
+                _tlead = rb_touch_lead_pid(
+                    {p: played_usage.get(p) for p in _room_pids})
+                if not _tlead:
+                    continue
+                for _pid in _room_pids:
+                    if _pid == _tlead:
+                        continue
+                    _entry = out.get(_pid)
+                    if _entry is not None:
+                        _entry["rb_touch_lead_pid"] = _tlead
+        except Exception:
+            logger.debug("start_score_bundle touch-lead derivation failed",
+                         exc_info=True)
         for _pid, _entry in out.items():
             _exits = exit_weeks.get(_pid)
             if not _exits:
@@ -1187,6 +1233,13 @@ def build_start_score_bundles(season: int = None, week: int = None) -> dict:
                         round(float(_inp["last4_ppg_lead"]), 1)
                         if _inp.get("last4_ppg_lead") is not None else None),
                     "lead_pid": _inp.get("lead_pid") or None,
+                    # RB touch lead for the fill-in floor (2026-12-21):
+                    # the room's prior-3-played-games touch leader (a
+                    # different lead from the season-usage lead_pid
+                    # above). The scoring paths floor a fill-in's
+                    # score at his projection when this lead is not
+                    # playing. See utils.start_sit.rb_fillin_floor.
+                    "rb_touch_lead_pid": _inp.get("rb_touch_lead_pid") or None,
                     # Shared-games versions of the remaining rating
                     # inputs (same handcuff rule, extended): the pools
                     # blend the projection toward season_ppg_lead and
@@ -1612,6 +1665,13 @@ def load_start_score_bundles_for_scoring(
                     int(_inp["absence_weeks"])
                     if _inp.get("absence_weeks") is not None else None)
                 nb["lead_pid"] = _inp.get("lead_pid") or bundle.get("lead_pid")
+                # Fill-in floor marker rides the re-derivation too, so
+                # non-canonical variants floor the same fill-ins as
+                # the canonical bundles (utils.start_sit
+                # .rb_fillin_floor).
+                nb["rb_touch_lead_pid"] = (
+                    _inp.get("rb_touch_lead_pid")
+                    or bundle.get("rb_touch_lead_pid"))
                 nb["season_ppg"] = round(
                     float(_inp.get("season_ppg") or 0.0), 1)
                 nb["usage_delta"] = (

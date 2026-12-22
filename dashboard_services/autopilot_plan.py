@@ -180,6 +180,7 @@ def _player_score(canon_pid: str, bundles: Dict[str, dict], season: int,
         feed_priced_replacement,
         lead_adjusted_last4_ppg,
         lead_adjusted_score_inputs,
+        rb_fillin_floor,
         return_adjusted_projection,
         start_sit_pool_excluded,
     )
@@ -297,6 +298,22 @@ def _player_score(canon_pid: str, bundles: Dict[str, dict], season: int,
     except Exception:
         logger.debug("autopilot start score failed pid=%s", canon_pid, exc_info=True)
         return None
+    if pos == "RB":
+        # Fill-in floor (2026-12-21), pool-identical with the ranked
+        # pools: a fill-in RB whose room's touch lead is not playing
+        # is floored at his raw projection (the bundle's proj_pts,
+        # before the cap / return / lead adjustments above). The
+        # touch lead's status and line come from his bundle, exactly
+        # as the season lead's do above. See
+        # utils.start_sit.rb_fillin_floor.
+        tl_pid = bundle.get("rb_touch_lead_pid")
+        if tl_pid:
+            tl_bundle = bundles.get(str(tl_pid)) or {}
+            score = rb_fillin_floor(
+                score, bundle.get("proj_pts") or 0.0,
+                touch_lead_pid=tl_pid,
+                lead_status=tl_bundle.get("injury_status"),
+                lead_proj_pts=tl_bundle.get("proj_pts"))
     return {"score": float(score or 0.0), "pos": pos, "excluded": False}
 
 
