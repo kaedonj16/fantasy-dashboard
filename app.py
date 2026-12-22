@@ -1671,11 +1671,102 @@ def _perf_start():
     g._perf_t0 = time.perf_counter()
 
 
+def _has_session_identity() -> bool:
+    """Any identity in the session (account, viewer, premium context).
+
+    Mirrors render_page's strict guest gate: a response may only be
+    treated as guest-public when NONE of these are present.
+    """
+    try:
+        return bool(
+            _session_signed_in()
+            or session.get("account_id")
+            or session.get("viewer_username")
+            or session.get("viewer_user_id")
+        )
+    except Exception:
+        # Fail closed: an unreadable session is never guest-public.
+        return True
+
+
+def _guest_public_cacheable(response) -> bool:
+    """True for an anonymous HTML response a shared cache may store.
+
+    The signal is ANY ``public`` Cache-Control, not one exact value:
+    render_page emits ``public, max-age=120`` for guest pages, and the
+    guide layer upgrades that same anonymous response to
+    ``public, max-age=3600`` (plus a long CDN lifetime) before the
+    after-request hooks run. Matching only the 120s string missed the
+    upgraded responses, so they went out with Set-Cookie headers and
+    Cloudflare bypassed them on every hit (live-verified on /guides:
+    cf-cache-status BYPASS with ``_analytics_sid`` + ``session``
+    cookies). The session-identity check keeps this fail-closed: a
+    public header on a response that carried any identity is NOT
+    guest-public.
+    """
+    try:
+        cc = (response.headers.get("Cache-Control") or "").strip()
+        if not cc.startswith("public"):
+            return False
+        if not (response.content_type or "").startswith("text/html"):
+            return False
+        return not _has_session_identity()
+    except Exception:
+        return False
+
+
+def _enforce_guest_public_cookie_free(response):
+    """Last-word guard for guest-public HTML (runs in _perf_record,
+    the first-registered after-request hook, i.e. the LAST to run).
+
+    Cloudflare refuses to store a response that sets a cookie, so a
+    guest-public response must leave with no identity Set-Cookie:
+    strip any a hook stamped despite the per-hook checks. ONE exempt
+    header: the br_logged_in marker EXPIRY (empty value). A request
+    carrying that marker is excluded from the CF guest-cache rule
+    entirely, so that response can never be stored or served to
+    another visitor, and the marker contract requires it to clear on
+    the first signed-out response after logout. The inverse is
+    fail-closed too: a ``public`` header on an HTML response that
+    carried a session identity is downgraded to no-store, so a
+    personalised page can never be stored by a shared cache even if a
+    future view mislabels it. Never raises.
+    """
+    try:
+        if request.path.startswith("/static/"):
+            return response
+        cc = (response.headers.get("Cache-Control") or "").strip()
+        if not cc.startswith("public"):
+            return response
+        if not (response.content_type or "").startswith("text/html"):
+            return response
+        if _has_session_identity():
+            response.headers["Cache-Control"] = (
+                "no-store, no-cache, must-revalidate, max-age=0"
+            )
+            if "CDN-Cache-Control" in response.headers:
+                del response.headers["CDN-Cache-Control"]
+            response.headers["Pragma"] = "no-cache"
+            return response
+        _cookies = response.headers.getlist("Set-Cookie")
+        if _cookies:
+            _kept = [
+                c for c in _cookies
+                if c.startswith(_LOGIN_MARKER_COOKIE + "=;")
+            ]
+            if len(_kept) != len(_cookies):
+                response.headers.setlist("Set-Cookie", _kept)
+    except Exception:
+        logger.debug("[guest-cache] cookie-free guard failed", exc_info=True)
+    return response
+
+
 @app.after_request
 def _perf_record(response):
     """Fold each non-static request into the per-endpoint timing monitor, and
     log a one-line warning for anything slow so it also shows up in the error
     monitor and prod logs."""
+    response = _enforce_guest_public_cookie_free(response)
     try:
         t0 = getattr(g, "_perf_t0", None)
         if t0 is not None and not request.path.startswith("/static/"):
@@ -1727,17 +1818,20 @@ def _analytics_pageview(response):
             if _ref_host:
                 _pageview_props = {"ref_host": _ref_host}
             # Guest-public responses (render_page's strict anonymous
-            # gate: "public, max-age=120, ...") are stored by the
-            # Cloudflare edge cache and served to every visitor, so
-            # they must not carry Set-Cookie headers -- Cloudflare
-            # refuses to store a response that sets one. For those,
-            # resolve the anon id WITHOUT persisting it (no session
-            # mirror, no cookie stamp): the pageview is still logged,
-            # and the visitor's persistent anon identity is established
-            # on their first non-cacheable response instead.
-            _guest_public = (
-                response.headers.get("Cache-Control") or ""
-            ).startswith("public, max-age=120")
+            # gate) are stored by the Cloudflare edge cache and served
+            # to every visitor, so they must not carry Set-Cookie
+            # headers -- Cloudflare refuses to store a response that
+            # sets one. For those, resolve the anon id WITHOUT
+            # persisting it (no session mirror, no cookie stamp): the
+            # pageview is still logged, and the visitor's persistent
+            # anon identity is established on their first
+            # non-cacheable response instead. Detection is ANY public
+            # Cache-Control via _guest_public_cacheable: the guide
+            # layer upgrades its anonymous responses to max-age=3600
+            # before this hook runs, and the old exact "public,
+            # max-age=120" prefix check missed those, so /guides went
+            # out with cookies and was never edge-cached.
+            _guest_public = _guest_public_cacheable(response)
             _analytics.track_event(
                 _analytics.EVENT_PAGEVIEW,
                 account_id=_analytics.account_id_from_session(),
@@ -1799,6 +1893,13 @@ def _sync_login_marker_cookie(response):
                     domain=app.config.get("SESSION_COOKIE_DOMAIN"),
                 )
         elif request.cookies.get(_LOGIN_MARKER_COOKIE):
+            # Expiring the marker here is safe even on a guest-public
+            # page: the Cloudflare guest-cache rule excludes any
+            # request carrying br_logged_in from caching entirely, so
+            # this response is never stored or served to anyone else,
+            # and the marker must clear promptly after logout (the
+            # _enforce guard below exempts this one header for the
+            # same reason).
             response.set_cookie(
                 _LOGIN_MARKER_COOKIE,
                 "",
