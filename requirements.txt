@@ -38,6 +38,10 @@ python-dateutil==2.9.0.post0
 python-dotenv==1.2.1
 rjsmin>=1.2,<2
 rcssmin>=1.1,<2
+# esbuild binary for real JS minification at boot (utils/static_minify
+# best_jsmin). The Docker image bakes the binary in at build time; where
+# it is absent the app falls back to rjsmin (safe_jsmin) automatically.
+esbuild==0.1.2
 pytz==2025.2
 redis==5.2.1
 requests==2.32.5

@@ -51,6 +51,12 @@ WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
+# Bake the esbuild binary into the image (the esbuild PyPI package
+# downloads it lazily on first use; doing it here keeps app boot free of
+# network fetches). utils/static_minify falls back to rjsmin if the
+# binary is ever missing, so this is an optimization, not a hard dep.
+RUN python -m esbuild --version
+
 # Playwright browser binary (the pip package is in requirements.txt; this
 # downloads Chromium itself).
 RUN python -m playwright install chromium

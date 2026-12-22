@@ -4,12 +4,18 @@ Same pattern as app.js / dashboard.css: write a sibling ``*.min.*`` when
 rjsmin/rcssmin succeed, keyed by a ``.src`` hash sidecar so the next boot is a
 no-op until the source changes. Callers serve whatever ``served_name`` returns.
 
-JS is minified through :func:`safe_jsmin`, never bare ``rjsmin.jsmin``:
+JS is minified through :func:`best_jsmin`, never bare ``rjsmin.jsmin``:
 rjsmin (still 1.3.0, the latest) mangles template literals -- it strips
 significant spaces inside them (the leading space of a nested template and
 the space between two ``${...}`` interpolations), which shipped visibly
 broken UI text ("Week 15· atMIN", "% fair" -> "%fair"). safe_jsmin lifts
 every template literal out before rjsmin runs and restores it verbatim.
+
+best_jsmin prefers :func:`esbuild_jsmin` -- a real compiler minify
+(whitespace + syntax transforms + local-identifier renaming) through the
+esbuild binary shipped by the ``esbuild`` PyPI package -- and falls back
+to safe_jsmin whenever the binary is unavailable or its output fails the
+sanity gates, so the worst case is exactly the pre-esbuild behavior.
 """
 from __future__ import annotations
 
@@ -29,7 +35,7 @@ _CACHE: dict[str, str] = {}
 # rjsmin outputs are mangled and must never be treated as fresh). Bump this
 # whenever safe_jsmin's behavior changes. CSS sidecars keep the bare hash:
 # the CSS pipeline is unchanged.
-MINIFY_EPOCH = "tplguard1"
+MINIFY_EPOCH = "esbuild1"
 
 
 def sidecar_value(src_hash: str) -> str:
@@ -427,6 +433,100 @@ def safe_jsmin(text: str) -> str | None:
         return None
 
 
+# ── esbuild minification (preferred engine) ───────────────────────────────
+#
+# esbuild is a real JS compiler, so unlike rjsmin it parses template
+# literals natively and renames local identifiers consistently --
+# including inside ${...} interpolations, which is exactly why the
+# template-lifting trick used for rjsmin must NOT be combined with it
+# (a lifted template would keep the original names while esbuild renames
+# the bindings outside it). The binary comes from the ``esbuild`` PyPI
+# package (pinned in requirements.txt; the Docker image bakes the binary
+# in at build time via ``python -m esbuild --version``). Every failure
+# mode returns None and the caller falls back to safe_jsmin.
+
+_ESBUILD_BIN: str | None | bool = False  # False = not resolved yet
+
+
+def _esbuild_bin() -> str | None:
+    """Path to the esbuild binary, or None when it is not installed."""
+    global _ESBUILD_BIN
+    if _ESBUILD_BIN is not False:
+        return _ESBUILD_BIN  # type: ignore[return-value]
+    import os
+    import shutil
+    import sysconfig
+
+    candidates: list[str] = []
+    env_bin = os.environ.get("ESBUILD_BIN")
+    if env_bin:
+        candidates.append(env_bin)
+    purelib = sysconfig.get_path("purelib")
+    if purelib:
+        candidates.append(str(Path(purelib) / "esbuild" / "bin" / "esbuild"))
+        candidates.append(str(Path(purelib) / "esbuild" / "bin" / "esbuild.exe"))
+    which = shutil.which("esbuild")
+    if which:
+        candidates.append(which)
+    found: str | None = None
+    for cand in candidates:
+        try:
+            if cand and Path(cand).is_file():
+                found = cand
+                break
+        except OSError:
+            continue
+    _ESBUILD_BIN = found
+    return found
+
+
+def esbuild_jsmin(text: str) -> str | None:
+    """Minify JS with esbuild --minify; None when unavailable or insane.
+
+    --target=esnext keeps esbuild from down-levelling any language
+    feature (pure minify, no syntax translation), --charset=utf8 keeps
+    non-ASCII text as-is instead of \\uXXXX escapes.
+    """
+    if not isinstance(text, str) or not text:
+        return None
+    binary = _esbuild_bin()
+    if not binary:
+        return None
+    import subprocess
+
+    try:
+        proc = subprocess.run(
+            [binary, "--minify", "--target=esnext", "--charset=utf8",
+             "--legal-comments=none"],
+            input=text.encode("utf-8"),
+            capture_output=True,
+            timeout=120,
+        )
+    except Exception:
+        return None
+    if proc.returncode != 0 or not proc.stdout:
+        return None
+    try:
+        out = proc.stdout.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    # Sanity gates: a real minify of these bundles lands at 45-75% of the
+    # source. Outside that band something went wrong; decline so the
+    # caller falls back to safe_jsmin / the original file.
+    ratio = len(out) / len(text)
+    if ratio < 0.2 or ratio > 0.98:
+        return None
+    return out
+
+
+def best_jsmin(text: str) -> str | None:
+    """Preferred JS minify: esbuild when available, else safe_jsmin."""
+    out = esbuild_jsmin(text)
+    if out is not None:
+        return out
+    return safe_jsmin(text)
+
+
 def served_name(filename: str) -> str:
     """Filename under ``/static/`` to serve (minified when minify succeeded)."""
     cached = _CACHE.get(filename)
@@ -471,10 +571,11 @@ def _minify(filename: str) -> str:
     min_ratio = 0.4 if is_js else 0.3
     try:
         if is_js:
-            minified = safe_jsmin(text)
+            minified = best_jsmin(text)
             if minified is None:
                 logger.info(
-                    "[%s] safe minify declined (template guard), serving original",
+                    "[%s] minify declined (esbuild + template guard), "
+                    "serving original",
                     filename,
                 )
                 return filename

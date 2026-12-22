@@ -1310,10 +1310,11 @@ def _ensure_minified_appjs() -> str:
     the filename to serve. The minified file is regenerated whenever app.js
     changes (tracked via a source-hash sidecar), so it never goes stale. Falls
     back to the unminified app.js if minification is unavailable or declines,
-    so the site never breaks. Minification goes through safe_jsmin: bare
-    rjsmin eats significant spaces inside template literals.
+    so the site never breaks. Minification goes through best_jsmin
+    (esbuild when available, else safe_jsmin): bare rjsmin eats
+    significant spaces inside template literals.
     """
-    from utils.static_minify import safe_jsmin, sidecar_matches, sidecar_value
+    from utils.static_minify import best_jsmin, sidecar_matches, sidecar_value
 
     static_dir = Path(__file__).parent / "static"
     src = static_dir / "app.js"
@@ -1327,7 +1328,7 @@ def _ensure_minified_appjs() -> str:
         if out.exists() and meta.exists() and sidecar_matches(meta.read_text(), src_hash):
             return "app.min.js"  # already current
         text = src.read_text(encoding="utf-8")
-        minified = safe_jsmin(text)
+        minified = best_jsmin(text)
         if minified is None or len(minified) < len(text) * 0.4:
             logger.warning("[app.js] minify declined / sanity check failed, "
                            "serving unminified app.js")
@@ -1355,7 +1356,7 @@ def _ensure_public_js() -> str:
     the marker (player modal, advanced metrics, compare, scorezone, trade calc
     internals) is excluded. Falls back to app.js on any problem so nothing breaks.
     """
-    from utils.static_minify import safe_jsmin, sidecar_matches, sidecar_value
+    from utils.static_minify import best_jsmin, sidecar_matches, sidecar_value
 
     static_dir = Path(__file__).parent / "static"
     src = static_dir / "app.js"
@@ -1392,7 +1393,7 @@ def _ensure_public_js() -> str:
         public_src = core + "\n" + "\n".join(includes) + "\n"
         out.write_text(public_src, encoding="utf-8")
         try:
-            minified = safe_jsmin(public_src)
+            minified = best_jsmin(public_src)
             if minified is not None and len(minified) > 200:
                 out_min.write_text(minified, encoding="utf-8")
                 meta.write_text(sidecar_value(src_hash), encoding="utf-8")
@@ -1420,7 +1421,7 @@ def _ensure_features_js() -> str:
 
     Returns "" on any problem, which tells render_page to fall back to serving the
     full app.js (so the site never breaks)."""
-    from utils.static_minify import safe_jsmin, sidecar_matches, sidecar_value
+    from utils.static_minify import best_jsmin, sidecar_matches, sidecar_value
 
     static_dir = Path(__file__).parent / "static"
     src = static_dir / "app.js"
@@ -1453,7 +1454,7 @@ def _ensure_features_js() -> str:
             feat_src = feat_src.rstrip() + "\n" + modal + "\n"
         out.write_text(feat_src, encoding="utf-8")
         try:
-            minified = safe_jsmin(feat_src)
+            minified = best_jsmin(feat_src)
             if minified is not None and len(minified) > 200:
                 out_min.write_text(minified, encoding="utf-8")
                 meta.write_text(sidecar_value(src_hash), encoding="utf-8")
