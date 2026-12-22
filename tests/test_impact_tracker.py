@@ -153,6 +153,45 @@ def test_preview_dummy_data_isolated_from_stored_feed():
     assert "preview" not in feed.load_feed()
 
 
+def test_page_matches_mock_layout(offline_client):
+    r = offline_client.get("/sleeper/2026/123456789/impact-tracker")
+    assert r.status_code == 200
+    body = r.get_data(as_text=True)
+    # Standalone header, filter bar and counts line, as in the mock.
+    assert "it-page-head" in body and "Calls updated" in body
+    assert "it-filterbar" in body and "All moves" in body and "Signings" in body
+    assert "Search a player or team" in body
+    assert "Showing 38 of 38 transactions" in body
+    assert "113 player stock calls" in body
+    # Collapsed heads carry affected counts and the main player's pill.
+    assert "affected" in body and "it-pill-head" in body
+    assert "FREE AGENT SIGNING" in body or "TRADE" in body
+    # Sections derived from the stored feed, below the cards.
+    assert "Stock board" in body and "Team impact" in body
+    assert "How stock calls are made" in body
+    # At a Glance is real feed aggregates only; no invented team grades.
+    assert "At a Glance" in body and "Transactions tracked" in body
+    assert "it-team-grade" not in body
+    # One-for-one mock chrome: format toggles, Coaching/Status pills,
+    # My leagues only, and the from-to meta line on card heads.
+    assert "Superflex" in body and "My leagues only" in body
+    assert 'data-filter="Coaching"' in body and 'data-filter="Status"' in body
+    assert "Indianapolis to Kansas City" in body
+
+
+def test_board_and_teams_derive_from_feed():
+    from dashboard_services.impact_tracker import feed
+    from dashboard_services.pages.impact_tracker_page import (
+        _board_html, _teams_html)
+    data = feed.load_feed()
+    board = _board_html(data["events"])
+    n_up = sum(1 for ev in data["events"] for s in ev["subjects"]
+               if s["label"] == "Stock Up")
+    assert board.count("Stock Up") >= 1 and n_up == 46
+    teams = _teams_html(data["events"])
+    assert "KC" in teams and "Counts only, no grades" in teams
+
+
 def test_page_and_api_admin_preview_in_season(offline_client, monkeypatch):
     import app
     monkeypatch.setattr(app, "get_nfl_state", lambda: {
