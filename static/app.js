@@ -44463,7 +44463,9 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
     var kind = data && data.postseason_kind;
     var place = data && data.postseason_placement;
     var show = !!(data && data.playoffs_started && kind && (place || data.playoff_alive !== false));
-    card.classList.toggle('pf-lg-po-bye', !!(show && data.postseason_is_bye && !place));
+    // The gold bye wash/accents are the winners-bracket bye only;
+    // a toilet-bowl bye keeps the plain muted treatment.
+    card.classList.toggle('pf-lg-po-bye', !!(show && data.postseason_is_bye && !place && kind === 'winners'));
     card.classList.toggle('pf-lg-po-champion', place === 'champion');
     card.classList.toggle('pf-lg-po-runnerup', place === 'runner_up');
     card.classList.toggle('pf-lg-po-toilet-champ', place === 'toilet_champion');
@@ -44476,7 +44478,7 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
     else if (place === 'toilet_champion') { txt = 'Last Place'; cls = ' is-toilet-champ'; }
     else if (kind === 'losers') {
       txt = data.postseason_is_bye ? 'TOILET BOWL · BYE' : 'TOILET BOWL · ' + rlDisp;
-      cls = ' is-toilet' + (data.postseason_is_bye ? ' is-bye' : '');
+      cls = ' is-toilet';
     } else {
       txt = data.postseason_is_bye ? 'PLAYOFFS · FIRST-ROUND BYE' : 'PLAYOFFS · ' + rlDisp;
       cls = data.postseason_is_bye ? ' is-bye' : '';
@@ -44541,7 +44543,7 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
           standingTxt = 'Last Place'; stCls = ' pf-lg-po-place';
         } else if (Number(data.playoff_seed) > 0) {
           standingTxt = escapeHtml(data.playoff_seed) + ' Seed';
-          if (data.postseason_is_bye) stCls = ' pf-lg-seed-gold';
+          if (data.postseason_is_bye && data.postseason_kind === 'winners') stCls = ' pf-lg-seed-gold';
         }
       }
       renderPoStrip(card, data);
@@ -44981,6 +44983,18 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
           else if (_po.placement === 'toilet_champion') _txtEl.textContent = 'Last Place · Lost by ' + _m;
         }
       }
+    }
+    if (data.bye && data.postseason && data.postseason.bye_opponent) {
+      // Confirmed bye with no feeding game: the bracket already
+      // pairs the team with a direct opponent in its first match;
+      // the footer names that opponent instead of inventing a
+      // feeding game that does not exist.
+      var _bo = data.postseason.bye_opponent;
+      slot.innerHTML = '<div class="pf-live-head"><span class="pf-live-head-txt">Bye · Next up: vs '
+        + escapeHtml(_bo.name || 'TBD') + '</span></div>';
+      slot.hidden = false; slot.removeAttribute('aria-busy');
+      slot.dataset.matchupGood = 'true'; slot._isLive = false;
+      return true;
     }
     if (data.bye && data.postseason && data.postseason.feeding_game) {
       var _fg = data.postseason.feeding_game;

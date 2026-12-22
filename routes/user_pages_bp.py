@@ -5860,6 +5860,7 @@ def _portfolio_postseason(ctx, platform, league_id, season, viewer_rid, week):
         "eliminated": bool(info.get("eliminated")),
         "seed": None,
         "feeding_game": None,
+        "bye_opponent_rid": None,
     }
     try:
         from dashboard_services.matchups import league_scores_seed_map
@@ -5880,6 +5881,12 @@ def _portfolio_postseason(ctx, platform, league_id, season, viewer_rid, week):
             "t2_rid": str(feed.get("t2")) if feed.get("t2") is not None else None,
             "advances": info.get("feeding_advances") or "winner",
         }
+    if info.get("is_bye") and info.get("next_opponent_rid") is not None:
+        # Confirmed bye with no feeding game: the team's first match
+        # names its opponent directly (both sides entered on a bye --
+        # e.g. a toilet-bowl semifinal). The footer shows that
+        # confirmed matchup instead of a manufactured feeding game.
+        out["bye_opponent_rid"] = str(info.get("next_opponent_rid"))
     return out
 
 
@@ -6065,6 +6072,25 @@ def api_portfolio_matchup():
                 "live": False, "applicable": True, "bye": True,
                 "week": week, "status": "pre",
                 "postseason": {**_po, "feeding_game": _feed_out},
+            })
+        _bye_opp_rid = (_po or {}).get("bye_opponent_rid")
+        if _po and _po.get("is_bye") and _bye_opp_rid:
+            # Bye with a confirmed direct opponent and no feeding
+            # game: the footer names the opponent the bracket already
+            # pairs the team with in its first match.
+            _opp_name = ""
+            try:
+                from utils.league import build_roster_map
+                _opp_name = (build_roster_map(
+                    ctx.get("users") or [], ctx.get("rosters") or [],
+                ) or {}).get(str(_bye_opp_rid)) or ""
+            except Exception:
+                _opp_name = ""
+            return jsonify({
+                "live": False, "applicable": True, "bye": True,
+                "week": week, "status": "pre",
+                "postseason": {**_po, "bye_opponent": {
+                    "rid": str(_bye_opp_rid), "name": _opp_name}},
             })
         return jsonify({
             "live": False, "applicable": False, "reason": "no_matchup",

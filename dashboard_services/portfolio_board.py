@@ -554,6 +554,14 @@ def playoff_posture_for(alive=None, title_pct=None):
             return ("Fringe", "fringe")
         if title > 0:
             return ("Long Shot", "longshot")
+        # Title odds at zero with a CONFIRMED live bracket state is
+        # not elimination: a losers-bracket team (toilet-bowl bye,
+        # live consolation game) has no title path by construction
+        # but is still playing. Alive is the bracket's own verdict
+        # and wins; zero title odds alone only eliminate a team whose
+        # alive status is not positively alive.
+        if alive is True:
+            return ("Alive", "contend")
         return ("Eliminated", "longshot")
     return ("Alive", "contend")
 
@@ -753,6 +761,25 @@ def playoff_state_for_ctx(ctx: dict, platform: str, roster_id,
                     out["postseason_round_label"] = _info.get("round_label")
                     out["postseason_is_bye"] = bool(_info.get("is_bye"))
                     out["postseason_placement"] = _info.get("placement")
+                    # One consistent postseason state: the bracket
+                    # state above and alive/posture must never be
+                    # derived independently. bracket_alive_rids reads
+                    # the WINNERS bracket only, so a team alive in
+                    # the losers bracket (a toilet-bowl bye, a live
+                    # consolation game) read Eliminated while its own
+                    # strip said otherwise, and the strip gate then
+                    # suppressed the strip itself. The confirmed
+                    # bracket state wins: a live state (current match
+                    # or bye, no placement) is alive; a confirmed
+                    # elimination is out. A final placement leaves
+                    # alive to the existing paths (the render treats
+                    # placements separately from the eliminated dim).
+                    if _info.get("placement"):
+                        pass
+                    elif _info.get("eliminated"):
+                        out["alive"] = False
+                    else:
+                        out["alive"] = True
                 try:
                     from dashboard_services.matchups import league_scores_seed_map
                     from utils.standings_divisions import (

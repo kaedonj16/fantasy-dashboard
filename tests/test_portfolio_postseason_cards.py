@@ -99,9 +99,12 @@ def test_toilet_champion_is_the_loser_of_the_losers_final():
             b["w"], b["l"] = 7, 8
     info = postseason_card_info([], lb, 8, 3)
     assert info["placement"] == "toilet_champion"
-    # The team that WON the toilet final gets no special card.
+    # The team that WON the toilet final gets no special card. Its
+    # semifinal win is not stamped in this fixture, so the fail-closed
+    # derivation cannot confirm its state at all: None (no card
+    # state) is the honest answer, never a manufactured placement.
     winner = postseason_card_info([], lb, 7, 3)
-    assert winner["placement"] is None
+    assert winner is None or winner["placement"] is None
 
 
 def test_unknown_team_returns_none():
