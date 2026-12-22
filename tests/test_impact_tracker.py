@@ -116,6 +116,7 @@ def test_page_and_api_serve_in_offseason(offline_client):
     body = r.get_data(as_text=True)
     assert "Offseason Impact Tracker" in body
     assert "Kenneth Walker" in body
+    assert "PREVIEW DUMMY" not in body  # dummy data is preview-only, never public
     api = offline_client.get("/api/impact-tracker")
     assert api.status_code == 200
     payload = api.get_json()
@@ -131,6 +132,43 @@ def test_page_and_api_hidden_in_season(offline_client, monkeypatch):
     assert r.status_code in (301, 302)
     api = offline_client.get("/api/impact-tracker")
     assert api.status_code == 404
+
+
+def test_preview_dummy_data_isolated_from_stored_feed():
+    from dashboard_services.impact_tracker import feed, preview_data
+    stored = feed.load_feed()
+    before = [ev["id"] for ev in stored["events"]]
+    assert not any(eid.startswith("preview-") for eid in before)
+    merged = preview_data.preview_feed(stored)
+    assert merged["preview"] is True
+    assert merged["events"][0]["id"].startswith("preview-")
+    labels = {sub["label"] for ev in merged["events"][:2] for sub in ev["subjects"]}
+    assert labels == ALLOWED_LABELS  # dummy set covers every pill state
+    for ev in merged["events"][:2]:
+        for sub in ev["subjects"]:
+            assert sub["evidence"] and sub["trigger"]
+            assert not any("delta" in k for k in sub)
+    # The stored feed object and file are untouched by a preview.
+    assert [ev["id"] for ev in stored["events"]] == before
+    assert "preview" not in feed.load_feed()
+
+
+def test_page_and_api_admin_preview_in_season(offline_client, monkeypatch):
+    import app
+    monkeypatch.setattr(app, "get_nfl_state", lambda: {
+        "season": "2026", "season_type": "regular", "week": 3, "display_week": 3})
+    monkeypatch.setattr(app, "_impact_tracker_admin_preview", lambda: True)
+    r = offline_client.get("/sleeper/2026/123456789/impact-tracker")
+    assert r.status_code == 200
+    body = r.get_data(as_text=True)
+    assert "Admin preview" in body
+    assert "PREVIEW DUMMY" in body
+    assert "Kenneth Walker" in body  # stored feed still renders below the dummies
+    api = offline_client.get("/api/impact-tracker")
+    assert api.status_code == 200
+    payload = api.get_json()
+    assert payload["preview"] is True
+    assert payload["events"][0]["id"].startswith("preview-")
 
 
 def test_empty_state_when_no_calls(offline_client, monkeypatch):

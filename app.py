@@ -25993,6 +25993,22 @@ def page_prospects(platform: str, season: int, league_id: str):
     )
 
 
+def _impact_tracker_admin_preview() -> bool:
+    """Admin-only preview bypass for the unreleased Impact Tracker.
+
+    True only for an admin-authenticated request (ADMIN_KEY via header /
+    query / form, or an admin session from /admin/login; see
+    dashboard_services.admin_auth). Fail closed: any error or a missing
+    admin configuration means no preview. This never widens public
+    access and never affects nav, which stays offseason-gated.
+    """
+    try:
+        from dashboard_services.admin_auth import is_admin
+        return bool(is_admin())
+    except Exception:
+        return False
+
+
 @app.route("/<platform>/<int:season>/<league_id>/impact-tracker")
 def page_impact_tracker(platform: str, season: int, league_id: str):
     """Offseason Impact Tracker: stored stock calls on offseason moves.
@@ -26000,15 +26016,22 @@ def page_impact_tracker(platform: str, season: int, league_id: str):
     Visible only in NFL offseason mode (the same _nfl_offseason_mode
     signal that drives the offseason dashboard and nav). Outside
     offseason mode the page does not exist: back to the league home.
+
+    One exception, for owner testing before release: an admin preview
+    (see _impact_tracker_admin_preview) serves the page outside
+    offseason mode, with clearly labelled dummy events prepended in
+    memory only. The stored feed is never changed by a preview.
     """
     try:
         _nfl_state = get_nfl_state() or {}
     except Exception:
         _nfl_state = {}
-    if not _nfl_offseason_mode(_nfl_state, season):
+    _offseason = _nfl_offseason_mode(_nfl_state, season)
+    _preview = (not _offseason) and _impact_tracker_admin_preview()
+    if not _offseason and not _preview:
         return redirect(f"/{platform}/{season}/{league_id}")
     from dashboard_services.pages.impact_tracker_page import build_impact_tracker_body
-    body_html = build_impact_tracker_body(season=season)
+    body_html = build_impact_tracker_body(season=season, preview=_preview)
     return render_page(
         "Offseason Impact Tracker | BR Fantasy",
         league_id, "impact-tracker", body_html, platform, season,
@@ -26023,15 +26046,22 @@ def page_impact_tracker(platform: str, season: int, league_id: str):
 @app.route("/api/impact-tracker")
 def api_impact_tracker():
     """The tracker's stored calls as JSON. Offseason mode only: the
-    feed is a 404 outside it, like the page."""
+    feed is a 404 outside it, like the page. The admin preview bypass
+    (owner testing only) serves it outside offseason mode with the
+    dummy preview events prepended, marked with preview: true."""
     try:
         _nfl_state = get_nfl_state() or {}
     except Exception:
         _nfl_state = {}
-    if not _nfl_offseason_mode(_nfl_state, _nfl_state.get("season")):
+    _offseason = _nfl_offseason_mode(_nfl_state, _nfl_state.get("season"))
+    _preview = (not _offseason) and _impact_tracker_admin_preview()
+    if not _offseason and not _preview:
         return jsonify({"ok": False, "error": "not_offseason"}), 404
     from dashboard_services.impact_tracker.feed import load_feed
     data = load_feed()
+    if _preview:
+        from dashboard_services.impact_tracker.preview_data import preview_feed
+        data = preview_feed(data)
     if data is None:
         return jsonify({"ok": True, "events": [],
                         "asof_season": _nfl_state.get("season")})
