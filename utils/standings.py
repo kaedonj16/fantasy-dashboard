@@ -1583,6 +1583,106 @@ def postseason_card_info(winners, losers, roster_id, current_round_no=None):
     return win_info or lose_info
 
 
+def postseason_finish(winners, roster_id):
+    """Deepest positively-confirmed winners-bracket finish for one
+    team, for end-of-season recounts (My Season Wrapped).
+
+    Returns None when the winners bracket does not positively contain
+    the team at all. Otherwise a dict:
+
+    - ``deepest_round`` / ``total_rounds``: the deepest round the team
+      is confirmed to have played in (direct slot, or a slot resolved
+      through a decided feeder match), and the bracket's round count.
+    - ``final_known``: the bracket's final is positively identified
+      (the last round's lone match, or its p == 1 match) -- the same
+      identification postseason_card_info requires before naming
+      rounds. Semifinal / finalist / champion are only ever read when
+      this is True; on a partially materialized bracket they stay
+      False and the caller may only claim the playoff appearance.
+    - ``semifinalist``: confirmed in the semifinal round or the final.
+    - ``finalist``: confirmed in the final match itself.
+    - ``champion``: the identified final is decided and names the
+      team as its winner.
+
+    Fail-closed throughout (Kaedon, 2026-12-21): placement games are
+    excluded exactly as in postseason_card_info (p == 1 stays: it IS
+    the final), an appearance only in an undecided feeder spec is not
+    an appearance, and nothing is inferred from absence.
+    """
+    if roster_id is None:
+        return None
+    rid = str(roster_id)
+    matches = [b for b in (winners or []) if isinstance(b, dict)]
+    matches = [b for b in matches
+               if b.get("p") is None or b.get("p") == 1]
+    if not matches:
+        return None
+
+    def _round(b):
+        try:
+            return int(b.get("r"))
+        except (TypeError, ValueError):
+            return None
+
+    rounds = sorted({r for r in (_round(b) for b in matches)
+                     if r is not None})
+    if not rounds:
+        return None
+    by_mid = {}
+    for b in matches:
+        if b.get("m") is not None:
+            by_mid[str(b.get("m"))] = b
+
+    def _resolve(b, side):
+        v = b.get(side)
+        if v is not None:
+            return str(v)
+        spec = b.get(f"{side}_from")
+        if isinstance(spec, dict):
+            for key in ("w", "l"):
+                if spec.get(key) is not None:
+                    feed = by_mid.get(str(spec.get(key)))
+                    if feed is not None and feed.get(key) is not None:
+                        return str(feed.get(key))
+        return None
+
+    mine = [b for b in matches
+            if rid in (_resolve(b, "t1"), _resolve(b, "t2"))]
+    if not mine:
+        return None
+    total = len(rounds)
+    deepest = max(_round(b) for b in mine if _round(b) is not None)
+
+    final = bracket_final_match(matches)
+    if final is None:
+        for b in matches:
+            if _round(b) == rounds[-1] and b.get("p") == 1:
+                final = b
+                break
+    final_known = final is not None and _round(final) == rounds[-1]
+
+    champion = False
+    finalist = False
+    semifinalist = False
+    if final_known:
+        finalist = rid in (_resolve(final, "t1"), _resolve(final, "t2"))
+        w = final.get("w")
+        champion = w is not None and str(w) == rid
+        # The semifinal is the round before the final; reaching the
+        # final itself also proves the semifinal in any bracket that
+        # has one (total >= 2). A one-round bracket has no semifinal.
+        semifinalist = total >= 2 and deepest >= total - 1
+    return {
+        "confirmed": True,
+        "deepest_round": deepest,
+        "total_rounds": total,
+        "final_known": bool(final_known),
+        "semifinalist": semifinalist,
+        "finalist": finalist,
+        "champion": champion,
+    }
+
+
 def _infer_field(
     seed_ids: List[int],
     actual: List[Dict[str, Any]],

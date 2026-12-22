@@ -4298,6 +4298,7 @@ _TIMO_HEAD_BY_KIND = {
     "msplayoff": "Playoff Position", "msrecord": "Combined Record",
     "mstitle": "Title Favorite", "msforget": "One to Forget",
     "mschamp": "Championship", "msverdict": "The Verdict",
+    "mspostseason": "The Postseason",
 }
 _TIMO_BACKDROP = {"champion": "CHAMPS", "mvp": "MVP"}
 
@@ -4907,6 +4908,23 @@ def _wrapped_timo_body(s, *, scope="league", weekly=False, season="",
                 + pill("PREVIEW · CHAMPIONSHIP CARD")
                 + translate(sub)
                 + boxes_grid(s.get("boxes")))
+    elif kind == "mspostseason":
+        # Personal postseason recount (My Season): one shared row
+        # template, label left, big count-up number right. Only built
+        # when a real bracket confirmed at least one finish.
+        _prows = []
+        for r in s.get("post_rows") or []:
+            _num = int(r.get("num") or 0)
+            _sfx = str(r.get("suffix") or "")
+            _prows.append(
+                "<div class='tw-psrow'>"
+                f"<span class='tw-ps-label'>{E(str(r.get('label') or ''))}</span>"
+                f"<span class='tw-ps-num'><span data-w-count='{_num}'>{_num}</span>"
+                + (f"<span class='tw-ps-suffix'>{E(_sfx)}</span>" if _sfx else "")
+                + "</span></div>")
+        body = (kick + huge(title or "The Postseason", "tw-huge-sm")
+                + f"<div class='tw-psrows'>{''.join(_prows)}</div>"
+                + translate(sub))
     elif kind == "h2hspectrum" and s.get("spectrum"):
         # The Spectrum: every opponent plotted on one red-to-green track
         # at their all-time win % vs the viewer, labels staggered in
@@ -5909,7 +5927,7 @@ def _wrapped_overlay_markup(slides: list, share_data: dict | None = None,
       <div class="wrapped-stage" id="{ns}Stage">{''.join(slide_html)}</div>
       <button type="button" class="wrapped-tap wrapped-tap-prev" id="{ns}Prev" aria-label="Previous"></button>
       <button type="button" class="wrapped-tap wrapped-tap-next" id="{ns}Next" aria-label="Next"></button>
-      <div class="wrapped-hint">Tap to advance · P to pause · Esc to close</div>
+      <div class="wrapped-hint">Tap to advance · Hold to pause · Esc to close</div>
       <script type="application/json" id="{ns}ShareData">{share_json}</script>
     </div>
     """
@@ -8334,7 +8352,7 @@ def _restore_wrapped_share_chrome(overlay_html: str, ns: str,
         )
     if "wrapped-hint" not in overlay_html:
         pieces.append(
-            '<div class="wrapped-hint">Tap to advance · P to pause · Esc to close</div>'
+            '<div class="wrapped-hint">Tap to advance · Hold to pause · Esc to close</div>'
         )
     if not _has_id(f"{ns}ShareData"):
         share_json = json.dumps(share_data or {}).replace("</", "<\\/")
@@ -8722,7 +8740,19 @@ _WRAPPED_BOOTSTRAP_JS = r"""
       });
     })();
 
-    var idx = 0, timer = null, DUR = 5000;   // each slide auto-advances after DUR
+    var idx = 0, timer = null, DUR = 7000;   // every slide's base slot: 7s
+    // A slide carrying a playoff bracket animation gets a longer slot:
+    // +3.3s per animated game past the first, counted from the slide's
+    // own [data-pb-anim-match] hooks at show time so every deck
+    // (weekly, season, personal, public share) gets the growth with no
+    // server-side change. 1 game = 7s, 2 = 10.3s, 3 = 13.6s.
+    var BRACKET_STEP = 3300;
+    function slideDur(n) {
+      var el = slides[n];
+      if (!el) return DUR;
+      var games = el.querySelectorAll('[data-pb-anim-match]').length;
+      return games > 1 ? DUR + BRACKET_STEP * (games - 1) : DUR;
+    }
     var paused = false, slideStart = 0, pausedAt = 0;   // pause/resume state
     var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -8730,7 +8760,7 @@ _WRAPPED_BOOTSTRAP_JS = r"""
     function scheduleNext(n) {
       clearTimer();
       if (n >= slides.length - 1) return;   // the finale (champion) holds
-      timer = setTimeout(function () { go(n + 1); }, DUR);
+      timer = setTimeout(function () { go(n + 1); }, slideDur(n));
     }
     // Pause/resume: freezing holds the progress tick where it was; resuming
     // restarts the current slide's clock with only its remaining time left.
@@ -8758,7 +8788,7 @@ _WRAPPED_BOOTSTRAP_JS = r"""
       if (!overlay || overlay.hidden) return;
       var n = idx;
       if (n >= slides.length - 1) { setBars(n); return; }   // the finale holds
-      var remain = Math.max(0, DUR - (pausedAt ? pausedAt - slideStart : 0));
+      var remain = Math.max(0, slideDur(n) - (pausedAt ? pausedAt - slideStart : 0));
       var fill = bars[n] && bars[n].firstElementChild;
       if (fill && remain > 0) {
         var w = fill.getBoundingClientRect().width;
@@ -8770,6 +8800,7 @@ _WRAPPED_BOOTSTRAP_JS = r"""
         fill.style.width = '100%';
       }
       clearTimer();
+      slideStart = Date.now() - (slideDur(n) - remain);   // keep later pauses honest
       timer = setTimeout(function () { go(n + 1); }, remain);
     }
     // Story-style ticks, driven from JS so they always mirror navigation:
@@ -8787,7 +8818,7 @@ _WRAPPED_BOOTSTRAP_JS = r"""
       if (!cur) return;
       if (reduce || n >= slides.length - 1) { cur.style.width = '100%'; return; }
       void cur.offsetWidth;   // commit the 0% start before animating
-      cur.style.transition = 'width ' + DUR + 'ms linear';
+      cur.style.transition = 'width ' + slideDur(n) + 'ms linear';
       cur.style.width = '100%';
     }
     // Freeze the current bar in place (share sheet up), then replay it.
@@ -8798,6 +8829,78 @@ _WRAPPED_BOOTSTRAP_JS = r"""
       cur.style.transition = 'none';
       cur.style.width = w + 'px';
     }
+    // Press-and-hold to pause (Kaedon, 2026-12-22): holding the deck
+    // past ~200ms freezes the slide clock with its remaining time kept,
+    // and fades every piece of chrome out (the .wrapped-hold CSS); the
+    // bracket animation's step clock reads the same class and waits.
+    // Releasing resumes with the remaining time, never a restart, and
+    // never a bracket replay. A quicker press is a tap and keeps the
+    // existing tap navigation; the click a held press ends with is
+    // swallowed so it cannot also advance the deck.
+    var holdT = null, holding = false, holdRemain = 0, holdWasPaused = false,
+        holdSuppressClick = false;
+    function holdBegin() {
+      holding = true;
+      holdWasPaused = paused;
+      overlay.classList.add('wrapped-hold');
+      if (paused) return;   // explicit pause already froze the clock
+      holdRemain = Math.max(0, slideDur(idx) - (Date.now() - slideStart));
+      clearTimer();
+      freezeBar();
+    }
+    function holdRelease() {
+      if (!holding) return;
+      holding = false;
+      overlay.classList.remove('wrapped-hold');
+      if (holdWasPaused || paused) return;
+      if (!overlay || overlay.hidden) return;
+      var n = idx;
+      if (n >= slides.length - 1) { setBars(n); return; }   // the finale holds
+      var remain = holdRemain;
+      var fill = bars[n] && bars[n].firstElementChild;
+      if (fill && remain > 0) {
+        var w = fill.getBoundingClientRect().width;
+        var bw = (fill.parentElement && fill.parentElement.getBoundingClientRect().width) || 1;
+        fill.style.transition = 'none';
+        fill.style.width = Math.min(100, (w / bw) * 100) + '%';
+        void fill.offsetWidth;
+        fill.style.transition = 'width ' + remain + 'ms linear';
+        fill.style.width = '100%';
+      }
+      clearTimer();
+      slideStart = Date.now() - (slideDur(n) - remain);
+      timer = setTimeout(function () { go(n + 1); }, remain);
+    }
+    function holdEnd() {
+      if (holdT) { clearTimeout(holdT); holdT = null; }
+      holdRelease();
+    }
+    overlay.addEventListener('pointerdown', function (e) {
+      if (overlay.hidden || holding) return;
+      var t = e.target;
+      // Chrome buttons and anything interactive inside a slide keep
+      // their own press; the invisible tap zones are deck surface and
+      // DO start a hold (their click is swallowed if the hold lands).
+      if (t && t.closest && t.closest(
+          'a, input, select, textarea, .wrapped-share, .wrapped-link, ' +
+          '.wrapped-pause, .wrapped-close, .wrapped-scope')) return;
+      if (t && t.closest && t.closest('button') &&
+          !t.closest('.wrapped-tap')) return;
+      if (holdT) clearTimeout(holdT);
+      holdT = setTimeout(function () {
+        holdT = null;
+        holdSuppressClick = true;
+        holdBegin();
+      }, 200);
+    });
+    window.addEventListener('pointerup', holdEnd);
+    window.addEventListener('pointercancel', holdEnd);
+    overlay.addEventListener('click', function (e) {
+      if (!holdSuppressClick) return;
+      holdSuppressClick = false;
+      e.stopPropagation();
+      e.preventDefault();
+    }, true);
     function playSlide(n) {
       slides.forEach(function (s, i) {
         s.classList.toggle('active', i === n);

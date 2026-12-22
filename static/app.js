@@ -3735,7 +3735,7 @@ window.emptyState = emptyState;
   // The Weekly Recap Playoff Bracket section and the Weekly Wrapped
   // bracket slide render .pb-wrap--anim with data-pb-* hooks on the
   // games that went final in the viewed week (earlier rounds arrive
-  // settled). Played once per view, in sequence, from the static end
+  // settled). Played in sequence, from the static end
   // state: each hooked game is first rewound (loser un-struck, scores
   // hidden, the advanced winner's slot re-covered by the Winner-of
   // placeholder its row carries), then played pill -> strike -> the
@@ -3743,8 +3743,30 @@ window.emptyState = emptyState;
   // The championship instead drops the hidden champion veil in place at
   // center screen and stays up. Reduced motion or any failure leaves
   // the static render untouched (pbSettle restores it wholesale).
-  function pbWait(ms) {
-    return new Promise(function (res) { setTimeout(res, ms); });
+  // True while the Wrapped deck around this bracket is being held
+  // (press-and-hold pause): step waits stretch until the hold ends, so
+  // a held bracket freezes mid-sequence instead of playing out unseen.
+  function pbHeld(wrap) {
+    var ov = wrap && wrap.closest ? wrap.closest('.wrapped-overlay') : null;
+    return !!(ov && ov.classList.contains('wrapped-hold'));
+  }
+
+  function pbWait(ms, wrap) {
+    return new Promise(function (res) {
+      var end = Date.now() + ms;
+      (function tick() {
+        if (wrap && pbHeld(wrap)) { end += 100; setTimeout(tick, 100); return; }
+        var left = end - Date.now();
+        if (left <= 0) { res(); return; }
+        setTimeout(tick, Math.min(left, 100));
+      })();
+    });
+  }
+
+  // A run is stale once a newer play (or a cancel) has bumped the id:
+  // the chain checks at every step boundary and abandons ship.
+  function pbStale(wrap, run) {
+    return run !== undefined && (wrap._pbRunId || 0) !== run;
   }
 
   function pbVisibleTree(wrap) {
@@ -3851,11 +3873,11 @@ window.emptyState = emptyState;
     return item;
   }
 
-  function pbStrike(item) {
+  function pbStrike(wrap, item) {
     if (!item.loserRow) return Promise.resolve();
     item.loserRow.classList.add('pb-anim-striking');
     item.loserRow.classList.remove('pb-anim-prep');
-    return pbWait(620).then(function () {
+    return pbWait(620, wrap).then(function () {
       item.loserRow.classList.remove('pb-anim-striking');
     });
   }
@@ -3913,68 +3935,108 @@ window.emptyState = emptyState;
       item.slotRow.classList.remove('pb-anim-land');
       void item.slotRow.offsetWidth;
       item.slotRow.classList.add('pb-anim-land');
-      return pbWait(150);
+      return pbWait(150, wrap);
     });
   }
 
-  function pbRevealPill(item) {
+  function pbRevealPill(wrap, item) {
     if (item.pill) {
       item.pill.hidden = false;
       item.pill.classList.add('pb-anim-pill-in');
     }
     item.el.classList.remove('pb-anim-scores-off');
-    return pbWait(520);
+    return pbWait(520, wrap);
   }
 
-  function pbPlayMatch(wrap, item) {
-    var seq = pbRevealPill(item).then(function () { return pbStrike(item); });
+  function pbPlayMatch(wrap, item, run) {
+    var seq = pbRevealPill(wrap, item).then(function () {
+      if (pbStale(wrap, run)) return null;
+      return pbStrike(wrap, item);
+    });
     if (item.slotRow && item.winnerRow) {
-      seq = seq.then(function () { return pbFlyWinner(wrap, item); });
+      seq = seq.then(function () {
+        if (pbStale(wrap, run)) return null;
+        return pbFlyWinner(wrap, item);
+      });
     }
     return seq;
   }
 
-  function pbPlayChampion(wrap, item) {
+  function pbPlayChampion(wrap, item, run) {
     var veil = wrap.querySelector('[data-pb-champ-veil]');
-    var seq = pbRevealPill(item).then(function () { return pbStrike(item); });
+    var seq = pbRevealPill(wrap, item).then(function () {
+      if (pbStale(wrap, run)) return null;
+      return pbStrike(wrap, item);
+    });
     if (veil) {
       seq = seq.then(function () {
+        if (pbStale(wrap, run)) return null;
         veil.hidden = false;
-        return pbWait(40).then(function () {
+        return pbWait(40, wrap).then(function () {
           veil.classList.add('pb-champ-veil--in', 'pb-champ-veil--drop');
           var card = veil.querySelector('.pb-champ--veil');
           setTimeout(function () {
-            if (card) card.classList.add('pb-champ--lit');
+            if (card && !pbStale(wrap, run)) card.classList.add('pb-champ--lit');
           }, 330);
-          return pbWait(650);
+          return pbWait(650, wrap);
         });
       });
     }
     return seq;
   }
 
+  // Rewind a played (or half-played) bracket to its pre-play state so
+  // the deck can replay it: settled end state restored by pbSettle,
+  // then the play-time reveals (FINAL pills, landed slots, the champion
+  // veil) are put back to hidden. playBracketAnim's own prep pass does
+  // the per-game rewind (scores off, loser un-struck, slot placeholder)
+  // from this state exactly like the first play.
+  function pbResetAnim(wrap) {
+    pbSettle(wrap);
+    wrap.querySelectorAll('[data-pb-final-pill]').forEach(function (p) {
+      p.hidden = true;
+      p.classList.remove('pb-anim-pill-in');
+    });
+    wrap.querySelectorAll('.pb-anim-land').forEach(function (el) {
+      el.classList.remove('pb-anim-land');
+    });
+    var veil = wrap.querySelector('[data-pb-champ-veil]');
+    if (veil) {
+      veil.hidden = true;
+      veil.classList.remove('pb-champ-veil--in', 'pb-champ-veil--drop');
+      var card = veil.querySelector('.pb-champ--veil');
+      if (card) card.classList.remove('pb-champ--lit');
+    }
+  }
+
   function playBracketAnim(wrap) {
-    if (wrap._pbAnimPlayed || reduce) return;
+    if (wrap._pbAnimPlayed || wrap._pbAnimPlaying || reduce) return;
     wrap._pbAnimPlayed = true;
+    wrap._pbAnimPlaying = true;
+    var run = wrap._pbRunId || 0;
     try {
       var tree = pbVisibleTree(wrap);
       var matches = Array.prototype.slice.call(
         tree.querySelectorAll('[data-pb-anim-match]'));
-      if (!matches.length) return;
+      if (!matches.length) { wrap._pbAnimPlaying = false; return; }
       var veil = wrap.querySelector('[data-pb-champ-veil]');
       var items = matches.map(function (m) { return pbPrepMatch(wrap, tree, m); });
-      var seq = pbWait(400);
+      var seq = pbWait(400, wrap);
       items.forEach(function (item) {
         seq = seq.then(function () {
+          if (pbStale(wrap, run)) return null;
           var p = (veil && !item.slotRow)
-            ? pbPlayChampion(wrap, item) : pbPlayMatch(wrap, item);
-          return p.then(function () { return pbWait(320); });
+            ? pbPlayChampion(wrap, item, run) : pbPlayMatch(wrap, item, run);
+          return p.then(function () { return pbWait(320, wrap); });
         });
       });
       seq.catch(function () { return null; }).then(function () {
+        if (pbStale(wrap, run)) return;
+        wrap._pbAnimPlaying = false;
         pbSettle(wrap);
       });
     } catch (e) {
+      wrap._pbAnimPlaying = false;
       pbSettle(wrap);
     }
   }
@@ -3984,9 +4046,31 @@ window.emptyState = emptyState;
     wrap._pbAnimArmed = true;
     var slide = wrap.closest ? wrap.closest('.wrapped-slide') : null;
     if (slide) {
-      // Inside a Wrapped deck: play when the slide becomes active.
+      // Inside a Wrapped deck: play when the slide becomes active, and
+      // REPLAY on every return (Kaedon, 2026-12-22): leaving the slide
+      // cancels any in-flight run, coming back rewinds the bracket and
+      // plays it again from the top. (The Recap section below is not a
+      // deck and still plays once per page load.)
+      var wasActive = false;
       var tryPlay = function () {
-        if (slide.classList.contains('active')) playBracketAnim(wrap);
+        var active = slide.classList.contains('active');
+        if (active && !wasActive) {
+          wasActive = true;
+          if (wrap._pbAnimPlayed) {
+            wrap._pbRunId = (wrap._pbRunId || 0) + 1;
+            wrap._pbAnimPlaying = false;
+            pbResetAnim(wrap);
+            wrap._pbAnimPlayed = false;
+          }
+          playBracketAnim(wrap);
+        } else if (!active && wasActive) {
+          wasActive = false;
+          if (wrap._pbAnimPlaying) {
+            wrap._pbRunId = (wrap._pbRunId || 0) + 1;
+            wrap._pbAnimPlaying = false;
+            pbSettle(wrap);
+          }
+        }
       };
       tryPlay();
       if (window.MutationObserver) {

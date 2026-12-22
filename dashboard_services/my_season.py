@@ -159,6 +159,41 @@ def aggregate_portfolio(leagues: list[dict]) -> dict:
         key=lambda e: (-len(e["leagues"]), e["name"].lower()))
     most_drafted = [e for e in most_drafted if len(e["leagues"]) >= 2]
 
+    # Postseason recount (fail-closed): a league contributes only the
+    # finishes its real winners bracket positively confirms for the
+    # viewer's team (``postseason`` per league, from
+    # utils.standings.postseason_finish via the loader). The playoffs
+    # row additionally counts leagues whose playoff position is
+    # positively known from the standings (rank inside the cutoff):
+    # that is known data, not a bracket claim. Semifinals and beyond
+    # come from brackets only. No confirmed bracket anywhere -> the
+    # whole block is None and the slide is omitted, never zero-filled.
+    post_confirmed = [lg for lg in ready
+                       if isinstance(lg.get("postseason"), dict)
+                       and lg["postseason"].get("confirmed")]
+    postseason = None
+    if post_confirmed:
+        in_field = 0
+        for lg in ready:
+            fin = lg.get("postseason")
+            if isinstance(fin, dict) and fin.get("confirmed"):
+                in_field += 1
+            elif (_i(lg.get("rank")) is not None
+                    and _i(lg.get("playoff_spots"))
+                    and _i(lg.get("rank")) <= _i(lg.get("playoff_spots"))):
+                in_field += 1
+        postseason = {
+            "playoffs": in_field,
+            "playoffs_of": len(ready) + len(failed),
+            "semifinals": sum(1 for lg in post_confirmed
+                              if lg["postseason"].get("semifinalist")),
+            "championships": sum(1 for lg in post_confirmed
+                                 if lg["postseason"].get("finalist")),
+            "titles": sum(1 for lg in post_confirmed
+                          if lg["postseason"].get("champion")),
+            "confirmed_leagues": len(post_confirmed),
+        }
+
     return {
         "leagues": ready,
         "failed": failed,
@@ -169,6 +204,7 @@ def aggregate_portfolio(leagues: list[dict]) -> dict:
         "win_pct": _win_pct(wins, losses, ties),
         "playoff_in": len(pos_in),
         "playoff_known": len(pos_known),
+        "postseason": postseason,
         "title_favorite": title_favorite,
         "title_ladder": title_sorted,
         "avg_title_odds": avg_title,
@@ -465,7 +501,30 @@ def build_my_season_slides(agg: dict, season, display_name: str) -> list:
             boxes=[{"text": "TBD", "label": "Final score"},
                    {"text": "TBD", "label": "Runner up"}]))
 
-    # 14. Verdict
+    # 14. Postseason recount (fail-closed): only when at least one
+    # league's real bracket positively confirmed a finish for the
+    # viewer's team. Counts ride as count-up rows; leagues whose
+    # brackets could not confirm anything appear only in the
+    # denominator of the playoffs row.
+    post = agg.get("postseason")
+    if post:
+        slides.append(_slide(
+            "mspostseason", "POSTSEASON RECAP", "navy",
+            title="The postseason",
+            post_rows=[
+                {"label": "Made the playoffs", "num": post["playoffs"],
+                 "suffix": f"of {post['playoffs_of']}"},
+                {"label": "Made the semifinals",
+                 "num": post["semifinals"], "suffix": ""},
+                {"label": "Made the championship",
+                 "num": post["championships"], "suffix": ""},
+                {"label": "Won the championship",
+                 "num": post["titles"], "suffix": ""},
+            ],
+            sub="Every finish read straight off the final bracket in "
+                "each league."))
+
+    # 15. Verdict
     if agg["avg_title_odds"] is not None or agg["games"]:
         footnote = ""
         if agg["failed"]:
@@ -587,6 +646,39 @@ def _next_matchup_for(ctx, team_name):
         return ""
 
 
+def _postseason_finish_for(ctx, platform, league_id, season, roster_id,
+                           account_id=None):
+    """The viewer's confirmed winners-bracket finish in one league,
+    via the same bracket source and fail-closed reader the Portfolio
+    postseason cards use (platform_api.get_bracket +
+    utils.standings.postseason_finish). None whenever the bracket
+    cannot positively confirm the team: no bracket, an empty one, or
+    the team absent from it. Never raises."""
+    if not ctx or roster_id in (None, ""):
+        return None
+    try:
+        from contextlib import nullcontext
+
+        from dashboard_services.platform_api import get_bracket
+        from utils.standings import postseason_finish
+        scope = nullcontext()
+        if str(platform or "").lower() == "espn" and account_id:
+            from dashboard_services.providers.espn_api import (
+                espn_account_scope,
+            )
+            scope = espn_account_scope(account_id)
+        resolved = str(ctx.get("resolved_league_id")
+                       or ctx.get("league_id") or league_id or "")
+        with scope:
+            wb = get_bracket(str(platform or "sleeper"), resolved,
+                             "winners", int(season or 0)) or []
+        return postseason_finish(wb, roster_id)
+    except Exception:
+        logger.debug("[my-season] postseason finish unavailable",
+                     exc_info=True)
+        return None
+
+
 def collect_my_season_leagues(account_id, season, ctx_loader) -> list[dict]:
     """Load every league linked to the account into aggregate inputs.
 
@@ -691,6 +783,9 @@ def collect_my_season_leagues(account_id, season, ctx_loader) -> list[dict]:
                 "playoff_spots": playoff_spots,
                 "playoff_odds": playoff_odds,
                 "title_odds": _title_odds_for_ctx(ctx, platform, rid),
+                "postseason": _postseason_finish_for(
+                    ctx, platform, league_id, lg_season, rid,
+                    account_id=account_id),
                 "roster_players": roster_players,
                 "next_matchup": _next_matchup_for(ctx, team_name),
                 "draft_picks": _viewer_draft_picks(platform, league_id,
