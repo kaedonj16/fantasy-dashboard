@@ -86,6 +86,45 @@ def test_guest_public_pages_set_no_cookies(offline_client, path):
     assert _all_set_cookies(resp) == []
 
 
+@pytest.mark.parametrize(
+    "path", ["/guides", "/guides/panic-meter-week-9"]
+)
+def test_guest_guide_pages_set_no_cookies(offline_client, path):
+    # Regression (live-verified Dec 22): the guide layer upgrades the
+    # anonymous response to "public, max-age=3600" BEFORE the
+    # after-request hooks run, so the analytics hook's old exact
+    # "public, max-age=120" check missed it and stamped _analytics_sid
+    # + session cookies -- Cloudflare answered cf-cache-status: BYPASS
+    # on every /guides hit while every other guest page HIT.
+    resp = offline_client.get(path, headers=_BROWSER_UA)
+    assert resp.status_code == 200
+    assert resp.headers.get("Cache-Control", "").startswith(
+        "public, max-age=3600"
+    )
+    assert _all_set_cookies(resp) == []
+
+
+def test_guest_stale_login_marker_expires_but_no_identity_cookies(
+    offline_client,
+):
+    # A just-logged-out browser still carries br_logged_in=1. The
+    # marker must clear on this first signed-out response (the standing
+    # contract in test_bandwidth_etag_min_raw), and that ONE header is
+    # safe on a public page: the CF guest-cache rule excludes any
+    # request carrying br_logged_in, so this response is never stored
+    # or served to anyone else. What must NOT ride along is any
+    # identity cookie (_analytics_sid / session) -- those are what the
+    # guard strips.
+    offline_client.set_cookie("br_logged_in", "1")
+    resp = offline_client.get("/", headers=_BROWSER_UA)
+    assert resp.status_code == 200
+    assert resp.headers.get("Cache-Control", "").startswith("public")
+    cookies = _all_set_cookies(resp)
+    assert len(cookies) == 1, cookies
+    assert cookies[0].startswith("br_logged_in=;")
+    assert "Max-Age=0" in cookies[0]
+
+
 def test_guest_with_anon_cookie_still_sets_no_cookies(offline_client):
     # A returning guest whose browser already holds the anon cookie but
     # no session cookie: the old hook adopted the id into the session
@@ -118,6 +157,75 @@ def test_guest_pageview_still_logged_without_cookies(
     assert len(pageviews) == 1
     sid = pageviews[0].get("session_id")
     assert sid and len(sid) == 32  # resolved (minted), just not persisted
+
+
+# ── The last-word guard (_perf_record runs last) ─────────────────────────
+
+def test_guard_strips_cookies_from_anonymous_public_html():
+    flask = pytest.importorskip("flask")
+    import app as app_mod
+
+    with app_mod.app.test_request_context("/"):
+        resp = flask.Response("<p>hi</p>", content_type="text/html")
+        resp.headers["Cache-Control"] = "public, max-age=120"
+        resp.set_cookie("anything", "1")
+        out = app_mod._enforce_guest_public_cookie_free(resp)
+        assert out.headers.getlist("Set-Cookie") == []
+        assert out.headers["Cache-Control"].startswith("public")
+
+
+def test_guard_preserves_only_the_marker_expiry():
+    flask = pytest.importorskip("flask")
+    import app as app_mod
+
+    with app_mod.app.test_request_context("/"):
+        resp = flask.Response("<p>hi</p>", content_type="text/html")
+        resp.headers["Cache-Control"] = "public, max-age=120"
+        resp.set_cookie("session", "secret")
+        resp.set_cookie("br_logged_in", "", max_age=0, expires=0)
+        out = app_mod._enforce_guest_public_cookie_free(resp)
+        kept = out.headers.getlist("Set-Cookie")
+        assert len(kept) == 1, kept
+        assert kept[0].startswith("br_logged_in=;")
+
+
+def test_guard_downgrades_public_html_with_session_identity():
+    flask = pytest.importorskip("flask")
+    import app as app_mod
+
+    with app_mod.app.test_request_context("/"):
+        flask.session["account_id"] = 42
+        resp = flask.Response("<p>hi</p>", content_type="text/html")
+        resp.headers["Cache-Control"] = "public, max-age=120"
+        resp.headers["CDN-Cache-Control"] = "public, max-age=300"
+        out = app_mod._enforce_guest_public_cookie_free(resp)
+        # Fail closed: a personalised page is never shared-cacheable,
+        # even if a view mislabels it public.
+        assert out.headers["Cache-Control"].startswith("no-store")
+        assert "CDN-Cache-Control" not in out.headers
+
+
+def test_guard_leaves_private_responses_alone():
+    flask = pytest.importorskip("flask")
+    import app as app_mod
+
+    with app_mod.app.test_request_context("/"):
+        resp = flask.Response("<p>hi</p>", content_type="text/html")
+        resp.headers["Cache-Control"] = "no-store"
+        resp.set_cookie("anything", "1")
+        out = app_mod._enforce_guest_public_cookie_free(resp)
+        assert len(out.headers.getlist("Set-Cookie")) == 1
+        assert out.headers["Cache-Control"] == "no-store"
+
+
+def test_signed_in_guide_is_never_public(offline_client):
+    with offline_client.session_transaction() as sess:
+        sess["account_id"] = 42
+    resp = offline_client.get("/guides", headers=_BROWSER_UA)
+    assert resp.status_code == 200
+    cc = resp.headers.get("Cache-Control", "")
+    assert not cc.startswith("public"), cc
+    assert "CDN-Cache-Control" not in resp.headers
 
 
 # ── Non-public responses behave exactly as before ─────────────────────────
