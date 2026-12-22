@@ -258,9 +258,13 @@ DASHBOARD_CACHE = {}
 # up any league, so without eviction this dict grows without limit (a slow OOM
 # on a long-running worker). Each gunicorn worker holds its own full copy.
 # The cap was 4 against the 2GB plan; raised to 8 on the 8GB Hetzner box
-# (2026-12-20) so a typical multi-league user's whole portfolio (the
-# heaviest repeat-traffic working set) stays warm in a worker instead of
-# thrashing at 4. Still bounded: evict the oldest ~10% when exceeded --
+# (2026-12-20), then to 16 (2026-12-22): at 8, an 11-league portfolio
+# still thrashed -- warming league #9 evicted league #1 on every worker,
+# and the evicted cards fell through to 7-28s rebuilds behind the build
+# semaphore, blowing the client's 25s abort and piling up retries. 16
+# holds a typical multi-league user's whole portfolio (the heaviest
+# repeat-traffic working set) warm in a worker with room to spare.
+# Still bounded: evict the oldest ~10% when exceeded --
 # the same bounded pattern used by _GAME_LOGS_CACHE below.
 def _positive_env_int(name: str, default: int) -> int:
     try:
@@ -287,7 +291,7 @@ if os.getenv("DASHBOARD_CACHE_MAX") is not None and os.getenv("LEAGUE_CTX_CACHE_
     )
 LEAGUE_CTX_CACHE_MAX = _positive_env_int(
     "LEAGUE_CTX_CACHE_MAX",
-    _positive_env_int("DASHBOARD_CACHE_MAX", 8),
+    _positive_env_int("DASHBOARD_CACHE_MAX", 16),
 )
 DASHBOARD_CACHE_MAX = LEAGUE_CTX_CACHE_MAX
 _DASHBOARD_CACHE_LOCK = threading.RLock()
@@ -504,7 +508,16 @@ _PLAYOFF_SIM_SEM = threading.BoundedSemaphore(_PLAYOFF_SIM_MAX_CONCURRENT)
 # outermost kick owns the slot, inner work is part of its tree, and the
 # per-mechanism caps still bound each inner fan-out. Worker bodies mark
 # their thread via _heavy_job_start/_heavy_job_end for exactly this.
-_BG_HEAVY_SEM = threading.BoundedSemaphore(5)
+# 5 was the 2GB Render-era bound; 6 since 2026-12-22 on the 4 vCPU /
+# 8 GB Hetzner box (staged up from 5, not the 8 first proposed: the
+# memory math in PR #3920 shows concurrent heavy trees are the
+# retained-memory risk, not thread count -- each heavy job can hold a
+# full league ctx plus its own working set, and the per-mechanism caps
+# below stack on top of this aggregate. 6 overlaps the network waits
+# that dominate heavy work while keeping the simultaneous-build peak
+# inside the box's headroom; the CPU-bound pieces (unpickle, sims)
+# still share the same 4 vCPUs.)
+_BG_HEAVY_SEM = threading.BoundedSemaphore(6)
 _BG_HEAVY_LOCAL = threading.local()
 
 
@@ -18674,7 +18687,14 @@ _FORCE_REFRESH_MAX_FAILS = 3
 # so several concurrent builds (a portfolio refresh rebuilding every league, plus
 # per-card summary hydration and background warms) can OOM a memory-limited
 # worker. Bounding it here -- regardless of which endpoint triggered the build --
-# keeps peak memory near the old single-page-render level (2 at a time).
+# keeps peak memory bounded. The default STAYS 2 (2026-12-22, PR
+# #3920 memory math): builds are the memory-spike mechanism in every
+# OOM postmortem (single builds have added +100-350 MB RSS steps), so
+# a third concurrent build per worker is the one raise the 8 GB box
+# does not safely buy on top of a 16-entry ctx cache x 4 workers.
+# Builds are single-flighted per league across workers via the Redis
+# ctx store, so 2 per worker still drains a cold portfolio quickly;
+# the win in this batch is the cache no longer evicting the results.
 try:
     _LEAGUE_BUILD_SEM = threading.BoundedSemaphore(
         max(1, int(os.getenv("LEAGUE_BUILD_CONCURRENCY", "2")))

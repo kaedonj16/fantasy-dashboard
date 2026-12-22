@@ -1,8 +1,9 @@
 """Regression tests for the 2026-09-27 hourly-crash incident fixes.
 
-1. Gunicorn threads default to 4 (was 2): threads share a worker's address
-   space, so this doubles concurrent request capacity (4 -> 8) with no
-   meaningful memory increase. The DB pool default follows WEB_THREADS.
+1. Gunicorn threads default to 6 (was 4, originally 2): threads share a
+   worker's address space, so this raises concurrent request capacity
+   with no meaningful memory increase. The DB pool default follows
+   WEB_THREADS.
 2. ScoreZone polling moved out of the gunicorn master thread into the
    ``scorezone-store-poll`` Render cron (``scripts/scorezone_poll.py``),
    with the same Postgres advisory lock skipping overlapping runs cleanly.
@@ -29,13 +30,15 @@ def _clean_gunicorn_env(monkeypatch):
 # --- Change 1: thread default --------------------------------------------------
 
 
-def test_gunicorn_defaults_to_four_threads(monkeypatch):
+def test_gunicorn_defaults_to_six_threads(monkeypatch):
     _clean_gunicorn_env(monkeypatch)
     # Three workers by default since the 8GB / 4 vCPU Hetzner move
     # (2026-12-20): the 1-worker default was for the 2GB/1-CPU Render
     # box, which could not afford two fully-warmed worker footprints
     # (see resolve_gunicorn_config); threads still carry concurrency.
-    assert resolve_gunicorn_config() == (5000, 3, 4)
+    # Six threads since 2026-12-22 (was 4): cheap card serves were
+    # timing out in the request backlog behind 7-28s league builds.
+    assert resolve_gunicorn_config() == (5000, 3, 6)
 
 
 def test_gunicorn_honors_env_overrides(monkeypatch):
@@ -48,9 +51,9 @@ def test_gunicorn_honors_env_overrides(monkeypatch):
 
 def test_db_pool_default_keeps_pace_with_threads():
     src = Path("dashboard_services/db.py").read_text()
-    # Pool default must track the new WEB_THREADS default (4) with headroom
-    # for background threads -- 8 per worker process.
-    assert 'os.getenv("WEB_THREADS", "4")' in src
+    # Pool default must track the WEB_THREADS default (6) with headroom
+    # for background threads -- 10 per worker process.
+    assert 'os.getenv("WEB_THREADS", "6")' in src
 
 
 # --- Change 2: standalone scorezone poll script ----------------------------------

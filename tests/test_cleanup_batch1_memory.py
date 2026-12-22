@@ -38,9 +38,10 @@ def _import_constants(env):
 
 def test_env_split_defaults_preserve_behavior():
     vals = _import_constants({})
-    # ctx default 8 since the 8GB Hetzner move (2026-12-20); it was 4 on
-    # the 2GB Render plan. The env-split semantics are what this pins.
-    assert vals == {"ctx": 8, "ctx_alias": 8, "provider": 75}
+    # ctx default 16 since 2026-12-22 (was 8 after the 8GB Hetzner
+    # move, 4 on the 2GB Render plan). The env-split semantics are
+    # what this pins.
+    assert vals == {"ctx": 16, "ctx_alias": 16, "provider": 75}
 
 
 def test_env_split_old_name_applies_to_ctx_only():

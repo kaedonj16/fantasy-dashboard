@@ -262,3 +262,78 @@ def test_front_office_strictly_gated_on_cards_settled():
     assert "__pfPrimarySettled" in board
     # The card owner records the settle so a late board init still kicks.
     assert "window.__pfPrimarySettled = true" in js
+    # The board listens on the SAME target the owner dispatches on
+    # (window, the br: convention). Until 2026-12-22 it listened on
+    # document, so the settled event never arrived; the delivery
+    # itself is driven in the node test below.
+    assert "window.addEventListener('br:portfolio-primary-settled'" in board
+    assert "document.addEventListener('br:portfolio-primary-settled'" \
+        not in board
+    # Long fallback only (2026-12-22): a stuck card storm can delay
+    # the settled event for minutes, so the board may start 60s after
+    # init -- long past the cards' first pass and alongside/after
+    # Insights, never at the old 8s mark that competed with cards.
+    assert "setTimeout(kick, 60000)" in board
+
+
+def test_front_office_settled_event_actually_delivers():
+    """Drive the real dispatch/listener pair from app.js in node.
+
+    window and document are SEPARATE EventTargets here, exactly as in
+    a browser: an event dispatched on window does not reach a listener
+    registered on document. Before the 2026-12-22 fix the pair in
+    app.js was exactly that mismatch, so this test fails on the old
+    code and passes on the fixed pair.
+    """
+    import json
+    import re
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    js = (ROOT / "static" / "app.js").read_text()
+    dispatch = re.search(
+        r"(?:window|document)\.dispatchEvent\(new CustomEvent\("
+        r"'br:portfolio-primary-settled'\)\)", js)
+    assert dispatch, "settled dispatch not found in app.js"
+    board = js[js.index("window.__pfBoardInit"):]
+    board = board[:board.index("window.__pfRefreshBoard")]
+    listener = re.search(
+        r"(?:window|document)\.addEventListener\("
+        r"'br:portfolio-primary-settled', kick, \{ once: true \}\);",
+        board)
+    assert listener, "settled listener not found in __pfBoardInit"
+    other = "document" if listener.group(0).startswith("window.") \
+        else "window"
+    driver = r"""
+global.window = new EventTarget();
+global.document = new EventTarget();
+if (typeof CustomEvent === 'undefined') {
+  global.CustomEvent = class extends Event {
+    constructor(type, opts) { super(type); this.detail = opts && opts.detail; }
+  };
+}
+let kicked = 0;
+function kick() { kicked++; }
+let otherTargetHits = 0;
+%OTHER%.addEventListener('br:portfolio-primary-settled',
+                         function () { otherTargetHits++; });
+%LISTENER%
+%DISPATCH%;
+console.log(JSON.stringify({ kicked: kicked,
+                             otherTargetHits: otherTargetHits }));
+""" .replace("%OTHER%", other) \
+     .replace("%LISTENER%", listener.group(0)) \
+     .replace("%DISPATCH%", dispatch.group(0))
+    res = subprocess.run([node, "-e", driver], capture_output=True,
+                         text=True, timeout=30)
+    assert res.returncode == 0, res.stderr
+    out = json.loads(res.stdout.strip().splitlines()[-1])
+    # The verbatim listener from __pfBoardInit must receive the
+    # verbatim dispatch from the card owner...
+    assert out["kicked"] == 1
+    # ...and the two targets really are distinct in this harness, so
+    # the delivery above is not vacuous.
+    assert out["otherTargetHits"] == 0

@@ -181,7 +181,7 @@ def _get_pool():
         # headroom for background threads (notification cron, portfolio
         # refresh). The pool is per worker process: 2 workers x 8 = 16 max
         # connections total, well within the Postgres plan limit.
-        max_size = int(os.getenv("DB_POOL_MAX", str(int(os.getenv("WEB_THREADS", "4")) + 4)))
+        max_size = int(os.getenv("DB_POOL_MAX", str(int(os.getenv("WEB_THREADS", "6")) + 4)))
         _pool = ConnectionPool(
             url,
             min_size=1,

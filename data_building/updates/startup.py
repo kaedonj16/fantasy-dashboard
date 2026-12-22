@@ -61,12 +61,15 @@ def resolve_gunicorn_config():
     now runs on an 8GB / 4 vCPU box (Hetzner, since 2026-12-20), where
     3 workers x ~650MB steady state fits with room to spare and the
     extra processes buy real parallelism for the CPU-bound page builds.
-    Threads carry the rest of the concurrency: 4 threads share one
-    address space. Override with WEB_THREADS / WEB_WORKERS.
+    Threads carry the rest of the concurrency: 6 threads share one
+    address space (4 was the Render-era default; raised 2026-12-22 --
+    request threads are mostly provider/DB waits, and cheap card
+    serves were dying in the backlog behind 7-28s league builds).
+    Override with WEB_THREADS / WEB_WORKERS.
     """
     port = int(os.environ.get('PORT', 5000))
     workers = int(os.environ.get('WEB_WORKERS', 3))
-    threads = int(os.environ.get('WEB_THREADS', 4))
+    threads = int(os.environ.get('WEB_THREADS', 6))
     return port, workers, threads
 
 

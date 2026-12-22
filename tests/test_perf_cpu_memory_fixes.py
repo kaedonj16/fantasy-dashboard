@@ -173,16 +173,18 @@ def test_scorezone_client_polls_conditionally():
 
 # ── OOM caps (2026-09-26): tightened after 31 memory-limit restarts in 7 days ──
 
-def test_dashboard_cache_max_is_8():
+def test_dashboard_cache_max_is_16():
     # Each gunicorn worker holds its own full copy of DASHBOARD_CACHE.
     # 24 entries of full league context was the dominant term in the 2GB
     # OOM estimate and the cap was tightened to 4 there; on the 8GB
-    # Hetzner box (2026-12-20) the default is 8, so a typical
-    # multi-league portfolio stays warm per worker.
+    # Hetzner box it rose to 8 (2026-12-20) and then 16 (2026-12-22):
+    # at 8 an 11-league portfolio still evicted itself on every worker
+    # and the evicted cards paid 7-28s rebuilds. 16 keeps a typical
+    # multi-league portfolio warm per worker.
     # Split (cleanup Batch 1): the ctx cap is LEAGUE_CTX_CACHE_MAX,
     # with DASHBOARD_CACHE_MAX kept as the deprecated fallback alias.
     assert '"LEAGUE_CTX_CACHE_MAX"' in APP
-    assert '_positive_env_int("DASHBOARD_CACHE_MAX", 8)' in APP
+    assert '_positive_env_int("DASHBOARD_CACHE_MAX", 16)' in APP
 
 
 def test_game_logs_cache_max_is_1000():
