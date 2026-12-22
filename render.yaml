@@ -288,6 +288,39 @@ services:
         sync: false
 
   - type: cron
+    name: portfolio-player-precompute
+    runtime: python
+    # Off-web precompute (Kaedon speed batch, 2026-12-22): builds every
+    # linked league's portfolio summary into the Postgres summary cache
+    # and drains the player-modal bundle precompute (sizes 10 AND 12,
+    # rostered players first), so first portfolio renders and first
+    # modal opens are cache reads instead of on-request builds. Every
+    # 30 minutes; the script skips summaries fresher than 60 min and
+    # resumes player progress from the shared store, so repeat runs are
+    # cheap. Runs in the jobs app (brfantasy-jobs), never on a web
+    # worker. Time-budgeted to 50 min inside the script.
+    schedule: "*/30 * * * *"
+    plan: starter
+    buildCommand: pip install --no-cache-dir -r requirements.txt
+    startCommand: python -m scripts.precompute_portfolio_players
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: DATABASE_URL
+        fromDatabase:
+          name: brfantasy-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          name: brfantasy-redis
+          type: keyvalue
+          property: connectionString
+      - key: TZ
+        value: America/New_York
+      - key: PYTHON_ENV
+        value: production
+
+  - type: cron
     name: scorezone-td-poller
     runtime: python
     # Server-side ScoreZone TD poll: fires push alerts even when nobody has the
