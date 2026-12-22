@@ -16,6 +16,28 @@ def test_waivers_page_uses_extracted_service_builder():
     assert build_waivers_body is service_build_waivers_body
 
 
+def test_resolve_page_viewer_resolves_from_warm_ctx(monkeypatch):
+    """Cached-body league pages must re-resolve the session viewer for
+    the league being viewed: the shell stamps window._viewerRid from
+    the session, and a roster id left over from another league
+    highlighted the wrong team on the Blackedraw recap (2026-12-22)."""
+    from routes import league_pages_bp as bp
+
+    calls = []
+    monkeypatch.setattr(
+        bp, "get_viewer_session_for_league",
+        lambda users, rosters, platform, league_id, season:
+            calls.append((users, rosters, platform, league_id, season)))
+    ctx = {"users": [{"user_id": "u1"}], "rosters": [{"roster_id": 1}]}
+    bp._resolve_page_viewer(ctx, "sleeper", "L1", 2026)
+    assert calls == [([{"user_id": "u1"}], [{"roster_id": 1}],
+                      "sleeper", "L1", 2026)]
+    # No warm ctx: no-op (the background build resolves on its own).
+    bp._resolve_page_viewer({}, "sleeper", "L1", 2026)
+    bp._resolve_page_viewer(None, "sleeper", "L1", 2026)
+    assert len(calls) == 1
+
+
 def _disable_exception_propagation(app_module):
     """Flask TESTING mode re-raises instead of running errorhandlers."""
     prev = app_module.app.config.get("PROPAGATE_EXCEPTIONS")

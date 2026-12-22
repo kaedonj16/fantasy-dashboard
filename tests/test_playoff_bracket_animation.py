@@ -372,6 +372,42 @@ def test_recap_quarterfinal_week_bracket_animates(monkeypatch):
     assert "<div class='pb-champ'>" not in seg
 
 
+def _standings_card_rows(body):
+    seg = body.split("<h3>Standings</h3>")[1].split(
+        "<h3>Power Rankings</h3>")[0]
+    rows = {}
+    for chunk in seg.split('<div class="st-row')[1:]:
+        rid = chunk.split('data-rid="')[1].split('"')[0]
+        rows[rid] = {
+            "cls": chunk.split('"')[0],
+            "record": chunk.split('<div class="wl">')[1].split("</div>")[0],
+            "pf": chunk.split('<div class="pf">')[1].split("</div>")[0],
+        }
+    return rows
+
+
+def test_recap_playoff_week_standings_are_the_final_regular_season(
+        monkeypatch):
+    # Week 14 is the quarterfinal week in this fixture (playoffs start
+    # Week 14): the Recap standings must stay the final regular-season
+    # table (through Week 13) instead of counting the playoff games,
+    # and the two teams outside the field (Golf 7, Hotel 8) carry the
+    # eliminated treatment the Power Rankings card already gives them.
+    wk14 = _recap_body(_recap_ctx(with_playoffs=True), 14, monkeypatch,
+                       _bracket(qf=True))
+    wk13 = _recap_body(_recap_ctx(), 13, monkeypatch, _bracket())
+    rows14, rows13 = _standings_card_rows(wk14), _standings_card_rows(wk13)
+    assert rows14.keys() == rows13.keys()
+    for rid in rows14:
+        assert rows14[rid]["record"] == rows13[rid]["record"], rid
+        assert rows14[rid]["pf"] == rows13[rid]["pf"], rid
+    assert "rc-power-out" in rows14["7"]["cls"]
+    assert "rc-power-out" in rows14["8"]["cls"]
+    assert "rc-power-out" not in rows14["1"]["cls"]
+    assert "Final standings" in wk14
+    assert "Final standings" not in wk13
+
+
 def test_recap_bracket_set_week_no_hooks_no_champ_card(monkeypatch):
     body = _recap_body(_recap_ctx(), 13, monkeypatch, _bracket())
     seg = _bracket_segment(body)
@@ -380,6 +416,78 @@ def test_recap_bracket_set_week_no_hooks_no_champ_card(monkeypatch):
     assert "data-pb-champ-veil" not in seg
     assert "<div class='pb-champ'>" not in seg
     assert "Winner of Semifinal 1" in seg
+
+
+# ── scores decide when the feed recorded no winner ──────────────────────
+# Sleeper left Blackedraw's 2026 winners bracket w/l null after Week 15
+# was final (verified live 2026-12-22): the Round 1 scores were on the
+# cards, but nothing struck, advanced, or animated. When the round is
+# complete, the match's own final scores decide instead.
+
+QF_SCORES = {1: {"t1_score": 131.0, "t2_score": 103.0},
+             2: {"t1_score": 127.0, "t2_score": 123.0}}
+
+
+def _render_scored(bracket, scores, as_of, anim_week, start=14,
+                   settings=None):
+    spans = service.playoff_round_week_spans(
+        start, [1, 2, 3], settings or {})
+    return service.playoff_bracket(
+        bracket, {str(i): NAMES[i] for i in range(1, 9)}, {},
+        match_scores=scores,
+        seed_map={str(i): i for i in range(1, 9)},
+        team_meta={str(i): {"name": NAMES[i], "avatar": ""}
+                   for i in range(1, 9)},
+        playoff_week_start=start, round_weeks=spans or None,
+        as_of_week=as_of, anim_week=anim_week)
+
+
+def test_scores_decide_when_feed_records_no_winner():
+    html = _render_scored(_bracket(), QF_SCORES, as_of=14, anim_week=14)
+    # Both quarterfinals animate and advance on their final scores:
+    # Charlie (131) over Foxtrot, Delta (127) over Echo.
+    assert sorted(set(_anim_matches(html))) == ["1", "2"]
+    assert "data-pb-winner='3'" in html  # Charlie
+    assert "data-pb-winner='4'" in html  # Delta
+    assert "pb-trow--loser" in html
+    assert "Winner of Game 1" not in html
+    assert "Winner of Game 2" not in html
+    assert "data-pb-slot-for='1'" in html
+    assert "data-pb-slot-for='2'" in html
+
+
+def test_scores_do_not_decide_a_tied_game():
+    tied = {1: {"t1_score": 120.0, "t2_score": 120.0},
+            2: {"t1_score": 127.0, "t2_score": 123.0}}
+    html = _render_scored(_bracket(), tied, as_of=14, anim_week=14)
+    assert sorted(set(_anim_matches(html))) == ["2"]
+    assert "data-pb-winner='3'" not in html  # Charlie's game stayed tied
+    assert "Winner of Game" in html  # its semifinal slot stayed a placeholder
+
+
+def test_scores_do_not_decide_mid_round():
+    # A two-week quarterfinal round: after its first week the scores
+    # are in but the round is not complete, so nothing decides yet.
+    settings = {"playoff_round_type": 2}
+    html = _render_scored(_bracket(), QF_SCORES, as_of=14, anim_week=14,
+                          settings=settings)
+    assert "data-pb-anim-match" not in html
+    assert "Winner of Game 1" in html
+    done = _render_scored(_bracket(), QF_SCORES, as_of=15, anim_week=15,
+                          settings=settings)
+    assert sorted(set(_anim_matches(done))) == ["1", "2"]
+
+
+def test_scores_never_decide_without_round_spans():
+    # No round_weeks / as_of (the History / Standings call shape): the
+    # recorded w/l fields stay the only decision input, scores or not.
+    html = service.playoff_bracket(
+        _bracket(), {str(i): NAMES[i] for i in range(1, 9)}, {},
+        match_scores=QF_SCORES,
+        seed_map={str(i): i for i in range(1, 9)},
+        playoff_week_start=14)
+    assert "Winner of Game 1" in html
+    assert "pb-trow--loser" not in html
 
 
 # ── the JS/CSS half of the feature is present ────────────────────────────

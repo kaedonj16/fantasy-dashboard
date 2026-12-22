@@ -41,6 +41,35 @@ def get_league_ctx_from_cache(*args, **kwargs):
     from app import get_league_ctx_from_cache as _fn
     return _fn(*args, **kwargs)
 
+def get_viewer_session_for_league(*args, **kwargs):
+    from app import get_viewer_session_for_league as _fn
+    return _fn(*args, **kwargs)
+
+
+def _resolve_page_viewer(ctx, platform, league_id, season) -> None:
+    """Re-resolve the session viewer for THIS league before the shell
+    stamps window._viewerRid.
+
+    The cached-body pages below never build a ctx on the request
+    thread when the page HTML is warm, so the session keeps whatever
+    roster id a previously visited league left in it, and the shell
+    stamps that foreign id as this league's viewer (Kaedon,
+    2026-12-22: the Blackedraw recap highlighted Make Kamaraca --
+    roster 5, his team id in an ESPN league -- instead of his own
+    reg season warriors, roster 1, whose stored link was correct all
+    along). Resolving here also clears a stale id when the account
+    has no team in this league. No-op without a warm ctx: the
+    background build resolves on its own paths and the follow-up poll
+    request runs this again.
+    """
+    try:
+        if ctx:
+            get_viewer_session_for_league(
+                ctx.get("users") or [], ctx.get("rosters") or [],
+                platform, league_id, season)
+    except Exception:
+        logger.debug("[page-viewer] resolve failed", exc_info=True)
+
 def get_league(*args, **kwargs):
     from app import get_league as _fn
     return _fn(*args, **kwargs)
@@ -136,7 +165,10 @@ def page_standings(platform: str, season: int, league_id: str):
     # populate the page cache instead of making the reader poll a skeleton.
     # The best-effort probe returns {} on a true cold league (and kicks the
     # background warm), which falls through to the background path below.
-    if get_league_ctx_from_cache(platform, league_id, season, allow_build=False):
+    _warm_ctx = get_league_ctx_from_cache(platform, league_id, season,
+                                          allow_build=False)
+    _resolve_page_viewer(_warm_ctx, platform, league_id, season)
+    if _warm_ctx:
         body = _build()
         store_page_html(platform, season, league_id, "standings", body)
         return render_page("BR Fantasy Standings", league_id, "standings", body, platform, season)
@@ -441,6 +473,7 @@ def page_recap(platform: str, season: int, league_id: str):
 
     # League name for the OG tags only: best-effort, never a blocking build.
     ctx = get_league_ctx_from_cache(platform, league_id, season, allow_build=False)
+    _resolve_page_viewer(ctx, platform, league_id, season)
     league_name = html.escape((ctx.get("league") or {}).get("name") or "Fantasy League")
     week_label = f"Week {week} Recap" if week else "Weekly Recap"
     page_url = request.url

@@ -137,6 +137,32 @@ def test_missed_opportunity_flex_shift_stays_a_single_pair():
     assert len(miss["rotation_in"]) == len(miss["rotation_out"]) == 1
 
 
+def test_rotation_headline_pair_is_a_legal_move():
+    # Blackedraw Week 15, 2026 shape: the optimal rotation brings the
+    # bench QB in at QB and two RBs in at FLEX. The headline pair must
+    # name the starter the QB actually displaced (the starting QB),
+    # never the lowest-scoring outgoing starter -- pairing the QB with
+    # the 0.0 WR reads as a QB-for-WR swap, which is not a legal move
+    # in a 1QB league with no Superflex.
+    slots = ["QB", "RB", "RB", "WR", "WR", "TE", "FLEX", "FLEX", "K", "DEF"]
+    starters = [
+        _player("qb-a", "QB", 20.0), _player("rb-a", "RB", 24.0),
+        _player("rb-b", "RB", 5.0), _player("wr-a", "WR", 4.0),
+        _player("wr-b", "WR", 0.0), _player("te", "TE", 13.0),
+        _player("wr-c", "WR", 5.0), _player("wr-d", "WR", 9.0),
+        _player("k", "K", 6.0), _player("def", "DEF", 10.0),
+    ]
+    bench = [_player("qb-b", "QB", 32.0), _player("rb-c", "RB", 21.0),
+             _player("rb-d", "RB", 12.0)]
+    data = {1: [{"left": _side(1, starters, bench)}]}
+    miss = build_lineup_analysis(data, 1, slots)["missed_opportunities"][0]
+    assert miss["gap"] == 41.0
+    assert {p["pid"] for p in miss["rotation_in"]} == {"qb-b", "rb-c", "rb-d"}
+    assert {p["pid"] for p in miss["rotation_out"]} == {"qb-a", "wr-a", "wr-b"}
+    assert miss["bench_player"]["pid"] == "qb-b"
+    assert miss["starter"]["pid"] == "qb-a"
+
+
 def test_missed_opportunity_counts_a_bench_player_filling_an_empty_slot():
     # The TE starter never scored (absent from the lineup data), so the
     # bench TE's full points are the missed gain, with no displaced starter.

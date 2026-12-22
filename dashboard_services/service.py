@@ -2250,7 +2250,11 @@ def playoff_bracket(
     once its round is complete: mid-round of a two-week round nothing
     is decided yet, however the feed recorded it. Either argument
     missing keeps the recorded w/l fields as the only decision input,
-    exactly as before.
+    exactly as before. When both arguments are present and the feed
+    recorded no w/l for a winners-tree match whose round is complete,
+    the result is derived from that match's own final scores (both
+    present, unequal) instead of leaving the game undecided forever;
+    the losers tree never derives (it can be loser-advances).
     anim_week: the week a Recap / Weekly Wrapped surface is FOR, passed
     only by those two surfaces. It changes nothing about the static
     render (decided games still strike/advance exactly as above); it
@@ -2521,13 +2525,47 @@ def playoff_bracket(
                 return True
             return as_of_week >= int(span[1])
 
+        def _derived_result(match):
+            """(winner, loser) derived from the match's own final scores
+            when the bracket feed recorded neither: some feeds leave w/l
+            null long after the round is final (Sleeper, Blackedraw
+            2026: Week 15 finals in the scores, w/l still null on
+            Dec 22), which froze advancement and the progression
+            animation on the Recap / Wrapped surfaces. Derivation is
+            fail-closed: winners tree only (the losers tree can be
+            loser-advances, where the higher score does NOT advance),
+            only with a known round span that has ended by as_of_week,
+            only for a match with two direct teams, and only when both
+            scores are present and unequal. Callers that pass no
+            round_weeks / as_of_week (History, Standings) never derive.
+            """
+            if losers or round_weeks is None or as_of_week is None:
+                return None, None
+            if not _round_span(match.get("r")) \
+                    or not _round_complete(match):
+                return None, None
+            t1, t2 = match.get("t1"), match.get("t2")
+            if t1 is None or t2 is None:
+                return None, None
+            s1 = score_value(match, "t1", tree_scores)
+            s2 = score_value(match, "t2", tree_scores)
+            if s1 is None or s2 is None or s1 == s2:
+                return None, None
+            return (t1, t2) if s1 > s2 else (t2, t1)
+
         def decided_winner(match):
             w = winner_rid_of(match)
-            return w if (w is not None and _round_complete(match)) else None
+            if w is not None:
+                return w if _round_complete(match) else None
+            return _derived_result(match)[0]
 
         def decided_loser(match):
             l = loser_rid_of(match)
-            return l if (l is not None and _round_complete(match)) else None
+            if l is not None:
+                return l if _round_complete(match) else None
+            if winner_rid_of(match) is not None:
+                return None
+            return _derived_result(match)[1]
 
         def _span_of(r):
             """The round's (first, last) week: the known span, else the
