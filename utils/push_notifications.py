@@ -3877,6 +3877,34 @@ def _recap_league_result(platform, league_id, season, week, roster_id):
     _canonical_standing as a last resort when settings carry no record.
     None when the roster, its matchup, or its points cannot be resolved:
     callers count only resolved leagues and never guess.
+
+    Three fail-closed gates keep a wrong result from ever voting (the
+    Week 15 2026 push said 8-2 for a 6-4 week because two ESPN leagues
+    were counted on their Week 14 wins):
+
+    * Stale-week gate (the PR #3112 principle, ported from the portfolio
+      aggregate): a result counts only when it is positively confirmed
+      to be the completed week's. Provider rows carry no week stamp, so
+      confirmation is by contrast: when the rows served for this week
+      are identical to the rows served for the week before (same
+      pairings, same points for every roster), the provider served a
+      stale duplicate of the prior week and the league is excluded,
+      never counted on its old result. A prior-week fetch failure is
+      also unconfirmed, so it excludes too.
+    * Bye gate: a row with no opponent (matchup_id None, or no row
+      sharing it) is a bye, explicitly no result, not a resolved 0-0.
+      An opponent row with no points means the week is not fully
+      scored, also no result.
+    * Named-record gate: the printed season record must agree with the
+      result counted here. The provider record's games total
+      (wins+losses+ties) is the signal: at one outcome per week (two in
+      a median league), a total of week*k means the record already
+      includes this week's outcomes (print as-is), (week-1)*k means it
+      is still the pre-week record (add the outcomes counted here, e.g.
+      an ESPN two-week playoff leg the provider has not credited yet),
+      and anything else is ambiguous (playoff-frozen records, earlier
+      byes), so no record is printed for that league rather than one
+      that contradicts the tally.
     """
     if not roster_id:
         return None
@@ -3903,6 +3931,30 @@ def _recap_league_result(platform, league_id, season, week, roster_id):
     if my_pts is None:
         return None
 
+    # Stale-week gate: identical rows to the week before means the
+    # provider served last week's data for this week's request.
+    if int(week) > 1:
+        try:
+            prev_matchups = get_matchups(
+                platform, str(league_id), int(week) - 1,
+                int(season)) or []
+        except Exception:
+            logger.debug("[notify] week_results prior-week check failed",
+                         exc_info=True)
+            return None
+        if prev_matchups:
+            def _fingerprint(rows):
+                return sorted(
+                    (str(r.get("roster_id")), str(r.get("matchup_id")),
+                     str(_pts(r)))
+                    for r in rows)
+            if _fingerprint(prev_matchups) == _fingerprint(matchups):
+                logger.info(
+                    "[notify] week_results %s/%s week %s rows identical "
+                    "to week %s; excluding as stale",
+                    platform, league_id, week, int(week) - 1)
+                return None
+
     opp = None
     mid = mine.get("matchup_id")
     if mid is not None:
@@ -3910,15 +3962,18 @@ def _recap_league_result(platform, league_id, season, week, roster_id):
                     if m is not mine and m.get("matchup_id") == mid), None)
     opp_pts = _pts(opp) if opp is not None else None
 
+    # Bye gate: no opponent (or an unscored opponent row) is no result.
+    if opp is None or opp_pts is None:
+        return None
+
     wins = losses = ties = 0
     h2h = None
-    if opp is not None and opp_pts is not None:
-        if my_pts > opp_pts:
-            h2h = "W"
-        elif my_pts < opp_pts:
-            h2h = "L"
-        else:
-            h2h = "T"
+    if my_pts > opp_pts:
+        h2h = "W"
+    elif my_pts < opp_pts:
+        h2h = "L"
+    else:
+        h2h = "T"
 
     rosters = []
     users = []
@@ -3945,9 +4000,11 @@ def _recap_league_result(platform, league_id, season, week, roster_id):
             losses += 1
         else:
             ties += 1
+    median_on = False
     try:
         from utils.standings import median_match_enabled
-        if median_match_enabled(league.get("settings") or {}):
+        median_on = bool(median_match_enabled(league.get("settings") or {}))
+        if median_on:
             import statistics as _statistics
             all_pts = [p for p in (_pts(m) for m in matchups)
                        if p is not None]
@@ -4003,6 +4060,23 @@ def _recap_league_result(platform, league_id, season, week, roster_id):
                 season_wins, season_losses, season_ties = cw, cl, 0
         except Exception:
             pass
+
+    # Named-record gate (see docstring): reconcile the provider record
+    # with the outcomes counted above, or suppress it. The counted
+    # outcomes are this week's, so a record whose games total already
+    # reaches this week includes them; one a full week short is the
+    # pre-week record and takes them on top.
+    if season_wins is not None:
+        per_week = 2 if median_on else 1
+        games = season_wins + season_losses + (season_ties or 0)
+        if games == int(week) * per_week:
+            pass  # Already includes this week's outcomes.
+        elif games == (int(week) - 1) * per_week:
+            season_wins += wins
+            season_losses += losses
+            season_ties = (season_ties or 0) + ties
+        else:
+            season_wins = season_losses = season_ties = None
 
     return {
         "platform": platform,

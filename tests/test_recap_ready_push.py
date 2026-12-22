@@ -371,6 +371,22 @@ def test_week_results_single_league_loss_copy(results_env):
         "98.2 to 121.0 vs Rival Team. Blackedraw is now 6-2.")
 
 
+def test_week_results_suppressed_record_falls_back_to_result_verb(results_env):
+    # A league whose season record was suppressed (ambiguous games
+    # total) is still named, by its counted result, never by a record
+    # that could contradict the tally.
+    results_env["leagues"] = [_lg("111"), _lg("222")]
+    results_env["results"] = {
+        "111": _result("111", "Blackedraw", 1, 0, sw=7, sl=1),
+        "222": _result("222", "Murky League", 0, 1, h2h="L"),
+    }
+    assert pn.notify_week_results(today=TUESDAY, now=_tue_dt(9)) == 3
+    push = results_env["sends"][0]
+    assert push["title"] == "Week 6: You went 1-1"
+    assert push["body"] == (
+        "Blackedraw is now 7-1. Murky League lost this week.")
+
+
 def test_week_results_zero_resolved_sends_nothing(results_env):
     results_env["leagues"] = [_lg("111"), _lg("222")]
     results_env["results"] = {"111": None, "222": None}
@@ -447,9 +463,18 @@ def test_week_results_no_account_subscriptions_sends_nothing(
 
 @pytest.fixture
 def platform_env(monkeypatch):
-    data = {"matchups": [], "rosters": [], "users": [], "league": {}}
+    data = {"matchups": [], "matchups_by_week": {}, "rosters": [],
+            "users": [], "league": {}}
     stub = types.ModuleType("dashboard_services.platform_api")
-    stub.get_matchups = lambda p, lid, week, season: list(data["matchups"])
+
+    def _get_matchups(p, lid, week, season):
+        by_week = data["matchups_by_week"]
+        if week in by_week:
+            return list(by_week[week])
+        # Default fixture shape: only the week-6 rows exist.
+        return list(data["matchups"]) if week == 6 else []
+
+    stub.get_matchups = _get_matchups
     stub.get_rosters = lambda p, lid, season: list(data["rosters"])
     stub.get_users = lambda p, lid, season: list(data["users"])
     stub.get_league = lambda p, lid, season: dict(data["league"])
@@ -469,7 +494,10 @@ def _roster(roster_id, owner_id, wins=0, losses=0, ties=0):
 
 def test_recap_league_result_head_to_head_win(platform_env):
     platform_env["matchups"] = [_matchup(1, 10, 120.5), _matchup(2, 10, 100.0)]
-    platform_env["rosters"] = [_roster(1, "u1", 6, 1), _roster(2, "u2", 3, 4)]
+    # 5-1 is six games through Week 6: the record already includes this
+    # week's win, so it prints as-is (the old 6-1 fixture was seven games
+    # in six weeks, which the named-record gate now suppresses).
+    platform_env["rosters"] = [_roster(1, "u1", 5, 1), _roster(2, "u2", 3, 4)]
     platform_env["users"] = [
         {"user_id": "u1", "display_name": "My Team"},
         {"user_id": "u2", "display_name": "Rival Team"},
@@ -480,8 +508,85 @@ def test_recap_league_result_head_to_head_win(platform_env):
     assert (res["wins"], res["losses"], res["ties"]) == (1, 0, 0)
     assert res["my_pts"] == 120.5 and res["opp_pts"] == 100.0
     assert res["opp_name"] == "Rival Team"
-    assert (res["season_wins"], res["season_losses"]) == (6, 1)
+    assert (res["season_wins"], res["season_losses"]) == (5, 1)
     assert res["name"] == "Blackedraw"
+
+
+def test_recap_league_result_stale_prior_week_rows_excluded(platform_env):
+    # The Week 15 2026 flip: the provider serves last week's rows for
+    # this week's request, and the roster won last week. Identical
+    # pairings + points across both weeks is a stale serve, never a
+    # result: the league is excluded instead of counted on its old win.
+    rows = [_matchup(1, 10, 120.5), _matchup(2, 10, 100.0),
+            _matchup(3, 11, 90.0), _matchup(4, 11, 80.0)]
+    platform_env["matchups_by_week"] = {14: list(rows), 15: list(rows)}
+    platform_env["rosters"] = [_roster(1, "u1", 12, 2), _roster(2, "u2", 3, 11)]
+    platform_env["league"] = {"name": "Stale League", "settings": {}}
+    assert pn._recap_league_result("espn", "111", 2026, 15, "1") is None
+    # Control: genuinely different Week 15 rows resolve normally.
+    platform_env["matchups_by_week"][15] = [
+        _matchup(1, 10, 99.0), _matchup(2, 10, 122.0),
+        _matchup(3, 11, 90.0), _matchup(4, 11, 80.0)]
+    res = pn._recap_league_result("espn", "111", 2026, 15, "1")
+    assert res is not None and res["h2h"] == "L"
+
+
+def test_recap_league_result_bye_is_no_result(platform_env):
+    # Opponent-less row (matchup_id None): a playoff/toilet-bowl bye.
+    # Explicitly no result, not a resolved 0-0 the tally can miscount.
+    platform_env["matchups_by_week"] = {
+        14: [_matchup(1, 10, 120.5), _matchup(2, 10, 100.0)],
+        15: [{"roster_id": 1, "matchup_id": None, "points": 113.46},
+             _matchup(2, 10, 100.0), _matchup(3, 10, 90.0)],
+    }
+    platform_env["rosters"] = [_roster(1, "u1", 3, 11), _roster(2, "u2", 8, 6)]
+    platform_env["league"] = {"name": "Bye League", "settings": {}}
+    assert pn._recap_league_result("sleeper", "111", 2026, 15, "1") is None
+
+
+def test_recap_league_result_frozen_record_takes_counted_result(platform_env):
+    # Revenge of the Picks, Week 15 2026: ESPN's two-week playoff leg
+    # leaves the provider record frozen at the pre-week 12-2 (14 games
+    # through Week 14). The push counted the leg win, so the named
+    # record must move with it: 13-2, not the frozen 12-2.
+    platform_env["matchups_by_week"] = {
+        14: [_matchup(1, 10, 95.0), _matchup(2, 10, 80.0)],
+        15: [_matchup(1, 10, 153.04), _matchup(2, 10, 67.7)],
+    }
+    platform_env["rosters"] = [_roster(1, "u1", 12, 2), _roster(2, "u2", 9, 5)]
+    platform_env["league"] = {"name": "Revenge of the Picks", "settings": {}}
+    res = pn._recap_league_result("espn", "111", 2026, 15, "1")
+    assert res["h2h"] == "W"
+    assert (res["season_wins"], res["season_losses"]) == (13, 2)
+
+
+def test_recap_league_result_updated_record_not_double_counted(platform_env):
+    # Provider record already includes this week's result (six games
+    # through Week 6, this week's win among them): print as-is.
+    platform_env["matchups_by_week"] = {
+        5: [_matchup(1, 10, 90.0), _matchup(2, 10, 100.0)],
+        6: [_matchup(1, 10, 120.5), _matchup(2, 10, 100.0)],
+    }
+    platform_env["rosters"] = [_roster(1, "u1", 5, 1), _roster(2, "u2", 3, 3)]
+    platform_env["league"] = {"name": "Current League", "settings": {}}
+    res = pn._recap_league_result("sleeper", "111", 2026, 6, "1")
+    assert res["h2h"] == "W"
+    assert (res["season_wins"], res["season_losses"]) == (5, 1)
+
+
+def test_recap_league_result_ambiguous_record_suppressed(platform_env):
+    # Seven games on the record after six weeks fits neither "already
+    # includes this week" nor "one week short": print no record rather
+    # than one that might contradict the tally. The result still counts.
+    platform_env["matchups_by_week"] = {
+        5: [_matchup(1, 10, 90.0), _matchup(2, 10, 100.0)],
+        6: [_matchup(1, 10, 120.5), _matchup(2, 10, 100.0)],
+    }
+    platform_env["rosters"] = [_roster(1, "u1", 6, 1), _roster(2, "u2", 3, 4)]
+    platform_env["league"] = {"name": "Murky League", "settings": {}}
+    res = pn._recap_league_result("sleeper", "111", 2026, 6, "1")
+    assert res["h2h"] == "W"
+    assert res["season_wins"] is None and res["season_losses"] is None
 
 
 def test_recap_league_result_median_game_folds_in(platform_env):
