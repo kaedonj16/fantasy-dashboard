@@ -29,7 +29,7 @@ import json
 import logging
 import threading
 import time
-from datetime import date, datetime, time as _time
+from datetime import date, datetime, time as _time, timezone
 
 logger = logging.getLogger(__name__)
 
@@ -533,6 +533,45 @@ def _merge(base, values, source, total_rosters):
     return rec
 
 
+# Durable negative-derivation window (2026-12-22). _DERIVE_ATTEMPTED is
+# per-process, so a league whose derivation fail-closes to
+# default_unverified (Fleaflicker 92916: consolation games make the
+# scoreboard count unusable) was re-derived once per worker process --
+# on request threads, because apply_rules_overlay runs inside
+# get_league_ctx_from_cache serves. The deriver makes live provider
+# calls (prior-season bracket + league + up to 6 matchup weeks), so
+# every worker recycle re-paid that fan-out on card serves. The stored
+# record's updated_at doubles as the durable attempt marker: a failed
+# attempt against an existing default record re-stores it (bumping
+# updated_at), and any process seeing a default_unverified record
+# fresher than this window skips the deriver entirely. 24h bounds the
+# staleness: a league whose provider data later becomes derivable is
+# retried within a day, and the record's values never change.
+_DERIVE_RETRY_WINDOW_SECONDS = 24 * 3600
+
+
+def _derive_attempt_fresh(stored) -> bool:
+    """True when ``stored`` is a default_unverified record whose
+    updated_at (the durable last-attempt marker) is inside the retry
+    window, so a deriver attempt would just re-pay a recent failure."""
+    if not stored or stored.get("source") != SOURCE_DEFAULT:
+        return False
+    raw = stored.get("updated_at")
+    if raw is None:
+        return False
+    if isinstance(raw, datetime):
+        stamp = raw
+    else:
+        try:
+            stamp = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+        except ValueError:
+            return False
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    age = (datetime.now(timezone.utc) - stamp).total_seconds()
+    return age < _DERIVE_RETRY_WINDOW_SECONDS
+
+
 def _rules_equal(a, b) -> bool:
     if a is None or b is None:
         return a is b
@@ -548,7 +587,11 @@ def resolve_league_rules(platform, league_id, season, provider_settings=None,
     ``deriver`` is an optional callable ``(platform, league_id, season) ->
     dict | None`` supplying derived values (prior-season playoff field /
     week start); it is attempted at most once per league per process and
-    only while no record above ``default_unverified`` exists.
+    only while no record above ``default_unverified`` exists. A failed
+    attempt is also remembered durably via the stored default record's
+    updated_at, so sibling workers and recycled processes skip the
+    deriver for 24h instead of re-paying its provider calls on request
+    threads (see _derive_attempt_fresh).
     """
     platform = (platform or "").strip().lower()
     league_id = str(league_id)
@@ -628,6 +671,14 @@ def resolve_league_rules(platform, league_id, season, provider_settings=None,
         return stored
 
     key = (platform, league_id, season)
+    if deriver is not None and key not in _DERIVE_ATTEMPTED \
+            and _derive_attempt_fresh(stored):
+        # A sibling worker (or an earlier life of this process) already
+        # attempted derivation inside the retry window and it stayed
+        # default_unverified; do not re-pay the provider fan-out on
+        # this request thread. Mark the process set too, so the check
+        # itself is paid once per process, not once per serve.
+        _DERIVE_ATTEMPTED.add(key)
     if deriver is not None and key not in _DERIVE_ATTEMPTED:
         _DERIVE_ATTEMPTED.add(key)
         try:
@@ -660,6 +711,15 @@ def resolve_league_rules(platform, league_id, season, provider_settings=None,
             if not _rules_equal(merged, stored):
                 _store_record(merged)
             return merged
+        if stored is not None \
+                and stored.get("source") == SOURCE_DEFAULT:
+            # Failed attempt against an existing default_unverified
+            # record: re-store it unchanged to bump updated_at, the
+            # durable attempt marker _derive_attempt_fresh reads, so
+            # other workers skip the deriver for the retry window too.
+            # (With no stored record, the default store below already
+            # stamps the attempt.)
+            _store_record(stored)
 
     if stored:
         return stored

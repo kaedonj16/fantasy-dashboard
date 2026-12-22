@@ -81,6 +81,76 @@ def test_derived_beats_default(store):
     assert out["playoff_teams"] == 8
 
 
+def test_fresh_default_record_skips_deriver(store):
+    # Durable negative marker (2026-12-22): a default_unverified record
+    # stored moments ago means some worker already paid the deriver's
+    # live provider fan-out and it fail-closed. A fresh process (empty
+    # _DERIVE_ATTEMPTED, as the fixture leaves it) must NOT pay it
+    # again on a request thread.
+    from datetime import datetime, timezone
+    store["stored"] = _record(
+        source=lr.SOURCE_DEFAULT, playoff_teams=6, playoff_week_start=15,
+        updated_at=datetime.now(timezone.utc).isoformat(),
+    )
+    calls = []
+    out = lr.resolve_league_rules(
+        "fleaflicker", "92916", 2026,
+        provider_settings={"playoff_teams": 6, "playoff_week_start": 15},
+        total_rosters=12,
+        deriver=lambda p, l, s: calls.append(1) or None,
+    )
+    assert calls == []
+    assert out["source"] == lr.SOURCE_DEFAULT
+    assert store["saved"] == []
+
+
+def test_stale_default_record_retries_deriver_and_bumps_marker(store):
+    # Past the 24h retry window the deriver runs again; when it fails
+    # closed once more, the existing default record is re-stored
+    # unchanged so its updated_at (the durable marker) advances and
+    # sibling workers skip their own attempt for the next window.
+    from datetime import datetime, timedelta, timezone
+    stale = (datetime.now(timezone.utc)
+             - timedelta(hours=25)).isoformat()
+    store["stored"] = _record(
+        source=lr.SOURCE_DEFAULT, playoff_teams=6, playoff_week_start=15,
+        updated_at=stale,
+    )
+    calls = []
+    out = lr.resolve_league_rules(
+        "fleaflicker", "92916", 2026,
+        provider_settings={"playoff_teams": 6, "playoff_week_start": 15},
+        total_rosters=12,
+        deriver=lambda p, l, s: calls.append(1) or None,
+    )
+    assert calls == [1]
+    assert out["source"] == lr.SOURCE_DEFAULT
+    assert len(store["saved"]) == 1
+    assert store["saved"][0]["source"] == lr.SOURCE_DEFAULT
+    assert store["saved"][0]["playoff_teams"] == 6
+
+
+def test_stale_default_record_can_still_derive(store):
+    # The retry window delays re-derivation, it does not disable it:
+    # once stale, a deriver that now succeeds lands exactly as before.
+    from datetime import datetime, timedelta, timezone
+    stale = (datetime.now(timezone.utc)
+             - timedelta(hours=25)).isoformat()
+    store["stored"] = _record(
+        source=lr.SOURCE_DEFAULT, playoff_teams=6, playoff_week_start=15,
+        updated_at=stale,
+    )
+    out = lr.resolve_league_rules(
+        "fleaflicker", "92916", 2026,
+        provider_settings={"playoff_teams": 6, "playoff_week_start": 15},
+        total_rosters=12,
+        deriver=lambda p, l, s: {"playoff_teams": 8,
+                                 "playoff_week_start": 15},
+    )
+    assert out["source"] == lr.SOURCE_DERIVED
+    assert out["playoff_teams"] == 8
+
+
 def test_stored_derived_full_league_field_is_poison_and_reresolved(store):
     # 92916 regression: the scoreboard-count deriver stored 12 of 12
     # (consolation games counted as playoff matches) for a true 8-team

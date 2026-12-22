@@ -46831,6 +46831,18 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
     // the middle of exactly the slow loads where the cards needed the
     // server's heavy-work slots most. If the cards already settled
     // before this init ran, the owner's settled flag kicks it now.
+    // The listener MUST be on window: the card owner dispatches
+    // 'br:portfolio-primary-settled' on window (the br: convention --
+    // cf. br:league-players-refreshed). It listened on document until
+    // 2026-12-22, so the event never arrived and, with no fallback
+    // left, the board often never started at all.
+    // Long fallback (2026-12-22): 60s after init, kick anyway. A stuck
+    // card storm (25s aborts + the retry ladder + the 45s poller) can
+    // delay the settled event for minutes; Front Office is last in
+    // Kaedon's load order (Overview -> cards -> Insights -> Front
+    // Office), and at 60s it can only ever start alongside or after
+    // Insights, never ahead of the cards. kick() is idempotent, so
+    // whichever signal lands first wins and the other is a no-op.
     var kicked = false;
     function kick() {
       if (kicked) return;
@@ -46838,7 +46850,10 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
       __pfMovesGo(0);
     }
     if (window.__pfPrimarySettled) kick();
-    else document.addEventListener('br:portfolio-primary-settled', kick, { once: true });
+    else {
+      window.addEventListener('br:portfolio-primary-settled', kick, { once: true });
+      setTimeout(kick, 60000);
+    }
   };
 
   // Whole-page refresh hook (B5): __pfBoardInit is one-shot via the
