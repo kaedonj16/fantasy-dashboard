@@ -13019,7 +13019,7 @@ def _render_season_review_card(ctx: dict, viewer_roster_id, df_weekly, team_stat
             f'</div>'
         )
         return f"""
-        <section class="os-card sr-card">
+        <section class="os-card sr-card" id="dash-sec-season-review">
           <div class="os-section-head">
             <div class="os-section-head-content">
               <h2 class="os-section-title">Season in Review</h2>
