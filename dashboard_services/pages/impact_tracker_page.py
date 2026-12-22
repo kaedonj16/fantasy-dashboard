@@ -12,9 +12,11 @@ header (title left, calls-updated right), a filter bar (type pills,
 position select, search), a counts line, collapsible transaction
 cards whose collapsed head carries the affected counts and the main
 player's verdict pill, then a Stock board and a Team impact section
-derived from the same stored calls. Nothing on the page is invented:
-sections the stored feed cannot support (grades, maps, glance
-metrics) are not rendered.
+derived from the same stored calls. Card panels (At a Glance, run /
+target maps, contract panels, structured Why breakdowns) render only
+when the event itself carries that data: the stored feed does not
+carry it yet, the admin preview's mock events do, so the preview
+renders the mock one-for-one while live cards stay evidence-only.
 """
 from __future__ import annotations
 
@@ -25,14 +27,18 @@ from ..impact_tracker import feed as _feed
 
 _PILL_CLASS = {
     "Stock Up": "it-up",
+    "Major Stock Up": "it-up",
     "Stock Down": "it-down",
+    "Major Stock Down": "it-down",
     "Balanced": "it-bal",
     "No Call": "it-none",
 }
 
 _PILL_ARROW = {
     "Stock Up": "↗",
+    "Major Stock Up": "↗",
     "Stock Down": "↘",
+    "Major Stock Down": "↘",
     "Balanced": "→",
     "No Call": "—",
 }
@@ -113,8 +119,46 @@ def _pill_html(label, extra=""):
     cls = _PILL_CLASS.get(label, "it-none")
     arrow = _PILL_ARROW.get(label, "—")
     return (f'<span class="it-pill {cls} {extra}">'
-            f'<span class="it-pill-arrow" aria-hidden="true">{arrow}</span>'
+            f'<span class="arr" aria-hidden="true">{arrow}</span>'
             f'{html.escape(label)}</span>')
+
+
+def _why_groups_html(why):
+    """The mock's structured Why panel: a header line, the one-line
+    call, Working for / Working against / Offsetting leg groups, and
+    a closing chain paragraph. Renders only the parts the subject
+    carries."""
+    if not why:
+        return ""
+    parts = []
+    if why.get("head"):
+        parts.append(
+            f'<div class="it-why-head">{html.escape(why["head"])}</div>')
+    if why.get("lead"):
+        parts.append(
+            f'<p class="it-why-lead">{html.escape(why["lead"])}</p>')
+    groups = [(key, title, cls, arrow) for key, title, cls, arrow in (
+        ("for", "Working for him", "g-up", "↗"),
+        ("against", "Working against him", "g-down", "↘"),
+        ("offsetting", "Offsetting", "g-flat", "→")) if why.get(key)]
+    cols = []
+    for key, title, cls, arrow in groups:
+        rows = "".join(
+            f'<div class="it-leg"><span class="it-leg-arrow {cls}" '
+            f'aria-hidden="true">{arrow}</span>'
+            f'<span class="it-leg-k">{html.escape(leg_label)}</span>'
+            f'<span class="it-leg-note">{html.escape(leg_text)}</span></div>'
+            for leg_label, leg_text in why[key])
+        wide = " wide" if len(groups) == 3 and key == "offsetting" else ""
+        cols.append(
+            f'<div class="it-why-group{wide}">'
+            f'<div class="it-why-group-title {cls}">{title}</div>{rows}</div>')
+    if cols:
+        parts.append(f'<div class="it-why-groups">{"".join(cols)}</div>')
+    if why.get("closing"):
+        parts.append(
+            f'<p class="it-why-closing">{html.escape(why["closing"])}</p>')
+    return "".join(parts)
 
 
 def _subject_html(sub, idx):
@@ -122,43 +166,53 @@ def _subject_html(sub, idx):
     pos = sub.get("pos")
     badge = (f'<span class="pos-badge {html.escape(pos)}">{html.escape(pos)}</span>'
              if pos else "")
-    team = sub.get("team") or ""
-    role = _ROLE_LABEL.get(sub.get("role"), "")
+    why_id = f"itwhy{idx}"
+    meta = sub.get("profile") or ""
+    profile = (f'<span class="it-profile">{html.escape(meta)}</span>'
+               if meta else "")
+    groups = _why_groups_html(sub.get("why"))
     evidence = "".join(
         f"<li>{html.escape(line)}</li>" for line in (sub.get("evidence") or []))
-    why_id = f"itwhy{idx}"
+    fallback = ""
+    if not groups:
+        fallback = (
+            f'<p class="it-why-lead">{html.escape(sub.get("reason") or "")}</p>'
+            f'<details class="it-why-evidence"><summary>Evidence and what changes this</summary>'
+            f'<ul>{evidence}</ul>'
+            f'<p>{html.escape(sub.get("trigger") or "")}</p></details>')
     return f"""
-    <div class="it-subject">
-      <div class="it-subject-main">
-        {badge}
-        <div class="it-subject-id">
-          <span class="it-name">{html.escape(sub.get('name') or '')}</span>
-          <span class="it-meta">{html.escape(team)}{(' · ' + role) if role else ''}</span>
-        </div>
-        {_pill_html(label)}
+    <div class="it-player-row">
+      {badge}
+      <div class="it-player-id">
+        <span class="it-name">{html.escape(sub.get('name') or '')}</span>
+        {profile}
       </div>
-      <p class="it-reason">{html.escape(sub.get('reason') or '')}</p>
       <button type="button" class="it-why-btn" aria-expanded="false"
-              onclick="itToggleWhy('{why_id}', this)">Why? <span aria-hidden="true">▾</span></button>
-      <div class="it-why" id="{why_id}" hidden>
-        <div class="it-why-label">Evidence</div>
-        <ul class="it-evidence">{evidence}</ul>
-        {_contract_html(sub)}
-        <div class="it-trigger"><span class="it-why-label">What changes this</span>
-        {html.escape(sub.get('trigger') or '')}</div>
-      </div>
+              onclick="itToggleWhy('{why_id}', this)">Why? <span class="it-why-chev" aria-hidden="true">▾</span></button>
+      {_pill_html(label)}
+    </div>
+    <div class="it-why-panel" id="{why_id}" hidden>
+      {groups}
+      {fallback}
+      {_contract_html(sub)}
     </div>"""
 
 
 def _counts_html(subjects):
-    counts = Counter(s.get("label") or "No Call" for s in subjects)
+    counts = Counter()
+    for s in subjects:
+        label = s.get("label") or "No Call"
+        # Major variants count in their direction's bucket, as the
+        # mock's card heads do ("3 down" includes a Major Stock Down).
+        counts[label.replace("Major ", "")] += 1
     parts = [f"{len(subjects)} affected"]
-    for label, cls in (("Stock Up", "it-dot-up"), ("Stock Down", "it-dot-down"),
-                       ("Balanced", "it-dot-bal"), ("No Call", "it-dot-none")):
+    for label, cls, word in (("Stock Up", "dot-up", "up"),
+                             ("Stock Down", "dot-down", "down"),
+                             ("Balanced", "dot-flat", "balanced"),
+                             ("No Call", "dot-flat", "no call")):
         n = counts.get(label, 0)
         if n:
-            parts.append(f'<span class="it-dot {cls}" aria-hidden="true"></span>{n} '
-                         f'{label.replace("Stock ", "").lower()}')
+            parts.append(f'<span class="dot {cls}" aria-hidden="true"></span>{n} {word}')
     return " · ".join(parts)
 
 
@@ -191,8 +245,8 @@ def _meta_html(ev):
         return html.escape(meta)
     left, rest = meta.split(" to ", 1)
     dest, sep, tail = rest.partition(",")
-    out = (f'{html.escape(left)} <span class="it-meta-arrow" aria-hidden="true">→</span> '
-           f'<strong class="it-meta-dest">{html.escape(dest)}</strong>')
+    out = (f'{html.escape(left)} <span class="it-arrow" aria-hidden="true">→</span> '
+           f'<strong class="it-dest">{html.escape(dest)}</strong>')
     if sep:
         out += html.escape(sep + tail)
     return out
@@ -207,18 +261,136 @@ def _read_text(ev):
     return ". ".join(parts[drop:]) if len(parts) > drop else detail
 
 
+_TONE_CLASS = {"good": "good", "bad": "bad", "neutral": ""}
+
+
+def _card_glance_html(ev):
+    """Per-card At a Glance panel (mock layout): label/value rows in
+    two columns. Renders only when the event carries glance cells."""
+    cells = ev.get("glance") or []
+    if not cells:
+        return ""
+    rows = "".join(
+        f'<div class="it-glance-cell"><span class="it-glance-label">{html.escape(label)}</span>'
+        f'<span class="it-glance-value {_TONE_CLASS.get(tone, "")}">{html.escape(value)}</span></div>'
+        for label, value, tone in cells)
+    return f"""
+      <div class="it-card-glance">
+        <div class="it-panel-title">At a Glance</div>
+        <div class="it-glance-grid">{rows}</div>
+      </div>"""
+
+
+def _tile_lv(t):
+    if t.get("hot"):
+        return " lv3"
+    if t.get("bad"):
+        return " bad"
+    try:
+        v = float((t.get("big") or "").rstrip("%"))
+    except ValueError:
+        return ""
+    if "%" in (t.get("big") or ""):
+        return " lv1" if v >= 25 else ""
+    return " lv2" if v >= 61 else " lv1" if v >= 59 else ""
+
+
+def _map_tiles_html(group):
+    tiles_list = group.get("tiles") or []
+    tiles = "".join(
+        f'<div class="it-tile{_tile_lv(t)}">'
+        f'<div class="it-tile-top">{html.escape(t.get("top") or "")}</div>'
+        f'<div class="it-tile-big">{html.escape(t.get("big") or "")}</div>'
+        f'<div class="it-tile-small">{html.escape(t.get("small") or "")}</div></div>'
+        for t in tiles_list)
+    wide = " wide" if len(tiles_list) > 3 else ""
+    return f"""
+        <div class="it-map-block">
+          <div class="it-map-block-head">{html.escape(group.get('head') or '')}</div>
+          <div class="it-map-block-sub">{html.escape(group.get('sub') or '')}</div>
+          <div class="it-map-tiles{wide}">{tiles}</div>
+        </div>"""
+
+
+def _card_map_html(ev):
+    """Run map / target map panel (mock layout): two tile groups side
+    by side with a caption. Renders only when the event carries a map."""
+    m = ev.get("map") or {}
+    if not m:
+        return ""
+    toggle = ""
+    if m.get("toggle"):
+        segs = "".join(
+            f'<span class="on" >{html.escape(seg)}</span>' if i == 0 else
+            f'<span>{html.escape(seg)}</span>'
+            for i, seg in enumerate(m["toggle"]))
+        toggle = f'<div class="it-map-toggle">{segs}</div>'
+    caption = (f'<p class="it-map-caption">{html.escape(m["caption"])}</p>'
+               if m.get("caption") else "")
+    return f"""
+      <div class="it-card-map">
+        <div class="it-map-head">
+          <div class="it-map-title">{html.escape(m.get('title') or '')}</div>
+          {toggle}
+        </div>
+        <div class="it-map-pair">
+          {_map_tiles_html(m.get('left') or {})}
+          {_map_tiles_html(m.get('right') or {})}
+        </div>
+        {caption}
+      </div>"""
+
+
+def _card_contract_html(ev):
+    """Card-level contract panel. Renders only when the event
+    carries one (no current event does)."""
+    panel = ev.get("contract_panel") or {}
+    if not panel:
+        return ""
+    lines = "".join(
+        f'<p class="it-why-closing">{html.escape(line)}</p>'
+        for line in panel.get("lines") or [])
+    return f"""
+      <div class="it-card-glance">
+        <div class="it-panel-title">{html.escape(panel.get('title') or 'Contract')}</div>
+        {lines}
+      </div>"""
+
+
+def _summary_row_html(sub):
+    pos = sub.get("pos")
+    badge = (f'<span class="pos-badge {html.escape(pos)}">{html.escape(pos)}</span>'
+             if pos else "")
+    meta = sub.get("profile") or ""
+    profile = (f'<span class="it-profile">{html.escape(meta)}</span>'
+               if meta else "")
+    return f"""
+    <div class="it-player-row">
+      {badge}
+      <div class="it-player-id">
+        <span class="it-name">{html.escape(sub.get('name') or '')}</span>
+        {profile}
+      </div>
+      <span></span>
+      {_pill_html(sub.get("label") or "No Call")}
+    </div>"""
+
+
 def _event_html(ev, idx, first):
     subjects = ev.get("subjects") or []
     rows = "".join(
         _subject_html(sub, f"{idx}-{i}") for i, sub in enumerate(subjects))
+    summary = "".join(_summary_row_html(sub) for sub in subjects)
     primary = next((s for s in subjects if s.get("role") == "primary"),
                    subjects[0] if subjects else None)
     head_pill = _pill_html(primary.get("label"), "it-pill-head") if primary else ""
     body_hidden = "" if first else " hidden"
+    summary_hidden = " hidden" if first else ""
     expanded = "true" if first else "false"
-    open_cls = " open" if first else ""
+    collapsed_cls = "" if first else " is-collapsed"
     date_label = (ev.get("date_label") or "").upper()
-    type_label = _TYPE_LABEL.get(ev.get("type") or "", ev.get("type") or "")
+    type_label = ev.get("type_label") or _TYPE_LABEL.get(
+        ev.get("type") or "", ev.get("type") or "")
     search = html.escape(
         ((ev.get("headline") or "") + " " +
          " ".join(f"{s.get('name') or ''} {s.get('team') or ''}" for s in subjects)
@@ -226,28 +398,35 @@ def _event_html(ev, idx, first):
     positions = html.escape(
         " ".join(sorted({s.get("pos") or "" for s in subjects})), quote=True)
     return f"""
-  <section class="it-card{open_cls}" data-type="{html.escape(ev.get('type') or '', quote=True)}"
+  <section class="it-card{collapsed_cls}" data-type="{html.escape(ev.get('type') or '', quote=True)}"
            data-positions="{positions}" data-search="{search}">
     <div class="it-card-head">
-      <div class="it-head-main">
-        <div class="it-kicker">{html.escape(date_label)} · {html.escape(type_label.upper())}</div>
+      <div class="it-card-head-main">
+        <div class="it-kicker">{html.escape(date_label)} · <span class="it-kicker-type">{html.escape(type_label.upper())}</span></div>
         <div class="it-headline">{html.escape(ev.get('headline') or '')}</div>
-        <div class="it-meta-line">{_meta_html(ev)}</div>
+        <span class="it-meta">{_meta_html(ev)}</span>
       </div>
-      <div class="it-head-side">
+      <div class="it-card-head-side">
         <div class="it-head-top">
-          <span class="it-counts">{_counts_html(subjects)}</span>
+          {head_pill}
           <button type="button" class="it-chevron" aria-expanded="{expanded}"
                   aria-label="Expand or collapse this move"
                   onclick="itToggleCard('itcard{idx}', this)">▾</button>
         </div>
-        {head_pill}
+        <span class="it-counts-head">{_counts_html(subjects)}</span>
       </div>
     </div>
+    <div class="it-summary" id="itsum{idx}"{summary_hidden}>{summary}</div>
     <div class="it-card-body" id="itcard{idx}"{body_hidden}>
-      <div class="it-read-label">The Read</div>
-      <p class="it-detail">{html.escape(_read_text(ev))}</p>
-      {rows}
+      {('<div class="it-banner"><span class="it-banner-chip">' + html.escape(ev["banner_chip"]) + '</span>' + html.escape(ev["banner"]) + '</div>') if ev.get("banner") else ""}
+      <div class="it-read">
+        <span class="it-read-label">The Read</span>
+        {html.escape(_read_text(ev))}
+      </div>
+      {_card_glance_html(ev)}
+      {_card_map_html(ev)}
+      {_card_contract_html(ev)}
+      <div class="it-players">{rows}</div>
     </div>
   </section>"""
 
@@ -263,16 +442,19 @@ def _board_html(events):
     items = "".join(f"""
       <div class="it-board-row">
         <span class="pos-badge {html.escape(s.get('pos') or '')}">{html.escape(s.get('pos') or '')}</span>
-        <span class="it-board-id"><span class="it-name">{html.escape(s.get('name') or '')}</span>
-        <span class="it-meta">{html.escape(s.get('team') or '')} · {html.escape(headline)}</span>
-        <span class="it-board-read">{html.escape(s.get('reason') or '')}</span></span>
+        <span class="it-board-id"><span class="it-board-name">{html.escape(s.get('name') or '')}</span>
+        <span class="it-board-sub">{html.escape(s.get('team') or '')} · {html.escape(headline)}</span></span>
+        <span class="it-board-read">{html.escape(s.get('reason') or '')}</span>
+        <span></span>
         {_pill_html(s.get('label'))}
       </div>""" for s, headline in rows[:14])
     return f"""
   <section class="it-section">
-    <h2 class="it-section-title">Stock board</h2>
-    <p class="it-section-sub">The latest Stock Up and Stock Down calls in the feed, most recent first.</p>
-    <div class="it-board-col">{items}</div>
+    <div class="it-section-head">
+      <h2 class="it-section-title">Stock board</h2>
+      <span class="it-section-note">The latest Stock Up and Stock Down calls in the feed, most recent first.</span>
+    </div>
+    <div class="it-board-card">{items}</div>
   </section>"""
 
 
@@ -283,31 +465,102 @@ def _glance_html(events):
     counts = Counter(s.get("label") or "No Call" for s in subjects)
     total = len(subjects) or 1
     teams = {s.get("team") for s in subjects if s.get("team")}
-    rows = []
-    for label in ("Stock Up", "Stock Down", "Balanced", "No Call"):
-        n = counts.get(label, 0)
-        pct = round(100 * n / total)
-        rows.append(f"""
-      <div class="it-glance-row"><span class="it-glance-label">{label}</span>
-      <span class="it-glance-bar"><span class="it-glance-fill {_PILL_CLASS[label]}"
-        style="width:{pct}%"></span></span>
-      <span class="it-glance-num">{n} · {pct}%</span></div>""")
     latest = events[0].get("date_label") if events else ""
+    stats = [("Transactions tracked", str(len(events))),
+             ("Player stock calls", str(len(subjects))),
+             ("NFL teams touched", str(len(teams))),
+             ("Most recent move", latest or "")]
+    stats += [(label, f"{counts.get(label, 0)} · {round(100 * counts.get(label, 0) / total)}%")
+              for label in ("Stock Up", "Stock Down", "Balanced", "No Call")]
+    rows = "".join(
+        f'<div class="it-how-row"><div class="it-how-k">{html.escape(k)}</div>'
+        f'<div class="it-how-v">{html.escape(v)}</div></div>' for k, v in stats)
     return f"""
-  <section class="it-section it-glance">
-    <h2 class="it-section-title">At a Glance</h2>
-    <p class="it-section-sub">The whole feed at a glance, counted from the stored calls.</p>
-    <div class="it-glance-stats">
-      <div class="it-glance-stat"><span class="it-glance-big">{len(events)}</span>
-        <span class="it-meta">Transactions tracked</span></div>
-      <div class="it-glance-stat"><span class="it-glance-big">{len(subjects)}</span>
-        <span class="it-meta">Player stock calls</span></div>
-      <div class="it-glance-stat"><span class="it-glance-big">{len(teams)}</span>
-        <span class="it-meta">NFL teams touched</span></div>
-      <div class="it-glance-stat"><span class="it-glance-big">{html.escape(latest or '')}</span>
-        <span class="it-meta">Most recent move</span></div>
+  <section class="it-section">
+    <div class="it-section-head">
+      <h2 class="it-section-title">At a Glance</h2>
+      <span class="it-section-note">The whole feed at a glance, counted from the stored calls.</span>
     </div>
-    {''.join(rows)}
+    <div class="it-board-card">{rows}</div>
+  </section>"""
+
+
+def _scale5_html(value):
+    """The mock's 5-tick call-strength scale: ticks at -2..+2, filled
+    from the center out to the call's value, colored by direction."""
+    cells = []
+    for pos in (-2, -1, 0, 1, 2):
+        cls = ""
+        if value > 0 and 0 < pos <= value:
+            cls = " on-up"
+        elif value < 0 and value <= pos < 0:
+            cls = " on-down"
+        elif value == 0 and pos == 0:
+            cls = " on-flat"
+        cells.append(f'<span class="it-scale-cell{cls}"></span>')
+    return f'<span class="it-scale5" aria-hidden="true">{"".join(cells)}</span>'
+
+
+def _board_mock_html(board):
+    """The mock's Stock board (preview only): ranked strongest first,
+    with the move, the strength scale and the read for each call."""
+    if not board:
+        return ""
+    items = "".join(f"""
+      <div class="it-board-row">
+        <span class="it-board-rank">{i}</span>
+        <span class="pos-badge {html.escape(pos)}">{html.escape(pos)}</span>
+        <span class="it-board-id"><span class="it-board-name">{html.escape(name)}</span>
+        <span class="it-board-sub">{html.escape(pos)} · {html.escape(team)} · {html.escape(move)}</span>
+        <span class="it-board-read">{html.escape(read)}</span></span>
+        {_scale5_html(value)}
+        {_pill_html(label)}
+      </div>""" for i, (name, pos, team, move, label, value, read)
+        in enumerate(board, start=1))
+    return f"""
+  <section class="it-section">
+    <div class="it-section-head">
+      <h2 class="it-section-title">Stock board</h2>
+      <span class="it-section-note">The strongest calls of the offseason, strongest first. Direction only, no numbers attached.</span>
+    </div>
+    <div class="it-board-card">{items}</div>
+  </section>"""
+
+
+def _teams_mock_html(teams):
+    """The mock's Team impact grades (preview only): each room's lean,
+    its grade, and why."""
+    if not teams:
+        return ""
+
+    def row(team, lean, grade, filled, text):
+        lean_cls = ("rb-up" if lean == "Stock Up" else
+                    "rb-down" if lean == "Stock Down" else "rb-flat")
+        cells = "".join(
+            f'<span class="it-roombar-cell{" on" if i < filled else ""} {lean_cls}"></span>'
+            for i in range(5))
+        return f"""
+      <div class="it-team-row">
+        <div class="it-team-main">
+          <span class="it-team-name">{html.escape(team)}</span>
+          <p class="it-team-text">{html.escape(text)}</p>
+        </div>
+        <div class="it-team-visual">
+          {_pill_html(lean, "it-pill-team")}
+          <div class="it-roombar">{cells}</div>
+          <div class="it-roombar-labels"><span>C room</span><span>A room</span></div>
+        </div>
+        <span class="it-team-grade">{html.escape(grade)}</span>
+      </div>"""
+
+    cards = "".join(row(*t) for t in teams)
+    return f"""
+  <section class="it-section">
+    <div class="it-section-head">
+      <h2 class="it-section-title">Team impact grades</h2>
+      <span class="it-section-note">Which rooms point up, which point down, across every tracked move so far. A team can add a player and still point down for dynasty.</span>
+    </div>
+    <div class="it-teams-list">{cards}</div>
   </section>"""
 
 
@@ -326,21 +579,24 @@ def _teams_html(events):
                                key=lambda kv: (-(kv[1]["Stock Up"] - kv[1]["Stock Down"]),
                                                  kv[0])):
         net = counts["Stock Up"] - counts["Stock Down"]
-        lean = "Leans up" if net > 0 else "Leans down" if net < 0 else "Balanced"
-        lean_cls = "it-up" if net > 0 else "it-down" if net < 0 else "it-bal"
+        lean = "Stock Up" if net > 0 else "Stock Down" if net < 0 else "Balanced"
         bits = [f"{counts[l]} {l.replace('Stock ', '').lower()}"
                 for l in ("Stock Up", "Stock Down", "Balanced", "No Call") if counts[l]]
         cards.append(f"""
-      <div class="it-team-card">
-        <div class="it-team-top"><span class="it-team-name">{html.escape(team)}</span>
-        <span class="it-pill {lean_cls} it-pill-team">{lean}</span></div>
-        <div class="it-meta">{' · '.join(bits)}</div>
+      <div class="it-team-row">
+        <div class="it-team-main">
+          <span class="it-team-name">{html.escape(team)}</span>
+          <p class="it-team-text">{' · '.join(bits)}</p>
+        </div>
+        <div class="it-team-visual">{_pill_html(lean, "it-pill-team")}</div>
       </div>""")
     return f"""
   <section class="it-section">
-    <h2 class="it-section-title">Team impact</h2>
-    <p class="it-section-sub">Calls touching each NFL team across the whole feed. Counts only, no grades.</p>
-    <div class="it-teams">{''.join(cards)}</div>
+    <div class="it-section-head">
+      <h2 class="it-section-title">Team impact</h2>
+      <span class="it-section-note">Calls touching each NFL team across the whole feed. Counts only, no grades.</span>
+    </div>
+    <div class="it-teams-list">{''.join(cards)}</div>
   </section>"""
 
 
@@ -391,16 +647,19 @@ _CHAIN_STEPS = [
 
 
 def _how_html(generated, data_through):
-    steps = "".join(
-        f'<div class="it-chain-step{" final" if i == len(_CHAIN_STEPS) - 1 else ""}">'
-        f'<div class="it-chain-title">{html.escape(title)}</div>'
-        f'<div class="it-chain-text">{html.escape(text)}</div></div>'
-        + ('<div class="it-chain-arrow" aria-hidden="true">→</div>'
-           if i < len(_CHAIN_STEPS) - 1 else "")
-        for i, (title, text) in enumerate(_CHAIN_STEPS))
+    steps = []
+    for i, (title, text) in enumerate(_CHAIN_STEPS):
+        n, _, t = title.partition(" · ")
+        steps.append(
+            f'<div class="it-flow-step{" result" if i == len(_CHAIN_STEPS) - 1 else ""}">'
+            f'<div class="n">{html.escape(n)}</div>'
+            f'<div class="t">{html.escape(t or n)}</div>'
+            f'<div class="d">{html.escape(text)}</div></div>')
+        if i < len(_CHAIN_STEPS) - 1:
+            steps.append('<div class="it-flow-arrow" aria-hidden="true">→</div>')
     rows = "".join(
-        f'<div class="it-how-row"><div class="it-how-label">{html.escape(label)}</div>'
-        f'<p class="it-how-text">{html.escape(text)}</p></div>'
+        f'<div class="it-how-row"><div class="it-how-k">{html.escape(label)}</div>'
+        f'<div class="it-how-v">{html.escape(text)}</div></div>'
         for label, text in _HOW_ROWS)
     return f"""
 <section class="it-section">
@@ -408,19 +667,21 @@ def _how_html(generated, data_through):
     <h2 class="it-section-title">How stock calls are made</h2>
     <span class="it-section-note">Direction only, built as a chain, not a vote. Balanced is where every call starts.</span>
   </div>
-  <div class="it-chain">{steps}</div>
-  <div class="it-how-rows">{rows}</div>
-  <p class="it-asof">Calls computed {html.escape(generated)} from data through the
+  <div class="it-board-card">
+    <div class="it-flow">{"".join(steps)}</div>
+    {rows}
+  </div>
+  <p class="it-counts">Calls computed {html.escape(generated)} from data through the
   {html.escape(str(data_through))} season, stored with their evidence and not recomputed.</p>
 </section>"""
 
 
 def _header_html(season, updated_label, preview):
-    updated = (f'<div class="it-updated">Calls updated '
-               f'<strong>{html.escape(updated_label)}</strong></div>') if updated_label else ""
+    updated = (f'<span>Calls updated <strong>{html.escape(updated_label)}</strong></span>'
+               ) if updated_label else ""
     banner = ('<div class="it-preview-banner">Admin preview: this page is not live. '
-              'The cards at the top are the mock\'s sample data, shown only on this '
-              'preview. The stored calls below them are the real feed.</div>'
+              'It renders the approved mock\'s sample data through the real page, '
+              'one-for-one, for testing only.</div>'
               ) if preview else ""
     return f"""
 <div class="it-page-head">
@@ -428,15 +689,13 @@ def _header_html(season, updated_label, preview):
     <h1 class="it-title">Offseason Impact Tracker</h1>
     <p class="it-subtitle">Every offseason move, with a stock call on every player it touches</p>
   </div>
-  <div class="it-head-right">
-    <div class="it-format" role="group" aria-label="League format">
-      <span class="it-format-seg active">Dynasty</span>
-      <button type="button" class="it-format-seg" aria-pressed="false"
-              onclick="this.classList.toggle('active')">Superflex</button>
-      <button type="button" class="it-format-seg" aria-pressed="false"
-              onclick="this.classList.toggle('active')">PPR</button>
-    </div>
+  <div class="it-updated">
     {updated}
+    <div class="it-seg" role="group" aria-label="League format">
+      <button type="button" class="on">Dynasty</button>
+      <button type="button" onclick="itSetFormat(this)">Superflex</button>
+      <button type="button" onclick="itSetFormat(this)">PPR</button>
+    </div>
   </div>
 </div>
 {banner}"""
@@ -446,10 +705,8 @@ def _empty_html(season, preview=False):
     return f"""
 <div class="it-wrap">
 {_header_html(season, "", preview)}
-<div class="card central">
-  <div class="card-body">
-    <div class="it-empty">
-      <h2 class="it-empty-title">No tracked moves yet</h2>
+<div class="it-empty">
+      <h2 class="it-section-title">No tracked moves yet</h2>
       <p>When the first signings, trades and draft picks of the {season} offseason are
       reported, each one is graded here: the player who moved, the room he left behind,
       the room he joined, and any quarterback change, each with a Stock Up, Stock Down
@@ -457,8 +714,6 @@ def _empty_html(season, preview=False):
       <p>Calls are directional only. The tracker never puts a number on how much a move
       is worth, and a move the data cannot honestly grade is posted as a No Call with the
       reason, never a guess.</p>
-    </div>
-  </div>
 </div>
 </div>"""
 
@@ -479,35 +734,32 @@ def build_impact_tracker_body(season=None, preview=False) -> str:
     total_calls = sum(len(ev.get("subjects") or []) for ev in events)
     cards = "".join(_event_html(ev, i, i == 0) for i, ev in enumerate(events))
     filter_pills = "".join(
-        f'<button type="button" class="it-filter{" active" if key == "all" else ""}" '
+        f'<button type="button" class="it-chip{" on" if key == "all" else ""}" '
         f'data-filter="{key}" onclick="itSetFilter(this)">{label}</button>'
         for key, label in _FILTER_TYPES)
     return f"""
 <div class="it-wrap">
 {_header_html(season, generated, preview)}
 <div class="it-filterbar">
-  <div class="it-filters">{filter_pills}</div>
-  <select class="it-pos-select" aria-label="Filter by position" onchange="itApplyFilters()">
+  <div class="it-chipset">{filter_pills}</div>
+  <select class="it-select" aria-label="Filter by position" onchange="itApplyFilters()">
     <option value="">All positions</option>
     <option>QB</option><option>RB</option><option>WR</option><option>TE</option>
   </select>
-  <input type="search" class="it-search" placeholder="Search a player or team"
-         aria-label="Search a player or team" oninput="itApplyFilters()">
-  <label class="it-mine"><input type="checkbox" disabled
+  <label class="it-search"><input type="search" placeholder="Search a player or team"
+         aria-label="Search a player or team" oninput="itApplyFilters()"></label>
+  <label class="it-toggle"><input type="checkbox" disabled
          title="Filters to your players in this league at release"> My leagues only</label>
 </div>
-<p class="it-counts-line" id="itCountsLine">Showing {len(events)} of {len(events)} transactions
+<p class="it-counts" id="itCountsLine">Showing {len(events)} of {len(events)} transactions
 · {total_calls} player stock calls, most recent first.</p>
-<div id="itFeed">
+<div class="it-feed" id="itFeed">
 {cards}
 </div>
-<p class="it-counts-line" id="itNoResults" hidden>No moves match that filter.</p>
+<p class="it-counts" id="itNoResults" hidden>No moves match that filter.</p>
 {_how_html(generated, data_through)}
-<div class="it-glance-board">
-{_glance_html(events)}
-{_board_html(events)}
-</div>
-{_teams_html(events)}
+{(_board_mock_html(feed.get("preview_board")) + _teams_mock_html(feed.get("preview_teams"))) if preview else (
+'<div class="it-glance-board">' + _glance_html(events) + _board_html(events) + '</div>' + _teams_html(events))}
 <script>
 function itToggleCard(id, btn) {{
   var el = document.getElementById(id);
@@ -516,7 +768,11 @@ function itToggleCard(id, btn) {{
   var open = el.hasAttribute('hidden');
   if (open) {{ el.removeAttribute('hidden'); }} else {{ el.setAttribute('hidden', ''); }}
   btn.setAttribute('aria-expanded', open ? 'true' : 'false');
-  if (card) card.classList.toggle('open', open);
+  if (card) {{
+    card.classList.toggle('is-collapsed', !open);
+    var sum = card.querySelector('.it-summary');
+    if (sum) {{ if (open) {{ sum.setAttribute('hidden', ''); }} else {{ sum.removeAttribute('hidden'); }} }}
+  }}
 }}
 function itToggleWhy(id, btn) {{
   var el = document.getElementById(id);
@@ -525,24 +781,29 @@ function itToggleWhy(id, btn) {{
   if (open) {{ el.removeAttribute('hidden'); }} else {{ el.setAttribute('hidden', ''); }}
   btn.setAttribute('aria-expanded', open ? 'true' : 'false');
 }}
+function itSetFormat(btn) {{
+  btn.parentNode.querySelectorAll('button').forEach(function(b) {{
+    b.classList.toggle('on', b === btn);
+  }});
+}}
 var itFilterType = 'all';
 function itSetFilter(btn) {{
   itFilterType = btn.getAttribute('data-filter');
-  document.querySelectorAll('.it-filter').forEach(function(b) {{
-    b.classList.toggle('active', b === btn);
+  document.querySelectorAll('.it-chip').forEach(function(b) {{
+    b.classList.toggle('on', b === btn);
   }});
   itApplyFilters();
 }}
 function itApplyFilters() {{
-  var pos = document.querySelector('.it-pos-select').value;
-  var q = document.querySelector('.it-search').value.trim().toLowerCase();
+  var pos = document.querySelector('.it-select').value;
+  var q = document.querySelector('.it-search input').value.trim().toLowerCase();
   var shown = 0, calls = 0;
   document.querySelectorAll('#itFeed .it-card').forEach(function(card) {{
     var ok = (itFilterType === 'all' || card.getAttribute('data-type') === itFilterType)
       && (!pos || (card.getAttribute('data-positions') || '').split(' ').indexOf(pos) >= 0)
       && (!q || (card.getAttribute('data-search') || '').indexOf(q) >= 0);
     card.style.display = ok ? '' : 'none';
-    if (ok) {{ shown++; calls += card.querySelectorAll('.it-subject').length; }}
+    if (ok) {{ shown++; calls += card.querySelectorAll('.it-card-body .it-player-row').length; }}
   }});
   var line = document.getElementById('itCountsLine');
   if (line) line.textContent = 'Showing ' + shown + ' of ' +

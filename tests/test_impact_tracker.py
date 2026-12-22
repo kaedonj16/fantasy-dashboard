@@ -134,6 +134,31 @@ def test_page_and_api_hidden_in_season(offline_client, monkeypatch):
     assert api.status_code == 404
 
 
+def test_preview_cards_render_mock_panels():
+    from dashboard_services.pages.impact_tracker_page import (
+        build_impact_tracker_body)
+    body = build_impact_tracker_body(2026, preview=True)
+    # The mock's full card treatment renders from the preview data:
+    # per-card At a Glance, the run map with gap tiles, structured Why
+    # breakdowns, profile lines, and the Superseded banner.
+    for probe in ("At a Glance", "RB environment index", "19.4, bottom tier",
+                  "Run Map · Love carry direction", "48.4", "Middle is the read",
+                  "Rising Core · Age 21", "Core Piece · Age 26",
+                  "Working for him", "Working against him", "Offsetting",
+                  "Path to targets", "Entrenched prime",
+                  "From starter to change of pace in one signing",
+                  "Calls on this card are frozen as made on Mar 12",
+                  "Showing 13 of 13 transactions", "39 player stock calls",
+                  "Major Stock Up", "RETIREMENT WATCH", "FRANCHISE TAG",
+                  "Team impact grades", "C room", "A room"):
+        assert probe in body, probe
+    # The public (stored-feed) render carries none of the mock panels:
+    # the stored feed has no glance/map data, so nothing is invented.
+    live = build_impact_tracker_body(2026, preview=False)
+    assert "it-card-glance" not in live and "it-card-map" not in live
+    assert "Working for him" not in live
+
+
 def test_preview_dummy_data_isolated_from_stored_feed():
     from dashboard_services.impact_tracker import feed, preview_data
     stored = feed.load_feed()
@@ -145,13 +170,19 @@ def test_preview_dummy_data_isolated_from_stored_feed():
     preview_evs = [ev for ev in merged["events"]
                    if ev["id"].startswith("preview-")]
     labels = {sub["label"] for ev in preview_evs for sub in ev["subjects"]}
-    assert labels == ALLOWED_LABELS  # mock set covers every pill state
+    # The mock's own label set, including its Major variants (preview
+    # only; the shipped feed taxonomy stays the four ALLOWED_LABELS).
+    assert labels <= ALLOWED_LABELS | {"Major Stock Up", "Major Stock Down"}
+    assert {"Stock Up", "Stock Down", "Balanced"} <= labels
+    assert len(preview_evs) == 13
+    assert sum(len(ev["subjects"]) for ev in preview_evs) == 39
+    assert len(merged["events"]) == 13  # preview is the mock dataset only
     # The preview carries the mock's own sample transactions.
     headlines = " ".join(ev["headline"] for ev in preview_evs)
     assert "Kenneth Walker III signs with Kansas City" in headlines
     assert "Jeremiyah Love drafted by Arizona" in headlines
     assert "George Pickens franchise tagged by Dallas" in headlines
-    assert "Carolina hires a pass-first head coach" in headlines
+    assert "Carolina hires a pass first head coach" in headlines
     love = next(ev for ev in preview_evs if ev["id"] == "preview-mock-love")
     assert [s["name"] for s in love["subjects"]] == [
         "Jeremiyah Love", "Trey Benson", "Tyler Allgeier", "Kyler Murray"]
@@ -183,15 +214,19 @@ def test_page_matches_mock_layout(offline_client):
     # Mock section order: How comes before the board and team sections.
     assert (body.index("How stock calls are made")
             < body.index("Stock board") < body.index("Team impact"))
-    assert "Step 1 · Role" in body and "Ripples face a higher bar" in body
+    assert ">Step 1<" in body and '<div class="t">Role</div>' in body and "Ripples face a higher bar" in body
     # At a Glance is real feed aggregates only; no invented team grades.
+    # (Checked on the markup: the inlined critical CSS legitimately
+    # carries the class name for the preview's mock teams.)
+    import re as _re
+    markup = _re.sub(r"<style.*?</style>", "", body, flags=_re.S)
     assert "At a Glance" in body and "Transactions tracked" in body
-    assert "it-team-grade" not in body
+    assert "it-team-grade" not in markup
     # One-for-one mock chrome: format toggles, Coaching/Status pills,
     # My leagues only, and the from-to meta line on card heads.
     assert "Superflex" in body and "My leagues only" in body
     assert 'data-filter="Coaching"' in body and 'data-filter="Status"' in body
-    assert "Indianapolis" in body and "it-meta-arrow" in body
+    assert "Indianapolis" in body and "it-arrow" in body
     assert "Kansas City" in body
 
 
@@ -199,7 +234,7 @@ def test_meta_line_renders_mock_style():
     from dashboard_services.pages.impact_tracker_page import _meta_html
     ev = {"detail": "In-season trade, Indianapolis to Kansas City, for a pick."}
     out = _meta_html(ev)
-    assert "it-meta-arrow" in out and "<strong" in out
+    assert "it-arrow" in out and "<strong" in out
     assert "Indianapolis" in out and "Kansas City" in out
 
 
