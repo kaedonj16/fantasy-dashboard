@@ -24348,14 +24348,23 @@ def _rz_user_cache_key(platform, league_id, season, week):
 def _rz_user_build(key, platform, league_id, season, week):
     """Run _scorezone_fetch_user, cache it, return (payload, etag).
 
-    The etag is a content hash of the built payload (whose updated_at is the
-    build time), so it is stable for the life of the cache entry and changes
-    whenever the aggregate is rebuilt."""
+    The etag is a content hash of the built payload EXCLUDING its
+    ``updated_at`` build-time stamp, so a rebuild whose scores/plays are
+    byte-identical to the previous build reproduces the same etag and the
+    API can answer the poll 304 across rebuilds (the league collect hash
+    has always had this property; the user aggregate's stamp defeated it,
+    so with a 10s live TTL nearly every 8s poll re-downloaded the full
+    ~1MB body). The served payload keeps its real updated_at; only the
+    fingerprint ignores it, exactly like the league scope, whose
+    collected_at stamp likewise lives outside its collect hash."""
     _rz_token = _rz_build_acquire()
     try:
         d = _scorezone_fetch_user(platform, league_id, season, week)
         try:
-            fp = json.dumps(d, sort_keys=True, default=str)
+            fp = json.dumps(
+                {k: v for k, v in d.items() if k != "updated_at"},
+                sort_keys=True, default=str,
+            )
             etag = '"rzu-%s"' % hashlib.sha1(fp.encode()).hexdigest()[:32]
         except Exception:
             etag = '"rzu-%d"' % int(time.time())
@@ -24664,12 +24673,12 @@ def _scorezone_fetch(platform, league_id, season, week=None, scope="league"):
             # stamped onto this copy only; the cached aggregate is untouched.
             _dir_fp = _rz_stamp_director(d, season, week)
             try:
-                if _dir_fp:
-                    g.rz_etag = '"rzv-%s"' % hashlib.sha1(
-                        ("%s|%s" % (_rz_uetag, _dir_fp)).encode()
-                    ).hexdigest()[:32]
-                else:
-                    g.rz_etag = _rz_uetag
+                # Fold in the Director fingerprint and games_today (stamped
+                # onto this copy above, not part of the cached aggregate) so
+                # the etag covers everything the response carries.
+                g.rz_etag = '"rzu-%s"' % hashlib.sha1(
+                    ("%s|%s|%s" % (_rz_uetag, _dir_fp, gt)).encode()
+                ).hexdigest()[:32]
             except Exception:
                 pass
             return d
@@ -24735,9 +24744,11 @@ def _scorezone_fetch(platform, league_id, season, week=None, scope="league"):
     # viewer id so a mid-session identity change can't serve a stale 304.
     # The Director stamp fingerprint folds in too, so a watchlist edit or a
     # refreshed aggregate can't be hidden by a matching collect etag.
+    # games_today folds in as well: it is stamped onto this copy above and
+    # is part of the response, so a flip must bust the etag.
     try:
         g.rz_etag = '"rzv-%s"' % hashlib.sha1(
-            ("%s|%s|%s" % (_rz_etag, vrid, _dir_fp)).encode()
+            ("%s|%s|%s|%s" % (_rz_etag, vrid, _dir_fp, gt)).encode()
         ).hexdigest()[:32]
     except Exception:
         pass
@@ -25216,7 +25227,12 @@ def api_scorezone_data(platform: str, season: int, league_id: str):
         # to the games map instead of serializing the full ~1MB body
         # (play-by-play + player info) on every poll. The lite ETag hashes
         # the slice itself, so a poll whose game state has not moved answers
-        # 304 even while the underlying play-by-play keeps growing.
+        # 304 even while the underlying play-by-play keeps growing. The
+        # fingerprint excludes the slice's updated_at (the collect time,
+        # which advances on every rebuild): with it included, the hash
+        # changed per rebuild and the 304 never fired across one. The
+        # served body keeps the fresh stamp; only the hash ignores it,
+        # matching the full payload's collect-hash semantics.
         if scope == "league" and request.args.get("lite") == "1":
             data = {
                 "games": data.get("games") or {},
@@ -25229,7 +25245,10 @@ def api_scorezone_data(platform: str, season: int, league_id: str):
                 "updated_at": data.get("updated_at"),
             }
             try:
-                _lite_fp = json.dumps(data, sort_keys=True, default=str)
+                _lite_fp = json.dumps(
+                    {k: v for k, v in data.items() if k != "updated_at"},
+                    sort_keys=True, default=str,
+                )
                 etag = '"rzl-%s"' % hashlib.sha1(_lite_fp.encode()).hexdigest()[:32]
             except Exception:
                 etag = None
