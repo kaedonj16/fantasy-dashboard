@@ -86,7 +86,11 @@ def chooser_html(state: dict, origin=None, variant: str = "popover",
     # dropdown menu, whose flat item markup (links, spans, buttons)
     # other nav code and tests parse; a nested <div> would truncate
     # that menu for every consumer that scans to its closing tag.
-    # CSS gives the spans block layout.
+    # CSS gives the spans block layout. In the nav and the sheet the
+    # block is an absolutely positioned overlay anchored to the
+    # toggle row (the caller wraps both in .ap-chooser-anchor), so
+    # opening it never widens or shifts its container; only the page
+    # variant renders in flow.
     parts = [
         f'<span class="ap-chooser ap-chooser-{e(variant)}" data-ap-chooser '
         f'data-ap-mode="{mode}"{hidden_attr}>',

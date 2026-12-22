@@ -1482,15 +1482,41 @@ ul {
 /* Autopilot league chooser (Kaedon, 2026-12-21): one shared block for
    the Weekly dropdown popover, the More sheet, and the direct-landing
    page state. Title plus dropdown only, site tokens throughout. */
+/* Anchor for the toggle row + chooser in the Weekly menu and the More
+   sheet: a plain in-flow row, so the chooser can float over the items
+   below it instead of expanding its container (Kaedon, 2026-12-21:
+   the inline chooser widened the whole Weekly dropdown and shifted
+   it). */
+.ap-chooser-anchor {
+    position: relative;
+    display: block;
+}
 .ap-chooser {
     display: block;
     padding: 10px 12px 12px;
     border-top: 1px solid var(--border);
     margin-top: 6px;
-    min-width: 220px;
 }
 .ap-chooser[hidden] {
     display: none;
+}
+/* Popover/sheet variants are overlays, never in flow: they cover the
+   items under the Autopilot row and can never change the Weekly
+   menu's or the sheet panel's width, height, or position. Width is
+   the container's own width inset by 8px on each side, so the league
+   select always fits inside it. */
+.ap-chooser-popover,
+.ap-chooser-sheet {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 8px;
+    right: 8px;
+    margin-top: 0;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15);
+    z-index: 30;
 }
 .ap-chooser-title {
     display: block;

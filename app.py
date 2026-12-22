@@ -6018,7 +6018,8 @@ def _mobile_nav(active: str, league_id, platform, season) -> str:
         # row renders:
         # - 2+ usable ESPN leagues, or 0 (signed in): the chooser row
         #   in the Play slot (after Lineup Lab, before Opponent Scout);
-        #   its tap expands the shared chooser inline in the sheet.
+        #   its tap opens the shared chooser as an overlay in the
+        #   sheet (never in flow, so the panel never shifts).
         # - Exactly 1 + PRO: the real row (this league's own Autopilot
         #   in its existing end-of-panel position when the one league
         #   is this league; a direct row in the Play slot when it is
@@ -6035,12 +6036,14 @@ def _mobile_nav(active: str, league_id, platform, season) -> str:
         if _ap_state_m and _ap_state_m.get("signed_in") and _ap_state_m.get("count") != 1:
             from dashboard_services.autopilot_chooser import chooser_html as _ap_chooser_m
             rows.append(
+                "<span class='ap-chooser-anchor'>"
                 "<button type='button' class='br-sheet-link' data-ap-chooser-toggle "
                 "aria-expanded='false'>"
                 f"{_nav_icon('sparkles', size=20)}<span>Autopilot</span>"
                 "<span class='br-sheet-pro'>PRO</span></button>"
                 + _ap_chooser_m(_ap_state_m, origin=(platform, season, league_id),
                                 variant="sheet", hidden=True)
+                + "</span>"
             )
         elif _ap_state_m and _ap_state_m.get("is_pro") and _ap_state_m.get("count") == 1:
             _ap_only_m = _ap_state_m["leagues"][0]
@@ -7295,15 +7298,21 @@ def build_nav(league_id: Optional[str], active: str, platform: str, season: int)
                     f"href='{endpoint[4:]}'>{item_label}</a>"
                 )
             elif isinstance(endpoint, str) and endpoint == "chooser:autopilot":
-                # Autopilot league chooser toggle: expands the shared
+                # Autopilot league chooser toggle: opens the shared
                 # chooser block carried as the item's extra HTML (6th
-                # tuple element) instead of navigating anywhere.
+                # tuple element) instead of navigating anywhere. The
+                # toggle and chooser sit in an anchor span; the chooser
+                # itself is an absolutely positioned overlay (see
+                # dashboard.css), so opening it never changes the
+                # menu's width, height, or position.
                 _chooser_html = item_tuple[5] if len(item_tuple) > 5 else ""
                 item_html += (
+                    f"<span class='ap-chooser-anchor'>"
                     f"<button type='button' class='ap-chooser-item nav-locked-item' "
                     f"data-ap-chooser-toggle aria-expanded='false'>"
                     f"{item_label}</button>"
                     f"{_chooser_html}"
+                    f"</span>"
                 )
             elif disabled:
                 item_html += (

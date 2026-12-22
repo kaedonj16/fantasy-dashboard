@@ -24955,7 +24955,8 @@ document.addEventListener('DOMContentLoaded', function() {
 })();
 
 // Autopilot league chooser (Kaedon, 2026-12-21): the nav/sheet toggle
-// expands the shared chooser block; picking a league navigates to that
+// opens the shared chooser block (an overlay anchored to the toggle
+// row, never in flow); picking a league navigates to that
 // league's Autopilot URL (Autopilot-only, the origin league rides as
 // ?ap_from= in the option value) or, for non-PRO users, opens the
 // paywall instead. Delegated so every rendered instance works.
