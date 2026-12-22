@@ -1942,10 +1942,17 @@ def prospect_tag(score):
     the internal number means; they are not buckets and nothing is
     forced into one. Returns {"label", "band"} or None when there is
     no score.
+
+    The band is read off the grade as displayed: every surface prints
+    the score at one decimal (f"{s:.1f}" server-side, toFixed(1) in
+    the client), so the raw value is rounded to that same one-decimal
+    value before banding. A raw 69.96 prints as 70.0 and bands
+    Average, never Day 3 under a printed 70.0.
     """
     s = _safe_float(score)
     if s is None:
         return None
+    s = float(f"{s:.1f}")
     if s >= 94:
         return {"label": "Elite Prospect", "band": "elite"}
     if s >= 90:

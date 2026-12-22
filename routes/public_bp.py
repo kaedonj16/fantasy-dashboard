@@ -597,8 +597,13 @@ FAQ_SECTIONS = [
          "Yes. PRO adds Autopilot (ESPN leagues), Trade Intel and AI trade "
          "analysis, the Front Office Report, the Breakout Engine, and "
          "playoff-impact simulations. Every plan is personal: PRO covers you in "
-         "the leagues you unlock, not your league mates. See the Pricing page "
-         "for details on what's included."),
+         "the leagues you unlock, not your league mates. Starter is $10 a year "
+         "for PRO in 1 league. All-Pro is $30 a year for up to 5 leagues, and "
+         "Hall of Fame is $50 a year for every league you play. Monthly billing "
+         "is available on every plan. You can "
+         '<a href="/pro-trial/start">try PRO free for 7 days</a>, no card '
+         "required, one trial per account. See the Pricing page for the full "
+         "plan comparison."),
         ("What is Autopilot?",
          "Autopilot is a PRO feature that sets your ESPN lineup for you using "
          "the site's start/sit scores, and it works waiver pickups for bye and "
