@@ -3290,8 +3290,8 @@ FORM_BODY = """
 {% endif %}
 
 <div class="fullscreen-loading-overlay" id="dashboardLoadingOverlay" style="display:none;">
-  <img src="/static/BR_Mark.png?v=6c0c4828"      alt="BR Fantasy" class="flo-logo flo-logo-light">
-  <img src="/static/BR_Mark_dark.png?v=6c0c4828" alt="BR Fantasy" class="flo-logo flo-logo-dark">
+  <img src="/static/BR_Mark.webp?v=56f0d2dd"      alt="BR Fantasy" class="flo-logo flo-logo-light">
+  <img src="/static/BR_Mark_dark.webp?v=b3a4d9bb" alt="BR Fantasy" class="flo-logo flo-logo-dark">
   <div class="fullscreen-loading-text">Building your dashboard…</div>
   <div class="fullscreen-loading-subtext">This usually takes a few seconds</div>
   <div class="flo-progress-track"><div class="flo-progress-bar" id="floProgressBar"></div></div>
@@ -3315,7 +3315,7 @@ BASE_HTML = """
          resolved by the boot script above) so the logo paints WITH its splash
          background instead of a beat after it. A static preload cannot know
          the manual theme, so the link is created here, still in <head>. -->
-    <script>(function(){{try{{var l=document.createElement('link');l.rel='preload';l.as='image';l.href=(document.documentElement.getAttribute('data-theme')==='dark')?'/static/BR_Logo_dark.png?v=6c0c4828':'/static/BR_Logo.png?v=6c0c4828';document.head.appendChild(l);}}catch(e){{}}}})();</script>
+    <script>(function(){{try{{var l=document.createElement('link');l.rel='preload';l.as='image';l.href=(document.documentElement.getAttribute('data-theme')==='dark')?'/static/BR_Logo_dark.webp?v=317ddabd':'/static/BR_Logo.webp?v=6b1bdf16';document.head.appendChild(l);}}catch(e){{}}}})();</script>
     <meta name="google-adsense-account" content="ca-pub-9164153092633845">
     <meta name="google-site-verification" content="zuH_tCWKG_L4hm4eRDFit3xfMi-ZPFXwK2s9eap20FA">
     <meta name="google-site-verification" content="I_Fkx1dlwJvI96dzPkbM1TkUzT4Nw8DdCtSLvm7MlD4">
@@ -3448,8 +3448,8 @@ BASE_HTML = """
   <body>
     <!-- Branded loading splash: shown instantly, removed once the page is ready -->
     <div id="appSplash" role="status" aria-label="Loading BR Fantasy">
-      <img src="/static/BR_Logo.png?v=6c0c4828" alt="" class="splash-logo-light" aria-hidden="true">
-      <img src="/static/BR_Logo_dark.png?v=6c0c4828" alt="" class="splash-logo-dark" aria-hidden="true">
+      <img src="/static/BR_Logo.webp?v=6b1bdf16" alt="" class="splash-logo-light" aria-hidden="true">
+      <img src="/static/BR_Logo_dark.webp?v=317ddabd" alt="" class="splash-logo-dark" aria-hidden="true">
     </div>
     <script>
       (function(){{
@@ -7372,7 +7372,7 @@ def build_nav(league_id: Optional[str], active: str, platform: str, season: int)
             "<nav class='top-nav br-mnav' aria-label='Main navigation'>"
             "  <div class='nav-left'>"
             "    <a href='/' aria-label='BR Fantasy home'>"
-            "      <img src='/static/Website_Logo.png?v=6c0c4828' alt='BR Fantasy' class='site-logo'/>"
+            "      <img src='/static/Website_Logo.webp?v=a7597763' alt='BR Fantasy' class='site-logo'/>"
             "    </a>"
             "  </div>"
             "  <div class='nav-center'>"
@@ -7877,7 +7877,7 @@ def build_nav(league_id: Optional[str], active: str, platform: str, season: int)
         f"<nav class='{_mnav_cls}' aria-label='Main navigation'>"
         "  <div class='nav-left'>"
         f"    <a href='{dashboard_url}' aria-label='BR Fantasy dashboard'>"
-        "      <img src='/static/Website_Logo.png?v=6c0c4828' alt='BR Fantasy' class='site-logo'/>"
+        "      <img src='/static/Website_Logo.webp?v=a7597763' alt='BR Fantasy' class='site-logo'/>"
         "    </a>"
         f"    {_chrome_chip}"
         "  </div>"
@@ -9268,7 +9268,12 @@ def render_page(
         paywall_css_v=_PAYWALL_CSS_V,
         css_file=_page_css_file,
         css_v=_page_css_v,
-        critical_css=_CRITICAL_CSS,
+        # The critical CSS is extracted from the HOME page's above-the-fold
+        # selectors (hero / jump nav / stat cards). Inlining its ~36 KB on
+        # every page costs that much HTML on surfaces it wasn't built for;
+        # interior pages load the same rules from the (cached, async)
+        # dashboard bundle instead. Home keeps the inline for first paint.
+        critical_css=_CRITICAL_CSS if active == "home" else "",
         css_async_attr=_css_async_attr,
         css_noscript=_css_noscript,
         viewer_roster_id_js=_json.dumps(str(viewer_roster_id)),

@@ -85,7 +85,7 @@ def test_boot_script_still_feeds_logo_preload():
     # The preload right after the boot script reads the resolved
     # data-theme, so a System-dark user preloads the dark logo.
     boot = APP_PY.index("var t=localStorage.getItem('theme')")
-    preload = APP_PY.index("BR_Logo_dark.png", boot)
+    preload = APP_PY.index("BR_Logo_dark.webp", boot)
     assert preload > boot
     assert "getAttribute('data-theme')==='dark'" in APP_PY[boot:preload + 40]
 
