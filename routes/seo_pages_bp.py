@@ -7,7 +7,7 @@ Routes:
     /compare
     /<platform>/<season>/<league_id>/compare
     /rankings/dynasty[-qb|-rb|-wr|-te]
-    /rankings/rest-of-season[-qb|-rb|-wr|-te]
+    /rankings/rest-of-season[-qb|-rb|-wr|-te|-def|-k]
     /player/<slug>[/trade-value]
     /breakouts   (guest)
     /prospects   (guest)
@@ -710,6 +710,31 @@ def _ros_rankings_page(position: str | None = None):
 
     year = datetime.now().year
     updated = ros_payload.get("updated") or datetime.now().strftime("%B %d, %Y")
+    # Defenses and kickers carry no model value, so they never appear
+    # in the value table the body reads names from: fill their identity
+    # (name / team / position) from the players index, or their rows
+    # would render as Unknown. Only pids the ROS payload actually
+    # carries and the table lacks are appended; fail-soft like the
+    # role labels below.
+    try:
+        _known_ids = {str(r.get("id")) for r in value_table
+                      if isinstance(r, dict) and r.get("id") is not None}
+        _missing = [pid for pid in (ros_payload.get("players") or {})
+                    if str(pid) not in _known_ids]
+        if _missing:
+            from utils.utils import load_players_index
+            _index = load_players_index() or {}
+            value_table = list(value_table) + [
+                {"id": str(pid),
+                 "name": (_index.get(str(pid)) or {}).get("name") or str(pid),
+                 "team": (_index.get(str(pid)) or {}).get("team") or "",
+                 "position": str((_index.get(str(pid)) or {}).get("pos")
+                                 or (_index.get(str(pid)) or {}).get("position")
+                                 or "").upper()}
+                for pid in _missing if isinstance(_index.get(str(pid)), dict)
+            ]
+    except Exception:
+        pass
     # Role job labels for row decoration; fail-soft like the dynasty hub.
     try:
         from dashboard_services.player_roles import get_role_labels
@@ -768,6 +793,14 @@ def rankings_rest_of_season_wr():
 @seo_pages_bp.route("/rankings/rest-of-season-te")
 def rankings_rest_of_season_te():
     return _ros_rankings_page("TE")
+
+@seo_pages_bp.route("/rankings/rest-of-season-def")
+def rankings_rest_of_season_def():
+    return _ros_rankings_page("DEF")
+
+@seo_pages_bp.route("/rankings/rest-of-season-k")
+def rankings_rest_of_season_k():
+    return _ros_rankings_page("K")
 
 
 # ── Player value pages + guest breakouts/prospects ───────────────────────────

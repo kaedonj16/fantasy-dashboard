@@ -1386,6 +1386,32 @@ _ROS_ANALYSIS = {
         "the weekly volume do not make the board, because a scoring drought "
         "at this position is how playoff lineups die quietly.</p>"
     ),
+    "DEF": (
+        "ROS DEF rankings",
+        "<p>Defense is a streaming position, and this board is built for "
+        "the claim, not the season. The order is each defense's projected "
+        "points per game over the remaining window, and the weekly "
+        "projections already price the opponent in, so the defense facing "
+        "the weakest offense left rises on the number itself. Expected "
+        "games is information only and never moves the order.</p>"
+        "<p>Every team's defense is ranked, so the board doubles as the "
+        "Week 17 claim list: if you are setting a defense pair for the "
+        "final, work from the top of this list down and check the Exp. "
+        "Games column for a bye that lands inside your window.</p>"
+    ),
+    "K": (
+        "ROS K rankings",
+        "<p>Kicker is the other streaming slot. The order is each "
+        "kicker's projected points per game over the remaining window: "
+        "the weekly projections already price his offense, his opponent "
+        "and his stadium into that number, so the board is the claim "
+        "order, not a talent ranking. Expected games is information "
+        "only and never moves the order.</p>"
+        "<p>Only kickers holding a real job appear here: a kicker needs "
+        "played games this season and a live projection for the weeks "
+        "left, so a backup or a kicker who lost his job does not take a "
+        "slot from one you can actually start.</p>"
+    ),
 }
 
 
@@ -1424,7 +1450,7 @@ def _ros_how_to_use_html(span: str = "the rest of the season") -> str:
     gaps and close ranks are one tier.
     """
     return f"""
-  <div class="static-section" style="max-width:860px;margin:28px auto 0;text-align:left;">
+  <div class="static-section" style="margin:28px 0 0;text-align:left;">
     <h2 class="static-section-title">How to use these ROS rankings</h2>
     <p>
       These rankings are ordered by each player's projected points
@@ -1546,6 +1572,11 @@ def build_ros_rankings_body(ros_payload: dict, value_table: list[dict],
         pos = str(meta.get("position") or "").upper()
         if pos_filter and pos != pos_filter:
             continue
+        if not pos_filter and pos in ("DEF", "K"):
+            # Defenses and kickers rank on their own pages only: the
+            # Overall board is the skill positions' VOR order, and a
+            # streaming slot has no replacement line in it.
+            continue
         rows.append({
             "id": str(pid),
             "name": meta.get("name") or "Unknown",
@@ -1632,6 +1663,8 @@ def build_ros_rankings_body(ros_payload: dict, value_table: list[dict],
         ("RB", "/rankings/rest-of-season-rb"),
         ("WR", "/rankings/rest-of-season-wr"),
         ("TE", "/rankings/rest-of-season-te"),
+        ("DEF", "/rankings/rest-of-season-def"),
+        ("K", "/rankings/rest-of-season-k"),
     ]
     active_path = (f"/rankings/rest-of-season-{pos_filter.lower()}"
                    if pos_filter else "/rankings/rest-of-season")
@@ -1678,6 +1711,13 @@ def build_ros_rankings_body(ros_payload: dict, value_table: list[dict],
     if role_labels:
         from dashboard_services.player_roles import role_label_text as _role_text
 
+    # The Sched column is the skill positions' remaining-schedule rank
+    # (matchup ratings vs that position). No such rating exists for
+    # DEF/K, and their projections already price the opponent in, so
+    # their pages drop the column instead of printing a column of
+    # dashes.
+    show_sched = pos_filter not in ("DEF", "K")
+
     table_rows = ""
     cta_inserted = False
     for rank, row in enumerate(rows, 1):
@@ -1685,6 +1725,13 @@ def build_ros_rankings_body(ros_payload: dict, value_table: list[dict],
         pos = (row.get("position") or "").upper()
         team = row.get("team") or ""
         slug = slugify(name)
+        # Defenses and kickers have no trade-value player page (it
+        # 404s), so their names render as plain text, never a dead link.
+        name_html = (
+            f'<span class="rnk-player-link">{html.escape(name)}</span>'
+            if pos in ("DEF", "K")
+            else f'<a class="rnk-player-link" href="/player/{slug}/trade-value">{html.escape(name)}</a>'
+        )
         pos_badge = (
             "" if pos_filter
             else f'<span class="rnk-pos-badge" style="background:{_pc(pos)};">{html.escape(pos)}</span>'
@@ -1703,19 +1750,20 @@ def build_ros_rankings_body(ros_payload: dict, value_table: list[dict],
             f'<td class="rnk-rank">{rank}</td>'
             f'<td class="rnk-name-cell" data-sort-value="{html.escape(name, quote=True)}">'
             f'{pos_badge}'
-            f'<a class="rnk-player-link" href="/player/{slug}/trade-value">{html.escape(name)}</a>'
+            f'{name_html}'
             f'<span class="rnk-team">{html.escape(team)}</span>'
             f'{role_span}'
             f'</td>'
             f'<td class="rnk-val rnk-col-games">{_fmt_ros_games(row.get("ros_games"))}</td>'
-            f'<td class="rnk-age rnk-col-sched">{sched_html}</td>'
-            f'</tr>'
+            + (f'<td class="rnk-age rnk-col-sched">{sched_html}</td>'
+               if show_sched else '')
+            + f'</tr>'
         )
         if rank == 5 and cta_signin_href and len(rows) > 5:
             table_rows += _rankings_league_cta_rows(4, cta_signin_href)
             cta_inserted = True
     if not table_rows:
-        table_rows = ('<tr><td colspan="4" style="text-align:center;padding:24px;">'
+        table_rows = (f'<tr><td colspan="{4 if show_sched else 3}" style="text-align:center;padding:24px;">'
                       'Rest-of-season rankings are not available right now. '
                       'They publish once the remaining schedule and projections '
                       'are set for the week.</td></tr>')
@@ -1777,7 +1825,7 @@ def build_ros_rankings_body(ros_payload: dict, value_table: list[dict],
           <th class="rnk-rank">#</th>
           <th class="rnk-player">Player</th>
           <th class="rnk-val rnk-col-games">Exp. Games</th>
-          <th class="rnk-age rnk-col-sched">Sched</th>
+          {'<th class="rnk-age rnk-col-sched">Sched</th>' if show_sched else ''}
         </tr>
       </thead>
       <tbody>
