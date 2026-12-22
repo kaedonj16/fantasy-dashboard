@@ -165,14 +165,14 @@ def test_stale_cache_renders_last_good_card_and_kicks_refresh(offline_client, mo
 
 
 def test_game_day_uses_shorter_ttl(offline_client, monkeypatch):
-    """15-minute TTL on game days vs 1 hour otherwise."""
-    thirty_min_ago = (datetime.now(timezone.utc) - timedelta(minutes=30)).isoformat()
+    """15-minute TTL on game days vs 30 minutes otherwise."""
+    twenty_min_ago = (datetime.now(timezone.utc) - timedelta(minutes=20)).isoformat()
     key = ("sleeper", "L1", 2026)
 
-    # Game day: 30-minute-old entry is stale -> last-good card + refresh.
+    # Game day: 20-minute-old entry is stale -> last-good card + refresh.
     pages, kicked = _setup(
         monkeypatch, [_membership()],
-        {key: _summary(generated_at=thirty_min_ago)}, game_day=True)
+        {key: _summary(generated_at=twenty_min_ago)}, game_day=True)
     _signed_in(offline_client, account_id=7, account_email="a@example.com")
     resp = offline_client.get("/portfolio")
     assert b"7-4" in resp.data
@@ -182,7 +182,7 @@ def test_game_day_uses_shorter_ttl(offline_client, monkeypatch):
     # Not a game day: same entry is fresh -> full card, no refresh.
     pages, kicked = _setup(
         monkeypatch, [_membership()],
-        {key: _summary(generated_at=thirty_min_ago)}, game_day=False)
+        {key: _summary(generated_at=twenty_min_ago)}, game_day=False)
     _signed_in(offline_client, account_id=7, account_email="a@example.com")
     resp = offline_client.get("/portfolio")
     assert b"7-4" in resp.data

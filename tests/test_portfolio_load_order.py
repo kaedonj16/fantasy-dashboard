@@ -41,7 +41,7 @@ def test_card_settles_on_ready_matchup_with_stale_summary(
     from datetime import datetime, timedelta, timezone
     stale = {"state": "ready", "record": "8-2", "league_id": "L1",
              "generated_at": (datetime.now(timezone.utc)
-                              - timedelta(seconds=3610)).isoformat()}
+                              - timedelta(seconds=1900)).isoformat()}
     monkeypatch.setattr(
         "dashboard_services.accounts.resolve_account_leagues",
         lambda *a, **k: [_membership()])

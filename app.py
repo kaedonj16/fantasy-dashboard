@@ -18674,10 +18674,10 @@ _LEAGUE_WARM_INFLIGHT: set = set()
 _LEAGUE_WARM_LOCK = threading.Lock()
 try:
     _LEAGUE_WARM_SEM = threading.BoundedSemaphore(
-        max(1, int(os.getenv("LEAGUE_WARM_CONCURRENCY", "2")))
+        max(1, int(os.getenv("LEAGUE_WARM_CONCURRENCY", "3")))
     )
 except (TypeError, ValueError):
-    _LEAGUE_WARM_SEM = threading.BoundedSemaphore(2)
+    _LEAGUE_WARM_SEM = threading.BoundedSemaphore(3)
 
 # Consecutive failed builds tolerated before a force_refresh marker is
 # dropped (see the build-exception path in _get_league_ctx_from_cache_impl).
@@ -19219,7 +19219,7 @@ def _league_ctx_redis_load(platform, league_id, season, *, allow_stale: bool = F
             return None
         built_at = float(envelope.get("built_at") or 0)
         _ttl = (
-            _positive_env_int("LEAGUE_STALE_IF_ERROR_SECONDS", 21600)
+            _positive_env_int("LEAGUE_STALE_IF_ERROR_SECONDS", 7200)
             if allow_stale else _league_ctx_effective_ttl()
         )
         if built_at <= 0 or (time.time() - built_at) > _ttl:
@@ -19764,7 +19764,7 @@ def _get_league_ctx_from_cache_impl(
             _swr_ts = float((stale_entry or {}).get("ts") or 0)
         except (TypeError, ValueError):
             _swr_ts = 0.0
-        _swr_window = _positive_env_int("LEAGUE_STALE_IF_ERROR_SECONDS", 21600)
+        _swr_window = _positive_env_int("LEAGUE_STALE_IF_ERROR_SECONDS", 7200)
         if (
             _swr_old
             and not (stale_entry or {}).get("force_refresh")
@@ -19793,7 +19793,7 @@ def _get_league_ctx_from_cache_impl(
         # nothing, and warm the cache in the background for the next poll.
         old = (stale_entry or {}).get("ctx")
         old_ts = float((stale_entry or {}).get("ts") or 0)
-        stale_window = _positive_env_int("LEAGUE_STALE_IF_ERROR_SECONDS", 21600)
+        stale_window = _positive_env_int("LEAGUE_STALE_IF_ERROR_SECONDS", 7200)
         if old and time.time() - old_ts <= stale_window:
             old["_cache_stale"] = True
             old["_cache_synced_at"] = (
@@ -19825,7 +19825,7 @@ def _get_league_ctx_from_cache_impl(
         # LeagueBuildBusy path below, instead of wedging this thread too.
         old = (stale_entry or {}).get("ctx")
         old_ts = float((stale_entry or {}).get("ts") or 0)
-        stale_window = _positive_env_int("LEAGUE_STALE_IF_ERROR_SECONDS", 21600)
+        stale_window = _positive_env_int("LEAGUE_STALE_IF_ERROR_SECONDS", 7200)
         if old and time.time() - old_ts <= stale_window:
             old["_cache_stale"] = True
             old["_cache_synced_at"] = (
@@ -19860,7 +19860,7 @@ def _get_league_ctx_from_cache_impl(
         except LeagueBuildBusy:
             old = (stale_entry or {}).get("ctx")
             old_ts = float((stale_entry or {}).get("ts") or 0)
-            stale_window = _positive_env_int("LEAGUE_STALE_IF_ERROR_SECONDS", 21600)
+            stale_window = _positive_env_int("LEAGUE_STALE_IF_ERROR_SECONDS", 7200)
             if old and time.time() - old_ts <= stale_window:
                 old["_cache_stale"] = True
                 old["_cache_synced_at"] = datetime.fromtimestamp(old_ts, timezone.utc).isoformat() if old_ts else None
@@ -19959,7 +19959,7 @@ def _get_league_ctx_from_cache_impl(
                 if not _LEAGUE_BUILD_SEM.acquire(timeout=45 if _forced_build else 10):
                     old = (stale_entry or {}).get("ctx")
                     old_ts = float((stale_entry or {}).get("ts") or 0)
-                    stale_window = _positive_env_int("LEAGUE_STALE_IF_ERROR_SECONDS", 21600)
+                    stale_window = _positive_env_int("LEAGUE_STALE_IF_ERROR_SECONDS", 7200)
                     if old and time.time() - old_ts <= stale_window:
                         old["_cache_stale"] = True
                         old["_cache_synced_at"] = datetime.fromtimestamp(old_ts, timezone.utc).isoformat() if old_ts else None
@@ -20035,7 +20035,7 @@ def _get_league_ctx_from_cache_impl(
                     pass
                 old = (stale_entry or {}).get("ctx")
                 old_ts = float((stale_entry or {}).get("ts") or 0)
-                stale_window = _positive_env_int("LEAGUE_STALE_IF_ERROR_SECONDS", 21600)
+                stale_window = _positive_env_int("LEAGUE_STALE_IF_ERROR_SECONDS", 7200)
                 if old and time.time() - old_ts <= stale_window:
                     old["_cache_stale"] = True
                     old["_cache_synced_at"] = datetime.fromtimestamp(old_ts, timezone.utc).isoformat() if old_ts else None
@@ -20404,11 +20404,13 @@ def _load_season_snap_totals(season: int) -> dict:
 #
 # Both caches below are LRU-bounded: keys multiply by (season, scoring
 # settings, position-ish), so an unbounded dict could grow far past the
-# ~2MB added-memory budget this work targets. Caps keep worst-case retained
-# memory under budget even if several leagues are visited in one session.
+# added-memory budget this work targets (~2MB at the original cap of 2;
+# the points cap is 6 since the Hetzner move, ~3MB worst case per worker).
+# Caps keep worst-case retained memory bounded even if several leagues
+# are visited in one session.
 _WEEKSTAT_PTS_CACHE: dict = {}  # (season, scoring_sig, te_flag) -> (ts, newest_mtime, (pids, flat))
 _WEEKSTAT_NCOLS = 6
-_WEEKSTAT_PTS_MAX = 2
+_WEEKSTAT_PTS_MAX = 6
 _SEASON_RANK_MAX = 16  # scoring signatures x seasons coexist; was 2, which thrashed between leagues
 
 
@@ -22955,7 +22957,7 @@ _RZ_BOX_TTL = 15.0
 # several slates of full-PBP boxscores sit resident on the 2 GB web worker;
 # see the 2026-11-08 OOM restarts); pruned on write with the shared
 # _prune_ttl_cache helper.
-_RZ_BOX_CACHE_MAX = 48
+_RZ_BOX_CACHE_MAX = 64
 _RZ_LIVE_CACHE_TTL = 12.0
 # Bound the scoreboard upstream wait on the live path. The client aborts a
 # ScoreZone poll after _RZ_FETCH_DEADLINE_MS (25s in static/scorezone.js); the
@@ -23041,7 +23043,7 @@ _RZ_PROJ_TTL = 900.0  # 15 min
 # was never pruned: on a game day every new ScoreZone league a visitor
 # opened permanently retained one pool map for the life of the worker.
 # Pruned on write like the other RZ caches.
-_RZ_PROJ_CACHE_MAX = 12
+_RZ_PROJ_CACHE_MAX = 20
 
 
 def _rz_get_projections(season: int, week: int, scoring: dict = None) -> dict:
@@ -38365,7 +38367,7 @@ def _get_player_indicators_cached(league_type: str, league_size: int,
         return hit[1]
     last_good = _PLAYER_INDICATORS_LAST_GOOD.get(fmt_key)
     if last_good is not None:
-        _lru_cache_put(_PLAYER_INDICATORS_LAST_GOOD, fmt_key, last_good, 12)
+        _lru_cache_put(_PLAYER_INDICATORS_LAST_GOOD, fmt_key, last_good, 24)
         if last_good[0] == table_ts and now - last_good[1] < _PLAYER_INDICATORS_TTL:
             return last_good[2]
         _indicators_kick_background_recompute(fmt_key)
@@ -38390,7 +38392,7 @@ def _get_player_indicators_cached(league_type: str, league_size: int,
 
 
 _VALUE_HISTORY_CACHE: dict = {}  # (player_id, days, league_type, league_size, scoring_type) -> (ts, rows)
-_VALUE_HISTORY_MAX = 256  # ~45KB/player; shared via Redis too (see _cached_value_history)
+_VALUE_HISTORY_MAX = 512  # ~45KB/player; shared via Redis too (see _cached_value_history)
 _VALUE_HISTORY_TTL = 3600  # values are rebuilt daily; an hour is safely fresh
 
 
@@ -38412,7 +38414,7 @@ def _trade_eval_id_map(value_table: list, source: str, source_ts: float) -> dict
             _TRADE_EVAL_IDMAP_CACHE[key] = _TRADE_EVAL_IDMAP_CACHE.pop(key)
             return hit[1]
         m = {str(p["id"]): p for p in value_table if isinstance(p, dict) and "id" in p}
-        _lru_cache_put(_TRADE_EVAL_IDMAP_CACHE, key, (now, m), 4)
+        _lru_cache_put(_TRADE_EVAL_IDMAP_CACHE, key, (now, m), 16)
         return m
     except Exception:
         logger.debug("[trade eval] id-map build failed", exc_info=True)
@@ -48947,7 +48949,7 @@ def api_trade_intel_run_crawl():
                 from data_building.build_daily_value_table import build_daily_model_values
                 discovered = run_discovery(target=500)
                 logger.info("[trade-intel] Discovered %d new leagues", discovered)
-                crawl_result = run_crawl(batch_size=100)
+                crawl_result = run_crawl(batch_size=100, workers=4)
                 logger.info("[trade-intel] Crawl: %s", crawl_result)
                 analytics_result = run_analytics()
                 logger.info("[trade-intel] Analytics: %s", analytics_result)
@@ -55631,16 +55633,18 @@ _MODAL_LEAGUE_WARM_LOCK = threading.Lock()
 # 11 of these heavy threads at once, on top of the separately capped sim /
 # context-build / refresh work -- the uncapped remainder behind the
 # 2026-10-26 OOM restarts that followed #2812/#2814 capping the other kicks.
-# Two at a time matches the other background caps. A kick that cannot get a
+# Three at a time (raised from the Render-era 2 on the 8 GB Hetzner box; the
+# aggregate _BG_HEAVY_SEM still bounds total concurrent heavy work, so this
+# changes the mix, not the peak). A kick that cannot get a
 # slot is DROPPED, not queued, and its dedupe mark is cleared so the next
 # context read for that league re-kicks it; dropping is safe because every
 # warmed payload is a cache the modal handler rebuilds inline on demand.
 try:
     _MODAL_WARM_SEM = threading.BoundedSemaphore(
-        max(1, int(os.getenv("MODAL_WARM_CONCURRENCY", "2")))
+        max(1, int(os.getenv("MODAL_WARM_CONCURRENCY", "3")))
     )
 except (TypeError, ValueError):
-    _MODAL_WARM_SEM = threading.BoundedSemaphore(2)
+    _MODAL_WARM_SEM = threading.BoundedSemaphore(3)
 
 
 def _kick_modal_league_warm(platform: str, league_id: str, season: int, ctx) -> None:

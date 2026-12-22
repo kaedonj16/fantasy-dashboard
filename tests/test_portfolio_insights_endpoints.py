@@ -695,7 +695,7 @@ def test_insights_kick_not_starved_by_actions_semaphore(monkeypatch):
     _ACTIONS_COMPUTE_SEM(2) with the long moves-board scans, so a busy
     board silently dropped its kick. With both actions slots held, a
     cold insights call must STILL land its compute (dedicated
-    _INSIGHTS_COMPUTE_SEM(1))."""
+    _INSIGHTS_COMPUTE_SEM(2))."""
     ctxs = {"L1": _ctx("s1", "Alpha"), "L2": _ctx("s2", "Beta")}
     client, bp_mod, platform_api = _client(monkeypatch, ctxs)
     monkeypatch.setattr(platform_api, "get_matchups", _matchup_rows)

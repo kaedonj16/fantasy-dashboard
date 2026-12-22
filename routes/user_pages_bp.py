@@ -142,7 +142,7 @@ def model_value_cache_version(*args, **kwargs):
 # true cache miss renders a hydratable shell.
 
 _PORTFOLIO_SWR_GAME_DAY_TTL_S = 15 * 60
-_PORTFOLIO_SWR_TTL_S = 60 * 60
+_PORTFOLIO_SWR_TTL_S = 30 * 60
 
 _refresh_pool = None
 _refresh_pool_lock = threading.Lock()
@@ -932,7 +932,7 @@ def page_portfolio():
 
     # Stale-while-revalidate: serve each league's card from the Postgres
     # portfolio summary cache -- 15 minutes fresh on game days (scores move
-    # fast), 1 hour otherwise. A stale full card still renders (marked stale)
+    # fast), 30 minutes otherwise. A stale full card still renders (marked stale)
     # and kicks a bounded background refresh; only a miss renders a hydratable
     # shell, so the page never blocks on summary computation and a TTL expiry
     # never blanks the whole portfolio at once.
@@ -3753,7 +3753,7 @@ _BYE_CACHE_LOCK = threading.Lock()
 # 300s fresh TTL is safe (the insights TTL is 60s because the Rooting
 # Guide carries live scores); a hit pays no preamble at all.
 _BYE_TTL = 300.0  # seconds
-_BYE_STALE_S = 3600.0  # serve-stale grace for Bye Watch
+_BYE_STALE_S = 1800.0  # serve-stale grace for Bye Watch
 _BYE_INFLIGHT: dict = {}
 _BYE_INFLIGHT_LOCK = threading.Lock()
 _BYE_INFLIGHT_STALE_S = 120.0  # seconds, mirrors _INSIGHTS_INFLIGHT_STALE_S
@@ -3873,10 +3873,12 @@ def _pf_disk_put(kind, key, payload):
 # far longer (11 leagues) and re-kick on every board load: with both
 # slots busy, an insights/bye kick was silently dropped and its
 # progress depended on a later client retry winning the same race
-# again. One dedicated slot keeps the bound strict (at most ONE
-# insights/bye compute at a time per worker, one daemon thread) while
-# removing the starvation; no pool is raised anywhere.
-_INSIGHTS_COMPUTE_SEM = threading.BoundedSemaphore(1)
+# again. Two dedicated slots keep the bound strict (at most TWO
+# insights/bye computes at a time per worker; raised from the
+# Render-era 1 -- the computes still acquire the aggregate heavy
+# gate, so this changes the mix, not the total peak) while removing
+# the starvation; no pool is raised anywhere.
+_INSIGHTS_COMPUTE_SEM = threading.BoundedSemaphore(2)
 
 
 def _pf_kick_background(kind, key, identity):
@@ -4920,7 +4922,7 @@ _LIVE_MATCHUP_NEGATIVE_TTL = 5.0  # seconds
 # silently, retried only by the next poll) left the card skeleton up for
 # the whole game window. The same bound settles a card whose summary has
 # been stale far past its SWR TTL (see api_portfolio_card).
-_LIVE_MATCHUP_PENDING_BOUND_S = 75.0  # seconds
+_LIVE_MATCHUP_PENDING_BOUND_S = 150.0  # seconds
 _LIVE_MATCHUP_LOCKS: dict = {}
 _LIVE_MATCHUP_LOCKS_GUARD = threading.Lock()
 # Keys with a background stale-while-revalidate rebuild in flight, so a burst

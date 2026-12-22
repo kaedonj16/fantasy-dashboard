@@ -112,5 +112,5 @@ def test_trade_caps_match_the_counted_client_flow():
     # The counted flow itself: renderChips funnels into recomputeTrade,
     # and recomputeTrade fetches both endpoints.
     assert "recomputeTrade();" in APP_JS
-    assert 'fetch("/api/trade-eval"' in APP_JS
+    assert 'brFetchWithTimeout("/api/trade-eval"' in APP_JS
     assert 'fetch("/api/trade-eval/playoff-impact"' in APP_JS

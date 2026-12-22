@@ -873,7 +873,7 @@ def get_thread(account_key: str, thread_id: str) -> dict | None:
 # proactive log row the old inline path wrote.
 _DIGEST_INFLIGHT: set = set()
 _DIGEST_LOCK = threading.Lock()
-_DIGEST_SEM = threading.BoundedSemaphore(2)  # max concurrent digest builds per worker
+_DIGEST_SEM = threading.BoundedSemaphore(3)  # max concurrent digest builds per worker
 
 
 def _spawn_digest_thread(fn) -> None:

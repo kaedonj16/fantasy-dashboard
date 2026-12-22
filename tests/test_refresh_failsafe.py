@@ -69,15 +69,15 @@ def test_empty_entry_invalid(cache_valid):
 
 def test_stale_fallback_arithmetic_with_preserved_ts():
     """With the old ts preserved (not zeroed), a 1h-old entry is within the
-    6h stale window, so a failed rebuild serves last-known-good data."""
-    stale_window = 21600
+    2h stale window, so a failed rebuild serves last-known-good data."""
+    stale_window = 7200
     old_ts = time.time() - 3600
     assert time.time() - old_ts <= stale_window
 
 
 def test_stale_fallback_arithmetic_with_zeroed_ts():
     """Documents the old bug: zeroing ts made the fallback check always false."""
-    stale_window = 21600
+    stale_window = 7200
     old_ts = 0
     assert not (time.time() - old_ts <= stale_window)
 
