@@ -66,7 +66,7 @@ def test_rankings_warm_short_circuit_is_gated():
     route = APP[APP.index("Rankings warm path"):]
     route = route[:route.index("payload = _overlay_league_players_payload(")]
     # Serves the exact cache the rankings response fn writes.
-    assert '_LP_BOARD_JSON_CACHE.get(\n                ("rankings", overlay_key, bool(_mi_is_sf)))' in APP
+    assert '_lp_board_json_cache_get(\n                ("rankings", overlay_key, bool(_mi_is_sf)))' in APP
     assert 'view="rankings"' in route
     # Gates: historical season, explicit ADP source, and the Yahoo
     # league overlay all bypass the short-circuit.

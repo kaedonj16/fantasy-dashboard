@@ -111,7 +111,8 @@ def test_league_players_nondefault_paths_stay_no_store():
 
 
 def test_league_players_caches_are_bounded():
-    assert "_prune_ttl_cache(_LP_BOARD_JSON_CACHE, 64)" in APP
+    assert "_lp_board_json_cache_put(cache_key, body)" in APP
+    assert "_LP_BOARD_JSON_CACHE_MAX = 96" in APP
     assert "_prune_ttl_cache(_LP_ETAG_CACHE, 128)" in APP
 
 

@@ -47,6 +47,12 @@ _EXTRA_STORES = (
     # the snapshot shows the whole scan family.
     ("routes.user_pages_bp", "_ACTIONS_LATEST", "actions_latest"),
     ("routes.user_pages_bp", "_ACTIONS_CACHE", "actions_cache"),
+    # League-players board family (app): byte-budgeted LRU caches since
+    # the Dec 22 guardrail batch. Counted/sized here so a raise that does
+    # not plateau under its byte budget is visible in the snapshots
+    # instead of inferred from RSS alone.
+    ("app", "_LP_OVERLAY_CACHE", "lp_overlay"),
+    ("app", "_LP_BOARD_JSON_CACHE", "lp_board_json"),
 )
 
 
