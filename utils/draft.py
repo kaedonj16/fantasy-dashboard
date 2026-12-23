@@ -421,6 +421,7 @@ def dr_team_grade_score(
     value_weight: Optional[float] = None, starter_weight: Optional[float] = None,
     balance_weight: Optional[float] = None,
     rb_depth_weight: Optional[float] = None,
+    kdef_timing_points: Optional[float] = None,
     sf: Optional[bool] = None, tep: float = 0.0,
 ) -> Optional[float]:
     """Mirror gradePicks() (startup/redraft branch) -> raw 0-100 composite.
@@ -555,6 +556,40 @@ def dr_team_grade_score(
     functional_depth = sum(_bench_utility(p) for p in primary) / len(primary) if primary else 0.0
     if draft_type == "redraft":
         construction_raw = clamp01(0.45 * coverage + 0.35 * functional_depth + 0.20 * efficiency)
+        # Learning loop Batch 6 (2026-12-23), redraft only: K/DEF timing
+        # deduction. Burning a pre-final-two-rounds pick on K/DEF is a
+        # small, era-stable loser trait in redraft (offline gate on the
+        # frozen sample, train <=2024 / holdout 2025, 12-team: candidate
+        # rho improves in both formats on train AND holdout, and the
+        # effect survives ablation residualized on total other-position
+        # spend and pick count; K-only and DEF-only each carry it).
+        # Deduct 1 composite point per early K/DEF pick, capped at 2
+        # points total, taken out of Construction (balance_weight points).
+        # ``kdef_timing_points`` overrides the per-pick deduction
+        # (backtest sets 0.0 to reproduce the pre-loop shipped
+        # construction). Startup/rookie never see this term. Picks
+        # without a pick number can't be placed in a round, and a draft
+        # whose length can't be determined skips the term entirely.
+        kd_pts = kdef_timing_points if kdef_timing_points is not None else 1.0
+        if kd_pts > 0 and balance_weight:
+            _nt = max(1, int(num_teams or 12))
+            _pns = [p.get("pn") for p in picks if p.get("pn") is not None]
+            if league_teams:
+                for _t in league_teams:
+                    _pns.extend(p.get("pn") for p in _t if p.get("pn") is not None)
+            if _pns:
+                _total_rounds = math.ceil(max(float(x) for x in _pns) / _nt)
+                _early = 0
+                for p in picks:
+                    if str(p.get("pos") or "").upper() not in ("K", "DEF", "DST", "D/ST"):
+                        continue
+                    if p.get("pn") is None:
+                        continue
+                    if math.ceil(float(p["pn"]) / _nt) <= _total_rounds - 2:
+                        _early += 1
+                if _early:
+                    _deduct = min(2.0, kd_pts * _early) / float(balance_weight)
+                    construction_raw = clamp01(construction_raw - _deduct)
     else:
         bsum = useful_picks = graded_picks = 0.0
         for pos in ("QB", "RB", "WR", "TE"):

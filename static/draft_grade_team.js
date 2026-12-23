@@ -331,6 +331,31 @@
           }
           return clamp01(raw);
         })();
+    // Learning loop Batch 6 (2026-12-23), redraft only: K/DEF timing
+    // deduction — 1 composite point per K/DEF pick taken before the
+    // final two rounds, capped at 2 points, out of Construction.
+    // Must match dr_team_grade_score in utils/draft.py exactly
+    // (parity-pinned). Startup/rookie never see this term.
+    if (redraft && balanceWeight) {
+      var kdPns = [];
+      picks.forEach(function(p){ if (p.pn != null) kdPns.push(+p.pn); });
+      if (options.leagueTeams) {
+        options.leagueTeams.forEach(function(t){ (t || []).forEach(function(p){ if (p.pn != null) kdPns.push(+p.pn); }); });
+      }
+      if (kdPns.length) {
+        var kdNt = Math.max(1, numTeams || 12);
+        var kdRounds = Math.ceil(Math.max.apply(null, kdPns) / kdNt);
+        var kdEarly = 0;
+        picks.forEach(function(p){
+          var pos = String(p.pos || '').toUpperCase();
+          if (['K','DEF','DST','D/ST'].indexOf(pos) < 0 || p.pn == null) return;
+          if (Math.ceil((+p.pn) / kdNt) <= kdRounds - 2) kdEarly++;
+        });
+        if (kdEarly) {
+          constructionRaw = clamp01(constructionRaw - Math.min(2, kdEarly) / balanceWeight);
+        }
+      }
+    }
     var ramp = Math.min(1, picks.length / 8);
     var balancePts = rnd(((1 - ramp) * 0.85 + ramp * constructionRaw) * balanceWeight);
 
