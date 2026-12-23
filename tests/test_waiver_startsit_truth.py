@@ -93,9 +93,14 @@ def test_start_sit_row_builder_uses_fallback_chain():
     start = src.index("def _ss_build_row")
     body = src[start:start + 1200]
     assert "_ss_resolve_identity" in body
-    # DEF rows are forced down the live path, never the bundle path.
-    assert "_ss_use_bundles" in src[src.index("DEF rows always take the live path") - 200:
-                               src.index("DEF rows always take the live path") + 200]
+    # DEF rows always take the live path, never the bundle path: bundles
+    # apply per row via _ss_bundles.get(pid), and the bundle universe
+    # (players_index) carries no DEF entries, so a DEF pid is never in
+    # the map. The bundle block's comment states that guarantee.
+    assert "_bun = _ss_bundles.get(pid)" in src
+    assert "carries no DEF entries" in src[
+        src.index("Precomputed start-score bundles"):
+        src.index("Precomputed start-score bundles") + 2000]
 
 
 # ── Transactions delta (spec §5.2A) ────────────────────────────────────────
