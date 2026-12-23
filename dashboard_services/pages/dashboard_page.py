@@ -1664,156 +1664,89 @@ def dashboard_gm_card_html(ctx: dict) -> str:
         ctx["current_season"], ctx.get("platform", "sleeper"))
 
 
-def build_dashboard_body(ctx: dict, defer_injury: bool = False,
-                         generic: bool = False) -> str:
-    from app import (  # noqa: E402  (lazy: avoids a circular import at module load)
-        _scorezone_cta_state,
-        _render_next_steps_queue,
-        _compute_fpts_against,
-        _scoring_format_from_settings,
-        _owner_to_rid_map,
-        _playoff_sim_cached,
-        _playoff_tile_from_cache,
-        _fmt_playoff_pct_display,
-        _title_tile_from_cache,
+def dashboard_hero_section_html(ctx: dict) -> str:
+    """The viewer's hero strip for /api/dashboard-section.
+
+    The generic (per-league cached) body builds its hero from a
+    viewer-stripped ctx, so the strip it carries is always the
+    league-generic one (Season Hub name, league-leader tiles) -- to a
+    signed-in user that reads as logged-out, and no other fill ever
+    rewrites it. This renders the identical strip from the cache-only
+    ctx's per-request viewer stamp, so a resolved viewer sees his own
+    team in the hero. Returns "" when no viewer is resolved for the
+    league: the client then keeps the generic hero the body carries.
+    """
+    viewer = ctx.get("viewer") or {}
+    if not viewer.get("viewer_roster_id"):
+        return ""
+    from app import _owner_to_rid_map  # noqa: E402  (lazy: circular)
+    from utils.standings_divisions import (
+        division_records,
+        resolve_divisions,
+    )
+
+    prep = _dashboard_prep(ctx)
+    mp_state = _dashboard_matchup_state(
+        ctx, last_final_week=prep["last_final_week"])
+    div_info = resolve_divisions(ctx)
+    owner_to_rid = _owner_to_rid_map(
+        roster_map=ctx.get("roster_map"), df_weekly=ctx.get("df_weekly"))
+    div_records = division_records(
+        ctx.get("df_weekly"), (div_info or {}).get("by_rid") or {})
+    return _dashboard_hero(
+        ctx, mp_state=mp_state,
+        last_final_week=prep["last_final_week"],
+        div_info=div_info, owner_to_rid=owner_to_rid,
+        div_records=div_records)["strip_html"]
+
+
+def _dashboard_hero(ctx, *, mp_state, last_final_week, div_info,
+                    owner_to_rid, div_records):
+    """Hero strip for the dashboard: stat cards + team identity.
+
+    Extracted verbatim from build_dashboard_body so the shell-first
+    section API renders the identical strip for the ctx's per-request
+    viewer (see dashboard_hero_section_html): the generic body builds
+    it from a viewer-stripped ctx and so always shows the league
+    tiles, while a resolved viewer gets his own team -- record,
+    points rank, this week -- from the same computation the inline
+    path uses, so the two can never disagree. Returns the strip HTML
+    plus the playoff-tile values the body's best-ball outlook reads.
+    """
+    from app import (  # noqa: E402  (lazy: avoids a circular import)
         _championship_flags,
         _championship_sim_cached,
-        _render_season_review_card,
-        _render_usage_movers,
-        _nfl_offseason_mode,
-        _losing_streak_trade_html,
-        _nav_icon,
-        _section_title_link,
-        _standings_movement,
-        _league_is_redraft,
-        compute_awards_alltime,
-        compute_awards_season,
+        _fmt_playoff_pct_display,
+        _playoff_sim_cached,
+        _playoff_tile_from_cache,
+        _title_tile_from_cache,
         compute_win_prob,
-        get_model_value_table_cached,
         html,
         logger,
-        render_awards_section,
-        render_matchup_slide,
-        render_standings_compact,
         url_for,
     )
-    import pandas as pd
-    from utils.league_payload import show_matchup_preview as _show_matchup_preview_for
-
-    if generic:
-        # The generic body is cached per league in page_html, so it must
-        # carry no viewer data: build from a viewer-less shallow copy of
-        # the ctx, whatever per-request stamp the shared ctx carries.
-        # The copy also keeps this build's ctx mutations (the model
-        # value table pin below) off the shared ctx. The viewer-specific
-        # pieces -- matchup preview, action queue, awards -- render as
-        # lazy mounts the client fills from /api/dashboard-section.
-        ctx = dict(ctx)
-        ctx["viewer"] = {}
 
     league_id = ctx["league_id"]
     season = ctx["current_season"]
     platform = ctx.get("platform", "sleeper")
-    rosters = ctx["rosters"]
-    users = ctx["users"]
     current_week = ctx["current_week"]
-    players_map = ctx["players_map"]
-    df_weekly = ctx["df_weekly"]
     team_stats = ctx["team_stats"]
-    players_index = ctx["players_index"]
-    teams_index = ctx["teams_index"]
-    statuses = ctx["statuses"]
     proj_by_week = ctx["proj_by_week"]
-    matchups_by_week = ctx["matchups_by_week"]
-    picks_by_roster = ctx["picks_by_roster"]
+    statuses = ctx["statuses"]
     team_game_lookup = ctx["team_game_lookup"]
-
     viewer = ctx.get("viewer") or {}
     viewer_roster_id = viewer.get("viewer_roster_id")
 
-    from utils.standings_divisions import resolve_divisions, division_records
-    _div_info = resolve_divisions(ctx)
-    _owner_to_rid = _owner_to_rid_map(roster_map=ctx.get("roster_map"), df_weekly=df_weekly)
-    _div_records = division_records(df_weekly, (_div_info or {}).get("by_rid") or {})
-    standings_html = render_standings_compact(
-        team_stats, movement=_standings_movement(df_weekly),
-        owner_to_rid=_owner_to_rid,
-        divisions=_div_info,
-        div_records=_div_records,
-    )
-    usage_movers_html = _render_usage_movers(ctx, viewer_roster_id)
-    losing_trade_html = _losing_streak_trade_html(ctx, viewer_roster_id)
-    season_review_html = _render_season_review_card(ctx, viewer_roster_id, df_weekly, team_stats)
-    if generic:
-        # The season review is the viewer's own card; the generic body
-        # carries an invisible mount the section API fills per viewer.
-        season_review_html = _DASH_REVIEW_MOUNT_HTML
-
-    # Tour / empty leagues can hand over a columnless or empty frame. Bind
-    # finalized_df on every path -- awards still consume it below. Match
-    # weekly_hub_page / app.py: missing `finalized` means "no completed weeks".
-    _prep = _dashboard_prep(ctx)
-    finalized_df = _prep["finalized_df"]
-    last_final_week = _prep["last_final_week"]
-
-    # Unified Next steps queue: one ranked action list across lineup,
-    # waivers, and trades. Replaces the old waiver-only card.
-    do_next_waiver_html = ""
-    try:
-        _wv_table = list(get_model_value_table_cached() or []) or (ctx.get("model_value_table") or [])
-        do_next_waiver_html = _render_next_steps_queue(
-            ctx,
-            viewer_roster_id,
-            _wv_table,
-            season=season,
-            current_week=current_week,
-            last_final_week=last_final_week,
-        )
-    except Exception:
-        logger.debug("dashboard next-steps queue failed", exc_info=True)
-
-    _mp_state = _dashboard_matchup_state(ctx, last_final_week=last_final_week)
-    _dash_win_prob = _mp_state["win_prob"]
-    _dash_matchups = _mp_state["matchups"]
-    matchup_week = _mp_state["matchup_week"]
-    _show_matchup_preview = _mp_state["show_preview"]
-    _dash_vid = _mp_state["viewer_rid_str"]
-    _dash_playoff_week = _mp_state["playoff_week"]
-    _dash_bye_feeding = _mp_state["bye_feeding"]
-    _matchup_preview_html = (
-        _DASH_MATCHUP_PENDING_HTML if generic else _mp_state["preview_html"]
-    )
-    # League Awards: all-time history across seasons; fall back to the
-    # single-season card if the all-time computation has nothing (or fails).
-    # Generic builds skip the computation entirely: the awards section is
-    # a lazy mount the client fills from /api/dashboard-section, which
-    # serves it cache-only with a background kick (the playoff-tile
-    # pattern), so the multi-season sweep never runs on a page build.
-    if generic:
-        awards_html = _DASH_AWARDS_PENDING_HTML
-    else:
-        _awards_alltime = compute_awards_alltime(
-            platform, league_id, season, players_map, users, rosters, finalized_df,
-        )
-        if _awards_alltime:
-            awards = _awards_alltime
-            _awards_is_alltime = True
-        else:
-            awards = compute_awards_season(finalized_df, players_map, league_id, platform, season, users, rosters)
-            _awards_is_alltime = False
-        awards_html = render_awards_section(
-            awards, alltime=_awards_is_alltime,
-            team_rid_by_name=_owner_to_rid_map(
-                roster_map=ctx.get("roster_map"), df_weekly=df_weekly),
-        )
-
-    ctx["model_value_table"] = list(get_model_value_table_cached() or []) or (ctx.get("model_value_table") or [])
-
-    if generic:
-        gm_card_html = _DASH_GM_MOUNT_HTML
-    else:
-        gm_card_html = _dashboard_gm_card_html(
-            viewer_roster_id, league_id, season, platform)
+    _div_info = div_info
+    _owner_to_rid = owner_to_rid
+    _div_records = div_records
+    _dash_win_prob = mp_state["win_prob"]
+    _dash_matchups = mp_state["matchups"]
+    matchup_week = mp_state["matchup_week"]
+    _show_matchup_preview = mp_state["show_preview"]
+    _dash_vid = mp_state["viewer_rid_str"]
+    _dash_playoff_week = mp_state["playoff_week"]
+    _dash_bye_feeding = mp_state["bye_feeding"]
 
     # ---- Hero stat cards -- mirror the offseason hub's hero card ----
     from utils.format import ordinal as _dash_ord
@@ -2204,6 +2137,187 @@ def build_dashboard_body(ctx: dict, defer_injury: bool = False,
       <div class="os-hero-strip-stats">{_strip_stats_html}</div>
     </section>
     """
+
+    return {
+        "strip_html": _hero_strip_html,
+        "vname": _vname,
+        "po_label": _po_label,
+        "po_val": _po_val,
+        "po_sub": _po_sub,
+    }
+
+
+def build_dashboard_body(ctx: dict, defer_injury: bool = False,
+                         generic: bool = False) -> str:
+    from app import (  # noqa: E402  (lazy: avoids a circular import at module load)
+        _scorezone_cta_state,
+        _render_next_steps_queue,
+        _compute_fpts_against,
+        _scoring_format_from_settings,
+        _owner_to_rid_map,
+        _playoff_sim_cached,
+        _playoff_tile_from_cache,
+        _fmt_playoff_pct_display,
+        _title_tile_from_cache,
+        _championship_flags,
+        _championship_sim_cached,
+        _render_season_review_card,
+        _render_usage_movers,
+        _nfl_offseason_mode,
+        _losing_streak_trade_html,
+        _nav_icon,
+        _section_title_link,
+        _standings_movement,
+        _league_is_redraft,
+        compute_awards_alltime,
+        compute_awards_season,
+        compute_win_prob,
+        get_model_value_table_cached,
+        html,
+        logger,
+        render_awards_section,
+        render_matchup_slide,
+        render_standings_compact,
+        url_for,
+    )
+    import pandas as pd
+    from utils.league_payload import show_matchup_preview as _show_matchup_preview_for
+
+    if generic:
+        # The generic body is cached per league in page_html, so it must
+        # carry no viewer data: build from a viewer-less shallow copy of
+        # the ctx, whatever per-request stamp the shared ctx carries.
+        # The copy also keeps this build's ctx mutations (the model
+        # value table pin below) off the shared ctx. The viewer-specific
+        # pieces -- matchup preview, action queue, awards -- render as
+        # lazy mounts the client fills from /api/dashboard-section.
+        ctx = dict(ctx)
+        ctx["viewer"] = {}
+
+    league_id = ctx["league_id"]
+    season = ctx["current_season"]
+    platform = ctx.get("platform", "sleeper")
+    rosters = ctx["rosters"]
+    users = ctx["users"]
+    current_week = ctx["current_week"]
+    players_map = ctx["players_map"]
+    df_weekly = ctx["df_weekly"]
+    team_stats = ctx["team_stats"]
+    players_index = ctx["players_index"]
+    teams_index = ctx["teams_index"]
+    statuses = ctx["statuses"]
+    proj_by_week = ctx["proj_by_week"]
+    matchups_by_week = ctx["matchups_by_week"]
+    picks_by_roster = ctx["picks_by_roster"]
+    team_game_lookup = ctx["team_game_lookup"]
+
+    viewer = ctx.get("viewer") or {}
+    viewer_roster_id = viewer.get("viewer_roster_id")
+
+    from utils.standings_divisions import resolve_divisions, division_records
+    _div_info = resolve_divisions(ctx)
+    _owner_to_rid = _owner_to_rid_map(roster_map=ctx.get("roster_map"), df_weekly=df_weekly)
+    _div_records = division_records(df_weekly, (_div_info or {}).get("by_rid") or {})
+    standings_html = render_standings_compact(
+        team_stats, movement=_standings_movement(df_weekly),
+        owner_to_rid=_owner_to_rid,
+        divisions=_div_info,
+        div_records=_div_records,
+    )
+    usage_movers_html = _render_usage_movers(ctx, viewer_roster_id)
+    losing_trade_html = _losing_streak_trade_html(ctx, viewer_roster_id)
+    season_review_html = _render_season_review_card(ctx, viewer_roster_id, df_weekly, team_stats)
+    if generic:
+        # The season review is the viewer's own card; the generic body
+        # carries an invisible mount the section API fills per viewer.
+        season_review_html = _DASH_REVIEW_MOUNT_HTML
+
+    # Tour / empty leagues can hand over a columnless or empty frame. Bind
+    # finalized_df on every path -- awards still consume it below. Match
+    # weekly_hub_page / app.py: missing `finalized` means "no completed weeks".
+    _prep = _dashboard_prep(ctx)
+    finalized_df = _prep["finalized_df"]
+    last_final_week = _prep["last_final_week"]
+
+    # Unified Next steps queue: one ranked action list across lineup,
+    # waivers, and trades. Replaces the old waiver-only card.
+    do_next_waiver_html = ""
+    try:
+        _wv_table = list(get_model_value_table_cached() or []) or (ctx.get("model_value_table") or [])
+        do_next_waiver_html = _render_next_steps_queue(
+            ctx,
+            viewer_roster_id,
+            _wv_table,
+            season=season,
+            current_week=current_week,
+            last_final_week=last_final_week,
+        )
+    except Exception:
+        logger.debug("dashboard next-steps queue failed", exc_info=True)
+
+    _mp_state = _dashboard_matchup_state(ctx, last_final_week=last_final_week)
+    _dash_win_prob = _mp_state["win_prob"]
+    _dash_matchups = _mp_state["matchups"]
+    matchup_week = _mp_state["matchup_week"]
+    _show_matchup_preview = _mp_state["show_preview"]
+    _dash_vid = _mp_state["viewer_rid_str"]
+    _dash_playoff_week = _mp_state["playoff_week"]
+    _dash_bye_feeding = _mp_state["bye_feeding"]
+    _matchup_preview_html = (
+        _DASH_MATCHUP_PENDING_HTML if generic else _mp_state["preview_html"]
+    )
+    # League Awards: all-time history across seasons; fall back to the
+    # single-season card if the all-time computation has nothing (or fails).
+    # Generic builds skip the computation entirely: the awards section is
+    # a lazy mount the client fills from /api/dashboard-section, which
+    # serves it cache-only with a background kick (the playoff-tile
+    # pattern), so the multi-season sweep never runs on a page build.
+    if generic:
+        awards_html = _DASH_AWARDS_PENDING_HTML
+    else:
+        _awards_alltime = compute_awards_alltime(
+            platform, league_id, season, players_map, users, rosters, finalized_df,
+        )
+        if _awards_alltime:
+            awards = _awards_alltime
+            _awards_is_alltime = True
+        else:
+            awards = compute_awards_season(finalized_df, players_map, league_id, platform, season, users, rosters)
+            _awards_is_alltime = False
+        awards_html = render_awards_section(
+            awards, alltime=_awards_is_alltime,
+            team_rid_by_name=_owner_to_rid_map(
+                roster_map=ctx.get("roster_map"), df_weekly=df_weekly),
+        )
+
+    ctx["model_value_table"] = list(get_model_value_table_cached() or []) or (ctx.get("model_value_table") or [])
+
+    if generic:
+        gm_card_html = _DASH_GM_MOUNT_HTML
+    else:
+        gm_card_html = _dashboard_gm_card_html(
+            viewer_roster_id, league_id, season, platform)
+
+    _hero = _dashboard_hero(
+        ctx, mp_state=_mp_state, last_final_week=last_final_week,
+        div_info=_div_info, owner_to_rid=_owner_to_rid,
+        div_records=_div_records)
+    _hero_strip_html = _hero["strip_html"]
+    _vname = _hero["vname"]
+    _po_label = _hero["po_label"]
+    _po_val = _hero["po_val"]
+    _po_sub = _hero["po_sub"]
+    if generic:
+        # The generic build strips the viewer, so its hero is the
+        # league-generic strip. It rides as a lazy mount: the section
+        # API re-renders the strip for the resolved viewer and the
+        # client swaps it in (guests and unresolved viewers keep this
+        # generic hero -- the fill unwraps the mount on an empty
+        # answer instead of removing it).
+        _hero_strip_html = (
+            '<div data-dash-section="hero">' + _hero_strip_html + "</div>"
+        )
+
 
 
     _viewer_team = viewer.get("viewer_team_name")
@@ -2958,6 +3072,9 @@ def build_dashboard_body(ctx: dict, defer_injury: bool = False,
 # sections render as these pending mounts; the client fills each from the
 # cache-only /api/dashboard-section API (see _dash_generic_fill_script)
 # and removes the mount when the section renders empty for the viewer.
+# The hero is the exception: the generic strip itself is the content, so
+# it rides wrapped in a data-dash-section="hero" div and an empty answer
+# (no viewer resolved) unwraps the mount and keeps the generic hero.
 _DASH_MATCHUP_PENDING_HTML = (
     '<section class="os-card os-matchup-preview" id="dash-sec-matchup" '
     'data-dash-section="matchup">'
@@ -2998,7 +3115,17 @@ def _dash_generic_fill_script(platform, season, league_id) -> str:
     remove the mount when the section renders empty for this viewer.
     Scripts inside a swapped fragment are re-activated after the swap
     (innerHTML-inserted scripts never run; the action queue's dismissal
-    and coachmark scripts must)."""
+    and coachmark scripts must).
+
+    The loop never strands a section: retries continue on a capped
+    backoff until the section is ready, the loop re-arms immediately
+    when the tab becomes visible or regains focus, and after a minute
+    of trying a mount with a loading placeholder shows a failure note
+    with a Retry button instead of loading forever (retries continue
+    behind it, and a late success still swaps the section in). The
+    hero mount is the one exception to the empty-removal rule: its
+    generic content IS the guest view, so an empty answer (no viewer
+    resolved) unwraps the mount and keeps the generic hero."""
     import json as _json
 
     qs = (
@@ -3009,9 +3136,23 @@ def _dash_generic_fill_script(platform, season, league_id) -> str:
 <script>
 (function() {{
   var qs = {_json.dumps(qs)};
-  function swapIn(mount, htmlText) {{
+  var FAIL_AFTER_MS = 60000;
+  var pending = {{}};
+  var flying = {{}};
+  var startedAt = {{}};
+  function swapIn(section, mount, htmlText) {{
     if (!mount) return;
-    if (!htmlText) {{ mount.remove(); return; }}
+    if (!htmlText) {{
+      if (section === 'hero') {{
+        while (mount.firstChild) {{
+          mount.parentNode.insertBefore(mount.firstChild, mount);
+        }}
+        mount.remove();
+      }} else {{
+        mount.remove();
+      }}
+      return;
+    }}
     var t = document.createElement('div');
     t.innerHTML = htmlText;
     var frag = t.firstElementChild || mount;
@@ -3022,22 +3163,72 @@ def _dash_generic_fill_script(platform, season, league_id) -> str:
       old.replaceWith(s);
     }});
   }}
-  function fill(section, tries) {{
-    var mount = document.querySelector('[data-dash-section="' + section + '"]');
-    if (!mount) return;
+  function markFailed(section, mount) {{
+    if (!mount || mount.getAttribute('data-dash-failed')) return;
+    var host = mount.querySelector('.os-section-subtitle');
+    if (!host && /Loading/.test(mount.textContent || '')) host = mount;
+    if (!host) return;
+    mount.setAttribute('data-dash-failed', '1');
+    host.innerHTML = 'Couldn&rsquo;t load this section. '
+      + '<button type="button" data-dash-retry="' + section + '" '
+      + 'style="background:none;border:none;padding:0;color:var(--accent);'
+      + 'font:inherit;font-weight:700;cursor:pointer;'
+      + 'text-decoration:underline;">Retry</button>';
+  }}
+  function retry(section, attempt) {{
+    if (Date.now() - (startedAt[section] || 0) > FAIL_AFTER_MS) {{
+      markFailed(section, document.querySelector(
+        '[data-dash-section="' + section + '"]'));
+    }}
+    var delay = 2000 * Math.pow(1.6, attempt);
+    if (delay > 15000) delay = 15000;
+    setTimeout(function() {{ fill(section, attempt + 1); }}, delay);
+  }}
+  function fill(section, attempt) {{
+    var mount = document.querySelector(
+      '[data-dash-section="' + section + '"]');
+    if (!mount) {{ pending[section] = false; return; }}
+    if (flying[section]) return;
+    flying[section] = true;
+    if (!startedAt[section]) startedAt[section] = Date.now();
     fetch('/api/dashboard-section?section=' + section + '&' + qs)
       .then(function(r) {{ return r.json(); }})
       .then(function(d) {{
-        if (d && d.ready) {{ swapIn(mount, d.html || ''); return; }}
-        if (tries < 10) setTimeout(function() {{ fill(section, tries + 1); }}, 2000);
+        flying[section] = false;
+        if (d && d.ready) {{
+          pending[section] = false;
+          swapIn(section, mount, d.html || '');
+          return;
+        }}
+        retry(section, attempt);
       }})
       .catch(function() {{
-        if (tries < 10) setTimeout(function() {{ fill(section, tries + 1); }}, 3000);
+        flying[section] = false;
+        retry(section, attempt);
       }});
   }}
-  ['matchup', 'actions', 'awards', 'gm', 'review'].forEach(function(section) {{
+  function rearm() {{
+    Object.keys(pending).forEach(function(section) {{
+      if (pending[section]) fill(section, 0);
+    }});
+  }}
+  document.addEventListener('visibilitychange', function() {{
+    if (!document.hidden) rearm();
+  }});
+  window.addEventListener('focus', rearm);
+  document.addEventListener('click', function(e) {{
+    var btn = e.target && e.target.closest
+      ? e.target.closest('[data-dash-retry]') : null;
+    if (!btn) return;
+    var section = btn.getAttribute('data-dash-retry');
+    startedAt[section] = 0;
     fill(section, 0);
   }});
+  ['hero', 'matchup', 'actions', 'awards', 'gm', 'review']
+    .forEach(function(section) {{
+      pending[section] = true;
+      fill(section, 0);
+    }});
 }})();
 </script>"""
 
@@ -3061,7 +3252,12 @@ def _dash_injury_fill_script(platform, season, league_id) -> str:
     """Client fill for the deferred Injury Watch mount (playoff-tile
     pattern): poll the cache-only section API while it reports pending,
     then swap the mount for the rendered section, or remove the mount
-    when the section renders empty (no injured players on the roster)."""
+    when the section renders empty (no injured players on the roster).
+
+    Same never-strand contract as the generic fill: retries continue
+    on a capped backoff until ready, the loop re-arms on visibility /
+    focus, and after a minute the loading line becomes a failure note
+    with a Retry button instead of an eternal placeholder."""
     import json as _json
 
     qs = (
@@ -3074,12 +3270,40 @@ def _dash_injury_fill_script(platform, season, league_id) -> str:
   var mount = document.getElementById('dashInjuryWatch');
   if (!mount) return;
   var qs = {_json.dumps(qs)};
-  var tries = 0;
-  function attempt() {{
+  var startedAt = 0;
+  var flying = false;
+  var done = false;
+  function markFailed() {{
+    if (mount.getAttribute('data-dash-failed')) return;
+    var host = null;
+    mount.querySelectorAll('div').forEach(function(el) {{
+      if (!host && !el.children.length
+          && /Loading/.test(el.textContent || '')) host = el;
+    }});
+    if (!host) return;
+    mount.setAttribute('data-dash-failed', '1');
+    host.innerHTML = 'Couldn&rsquo;t load this section. '
+      + '<button type="button" data-dash-retry-injury="1" '
+      + 'style="background:none;border:none;padding:0;color:var(--accent);'
+      + 'font:inherit;font-weight:700;cursor:pointer;'
+      + 'text-decoration:underline;">Retry</button>';
+  }}
+  function retry(attempt) {{
+    if (Date.now() - startedAt > 60000) markFailed();
+    var delay = 2000 * Math.pow(1.6, attempt);
+    if (delay > 15000) delay = 15000;
+    setTimeout(function() {{ attemptFill(attempt + 1); }}, delay);
+  }}
+  function attemptFill(attempt) {{
+    if (done || flying) return;
+    flying = true;
+    if (!startedAt) startedAt = Date.now();
     fetch('/api/dashboard-section?' + qs)
       .then(function(r) {{ return r.json(); }})
       .then(function(d) {{
+        flying = false;
         if (d && d.ready) {{
+          done = true;
           if (d.html) {{
             var t = document.createElement('div');
             t.innerHTML = d.html;
@@ -3089,11 +3313,23 @@ def _dash_injury_fill_script(platform, season, league_id) -> str:
           }}
           return;
         }}
-        if (tries++ < 10) setTimeout(attempt, 2000);
+        retry(attempt);
       }})
-      .catch(function() {{ if (tries++ < 10) setTimeout(attempt, 3000); }});
+      .catch(function() {{ flying = false; retry(attempt); }});
   }}
-  attempt();
+  function rearm() {{ if (!done) attemptFill(0); }}
+  document.addEventListener('visibilitychange', function() {{
+    if (!document.hidden) rearm();
+  }});
+  window.addEventListener('focus', rearm);
+  document.addEventListener('click', function(e) {{
+    var btn = e.target && e.target.closest
+      ? e.target.closest('[data-dash-retry-injury]') : null;
+    if (!btn) return;
+    startedAt = 0;
+    attemptFill(0);
+  }});
+  attemptFill(0);
 }})();
 </script>"""
 
