@@ -51,7 +51,11 @@ def test_matchup_endpoint_is_non_blocking_and_signals_pending():
 
 def test_portfolio_actions_skips_cold_leagues():
     source = (ROOT / "routes" / "user_pages_bp.py").read_text()
-    fn = source.split("def api_portfolio_actions")[1].split("\n@user_pages_bp.route")[0]
+    # The per-league scan body lives in _scan_actions_league since the
+    # 2026-12-22 extraction (api_portfolio_actions' pass loop and the
+    # settled-card fragment kick both call it); the cache-only contract
+    # is pinned there now.
+    fn = source.split("def _scan_actions_league")[1].split("\ndef ")[0]
     assert "allow_build=False" in fn
     # Cold leagues are skipped for this pass rather than built inline.
     assert "if not lctx:" in fn
