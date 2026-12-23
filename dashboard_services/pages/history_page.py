@@ -1111,31 +1111,33 @@ def _wrapped_cache_put(cache: dict, key, value) -> None:
     cache[key] = value
 
 
-def _wrapped_player_leaders(history_ctx: dict) -> dict:
-    """Aggregate each player's regular-season fantasy production for the league
-    from the weekly boxscores, and return {'mvp': entry, 'by_pos': {QB/RB/WR/TE:
-    entry}} where entry is {name, pos, nfl, pts, ppg}. Cached per league+season
-    (completed seasons are static). Returns {} if unavailable."""
+_WRAPPED_BOXSCORE_CACHE: dict = {}
+
+
+def _wrapped_boxscore_sweep(history_ctx: dict) -> list:
+    """[(week, [matchup, ...]), ...] covering the full season the league
+    played, fetched ONCE per league+season and shared by the season
+    Wrapped consumers. The player-leaders and roster-week-points helpers
+    used to each run their own identical ~17-week get_matchups sweep
+    (two full-season boxscore passes per deck build); both now read this
+    single pass. Cached with the same 32-entry cap as the other Wrapped
+    caches; [] when boxscores are unavailable."""
     platform = str(history_ctx.get("platform") or "sleeper")
     league_id = str(history_ctx.get("resolved_league_id") or history_ctx.get("league_id") or "")
     season = history_ctx.get("season")
-    players_map = history_ctx.get("players_map") or history_ctx.get("players_index") or {}
-    if not league_id or not players_map:
-        return {}
+    if not league_id:
+        return []
     ckey = (platform, league_id, str(season))
-    if ckey in _WRAPPED_PLAYER_CACHE:
-        return _WRAPPED_PLAYER_CACHE[ckey]
-
+    if ckey in _WRAPPED_BOXSCORE_CACHE:
+        return _WRAPPED_BOXSCORE_CACHE[ckey]
+    sweep: list = []
     try:
         from concurrent.futures import ThreadPoolExecutor
         from dashboard_services.platform_api import get_matchups
 
-        # Sum the FULL season the league played, not just the fantasy regular
-        # season. "Top producer of the year" should match the player card's
-        # season total, which includes the fantasy-playoff weeks -- stopping at
-        # playoff-start made a full-PPR total read like standard scoring (e.g. a
-        # 24.5-PPG back showing ~344 over 14 weeks instead of ~416 over 17).
-        # Bound by the last week the league actually has matchup data so we don't
+        # Sum the FULL season the league played, not just the fantasy
+        # regular season (see _wrapped_player_leaders). Bound by the
+        # last week the league actually has matchup data so we don't
         # fetch dead weeks.
         _df_w = history_ctx.get("df_weekly")
         try:
@@ -1153,37 +1155,70 @@ def _wrapped_player_leaders(history_ctx: dict) -> dict:
             except Exception:
                 return []
 
+        # Fetch every week's boxscore in a single concurrent batch
+        # (capped at 16), as the two consumers used to do individually.
+        with ThreadPoolExecutor(max_workers=min(len(weeks), 16)) as pool:
+            sweep = [(wk, mus) for wk, mus in zip(weeks, pool.map(_fetch, weeks))]
+    except Exception:
+        sweep = []
+    _wrapped_cache_put(_WRAPPED_BOXSCORE_CACHE, ckey, sweep)
+    return sweep
+
+
+def _wrapped_player_leaders(history_ctx: dict) -> dict:
+    """Aggregate each player's regular-season fantasy production for the league
+    from the weekly boxscores, and return {'mvp': entry, 'by_pos': {QB/RB/WR/TE:
+    entry}} where entry is {name, pos, nfl, pts, ppg}. Cached per league+season
+    (completed seasons are static). Returns {} if unavailable."""
+    platform = str(history_ctx.get("platform") or "sleeper")
+    league_id = str(history_ctx.get("resolved_league_id") or history_ctx.get("league_id") or "")
+    season = history_ctx.get("season")
+    players_map = history_ctx.get("players_map") or history_ctx.get("players_index") or {}
+    if not league_id or not players_map:
+        return {}
+    ckey = (platform, league_id, str(season))
+    if ckey in _WRAPPED_PLAYER_CACHE:
+        return _WRAPPED_PLAYER_CACHE[ckey]
+
+    try:
+        # The totals below sum the FULL season the league played, not just
+        # the fantasy regular season. "Top producer of the year" should
+        # match the player card's season total, which includes the
+        # fantasy-playoff weeks -- stopping at playoff-start made a
+        # full-PPR total read like standard scoring (e.g. a 24.5-PPG back
+        # showing ~344 over 14 weeks instead of ~416 over 17). The sweep
+        # helper bounds the pass by the last week with matchup data and
+        # is shared with the roster-week points helper, so the deck pays
+        # ONE full-season boxscore pass, not two.
+        sweep = _wrapped_boxscore_sweep(history_ctx)
+
         totals: dict[str, list] = {}  # pid -> [points, games_played]
         # Roster attribution for the reworked Season deck: starter points per
         # (player, roster) decide which fantasy team a player "played for",
         # and the final week's points feed the MVP slide's title-game box.
         starter_pts: dict[str, dict] = {}  # pid -> {rid: starter points}
         final_pts: dict[str, dict] = {}    # pid -> {rid: points, final week}
-        _final_wk = weeks[-1] if weeks else 0
-        # Fetch every week's boxscore in a single concurrent batch (capped at 16)
-        # so covering the full season instead of just the regular season doesn't
-        # add a round-trip of latency to this once-per-league-season build.
-        with ThreadPoolExecutor(max_workers=min(len(weeks), 16)) as pool:
-            for _wk, mus in zip(weeks, pool.map(_fetch, weeks)):
-                for m in mus:
-                    _rid = _mfield(m, "roster_id")
-                    _rid = str(_rid) if _rid is not None else ""
-                    _starters = {str(s) for s in (_mfield(m, "starters") or [])}
-                    for pid, pts in (_mfield(m, "players_points") or {}).items():
-                        pid = str(pid)
-                        if pid in ("", "0"):
-                            continue
-                        pv = float(pts or 0)
-                        e = totals.setdefault(pid, [0.0, 0])
-                        e[0] += pv
-                        if pv != 0:
-                            e[1] += 1
-                        if _rid and pid in _starters:
-                            sp = starter_pts.setdefault(pid, {})
-                            sp[_rid] = sp.get(_rid, 0.0) + pv
-                        if _rid and _wk == _final_wk:
-                            fp = final_pts.setdefault(pid, {})
-                            fp[_rid] = fp.get(_rid, 0.0) + pv
+        _final_wk = sweep[-1][0] if sweep else 0
+        for _wk, mus in sweep:
+            for m in mus:
+                _rid = _mfield(m, "roster_id")
+                _rid = str(_rid) if _rid is not None else ""
+                _starters = {str(s) for s in (_mfield(m, "starters") or [])}
+                for pid, pts in (_mfield(m, "players_points") or {}).items():
+                    pid = str(pid)
+                    if pid in ("", "0"):
+                        continue
+                    pv = float(pts or 0)
+                    e = totals.setdefault(pid, [0.0, 0])
+                    e[0] += pv
+                    if pv != 0:
+                        e[1] += 1
+                    if _rid and pid in _starters:
+                        sp = starter_pts.setdefault(pid, {})
+                        sp[_rid] = sp.get(_rid, 0.0) + pv
+                    if _rid and _wk == _final_wk:
+                        fp = final_pts.setdefault(pid, {})
+                        fp[_rid] = fp.get(_rid, 0.0) + pv
 
         _POS = {"QB", "RB", "WR", "TE"}
         mvp = None
@@ -1488,41 +1523,23 @@ def _wrapped_roster_week_points(history_ctx: dict) -> dict:
         return _WRAPPED_ROSTER_WEEK_CACHE[ckey]
     out: dict = {}
     try:
-        from concurrent.futures import ThreadPoolExecutor
-        from dashboard_services.platform_api import get_matchups
-
-        _df_w = history_ctx.get("df_weekly")
-        try:
-            _last_wk = int(_df_w["week"].max()) if _df_w is not None and not _df_w.empty else 0
-        except Exception:
-            _last_wk = 0
-        if _last_wk < 2:
-            _po = _playoff_start_week(history_ctx.get("league") or {}) or 15
-            _last_wk = min(18, _po + 2)
-        weeks = list(range(1, _last_wk + 1))
-
-        def _fetch(w):
-            try:
-                return get_matchups(platform, league_id, w, season) or []
-            except Exception:
-                return []
-
-        with ThreadPoolExecutor(max_workers=min(len(weeks), 16)) as pool:
-            for _wk, mus in zip(weeks, pool.map(_fetch, weeks)):
-                for m in mus:
-                    _rid = _mfield(m, "roster_id")
-                    if _rid is None:
-                        continue
-                    _pp = _mfield(m, "players_points") or {}
-                    _starters = _mfield(m, "starters")
-                    if _starters:
-                        _keep = {str(s) for s in _starters}
-                        _pts = {str(pid): float(pts or 0) for pid, pts in _pp.items()
-                                if str(pid) in _keep}
-                    else:
-                        _pts = {str(pid): float(pts or 0) for pid, pts in _pp.items()}
-                    if _pts:
-                        out[(str(_rid), int(_wk))] = _pts
+        # Same shared boxscore pass the player-leaders helper reads
+        # (see _wrapped_boxscore_sweep) -- no second season sweep.
+        for _wk, mus in _wrapped_boxscore_sweep(history_ctx):
+            for m in mus:
+                _rid = _mfield(m, "roster_id")
+                if _rid is None:
+                    continue
+                _pp = _mfield(m, "players_points") or {}
+                _starters = _mfield(m, "starters")
+                if _starters:
+                    _keep = {str(s) for s in _starters}
+                    _pts = {str(pid): float(pts or 0) for pid, pts in _pp.items()
+                            if str(pid) in _keep}
+                else:
+                    _pts = {str(pid): float(pts or 0) for pid, pts in _pp.items()}
+                if _pts:
+                    out[(str(_rid), int(_wk))] = _pts
     except Exception:
         out = {}
     _wrapped_cache_put(_WRAPPED_ROSTER_WEEK_CACHE, ckey, out)
@@ -6109,7 +6126,50 @@ def _wrapped_face_url(pid, meta, pos, nfl, platform) -> str:
     return ""
 
 
+_WRAPPED_WEEKLY_LEADERS_CACHE: dict = {}
+
+
+def _wrapped_week_is_final(ctx: dict, week) -> bool:
+    """True when every df_weekly row for ``week`` is finalized, so the
+    week's boxscore-derived results can no longer change."""
+    try:
+        df = ctx.get("df_weekly")
+        if df is None or getattr(df, "empty", True) or "finalized" not in df.columns:
+            return False
+        wk = pd.to_numeric(df["week"], errors="coerce")
+        rows = df[wk == int(week)]
+        return not rows.empty and bool((rows["finalized"] == True).all())  # noqa: E712
+    except Exception:
+        return False
+
+
 def _wrapped_weekly_player_leaders(ctx: dict, week) -> dict:
+    """Per-player fantasy production for a single week (see
+    _wrapped_weekly_player_leaders_build for the shape). Cached with the
+    same 32-entry pattern the season Wrapped helpers use, but only once
+    the week is fully finalized -- a week still in progress is computed
+    fresh on every call, exactly as before."""
+    platform = str(ctx.get("platform") or "sleeper")
+    league_id = str(ctx.get("resolved_league_id") or ctx.get("league_id") or "")
+    players_map = ctx.get("players_map") or {}
+    ckey = None
+    if league_id:
+        ckey = (platform, league_id, str(ctx.get("season")), int(week))
+        hit = _WRAPPED_WEEKLY_LEADERS_CACHE.get(ckey)
+        # The leaders carry names/photos resolved from players_map, so
+        # an entry only serves while the ctx still points at the SAME
+        # players_map object it was built from (the players global is
+        # replaced wholesale on refresh, which re-keys the entry).
+        if hit is not None and hit[0] is players_map:
+            return hit[1]
+    result = _wrapped_weekly_player_leaders_build(ctx, week)
+    if ckey is not None and result and _wrapped_week_is_final(ctx, week):
+        _wrapped_cache_put(_WRAPPED_WEEKLY_LEADERS_CACHE, ckey,
+                           (players_map, result))
+    return result
+
+
+def _wrapped_weekly_player_leaders_build(ctx: dict, week) -> dict:
     """Per-player fantasy production for a single week from that week's
     boxscores. Returns {'top': entry, 'by_pos': {QB/RB/WR/TE/K/DEF: entry},
     'dud': entry, 'top3': [entry], 'top3_mode': str} where entry is

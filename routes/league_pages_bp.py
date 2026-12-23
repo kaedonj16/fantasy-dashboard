@@ -16,8 +16,10 @@ directly.
 """
 from __future__ import annotations
 
+import hashlib
 import html
 import logging
+import threading
 import time
 from datetime import datetime
 
@@ -513,6 +515,61 @@ def _recap_snapshot() -> dict:
     }
 
 
+# ── Shared viewer recap body ─────────────────────────────────────────────
+# The three section APIs below used to each run the FULL build_recap_body
+# and extract only their own marked sections, so one recap page load paid
+# for three identical viewer builds (each re-running the standings caps,
+# the next-week ctx build and the AI recap payload). The viewer body is
+# now built ONCE per (league, week, viewer) and kept ~5 minutes in the
+# page store; every section API extracts from that single build.
+#
+# The variant follows the ctx, not the endpoint: while the activity
+# sweep is still pending, the shared build defers it (the activity API
+# keeps answering pending and kicking the background fill, exactly as
+# before); once the sweep lands, the shared build is the full body. The
+# full body's ai / upnext / myteam / toggle sections are byte-identical
+# to the deferred build's -- defer_activity gates only the activity
+# section -- so sharing one build changes no rendered output.
+_RECAP_VIEWER_BODY_TTL = 300.0
+_RECAP_VIEWER_LOCKS: dict = {}
+_RECAP_VIEWER_LOCKS_GUARD = threading.Lock()
+
+
+def _recap_viewer_body_key(week, snapshot, variant: str) -> str:
+    raw = "|".join(str((snapshot or {}).get(k) or "") for k in
+                   ("viewer_user_id", "viewer_username", "viewer_roster_id"))
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+    return f"recap-viewer:{week or 'latest'}:{variant}:{digest}"
+
+
+def _recap_viewer_body(ctx, platform, season, league_id, week, snapshot) -> str:
+    """The one viewer recap body for this (league, week, viewer), built
+    at most once per ~5 minutes; concurrent section calls for the same
+    viewer serialize on a per-key lock so the page's three section
+    requests still trigger a single build."""
+    variant = "full" if ctx.get("activity_df") is not None else "defer"
+    key = _recap_viewer_body_key(week, snapshot, variant)
+    cached = get_page_html_from_cache(platform, season, league_id, key,
+                                       ttl=_RECAP_VIEWER_BODY_TTL)
+    if cached is not None:
+        return cached
+    lock_key = f"{platform}:{season}:{league_id}:{key}"
+    with _RECAP_VIEWER_LOCKS_GUARD:
+        if len(_RECAP_VIEWER_LOCKS) > 256:
+            _RECAP_VIEWER_LOCKS.clear()
+        lock = _RECAP_VIEWER_LOCKS.setdefault(lock_key, threading.Lock())
+    with lock:
+        cached = get_page_html_from_cache(platform, season, league_id, key,
+                                          ttl=_RECAP_VIEWER_BODY_TTL)
+        if cached is not None:
+            return cached
+        body = build_recap_body(ctx, selected_week=week,
+                                viewer_snapshot=snapshot,
+                                defer_activity=(variant == "defer"))
+        store_page_html(platform, season, league_id, key, body)
+        return body
+
+
 def _recap_section_params():
     platform = request.args.get("platform", "sleeper")
     league_id = request.args.get("league_id", "")
@@ -560,11 +617,12 @@ def api_recap_ai_column():
         return _private_json({"ready": False, "pending": True})
     try:
         ensure_weekly_bits(ctx)
-        # defer_activity: this endpoint only extracts the story sections, so
-        # the builder must not pay the transactions sweep for them.
-        body = build_recap_body(ctx, selected_week=week,
-                                viewer_snapshot=_recap_snapshot(),
-                                defer_activity=True)
+        # Shared viewer body: built once per (league, week, viewer) and
+        # reused by all three section APIs. While the activity sweep is
+        # pending the shared build defers it, so this endpoint still
+        # never pays the transactions sweep for the story sections.
+        body = _recap_viewer_body(ctx, platform, season, league_id, week,
+                                  _recap_snapshot())
     except Exception as e:
         logger.warning("[recap-ai-column] render failed: %s", e, exc_info=True)
         return _private_json({"ready": False, "error": "render failed"}, 500)
@@ -597,8 +655,11 @@ def api_recap_activity():
         return _private_json({"ready": False, "pending": True})
     try:
         ensure_weekly_bits(ctx)
-        body = build_recap_body(ctx, selected_week=week,
-                                viewer_snapshot=_recap_snapshot())
+        # activity_df is present here (the pending gate above), so the
+        # shared viewer body is the full build this endpoint extracts
+        # from -- the same single build the other section APIs use.
+        body = _recap_viewer_body(ctx, platform, season, league_id, week,
+                                  _recap_snapshot())
     except Exception as e:
         logger.warning("[recap-activity] render failed: %s", e, exc_info=True)
         return _private_json({"ready": False, "error": "render failed"}, 500)
@@ -631,11 +692,11 @@ def api_recap_my_team():
         return _private_json({"ready": False, "pending": True})
     try:
         ensure_weekly_bits(ctx)
-        # defer_activity: the My Team view reads lineups and standings,
-        # not the transactions sweep.
-        body = build_recap_body(ctx, selected_week=week,
-                                viewer_snapshot=_recap_snapshot(),
-                                defer_activity=True)
+        # Shared viewer body (see _recap_viewer_body): the My Team view
+        # reads lineups and standings, not the transactions sweep, and
+        # the shared build defers the sweep while it is still pending.
+        body = _recap_viewer_body(ctx, platform, season, league_id, week,
+                                  _recap_snapshot())
     except Exception as e:
         logger.warning("[recap-my-team] render failed: %s", e, exc_info=True)
         return _private_json({"ready": False, "error": "render failed"}, 500)
