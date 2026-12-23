@@ -462,6 +462,12 @@ def compute_and_store_grade_summary(conn, draft_id: str) -> Optional[dict]:
     (PPR basis; the per-league recap endpoint re-scores with the
     league's own settings, the corpus stores the site's canonical PPR
     weekly line). Positions come from player_values when present.
+    Dynasty values also come from player_values (the format's
+    calibrated-or-raw value column, the same expression
+    dashboard_services/adp_service.py uses) and feed the startup
+    composite team grade in build_grade_summary; they are CURRENT
+    values, not a draft-era snapshot (that snapshot store is Batch 2's
+    work) -- the summary's basis field records when they were used.
     Never raises: grading is an enhancement, not a crawl gate.
     """
     try:
@@ -525,10 +531,12 @@ def compute_and_store_grade_summary(conn, draft_id: str) -> Optional[dict]:
         pids = [r["player_id"] for r in pick_rows]
         positions: dict[str, str] = {}
         model_values: dict[str, float] = {}
+        values: dict[str, float] = {}
         ppg: dict[str, float] = {}
         try:
             for r in conn.execute(
-                    "SELECT player_id, position, value_1qb, value_sf "
+                    "SELECT player_id, position, value_1qb, value_sf, "
+                    "calibrated_value_1qb, calibrated_value_sf "
                     "FROM player_values "
                     "WHERE player_id = ANY(%s)", (pids,)).fetchall():
                 if r.get("position"):
@@ -542,9 +550,18 @@ def compute_and_store_grade_summary(conn, draft_id: str) -> Optional[dict]:
                     raw_val = r.get("value_1qb")
                 if raw_val is not None:
                     model_values[str(r["player_id"])] = float(raw_val)
+                # The startup composite grades against the site's
+                # displayed dynasty value: calibrated column first,
+                # raw model value as fallback (the _val_expr rule).
+                cal_val = r.get("calibrated_value_sf") if d["is_superflex"] \
+                    else r.get("calibrated_value_1qb")
+                comp_val = cal_val if cal_val is not None else raw_val
+                if comp_val is not None:
+                    values[str(r["player_id"])] = float(comp_val)
         except Exception:
             positions = {}
             model_values = {}
+            values = {}
         try:
             for r in conn.execute(
                     "SELECT player_id, AVG(ppr_pts) AS ppg "
@@ -563,6 +580,7 @@ def compute_and_store_grade_summary(conn, draft_id: str) -> Optional[dict]:
             draft_type=str(d["draft_type"] or ""),
             ppg_by_player=ppg or None,
             adp_sample_sizes=adp_sample_sizes,
+            values_by_player=values or None,
         )
         import json as _json
         conn.execute(

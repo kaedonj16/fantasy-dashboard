@@ -1301,5 +1301,93 @@ def test_startup_best_draft_still_letter_mean_no_efficiency_basis():
     s = build_grade_summary(picks, adp, pos, num_teams=12,
                             draft_type="startup", ppg_by_player=ppg)
     bd = s["at_draft"]["best_draft"]
-    assert "basis" not in bd
+    # Batch 4's point stands: no rookie EFFICIENCY basis on a startup.
+    # Batch 5A records the startup basis explicitly; with no dynasty
+    # values loaded this draft is letter-average based.
+    assert bd.get("basis") != "slot_adjusted_efficiency_position_curve"
+    assert bd["basis"] == "letter_average"
     assert s["performance"] is None
+# ── Startup composite team grades (Batch 5A) ────────────────────────────────
+
+def _startup_composite_fixture():
+    """4-team, 12-picks-per-team startup. ADP is neutral (avg_pick ==
+    pick_no) so the letter average cannot separate the teams; dynasty
+    values can: roster 1 drafted a 1.3x-value roster, roster 4 a 0.7x
+    one. PPG tracks value so the Starters term agrees."""
+    cycle = ["QB", "RB", "RB", "WR", "WR", "WR", "TE", "RB", "WR", "QB",
+             "RB", "WR"]
+    mult = {"1": 1.3, "2": 1.05, "3": 0.95, "4": 0.7}
+    picks, adp, pos, vals, ppg = [], {}, {}, {}, {}
+    pn = 0
+    for rnd in range(12):
+        order = ["1", "2", "3", "4"] if rnd % 2 == 0 else ["4", "3", "2", "1"]
+        for rid in order:
+            pn += 1
+            pid = "t%sp%d" % (rid, rnd)
+            picks.append({"player_id": pid, "pick_no": pn,
+                          "round": rnd + 1, "roster_id": rid,
+                          "team": "Team %s" % rid})
+            adp[pid] = float(pn)
+            pos[pid] = cycle[rnd]
+            v = max(50.0, (3200.0 - pn * 55.0)) * mult[rid]
+            vals[pid] = v
+            ppg[pid] = v / 220.0
+    return picks, adp, pos, vals, ppg
+
+
+def test_grade_summary_startup_composite_basis_with_values():
+    picks, adp, pos, vals, ppg = _startup_composite_fixture()
+    s = build_grade_summary(picks, adp, pos, num_teams=4,
+                            draft_type="startup", ppg_by_player=ppg,
+                            values_by_player=vals)
+    ad = s["at_draft"]
+    assert ad["basis"] == "startup_composite"
+    tg = ad["team_grades"]
+    assert len(tg) == 4
+    # Sorted desc by score; the value-loaded roster wins, the thin one last.
+    assert [t["score"] for t in tg] == sorted(
+        (t["score"] for t in tg), reverse=True)
+    assert tg[0]["roster_id"] == "1"
+    assert tg[-1]["roster_id"] == "4"
+    # best_draft IS the composite winner, carrying score + basis.
+    bd = ad["best_draft"]
+    assert bd["roster_id"] == "1"
+    assert bd["basis"] == "startup_composite"
+    assert bd["score"] == tg[0]["score"]
+    assert bd["grade"] == tg[0]["grade"]
+    # Startup still never takes the performance family.
+    assert s["performance"] is None
+
+
+def test_grade_summary_startup_falls_back_without_values():
+    picks, adp, pos, vals, ppg = _startup_composite_fixture()
+    s = build_grade_summary(picks, adp, pos, num_teams=4,
+                            draft_type="startup", ppg_by_player=ppg)
+    ad = s["at_draft"]
+    assert ad["basis"] == "letter_average"
+    assert "team_grades" not in ad
+    assert ad["best_draft"]["basis"] == "letter_average"
+    # The fallback IS the pre-composite summary: same best_draft grade
+    # as a build that never heard of values.
+    base = build_grade_summary(picks, adp, pos, num_teams=4,
+                               draft_type="startup")
+    assert ad["best_draft"]["grade"] == base["at_draft"]["best_draft"]["grade"]
+
+
+def test_grade_summary_startup_falls_back_on_thin_value_coverage():
+    picks, adp, pos, vals, ppg = _startup_composite_fixture()
+    thin = {pid: v for i, (pid, v) in enumerate(vals.items()) if i % 4 == 0}
+    s = build_grade_summary(picks, adp, pos, num_teams=4,
+                            draft_type="startup", ppg_by_player=ppg,
+                            values_by_player=thin)
+    assert s["at_draft"]["basis"] == "letter_average"
+    assert "team_grades" not in s["at_draft"]
+
+
+def test_grade_summary_non_startup_ignores_values():
+    picks, adp, pos, vals, ppg = _startup_composite_fixture()
+    s = build_grade_summary(picks, adp, pos, num_teams=4,
+                            draft_type="redraft", ppg_by_player=ppg,
+                            values_by_player=vals)
+    assert "basis" not in s["at_draft"]
+    assert "team_grades" not in s["at_draft"]

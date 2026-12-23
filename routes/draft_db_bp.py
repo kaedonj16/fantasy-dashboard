@@ -385,10 +385,16 @@ _SORT_SQL = {
     "most_picks": "d.total_picks DESC NULLS LAST, d.draft_started_at DESC NULLS LAST",
     # Best grade: order by the persisted best-draft letter value via the
     # grade summary JSON (letters map to the endpoint's grade values).
+    # The +/- bands are the startup composite's letters
+    # (dr_grade_letter): they share their base letter's value so a
+    # composite-graded startup sorts with the letter-average drafts
+    # instead of dropping to NULL.
     "best_grade": (
         "(CASE d.grade_summary->'at_draft'->'best_draft'->>'grade' "
-        "WHEN 'A+' THEN 5 WHEN 'A' THEN 4 WHEN 'B' THEN 3 "
-        "WHEN 'C' THEN 2 WHEN 'D' THEN 1 WHEN 'F' THEN 0 END) "
+        "WHEN 'A+' THEN 5 WHEN 'A' THEN 4 WHEN 'A-' THEN 4 "
+        "WHEN 'B+' THEN 3 WHEN 'B' THEN 3 WHEN 'B-' THEN 3 "
+        "WHEN 'C+' THEN 2 WHEN 'C' THEN 2 WHEN 'C-' THEN 2 "
+        "WHEN 'D' THEN 1 WHEN 'F' THEN 0 END) "
         "DESC NULLS LAST, d.draft_started_at DESC NULLS LAST"
     ),
 }

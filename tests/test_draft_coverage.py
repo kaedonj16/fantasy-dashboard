@@ -116,9 +116,9 @@ def test_entries_stay_backward_compatible():
     # Additive fields only: 2B itself did not bump the version for a
     # backward-compatible addition (existing readers use .get on the
     # keys they know). The version was 4 from PR #3951's letter
-    # rescale when 2B landed; Batch 4's rookie team-score change has
-    # since bumped it to 5.
-    assert GRADE_SUMMARY_VERSION == 5
+    # rescale when 2B landed; Batch 4's rookie team-score change took
+    # it to 5 and Batch 5A's startup composite took it to 6.
+    assert GRADE_SUMMARY_VERSION == 6
 
 
 # ── Coverage cube ─────────────────────────────────────────────────────

@@ -12,9 +12,21 @@ as the live endpoints define them:
     computed at crawl time and is passed as False; the BPA modifier IS
     computed, from the draft's own pick sequence plus the segment ADP
     map (a player drafted later with a better ADP was still available).
-    The 0-100 team composite (utils/draft.py ``dr_team_grade_score``)
-    needs player values / starter PPG inputs the corpus does not carry,
-    so the persisted team grade is the endpoint's letter, not that score.
+    Team grades: for STARTUP drafts the team grade is the Draft Room's
+    real 0-100 composite (utils/draft.py ``dr_team_grade_score``:
+    Value / Starters / Construction 35/25/40, RB-depth term included)
+    whenever the composite's inputs exist in the grader's loaded data
+    for that draft -- dynasty values (``values_by_player``), the loaded
+    PPG map, positions and the segment ADP map. Pick scores are rebuilt
+    with ``compute_pick_score`` from those same inputs (VOR and the PPG
+    scale are derived from the draft's own pool; tier/age/momentum are
+    not in the corpus and take the pick-score function's own neutral
+    fallbacks -- nothing is invented for them). The summary records
+    which basis produced the team grades in ``at_draft["basis"]``:
+    ``"startup_composite"`` or ``"letter_average"``. Where values are
+    missing or cover under half the graded picks, that draft falls back
+    to the endpoint's letter average, per draft, and says so in the
+    basis. Other draft types keep the letter average.
 
 (b) Performance family: each pick is graded by how the player actually
     performed, via utils/draft_recap.py's ``performance_grade`` -- one
@@ -52,8 +64,12 @@ Summary shape (JSON, stored on draft_adp_drafts.grade_summary):
       "at_draft": {
         "family": "at_draft",
         "adp_source": "draft_adp segment aggregate",
+        "basis": "startup_composite" | "letter_average"   (startup only),
+        "team_grades": [{"roster_id", "team", "grade", "score",
+                         "graded_picks"}]   (startup composite only),
         "best_draft":  {"roster_id", "team", "grade", "avg_adp_diff",
-                        "graded_picks"} | None,
+                        "graded_picks", startup: + "basis",
+                        composite: + "score"} | None,
         "biggest_steal": {pick fields + "grade", "adp_diff"} | None,
         "biggest_bust":  {pick fields + "grade", "adp_diff"} | None,
       },
@@ -120,11 +136,17 @@ ROOKIE_PERF_NOTE = "Performance grades land after Week 18."
 #: (``best_draft``) from the unweighted mean of per-pick letters to
 #: slot-adjusted per-pick efficiency against position curves (see
 #: ``ROOKIE_POS_CURVE_SHAPE`` / ``rookie_team_efficiency`` below).
+#: Version 6 adds the startup team-grade composite (see the module
+#: docstring): startup ``best_draft`` / ``team_grades`` come from
+#: ``dr_team_grade_score`` when its inputs were loaded, with the basis
+#: recorded per draft. Rebuilds on read carry no dynasty values, so a
+#: rebuilt startup summary honestly reports the letter-average basis
+#: until the crawler regrades it with values loaded.
 #: Readers that serve grades off the persisted summary (the Draft
 #: Database board) treat any other version as stale and rebuild it
 #: with ``rebuild_summary_from_persisted`` rather than serving the
 #: old model's verdicts.
-GRADE_SUMMARY_VERSION = 5
+GRADE_SUMMARY_VERSION = 6
 
 #: Coverage reason codes (Batch 2B). Every pick in a grade summary
 #: carries exactly one of these in its per-pick ``coverage`` field.
@@ -355,6 +377,175 @@ def rookie_team_efficiency(perf_rows: List[dict], *,
     return out
 
 
+# ── Startup composite (Draft Room dr_team_grade_score) ────────────────────
+# Default lineup slots + construction targets per format. The corpus does
+# not store per-league roster settings, so the composite uses the same
+# defaults the offline backtest reconstruction uses
+# (data_building/draft_grade_backtest.py _SLOTS_*/_TARGETS_*): a stated
+# calibration approximation, not a per-league roster read.
+_STARTUP_SLOTS_1QB = ["QB", "RB", "RB", "WR", "WR", "WR", "TE", "FLEX"]
+_STARTUP_SLOTS_SF = _STARTUP_SLOTS_1QB + ["SF"]
+_STARTUP_TARGETS_1QB = {"QB": 2, "RB": 5, "WR": 6, "TE": 2}
+_STARTUP_TARGETS_SF = {"QB": 3, "RB": 5, "WR": 5, "TE": 2}
+
+#: A startup draft only takes the composite basis when dynasty values
+#: cover at least this share of its ADP-graded picks; below that the
+#: composite would be grading a roster the values never saw, so the
+#: draft falls back to the letter average (basis recorded either way).
+STARTUP_COMPOSITE_MIN_VALUE_COVERAGE = 0.5
+
+
+def _pool_replacement(sorted_desc: List[float], rank: int) -> Optional[float]:
+    """Value at 1-based replacement ``rank`` in a desc-sorted pool
+    (the last pool value when the pool is thinner than the rank)."""
+    if not sorted_desc:
+        return None
+    return sorted_desc[min(max(rank, 1), len(sorted_desc)) - 1]
+
+
+def startup_composite_team_grades(
+        ordered: List[dict], adp_map: Dict[str, float],
+        positions: Dict[str, str], values_by_player: Dict[str, float],
+        ppg_by_player: Optional[Dict[str, float]], *,
+        is_superflex: bool = False, num_teams: int = 12) -> List[dict]:
+    """Per-team startup grades from the Draft Room composite.
+
+    ``ordered`` is the draft's picks in pick order (same rows
+    ``build_grade_summary`` grades). Pick scores come from
+    ``compute_pick_score`` fed ONLY inputs the grader actually loaded:
+    dynasty value, segment ADP, pick number, position, running QB count
+    and a count-based need against the default targets. VOR is the
+    player's value over the draft pool's replacement value at his
+    position (replacement = the value at the league's starter-count
+    rank for that position, from ``starter_counts`` over the default
+    slots); the PPG term is position-normalized on the pool's own
+    elite/replacement PPG scale, the same formula the live endpoint
+    uses. Tier, age and 7-day momentum are NOT in the corpus: they are
+    passed as None and take ``compute_pick_score``'s own neutral
+    fallbacks (tier -> value norm, youth/momentum -> 0.5), never an
+    invented number. The composite itself is ``dr_team_grade_score``
+    unchanged (startup split 35/25/40, RB-depth term included), and the
+    letter is ``dr_grade_letter`` on the raw composite -- absolute, no
+    field curve, matching the live endpoint's current team grading.
+
+    Returns [{roster_id, team, grade, score, graded_picks}] sorted by
+    score desc; empty when fewer than two rosters can be scored.
+    """
+    from utils.draft import (
+        clamp01, compute_pick_score, dr_grade_letter, dr_team_grade_score,
+        starter_counts)
+
+    slots = _STARTUP_SLOTS_SF if is_superflex else _STARTUP_SLOTS_1QB
+    targets = _STARTUP_TARGETS_SF if is_superflex else _STARTUP_TARGETS_1QB
+    slot_counts = {s: slots.count(s) for s in set(slots)}
+    starters_at = starter_counts(slot_counts)
+
+    # Draft-pool scales: replacement value / PPG per position.
+    vals_at: Dict[str, List[float]] = {}
+    ppgs_at: Dict[str, List[float]] = {}
+    for p in ordered:
+        pid = str(p["player_id"])
+        pos = str(positions.get(pid) or "").upper()
+        if pos not in CORE_POSITIONS:
+            continue
+        v = values_by_player.get(pid)
+        if v is not None:
+            vals_at.setdefault(pos, []).append(float(v))
+        if ppg_by_player:
+            g = ppg_by_player.get(pid)
+            if g is not None:
+                ppgs_at.setdefault(pos, []).append(float(g))
+    repl_val: Dict[str, Optional[float]] = {}
+    ppg_scale: Dict[str, tuple] = {}
+    for pos in CORE_POSITIONS:
+        rank = int(round(starters_at.get(pos, 0) * max(int(num_teams or 12), 1))) + 1
+        repl_val[pos] = _pool_replacement(
+            sorted(vals_at.get(pos, []), reverse=True), rank)
+        pool = sorted(ppgs_at.get(pos, []), reverse=True)
+        if pool:
+            ppg_scale[pos] = (pool[0], _pool_replacement(pool, rank))
+    max_val = max((float(v) for v in values_by_player.values()), default=0.0)
+    total_picks = len(ordered)
+
+    by_roster: Dict[str, dict] = {}
+    have: Dict[str, Dict[str, int]] = {}
+    qb_counts: Dict[str, int] = {}
+    for p in ordered:
+        pid = str(p["player_id"])
+        pos = str(positions.get(pid) or "").upper()
+        rid = str(p.get("roster_id") or "")
+        team_rows = by_roster.setdefault(rid, {
+            "roster_id": p.get("roster_id"), "team": p.get("team") or "",
+            "rows": []})
+        have_r = have.setdefault(rid, {})
+        value = values_by_player.get(pid)
+        ps = None
+        if value is not None and pos in CORE_POSITIONS:
+            vor = None
+            if repl_val.get(pos) is not None:
+                vor = float(value) - float(repl_val[pos])
+            ppg_norm = None
+            if ppg_by_player and pos in ppg_scale and ppg_by_player.get(pid) is not None:
+                elite, repl = ppg_scale[pos]
+                span = elite - (repl or 0.0)
+                ppg_norm = (clamp01((float(ppg_by_player[pid]) - (repl or 0.0)) / span)
+                            if span > 0 else clamp01(float(ppg_by_player[pid]) / max(elite, 1)))
+            tgt = targets.get(pos, 0)
+            need_raw = (clamp01(max(0, tgt - have_r.get(pos, 0)) / tgt)
+                        if tgt else 0.0)
+            try:
+                ps = compute_pick_score(
+                    pos=pos, value=float(value), vor=vor, tier=None,
+                    age=None, rank_change_7d=None,
+                    avg_pick=adp_map.get(pid), pick_no=int(p["pick_no"]),
+                    max_val=max_val, draft_type="startup",
+                    is_sf=bool(is_superflex), need_raw=need_raw,
+                    qb_count=qb_counts.get(rid, 0),
+                    total_picks=total_picks, num_teams=int(num_teams or 12),
+                    ppg_norm=ppg_norm,
+                    starter_slots=slot_counts.get(pos))
+            except Exception:
+                ps = None
+        team_rows["rows"].append({
+            "id": pid, "pos": pos, "ps": ps, "pn": p.get("pick_no"),
+            "val": float(value) if value is not None else 0.0,
+            "ppg": (float(ppg_by_player[pid])
+                    if ppg_by_player and ppg_by_player.get(pid) is not None
+                    else None),
+        })
+        if pos in CORE_POSITIONS:
+            have_r[pos] = have_r.get(pos, 0) + 1
+        if pos == "QB":
+            qb_counts[rid] = qb_counts.get(rid, 0) + 1
+
+    league_teams = [t["rows"] for t in by_roster.values() if t["rows"]]
+    league_val_list = [float(v) for v in values_by_player.values()]
+    league_ppg_list = ([float(v) for v in ppg_by_player.values()]
+                       if ppg_by_player else [])
+    out = []
+    for t in by_roster.values():
+        if not t["rows"]:
+            continue
+        raw = dr_team_grade_score(
+            t["rows"], slots=slots, targets=targets,
+            num_teams=int(num_teams or 12), draft_type="startup",
+            league_ppg_list=league_ppg_list, league_val_list=league_val_list,
+            league_teams=league_teams, sf=bool(is_superflex))
+        if raw is None:
+            continue
+        out.append({
+            "roster_id": t["roster_id"],
+            "team": t["team"],
+            "grade": dr_grade_letter(raw),
+            "score": round(float(raw), 1),
+            "graded_picks": len(t["rows"]),
+        })
+    if len(out) < 2:
+        return []
+    out.sort(key=lambda t: (-t["score"], -t["graded_picks"], t["team"] or ""))
+    return out
+
+
 def _pick_out(p: dict, extra: dict) -> dict:
     out = {
         "player_id": str(p.get("player_id") or ""),
@@ -388,7 +579,8 @@ def build_grade_summary(picks: List[dict], adp_map: Dict[str, float],
                         is_superflex: bool = False, num_teams: int = 12,
                         draft_type: str = "",
                         ppg_by_player: Optional[Dict[str, float]] = None,
-                        adp_sample_sizes: Optional[Dict[str, int]] = None) -> dict:
+                        adp_sample_sizes: Optional[Dict[str, int]] = None,
+                        values_by_player: Optional[Dict[str, float]] = None) -> dict:
     """Build the persisted summary for one draft.
 
     picks: [{player_id, pick_no, round, roster_id, team}] in any order.
@@ -410,6 +602,9 @@ def build_grade_summary(picks: List[dict], adp_map: Dict[str, float],
     at-draft letter. When the performance family is inactive, the code
     describes the at-draft family: graded, or the reason the pick has
     no ADP grade.
+    values_by_player: {player_id: dynasty value} in the draft's format
+    (SF/1QB column chosen by the caller). Only used by the startup
+    composite team grade; see the module docstring for the basis rule.
     """
     ordered = sorted(
         (p for p in picks if p.get("player_id") and p.get("pick_no")),
@@ -488,9 +683,50 @@ def build_grade_summary(picks: List[dict], adp_map: Dict[str, float],
                    default=None)
     bust_ad = min(graded, key=lambda r: (r["adp_diff"], r.get("pick_no") or 0),
                   default=None)
+    # ── Startup team grades: real composite where its inputs exist ────────
+    # Startup only. When dynasty values were loaded and cover at least
+    # half the graded picks, the team grades (and best_draft) come from
+    # the Draft Room composite instead of the letter average; otherwise
+    # this draft keeps the letter average. The basis is recorded either
+    # way so no surface can mistake one for the other.
+    if str(draft_type or "").strip().lower() == "startup":
+        basis = "letter_average"
+        composite_teams: List[dict] = []
+        if values_by_player and graded:
+            covered = sum(1 for r in graded
+                          if values_by_player.get(str(r["player_id"])) is not None)
+            if covered / len(graded) >= STARTUP_COMPOSITE_MIN_VALUE_COVERAGE:
+                composite_teams = startup_composite_team_grades(
+                    ordered, adp_map, positions, values_by_player,
+                    ppg_by_player, is_superflex=bool(is_superflex),
+                    num_teams=int(num_teams or 12))
+        if composite_teams:
+            basis = "startup_composite"
+            top = composite_teams[0]
+            letter_top = next(
+                (t for t in teams if str(t["roster_id"]) == str(top["roster_id"])),
+                None) if graded else None
+            best_draft = {
+                "roster_id": top["roster_id"],
+                "team": top["team"],
+                "grade": top["grade"],
+                "avg_adp_diff": (letter_top or {}).get("avg_adp_diff"),
+                "graded_picks": top["graded_picks"],
+                "score": top["score"],
+                "basis": basis,
+            }
+        elif best_draft is not None:
+            best_draft = {**best_draft, "basis": basis}
+        at_draft_extra = {"basis": basis}
+        if composite_teams:
+            at_draft_extra["team_grades"] = composite_teams
+    else:
+        at_draft_extra = {}
+
     at_draft = {
         "family": "at_draft",
         "adp_source": "draft_adp segment aggregate",
+        **at_draft_extra,
         "best_draft": best_draft,
         "biggest_steal": (_pick_out(steal_ad, {"grade": steal_ad["grade"],
                                                "adp_diff": round(steal_ad["adp_diff"], 1)})
@@ -685,7 +921,8 @@ def rebuild_summary_from_persisted(summary: Optional[dict],
                                    ppg_by_player: Optional[Dict[str, float]],
                                    *, is_superflex: bool = False,
                                    num_teams: int = 12,
-                                   draft_type: str = "") -> Optional[dict]:
+                                   draft_type: str = "",
+                                   values_by_player: Optional[Dict[str, float]] = None) -> Optional[dict]:
     """Rebuild a stale (pre-``GRADE_SUMMARY_VERSION``) summary with the
     current shared grader, for readers serving a persisted summary.
 
@@ -716,7 +953,8 @@ def rebuild_summary_from_persisted(summary: Optional[dict],
     return build_grade_summary(
         picks, adp_map, positions,
         is_superflex=bool(is_superflex), num_teams=int(num_teams or 12),
-        draft_type=str(draft_type or ""), ppg_by_player=ppg_by_player)
+        draft_type=str(draft_type or ""), ppg_by_player=ppg_by_player,
+        values_by_player=values_by_player)
 
 
 # ── Coverage cube (Batch 2B) ──────────────────────────────────────────
