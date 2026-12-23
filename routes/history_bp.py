@@ -18,6 +18,7 @@ Dependencies:
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 
 import pandas as pd
@@ -37,6 +38,27 @@ from dashboard_services.historical.filters import scout_matching_players
 logger = logging.getLogger(__name__)
 
 history_bp = Blueprint("history", __name__)
+
+
+# ── Wrapped overlay result cache ─────────────────────────────────────────
+# Wrapped decks are rebuilt from full-season boxscore sweeps, so the
+# rendered overlay HTML is cached in the shared page store (the same
+# store the recap/standings pages use): completed weeks and seasons are
+# immutable and cache for 24h+, while a week still in progress gets a
+# short TTL. The key carries every input the render varies with -- the
+# scope/team params, the per-user PRO CTA flag, and (for the season
+# deck, whose Your Season slide is personal) a digest of the viewer
+# identity -- so a cached deck is only ever served to a request that
+# would have built exactly that deck.
+_WRAPPED_TTL_DONE = 86400.0
+_WRAPPED_TTL_SEASON = 7 * 86400.0
+_WRAPPED_TTL_CURRENT = 300.0
+
+
+def _wrapped_viewer_digest(viewer: dict) -> str:
+    raw = "|".join(str((viewer or {}).get(k) or "") for k in
+                   ("user_id", "username", "roster_id"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
 
 def _wrapped_request_has_premium(platform, season, league_id) -> bool:
@@ -180,12 +202,38 @@ def api_history_wrapped(platform: str, season: int, league_id: str):
         if not history_ctx:
             return jsonify({"html": ""})
 
+        show_pro_cta = not _wrapped_request_has_premium(
+            platform, season, resolved_history_league_id)
+        # Your Season slide: resolve the signed-in viewer's team in this
+        # league from the session identity (same keys the PRO check reads).
+        from flask import session as _session
+        viewer = {
+            "user_id": _session.get("viewer_user_id"),
+            "username": _session.get("viewer_username"),
+            "roster_id": _session.get("viewer_roster_id"),
+        }
+        scope = str(request.args.get("scope") or "league")
+        team = str(request.args.get("team") or "")
+        # Result cache (see the note at _WRAPPED_TTL_DONE): a completed
+        # season's deck is immutable, so a repeat open serves the stored
+        # overlay instead of paying the full-season sweeps again.
+        from app import get_page_html_from_cache, store_page_html
+        cache_key = (f"wrapped-season:{history_season}:s={scope}:t={team}:"
+                     f"cta={1 if show_pro_cta else 0}:"
+                     f"v={_wrapped_viewer_digest(viewer)}")
+        cached = get_page_html_from_cache(
+            platform, history_season, resolved_history_league_id,
+            cache_key, ttl=_WRAPPED_TTL_SEASON)
+        if cached is not None:
+            return jsonify({"html": cached})
+
         # Summary is cheap and the overlay builder needs it; cache it on the ctx.
         history_ctx.setdefault("summary", _build_summary(history_ctx))
         # History teaser slide: prior-season summaries for the league
         # chain, cache-only (allow_build=False) so a cold prior season
         # never triggers a build from this endpoint; when nothing is
         # cached the deck simply omits the slide.
+        _priors_pending = False
         if (not history_ctx.get("prior_season_summaries")
                 or not history_ctx.get("prior_season_h2h")):
             try:
@@ -197,9 +245,11 @@ def api_history_wrapped(platform: str, season: int, league_id: str):
                     platform, resolved_history_league_id, season) or {}
                 _priors = []
                 _h2h_snaps = []
+                _prior_years = 0
                 for _yr in sorted(_chain):
                     if _yr >= history_season:
                         continue
+                    _prior_years += 1
                     _pctx = get_league_ctx_from_cache(
                         platform, _chain[_yr], _yr, allow_build=False)
                     if not _pctx:
@@ -221,25 +271,25 @@ def api_history_wrapped(platform: str, season: int, league_id: str):
                     history_ctx["prior_season_summaries"] = _priors
                 if _h2h_snaps:
                     history_ctx["prior_season_h2h"] = _h2h_snaps
+                # The chain HAS prior seasons but none were cached, so
+                # this deck omits the teaser / Spectrum slides only
+                # because the priors are cold -- don't pin that deck in
+                # the result cache; a later open (priors warm) must be
+                # able to build the full deck.
+                if _prior_years and not _priors and not _h2h_snaps:
+                    _priors_pending = True
             except Exception:
                 logger.debug("[api_history_wrapped] prior summaries skipped",
                              exc_info=True)
-        show_pro_cta = not _wrapped_request_has_premium(
-            platform, season, resolved_history_league_id)
-        # Your Season slide: resolve the signed-in viewer's team in this
-        # league from the session identity (same keys the PRO check reads).
-        from flask import session as _session
-        viewer = {
-            "user_id": _session.get("viewer_user_id"),
-            "username": _session.get("viewer_username"),
-            "roster_id": _session.get("viewer_roster_id"),
-        }
         html = render_history_wrapped_overlay(
             history_ctx, history_season,
             show_pro_cta=show_pro_cta,
             viewer=viewer,
-            scope=str(request.args.get("scope") or "league"),
-            team=str(request.args.get("team") or ""))
+            scope=scope,
+            team=team)
+        if html and not _priors_pending:
+            store_page_html(platform, history_season,
+                            resolved_history_league_id, cache_key, html)
         return jsonify({"html": html})
 
     except HTTPException:
@@ -289,6 +339,16 @@ def api_my_season_wrapped():
         if not my_season_unlocked(season, nfl_state):
             return jsonify({"html": ""})
 
+        # Per-account aggregate cache (1h, Redis): the collect loop
+        # below walks every linked league on the request thread, so a
+        # repeat open within the hour serves the stored deck. The gate
+        # checks above still run per request; only the rendered result
+        # is cached.
+        from dashboard_services import my_season_wrapped_store
+        cached_html = my_season_wrapped_store.load(account_id, season)
+        if cached_html is not None:
+            return jsonify({"html": cached_html})
+
         leagues = collect_my_season_leagues(
             account_id, season, get_league_ctx_from_cache)
         agg = aggregate_portfolio(leagues)
@@ -301,6 +361,8 @@ def api_my_season_wrapped():
             or _session.get("viewer_username") or "")
         html = render_my_season_wrapped_overlay(agg, season,
                                                 str(display_name))
+        if html:
+            my_season_wrapped_store.save(account_id, season, html)
         return jsonify({"html": html})
 
     except HTTPException:
@@ -507,7 +569,10 @@ def api_weekly_wrapped(platform: str, season: int, league_id: str, week: int):
     from app import _api_err, get_league_ctx_from_cache
 
     try:
-        from dashboard_services.pages.history_page import render_weekly_wrapped_overlay
+        from dashboard_services.pages.history_page import (
+            _wrapped_week_is_final,
+            render_weekly_wrapped_overlay,
+        )
 
         if week < 1 or week > 25:
             return jsonify({"html": ""})
@@ -518,10 +583,27 @@ def api_weekly_wrapped(platform: str, season: int, league_id: str, week: int):
 
         show_pro_cta = not _weekly_wrapped_request_has_premium(
             platform, season, league_id)
+        scope = str(request.args.get("scope") or "league")
+        team = str(request.args.get("team") or "")
+        # Result cache (see the note at _WRAPPED_TTL_DONE): a finalized
+        # week's deck is immutable and caches for 24h; the current week
+        # gets a short TTL so a re-open during games stays fresh. The
+        # finality flag is part of the key, so a deck built from
+        # in-progress boxscores is never promoted into the 24h tier
+        # when the week finalizes -- the first post-final open rebuilds.
+        from app import get_page_html_from_cache, store_page_html
+        is_final = _wrapped_week_is_final(ctx, week)
+        cache_key = (f"wrapped-weekly:{week}:s={scope}:t={team}:"
+                     f"cta={1 if show_pro_cta else 0}:f={1 if is_final else 0}")
+        ttl = _WRAPPED_TTL_DONE if is_final else _WRAPPED_TTL_CURRENT
+        cached = get_page_html_from_cache(platform, season, league_id,
+                                          cache_key, ttl=ttl)
+        if cached is not None:
+            return jsonify({"html": cached})
         html = render_weekly_wrapped_overlay(
-            ctx, week, show_pro_cta=show_pro_cta,
-            scope=str(request.args.get("scope") or "league"),
-            team=str(request.args.get("team") or ""))
+            ctx, week, show_pro_cta=show_pro_cta, scope=scope, team=team)
+        if html:
+            store_page_html(platform, season, league_id, cache_key, html)
         return jsonify({"html": html})
 
     except Exception as e:
