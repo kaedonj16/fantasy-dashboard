@@ -473,8 +473,13 @@ if (typeof window.openPlayerModal === 'undefined') {
   };
   window.openPlayerModal.__stub = true;
 }
-// Prefetch the feature bundle (guests) or the player-modal script (signed-in)
-// once the page is idle so the first real interaction is instant.
+// Prefetch the feature bundle or the player-modal script once the page is
+// idle so the first real interaction is instant -- for signed-in visitors.
+// Guest lite pages deliberately skip the idle prefetch: it pulled in the
+// full feature bundle AND the full dashboard.css (~2.7 MB of source) for
+// every drive-by visit, and most guests never open search or a player
+// card. The stubs above still load both on demand at the first real
+// interaction, so nothing a guest can tap changes behavior.
 // Interactive SEO shells (compare / prospects / breakouts) need feature-half init
 // before first paint is useful -- load eagerly instead of waiting for idle.
 if (window.__FEATURES_JS || window.__PLAYER_MODAL_JS) {
@@ -485,6 +490,7 @@ if (window.__FEATURES_JS || window.__PLAYER_MODAL_JS) {
     '.page-shell[data-page="breakouts"]'
   );
   if (_eagerLite && window.__FEATURES_JS) _pf();
+  else if (window.__FEATURES_JS && !window._isSignedIn) { /* guest lite: on demand only */ }
   else if ('requestIdleCallback' in window) requestIdleCallback(_pf, { timeout: 4000 });
   else setTimeout(_pf, 2500);
 }
@@ -2403,7 +2409,7 @@ window.brHaptic = function (pattern) {
     var opts = { headers: { 'X-Soft-Nav': '1' }, credentials: 'same-origin' };
     if (signal) opts.signal = signal;
     var fetchP = (typeof window.brFetchWithTimeout === 'function')
-      ? window.brFetchWithTimeout(url, opts, 25000)
+      ? window.brFetchWithTimeout(url, opts, 15000)
       : fetch(url, opts);
     return fetchP.then(function (resp) {
       var ct = resp.headers.get('content-type') || '';
@@ -2988,7 +2994,7 @@ window.brHaptic = function (pattern) {
     if (optimalAbort) optimalAbort.abort();
     optimalAbort = new AbortController(); var generation = ++optimalGeneration;
     host.classList.add('is-loading'); host.setAttribute('aria-busy','true');
-    window.brFetchWithTimeout(optimalFragmentUrl(href), {cache:'no-store', credentials:'same-origin', signal:optimalAbort.signal}, 25000)
+    window.brFetchWithTimeout(optimalFragmentUrl(href), {cache:'no-store', credentials:'same-origin', signal:optimalAbort.signal}, 15000)
       .then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); })
       .then(function(data){
         if (generation !== optimalGeneration || !data.ok) return;
@@ -15357,12 +15363,12 @@ window.initTradePage = function initTradePage(root = document) {
     renderTradeFit();
 
     try {
-      const res = await fetch("/api/trade-eval", {
+      const res = await window.brFetchWithTimeout("/api/trade-eval", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
         ...(_evalAbort ? { signal: _evalAbort.signal } : {}),
-      });
+      }, 20000);
 
       if (!res.ok) {
         throw new Error("Trade eval failed (" + res.status + ").");
@@ -15528,7 +15534,7 @@ window.initTradePage = function initTradePage(root = document) {
           : "Sleeper dynasty comps -- real trades where these players moved to opposite sides. A teaser of the full Trade Intel feed.";
       }
 
-      const res = await fetch("/api/trade-intel/similar-trades?" + params, signal ? { signal } : undefined);
+      const res = await window.brFetchWithTimeout("/api/trade-intel/similar-trades?" + params, signal ? { signal } : {}, 15000);
       if (!res.ok) throw new Error("fetch failed");
       const data = await res.json();
       // A newer recompute started while this fetch was in flight - discard.
@@ -16035,7 +16041,7 @@ window.initTradePage = function initTradePage(root = document) {
     if (_uncached.length) {
       try {
         const _batch = await Promise.race([
-          fetch(`/api/trade-intel/players?ids=${_uncached.map(p => encodeURIComponent(p.id)).join(",")}&season=${season}&league_type=${leagueType}`, signal ? { signal } : undefined)
+          window.brFetchWithTimeout(`/api/trade-intel/players?ids=${_uncached.map(p => encodeURIComponent(p.id)).join(",")}&season=${season}&league_type=${leagueType}`, signal ? { signal } : {}, 8000)
             .then(r => r.ok ? r.json() : null),
           _timeout(8000),
         ]);
@@ -16604,11 +16610,11 @@ window.initTradePage = function initTradePage(root = document) {
       const season = (root.querySelector("#seasonInput")?.value || "").trim();
       const viewerRosterId = (root.querySelector("#viewerRosterIdInput")?.value || "").trim();
       try {
-        const resp = await fetch("/api/trade-hub/shop-package", {
+        const resp = await window.brFetchWithTimeout("/api/trade-hub/shop-package", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ league_id: leagueId, platform, season, viewer_roster_id: viewerRosterId, give_asset_ids: ids }),
-        });
+        }, 20000);
         const data = await resp.json();
         if (!data.ok) {
           panel.innerHTML = `<div style="color:var(--text-muted);font-size:13px;">Shop unavailable: ${escapeHtml(data.error || "unknown error")}</div>`;
@@ -19247,12 +19253,12 @@ window.initTradePage = function initTradePage(root = document) {
       // payload, and a stale one should not run to completion server-side.
       if (_analyzeAbort) _analyzeAbort.abort();
       _analyzeAbort = (typeof AbortController !== 'undefined') ? new AbortController() : null;
-      const res = await fetch("/api/trade-eval", {
+      const res = await window.brFetchWithTimeout("/api/trade-eval", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
         ...(_analyzeAbort ? { signal: _analyzeAbort.signal } : {}),
-      });
+      }, 20000);
 
       if (res.status === 429) {
         if (loadingState) loadingState.style.display = "none";
@@ -34808,7 +34814,7 @@ function cmp3EnsureMetrics() {
   const fetchOne = function (p) {
     const season = _cmp3Season(p);
     return Promise.all([
-      fetch('/api/player-advanced-metrics/' + encodeURIComponent(p.player_id) + '?season=' + season + lp).then(function (r) { return r.ok ? r.json() : {}; }).catch(function () { return {}; }),
+      window.brFetchWithTimeout('/api/player-advanced-metrics/' + encodeURIComponent(p.player_id) + '?season=' + season + lp, {}, 15000).then(function (r) { return r.ok ? r.json() : {}; }).catch(function () { return {}; }),
       fetch('/api/player-metric-ranks/' + encodeURIComponent(p.player_id) + '?season=' + season + lp).then(function (r) { return r.ok ? r.json() : {}; }).catch(function () { return {}; }),
     ]).then(function (res) {
       const adv = res[0] || {}, rk = res[1] || {};
