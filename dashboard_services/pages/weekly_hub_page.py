@@ -51,7 +51,8 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
     is_you, and moves the Moments launcher, all from window._viewerRid and
     the slides' data-mb-*-rid attributes), and the viewer-only Scout and
     Lineup tabs render as lazy slots filled from /api/weekly-tab on first
-    open. Live windows bypass the cached path entirely (route decision).
+    open. The route serves this cached generic body during NFL live
+    windows too; the 20s /api/weekly-week poll refreshes the live slides.
     """
     import json
 

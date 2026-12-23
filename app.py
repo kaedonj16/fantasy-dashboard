@@ -22884,14 +22884,11 @@ def page_weekly(platform: str, season: int, league_id: str):
         """
         return render_page("BR Fantasy Weekly Hub", league_id, "weekly", body, platform, season)
 
-    if _is_nfl_live_window():
-        # Live windows bypass the body cache (scope decision 1): live
-        # scores and win probability must never freeze into a 30-min body.
-        ctx = get_league_ctx_from_cache(platform, league_id, season)
-        ensure_weekly_bits(ctx)
-        body = build_weekly_hub_body(ctx)
-        return render_page("BR Fantasy Weekly Hub", league_id, "weekly", body, platform, season)
-
+    # Live windows take the same cached generic path as every other load.
+    # The generic body is viewer-free and the hub's 20s /api/weekly-week
+    # poll re-renders the slides with the live overlay, so first-paint
+    # scores are at most one poll cycle behind and a live load no longer
+    # pays a synchronous non-generic build on the request thread.
     def _build() -> str:
         ctx = get_league_ctx_from_cache(platform, league_id, season)
         ensure_weekly_bits(ctx)
@@ -30771,6 +30768,34 @@ def index():
     )
 
 
+# Short server-side render cache for /api/weekly-week. The endpoint's full
+# build (top scorers + highlights + every slide + league scores) is the
+# expensive part, and during games the same viewer polls it every 20s --
+# previously each poll paid a full rebuild just so the ETag could prove
+# nothing changed. A build is now reused for _WEEKLY_WEEK_RENDER_TTL
+# seconds per (platform, league, season, week, viewer roster, ls variant)
+# and the ETag is stored alongside the payload, so a repeat poll inside
+# the window compares against the cached build. Freshness bound: no
+# viewer sees data older than the TTL plus one poll cycle from this cache.
+_WEEKLY_WEEK_RENDER_CACHE: dict = {}
+_WEEKLY_WEEK_RENDER_TTL = 12.0
+_WEEKLY_WEEK_RENDER_CACHE_MAX = 64
+
+
+def _weekly_week_response(payload, etag):
+    """ETag/304 tail shared by fresh /api/weekly-week builds and cache hits."""
+    if etag and request.headers.get("If-None-Match") == etag:
+        resp = app.response_class(status=304)
+        resp.headers["ETag"] = etag
+        resp.headers["Cache-Control"] = "private, no-cache"
+        return resp
+    resp = jsonify(payload)
+    if etag:
+        resp.headers["ETag"] = etag
+    resp.headers["Cache-Control"] = "private, no-cache"
+    return resp
+
+
 @app.route("/api/weekly-week")
 def api_weekly_week():
     platform = (request.args.get("platform") or "").strip().lower()
@@ -30824,6 +30849,15 @@ def api_weekly_week():
         last_final_week = 0  # no finalized weeks → all weeks show projections
 
     resolved_league_id = ctx.get("resolved_league_id", league_id)
+    _api_vid = str((ctx.get("viewer") or {}).get("viewer_roster_id") or "")
+
+    # Render-cache hit: serve the stored build (its ETag still gates a 304)
+    # instead of re-rendering every slide for a repeat poll.
+    _ww_key = (platform, resolved_league_id, season, week, _api_vid,
+               request.args.get("ls") != "0")
+    _ww_hit = _WEEKLY_WEEK_RENDER_CACHE.get(_ww_key)
+    if _ww_hit and (time.time() - _ww_hit[0]) < _WEEKLY_WEEK_RENDER_TTL:
+        return _weekly_week_response(_ww_hit[1], _ww_hit[2])
 
     top_html = render_weekly_top_scorers_for_week(
         resolved_league_id,
@@ -30854,7 +30888,6 @@ def api_weekly_week():
         playoff_week_start=int((ctx.get("league_settings") or {}).get("playoff_week_start") or 0) or None,
     )
 
-    _api_vid = str((ctx.get("viewer") or {}).get("viewer_roster_id") or "")
     # ScoreZone Moments launcher for the viewer's matchup slide. The week-change
     # fetch replaces #weeklyMatchupsContainer, so the launcher must be included
     # here too (not just on the initial page render), or it vanishes when she
@@ -31064,16 +31097,11 @@ def api_weekly_week():
         _ww_etag = '"ww-%s"' % hashlib.sha1(_ww_fp.encode()).hexdigest()[:32]
     except Exception:
         logger.debug("[api_weekly_week] etag failed", exc_info=True)
-    if _ww_etag and request.headers.get("If-None-Match") == _ww_etag:
-        _ww_resp = app.response_class(status=304)
-        _ww_resp.headers["ETag"] = _ww_etag
-        _ww_resp.headers["Cache-Control"] = "private, no-cache"
-        return _ww_resp
-    _ww_resp = jsonify(payload)
-    if _ww_etag:
-        _ww_resp.headers["ETag"] = _ww_etag
-    _ww_resp.headers["Cache-Control"] = "private, no-cache"
-    return _ww_resp
+    # Store the build for repeat polls inside the render-cache window; the
+    # stored ETag lets those polls 304 without a rebuild.
+    _WEEKLY_WEEK_RENDER_CACHE[_ww_key] = (time.time(), payload, _ww_etag)
+    _prune_ttl_cache(_WEEKLY_WEEK_RENDER_CACHE, _WEEKLY_WEEK_RENDER_CACHE_MAX)
+    return _weekly_week_response(payload, _ww_etag)
 
 
 @app.route("/api/refresh-page", methods=["POST"])

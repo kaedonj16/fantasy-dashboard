@@ -5,8 +5,9 @@ slides are not viewer-sorted and carry no viewer flags, the League Scores
 payload is viewer-free (app.js re-derives is_you from the payload roster
 ids), the Moments launcher is parked in a holder for the client to move
 under the viewer's slide, and the viewer-only Scout/Lineup tabs are lazy
-slots filled from the per-viewer /api/weekly-tab endpoint. During NFL
-live windows the route bypasses the body cache entirely.
+slots filled from the per-viewer /api/weekly-tab endpoint. NFL live
+windows take the same cached generic path; the 20s /api/weekly-week
+poll (with its short server-side render cache) refreshes live slides.
 """
 from __future__ import annotations
 
@@ -44,11 +45,14 @@ def test_slide_carries_roster_ids_for_client_personalization():
     assert "data-mo-proj" in MATCHUPS_SRC
 
 
-def test_weekly_route_live_bypass_and_cached_path():
+def test_weekly_route_live_windows_use_cached_generic_path():
     start = APP_SRC.index("def page_weekly")
     end = APP_SRC.index("def api_weekly_tab")
     route = APP_SRC[start:end]
-    assert "_is_nfl_live_window()" in route
+    # No live-window branch: a live load must not build the non-generic
+    # body synchronously on the request thread.
+    assert "_is_nfl_live_window()" not in route
+    assert "build_weekly_hub_body(ctx)" not in route
     assert "build_weekly_hub_body(ctx, generic=True)" in route
     assert '_serve_cached_or_background(' in route
     assert '"weekly"' in route
