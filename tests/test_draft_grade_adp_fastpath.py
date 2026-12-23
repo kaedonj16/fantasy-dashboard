@@ -81,6 +81,11 @@ class FakeConn:
         if sql.startswith("UPDATE"):
             self.updates.append(tuple(params or ()))
             return _Result([])
+        if "make_interval" in sql:
+            # Grading-ADP window probe (90-day windowed basis): report
+            # an empty window so these tests keep exercising the
+            # season-aggregate sources they were written for.
+            return _Result([{"n": 0}])
         if "COUNT(*)" in sql and "FROM draft_adp_drafts" in sql:
             # Batch 3 leave-one-out segment-size probe: report a fat
             # segment (>= 200 drafts) so these fast-path tests keep
@@ -102,8 +107,14 @@ class FakeConn:
 
 
 def _stored_summary(conn):
-    assert len(conn.updates) == 1
-    return json.loads(conn.updates[0][0])
+    # The grade-summary UPDATE is the one whose first param is the
+    # summary JSON (a num_teams correction UPDATE may precede it --
+    # this fixture's 4 picks in round 1 derive 4 teams against the
+    # stored 12, which is exactly the override path doing its job).
+    summaries = [u for u in conn.updates
+                 if isinstance(u[0], str) and u[0].startswith("{")]
+    assert len(summaries) == 1
+    return json.loads(summaries[0][0])
 
 
 def test_fast_path_reads_draft_adp_without_recompute():

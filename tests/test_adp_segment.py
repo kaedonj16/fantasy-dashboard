@@ -79,6 +79,13 @@ class _SegConn:
                 })
             return _Cursor(out)
         if "COUNT(*) AS n FROM draft_adp_drafts" in q:
+            # Real-SQL guard: a teams clause referencing the d.
+            # alias against an unaliased table is invalid SQL (it
+            # shipped once in the raw fallback and only the live DB
+            # caught it -- the fake must not be blind to it).
+            if "d.num_teams" in q and "draft_adp_drafts d" not in q:
+                raise AssertionError(
+                    "count query uses d. alias without aliasing the table")
             n = self.live_count if "make_interval" in q else self.season_count
             return _Cursor([{"n": n}])
         if "FROM draft_adp " in q:
@@ -168,6 +175,100 @@ def test_segment_live_floor_5_and_hilo(monkeypatch):
     q, params = conn.queries[0]
     assert "percentile_disc" in q
     assert 14 in params
+
+
+# ── Raw-picks fallback when the aggregate cannot serve the segment ───────
+
+class _RawSegConn(_SegConn):
+    """Adds the raw-picks season aggregation (the fallback's query:
+    GROUP BY over draft_adp_picks with percentiles, no Live window),
+    computed from per-player pick lists."""
+
+    def __init__(self, *a, raw_picks=None, **kw):
+        super().__init__(*a, **kw)
+        self.raw_picks = raw_picks or {}  # player_id -> [pick_no, ...]
+
+    def execute(self, query, params=()):
+        q = " ".join(query.split())
+        if "FROM draft_adp " in q and "SUM(sample_size)" in q:
+            # Cross-size aggregate: _SegConn's floor check keys on
+            # the exact-size SQL shape, so apply the HAVING floor
+            # (second-to-last param, LIMIT last) here.
+            self.queries.append((query, list(params or ())))
+            floor = params[-2]
+            rows = [r for r in self.adp_rows
+                    if int(r.get("sample_size") or 0) >= floor]
+            return _Cursor(rows)
+        if ("GROUP BY" in q and "draft_adp_picks" in q
+                and "make_interval" not in q and "ANY(%s)" not in q):
+            self.queries.append((query, list(params or ())))
+            floor = params[-2]  # trailing param is the LIMIT
+            out = []
+            for pid, vals in self.raw_picks.items():
+                if len(vals) < floor:
+                    continue
+                svals = sorted(vals)
+                out.append({
+                    "player_id": pid,
+                    "avg_pick": round(sum(vals) / len(vals), 2),
+                    "std_pick": 1.0,
+                    "avg_round": round(sum(vals) / len(vals) / 12, 2),
+                    "high_pick": _percentile_disc(svals, 0.05),
+                    "low_pick": _percentile_disc(svals, 0.95),
+                    "drafts": len(vals),
+                    "sample_size": len(vals),
+                })
+            out.sort(key=lambda r: r["avg_pick"])
+            return _Cursor(out)
+        return super().execute(query, params)
+
+
+def test_segment_raw_fallback_serves_thin_aggregate_segment(monkeypatch):
+    # The 2027 1QB startup failure: the stored aggregate's rows sit
+    # under the display floor (sample_size 1-2, a lagging
+    # compute_adp), the segment itself has 28 real drafts, and the
+    # old code served an empty ADP list. The fallback computes the
+    # segment from raw picks with a floor scaled to the segment
+    # (28 drafts -> a player must appear in >= 7).
+    junk = [{"player_id": pid, "avg_pick": 99.0, "std_pick": 1.0,
+             "avg_round": 9.0, "sample_size": ss}
+            for pid, ss in (("gibbs", 2), ("bijan", 1), ("jsn", 2),
+                            ("chase", 1))]
+    raw = {"gibbs": [2] * 25, "jsn": [3] * 23,
+           "bijan": [4] * 22, "chase": [5] * 21,
+           "fluke": [1] * 3}  # 3 < 7: scaled floor keeps him out
+    _use(monkeypatch, _RawSegConn(adp_rows=junk, raw_picks=raw,
+                                  season_count=28))
+    out = adp_service.fetch_crawler_adp_segment(
+        2027, False, "startup", num_teams=None)
+    assert [r["player_id"] for r in out] == ["gibbs", "jsn", "bijan",
+                                             "chase"]
+    assert out[0]["adp"] == 2.0 and out[0]["sample_size"] == 25
+    assert out[0]["drafts"] == 28
+    assert out[0]["high_pick"] == 2
+
+
+def test_segment_raw_fallback_exact_size(monkeypatch):
+    # Same failure on an explicitly chosen size: 11 stored drafts,
+    # aggregate rows all under the floor -> raw computation on the
+    # exact segment (floor scales to >= 3 of 11).
+    junk = [{"player_id": "gibbs", "avg_pick": 99.0, "std_pick": 1.0,
+             "avg_round": 9.0, "sample_size": 1}]
+    raw = {"gibbs": [2] * 10, "jsn": [4] * 9}
+    _use(monkeypatch, _RawSegConn(adp_rows=junk, raw_picks=raw,
+                                  season_count=11))
+    out = adp_service.fetch_crawler_adp_segment(
+        2027, False, "startup", num_teams=10)
+    assert [r["player_id"] for r in out] == ["gibbs", "jsn"]
+
+
+def test_segment_genuinely_empty_stays_empty(monkeypatch):
+    # No drafts in the segment at all: the fallback must not invent
+    # a market.
+    _use(monkeypatch, _RawSegConn(adp_rows=[], raw_picks={},
+                                  season_count=0))
+    assert adp_service.fetch_crawler_adp_segment(
+        2027, False, "startup", num_teams=None) == []
 
 
 # ── Segment draft counts + validation ───────────────────────────────────────
