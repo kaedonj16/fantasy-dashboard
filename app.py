@@ -42300,7 +42300,8 @@ def api_player_game_logs(player_id: str):
         if _cached and time.time() - _cached[0] < _GAME_LOGS_CACHE_TTL:
             return jsonify({"game_logs_by_year": _cached[1],
                             "season_teams": _cached[2] if len(_cached) > 2 else {},
-                            "has_game_logs": _cached[3] if len(_cached) > 3 else False})
+                            "has_game_logs": _cached[3] if len(_cached) > 3 else False,
+                            "season_finishes": _cached[4] if len(_cached) > 4 else {}})
 
         has_game_logs, _ = _player_nfl_eligibility(player_id, season)
 
@@ -42617,15 +42618,45 @@ def api_player_game_logs(player_id: str):
             except Exception:
                 logger.debug("[game_logs] finish-rank join failed", exc_info=True)
 
+        # Per-season TOTAL-POINTS positional finish (e.g. WR2) for the
+        # Stats tab's closed-season strip and summary card. Same math as
+        # the player-details hero correction: rank the player's raw
+        # completed-weeks total against the season's pos_total array.
+        # Skill positions only; best-effort per year — any failure leaves
+        # that year out rather than fabricating a finish.
+        season_finishes: dict = {}
+        if _mpos in ("QB", "RB", "WR", "TE"):
+            try:
+                from bisect import bisect_right as _fin_br
+                from utils.fantasy_scoring import completed_points_summary as _fin_summary
+                for _fin_year in game_logs_by_year:
+                    try:
+                        _fin_rows = _season_rank_rows(int(_fin_year), scoring_settings) or {}
+                        _fin_pos_total = (_fin_rows.get("pos_total") or {}).get(_mpos) or []
+                        if not _fin_pos_total:
+                            continue
+                        _fin_pts = (_load_season_weekly_points(
+                            int(_fin_year), scoring_settings) or {}).get(str(player_id))
+                        if not _fin_pts:
+                            continue
+                        _fin_total = _fin_summary(_fin_pts)["total"]
+                        season_finishes[int(_fin_year)] = (
+                            1 + (len(_fin_pos_total) - _fin_br(_fin_pos_total, _fin_total)))
+                    except Exception:
+                        logger.debug("[game_logs] season finish failed", exc_info=True)
+            except Exception:
+                logger.debug("[game_logs] season finishes failed", exc_info=True)
+
         # Cache the fully-computed result (bounded; evict oldest when full).
         if len(_GAME_LOGS_CACHE) >= _GAME_LOGS_CACHE_MAX:
             for _k in sorted(_GAME_LOGS_CACHE, key=lambda k: _GAME_LOGS_CACHE[k][0])[:_GAME_LOGS_CACHE_MAX // 10]:
                 _GAME_LOGS_CACHE.pop(_k, None)
-        _GAME_LOGS_CACHE[_cache_key] = (time.time(), game_logs_by_year, season_teams, has_game_logs)
+        _GAME_LOGS_CACHE[_cache_key] = (time.time(), game_logs_by_year, season_teams, has_game_logs, season_finishes)
 
         return jsonify({"game_logs_by_year": game_logs_by_year,
                         "season_teams": season_teams,
-                        "has_game_logs": has_game_logs})
+                        "has_game_logs": has_game_logs,
+                        "season_finishes": season_finishes})
     except Exception as e:
         logger.exception("[api_player_game_logs] error")
         return _api_err("Request failed", e)

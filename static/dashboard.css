@@ -25608,6 +25608,13 @@ ins.adsbygoogle[data-ad-status="unfilled"] {
     border-bottom: 1px solid var(--border);
 }
 
+/* The closed-season mini strip duplicates the expanded summary card, so it
+   hides while its own season is open. Summary-only headers have no content
+   sibling, so their strip always shows. */
+.game-log-year-header:has(+ .game-log-year-content.expanded) .mini-stats {
+    display: none;
+}
+
 .game-log-year-header-main {
     display: flex;
     align-items: center;
