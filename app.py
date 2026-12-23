@@ -33328,6 +33328,18 @@ def api_trade_eval():
         _user_id, session.get("viewer_user_id"), league_id, platform, season
     ) if league_id else False
 
+    # The analyst block and the roster-fit block below both need the
+    # league ctx under the same premium gate; fetch it once per request
+    # instead of twice. Only successful fetches are cached -- a failure
+    # leaves the second block free to retry, exactly as before.
+    _eval_ctx_box: dict = {}
+
+    def _eval_ctx():
+        if "ctx" not in _eval_ctx_box:
+            _eval_ctx_box["ctx"] = get_league_ctx_from_cache(
+                platform=platform, league_id=league_id, season=season)
+        return _eval_ctx_box["ctx"]
+
     # skip_ai: the live recompute path sends roster ids too (its Fit and
     # counter math needs them) but must never trigger the LLM analysis on
     # every edit - only the Analyze button's POST runs the analyst.
@@ -33336,7 +33348,7 @@ def api_trade_eval():
         try:
             from dashboard_services.ai.context_builders import calculate_roster_depth_warning, build_model_value_lookup, \
                 _ctx_is_sf
-            ctx = get_league_ctx_from_cache(platform=platform, league_id=league_id, season=season)
+            ctx = _eval_ctx()
             analysis_html = get_trade_ai_analysis(
                 ctx=ctx,
                 viewer_roster_id=str(viewer_roster_id),
@@ -33510,8 +33522,7 @@ def api_trade_eval():
                     build_model_value_lookup as _bmvl,
                     _ctx_is_sf as _is_sf_ctx,
                 )
-                _fit_ctx = get_league_ctx_from_cache(
-                    platform=platform, league_id=league_id, season=season)
+                _fit_ctx = _eval_ctx()
                 _rosters = _fit_ctx.get("rosters") or []
                 _viewer_roster = next(
                     (r for r in _rosters
@@ -48226,6 +48237,15 @@ def api_trade_intel_players():
 _TRADE_DB_COUNT_CACHE: dict = {}
 _TRADE_DB_COUNT_TTL = 3600  # seconds
 
+# Page-result cache for api_trade_database, same pattern as
+# _TI_TRADES_CACHE below: the response for a normalized param set is
+# reused for 300s. Trade data only changes when the cron ingests, and
+# the key carries every param that shapes the payload (sort included),
+# so a hit is byte-identical to a fresh build. Bounded like the COUNT
+# cache.
+_TRADE_DB_PAGE_CACHE: dict = {}
+_TRADE_DB_PAGE_TTL = 300  # seconds
+
 
 @app.route("/api/trade-database")
 def api_trade_database():
@@ -48353,6 +48373,19 @@ def api_trade_database():
         sf_p = [sf_param] if sf_param is not None else []
         lf_p = [lf_param] if lf_param is not None else []
 
+        # Page-result cache: every param that shapes the payload is in
+        # the key (q reaches the payload only through match_ids, which
+        # are keyed sorted). A hit skips the DB entirely.
+        import time as _tdb_time
+        _tdb_page_key = (
+            season, sf_param, lf_param, range_days, sort, page, limit,
+            tuple(sorted(player_a_ids)), tuple(sorted(player_b_ids)),
+            tuple(sorted(match_ids)),
+        )
+        _tdb_page_hit = _TRADE_DB_PAGE_CACHE.get(_tdb_page_key)
+        if _tdb_page_hit and (_tdb_time.time() - _tdb_page_hit[0]) < _TRADE_DB_PAGE_TTL:
+            return jsonify(_tdb_page_hit[1])
+
         with get_conn() as conn:
             # JOIN placeholders come textually before WHERE placeholders, so
             # join_params leads.
@@ -48404,20 +48437,35 @@ def api_trade_database():
             # Sort control. Value sorts rank trades by the total market value of
             # the player assets involved (SF-aware weighted market value for
             # the trade's season; draft picks carry no market value here).
-            # The aggregate is a season-restricted hash join, not a per-row
-            # correlated probe, so unfiltered value sorts stay interactive.
+            # The totals are precomputed on the trade row (migration 089:
+            # market_value_1qb / market_value_sf, maintained at crawl ingest
+            # and by the nightly trade-market-values job), so the steady-state
+            # sort reads the indexed column directly. Rows still NULL (the
+            # backfill has not reached them) fall back to the original live
+            # aggregate -- restricted to just those rows -- so ordering and
+            # totals are identical before, during, and after the backfill.
             _value_sort = sort in ("value_desc", "value_asc")
             _mv_col = "weighted_market_value_sf" if league_type == "sf" else "weighted_market_value_1qb"
+            _pre_col = "market_value_sf" if league_type == "sf" else "market_value_1qb"
             _value_select = ""
             _value_join = ""
             _value_params: list = []
+            _value_pending = False
             if _value_sort:
-                _value_select = ",\n                       COALESCE(tv.trade_value, 0) AS trade_value"
+                # Partial index idx_tit_value_*_pending keeps this probe
+                # near-empty in steady state.
+                _value_pending = conn.execute(
+                    f"SELECT 1 FROM trade_intel_trades "
+                    f"WHERE season = %s AND {_pre_col} IS NULL LIMIT 1",
+                    (season,),
+                ).fetchone() is not None
+            if _value_sort and _value_pending:
+                _value_select = f",\n                       COALESCE(t.{_pre_col}, tv.trade_value, 0) AS trade_value"
                 _value_join = (
                     "LEFT JOIN ("
                     f"SELECT _va.trade_id AS tid, SUM(COALESCE(s.{_mv_col}, 0)) AS trade_value "
                     "FROM trade_intel_assets _va "
-                    "JOIN trade_intel_trades _vt ON _vt.id = _va.trade_id AND _vt.season = %s "
+                    f"JOIN trade_intel_trades _vt ON _vt.id = _va.trade_id AND _vt.season = %s AND _vt.{_pre_col} IS NULL "
                     "LEFT JOIN trade_intel_player_stats s ON s.player_id = _va.player_id AND s.season = _vt.season "
                     "WHERE _va.asset_type = 'player' "
                     "GROUP BY _va.trade_id"
@@ -48427,9 +48475,11 @@ def api_trade_database():
             if sort == "date_asc":
                 _order_by = "ORDER BY t.created_at ASC NULLS LAST, t.id ASC"
             elif sort == "value_desc":
-                _order_by = "ORDER BY trade_value DESC, t.id DESC"
+                _order_by = ("ORDER BY trade_value DESC, t.id DESC" if _value_pending
+                             else f"ORDER BY t.{_pre_col} DESC, t.id DESC")
             elif sort == "value_asc":
-                _order_by = "ORDER BY trade_value ASC, t.id ASC"
+                _order_by = ("ORDER BY trade_value ASC, t.id ASC" if _value_pending
+                             else f"ORDER BY t.{_pre_col} ASC, t.id ASC")
             else:
                 _order_by = "ORDER BY t.created_at DESC NULLS LAST, t.id DESC"
 
@@ -48460,7 +48510,12 @@ def api_trade_database():
             trade_rows = trade_rows[:limit]
 
             if not trade_rows:
-                return jsonify({"trades": [], "total": total, "has_more": False})
+                _empty_payload = {"trades": [], "total": total, "has_more": False}
+                _TRADE_DB_PAGE_CACHE[_tdb_page_key] = (_tdb_time.time(), _empty_payload)
+                if len(_TRADE_DB_PAGE_CACHE) > 256:
+                    for _k in list(_TRADE_DB_PAGE_CACHE)[:64]:
+                        del _TRADE_DB_PAGE_CACHE[_k]
+                return jsonify(_empty_payload)
 
             trade_ids = [r["id"] for r in trade_rows]
             asset_rows = conn.execute(
@@ -48557,7 +48612,7 @@ def api_trade_database():
         per_page = limit
         total_pages = (total + per_page - 1) // per_page
 
-        return jsonify({
+        _tdb_payload = {
             "trades": result,
             "total": total,
             "has_more": has_more,
@@ -48569,7 +48624,12 @@ def api_trade_database():
                 "has_next": has_more,
                 "has_prev": current_page > 1
             }
-        })
+        }
+        _TRADE_DB_PAGE_CACHE[_tdb_page_key] = (_tdb_time.time(), _tdb_payload)
+        if len(_TRADE_DB_PAGE_CACHE) > 256:
+            for _k in list(_TRADE_DB_PAGE_CACHE)[:64]:
+                del _TRADE_DB_PAGE_CACHE[_k]
+        return jsonify(_tdb_payload)
 
     except Exception:
         logger.exception("[trade-database] error")

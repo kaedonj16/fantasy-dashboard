@@ -325,6 +325,7 @@ def crawl_league_detailed(
     new_trades = 0
     max_created_at: Optional[datetime] = None
     pending_value_snaps: list[tuple[list[str], Any]] = []
+    new_trade_ids: list[int] = []
     with get_conn() as conn:
         for week, trades in sorted(week_trades.items()):
             for txn in trades:
@@ -358,6 +359,7 @@ def crawl_league_detailed(
                     max_created_at = created_at
 
                 trade_db_id = result["id"]
+                new_trade_ids.append(trade_db_id)
                 assets = _extract_assets(txn, slot_map=slot_map)
                 if assets:
                     conn.execute(
@@ -382,6 +384,23 @@ def crawl_league_detailed(
                     if pids:
                         pending_value_snaps.append((pids, created_at))
                 new_trades += 1
+
+    # Precompute the Trade Database value-sort totals for the new trades
+    # on a fresh connection (same policy as the value snapshots below:
+    # never nest inside the crawl transaction). Best-effort: the nightly
+    # trade-market-values job fills any row left NULL, and the endpoint
+    # falls back to the live aggregate for NULL rows meanwhile.
+    if new_trade_ids:
+        try:
+            from data_building.trade_intel.market_value_precompute import (
+                recompute_trade_values,
+            )
+            with get_conn() as vconn:
+                recompute_trade_values(vconn, new_trade_ids)
+        except Exception:
+            logger.debug(
+                "[crawler] market value precompute failed; nightly job will fill",
+                exc_info=True)
 
     week_trades.clear()
     _snapshot_trade_time_values(pending_value_snaps)
