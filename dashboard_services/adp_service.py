@@ -574,16 +574,43 @@ def refresh_global_adp_sources(season: int) -> dict:
     return _live_fetch_global_sources(("yahoo", "espn", "mfl"), int(season))
 
 
+# ── Unified min-sample floors for ADP consumers (Batch 3, 2026-12-23) ──────
+# One floor per USE, named here so no consumer hardcodes its own number:
+#   * DISPLAY floor (20): boards / rankings / Draft Database segment views --
+#     a player needs 20 segment picks before his ADP is shown as a market price.
+#   * GRADING floor (40): anything that feeds a grade (draft-grades endpoint,
+#     prospect class-strength) -- grades need the tighter floor.
+# Deliberate exceptions (load-bearing for a different purpose, do NOT unify):
+#   * BRFANTASY_LIVE_MIN_SAMPLES = 5 -- the Live ADP window is only 14 days;
+#     a 20/40 floor would empty most live segments. Live is display-only and
+#     never blended into Consensus or a grade.
+#   * app.py's league-players crawl overlay passes 10 (startup) / 5 (rookie):
+#     that map is a coverage FALLBACK under Sleeper's primary ADP in the pool
+#     payload (thin rookie segments have a median sample of ~30, so a 20
+#     floor would drop most of the rookie pool's fallback coverage). It feeds
+#     display fields, not grades directly.
+ADP_DISPLAY_MIN_SAMPLES = 20
+ADP_GRADING_MIN_SAMPLES = 40
+
+
 def fetch_league_adp_from_db(
     is_sf: bool,
     season: int,
     draft_type: str,
-    min_samples: int = 40,
+    min_samples: int = ADP_GRADING_MIN_SAMPLES,
 ) -> dict:
     """
     Pull ADP from real league draft data aggregated across standard league sizes
     (8–16 teams).  Returns sleeper_id -> {adp_rank, avg_pick, std_pick,
     sample_size, position} or empty dict when data is sparse.
+
+    ``std_pick`` is the REAL pooled dispersion of the player's pick across
+    sizes (Batch 3): each size's (avg_pick, std_pick) is size-normalized to
+    a round position, pooled with the standard within+between variance
+    identity, and rescaled to the 12-team reference pick scale. Postgres
+    STDDEV is a sample stddev (n-1); the pooling treats it as the size's
+    variance directly, which is exact in the large-n limit and a negligible
+    approximation at these sample sizes. It was hardcoded 0 before Batch 3.
     """
     try:
         from utils.paths import DATA_DIR
@@ -620,6 +647,10 @@ def fetch_league_adp_from_db(
                     da.player_id,
                     SUM((da.avg_pick / da.num_teams::numeric) * da.sample_size)
                         / NULLIF(SUM(da.sample_size), 0) AS norm_round,
+                    SUM((POWER(da.std_pick / da.num_teams::numeric, 2)
+                         + POWER(da.avg_pick / da.num_teams::numeric, 2))
+                        * da.sample_size)
+                        / NULLIF(SUM(da.sample_size), 0) AS norm_m2,
                     SUM(da.sample_size) AS sample_size
                 FROM draft_adp da
                 WHERE da.draft_type   = %s
@@ -658,10 +689,21 @@ def fetch_league_adp_from_db(
                 _overall = float(row["norm_round"]) * _CRAWLER_REF_SIZE
             except (TypeError, ValueError):
                 _overall = float(rank)
+            # Pooled std on the same 12-team scale: Var = E[x^2] - E[x]^2
+            # over the size-normalized round positions. Missing m2 (older
+            # cached fakes) degrades to 0.0, never an error.
+            _std = 0.0
+            try:
+                _m2 = row.get("norm_m2") if hasattr(row, "get") else None
+                if _m2 is not None:
+                    _var = float(_m2) - float(row["norm_round"]) ** 2
+                    _std = (max(0.0, _var) ** 0.5) * _CRAWLER_REF_SIZE
+            except (TypeError, ValueError):
+                _std = 0.0
             result[pid] = {
                 "adp_rank":    rank,
                 "avg_pick":    _overall or float(rank),
-                "std_pick":    0,
+                "std_pick":    round(_std, 2),
                 "pos_rank":    pos_counters[pos],
                 "position":    pos,
                 "sample_size": int(row["sample_size"] or 0),
@@ -932,7 +974,7 @@ def _sleeper_adp_source(season: int, is_sf: bool, scoring_type: str) -> Dict[str
 
 
 def fetch_crawler_adp(season: int, is_sf: bool, scoring_type: str,
-                      min_samples: int = 20) -> Dict[str, float]:
+                      min_samples: int = ADP_DISPLAY_MIN_SAMPLES) -> Dict[str, float]:
     """canonical id -> average draft pick from the draft-crawler aggregate table.
 
     The crawler stores one ``draft_adp`` row per
@@ -1216,7 +1258,7 @@ def _segment_hilo(conn, season: int, is_sf: bool, draft_type: str,
 
 def fetch_crawler_adp_segment(season: int, is_sf: bool, draft_type: str,
                               num_teams=None,
-                              min_samples: int = 20) -> list:
+                              min_samples: int = ADP_DISPLAY_MIN_SAMPLES) -> list:
     """Rich season ADP rows for one segment (600s cache + single-flight;
     see _segment_cached). Returns a copy so callers can never mutate the
     cached rows list."""
@@ -1225,7 +1267,7 @@ def fetch_crawler_adp_segment(season: int, is_sf: bool, draft_type: str,
     try:
         min_i = max(1, int(min_samples))
     except (TypeError, ValueError):
-        min_i = 20
+        min_i = ADP_DISPLAY_MIN_SAMPLES
     key = ("season", int(season), bool(is_sf), draft_type,
            int(num_teams) if num_teams else None, min_i)
     out = _segment_cached(
@@ -1240,7 +1282,7 @@ def fetch_crawler_adp_segment(season: int, is_sf: bool, draft_type: str,
 
 def _fetch_crawler_adp_segment_uncached(season: int, is_sf: bool,
                                         draft_type: str, num_teams=None,
-                                        min_samples: int = 20) -> list:
+                                        min_samples: int = ADP_DISPLAY_MIN_SAMPLES) -> list:
     """Rich season ADP rows for one segment from the draft_adp table.
 
     Row shape: {player_id, adp, avg_round, std_pick, sample_size,
@@ -1253,7 +1295,7 @@ def _fetch_crawler_adp_segment_uncached(season: int, is_sf: bool,
     try:
         min_i = max(1, int(min_samples))
     except (TypeError, ValueError):
-        min_i = 20
+        min_i = ADP_DISPLAY_MIN_SAMPLES
     try:
         from dashboard_services.db import get_conn
         with get_conn() as conn:

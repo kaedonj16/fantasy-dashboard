@@ -47659,6 +47659,32 @@ def api_draft_grades():
             if avg >= 0.5: return "D"
             return "F"
 
+        # ── ADP uncertainty stats (Batch 3) ──────────────────────────────────
+        # From the league-crawl ADP map (adp_info), which now carries the real
+        # pooled std_pick: per-position mean ADP + the segment median std feed
+        # Pick Score's shrinkage term. Redraft's derived map and the model
+        # fallback carry no std, so the term stays a no-op there.
+        _ps_unc_by_id: dict = {}
+        _ps_med_std = None
+        try:
+            import statistics as _stats
+            _stds = [float(_i["std_pick"]) for _i in adp_info.values()
+                     if isinstance(_i, dict) and _i.get("std_pick")]
+            if _stds:
+                _ps_med_std = float(_stats.median(_stds))
+                _pos_adps: dict = {}
+                for _sid, _i in adp_info.items():
+                    if isinstance(_i, dict) and _i.get("avg_pick") is not None and _i.get("position"):
+                        _pos_adps.setdefault(_i["position"], []).append(float(_i["avg_pick"]))
+                _pos_mean = {p: sum(v) / len(v) for p, v in _pos_adps.items() if v}
+                for _sid, _i in adp_info.items():
+                    if isinstance(_i, dict) and _i.get("std_pick") and _i.get("position") in _pos_mean:
+                        _ps_unc_by_id[str(_sid)] = (
+                            float(_i["std_pick"]), _pos_mean[_i["position"]])
+        except Exception:
+            logger.debug("[draft-grades] ADP uncertainty stats skipped", exc_info=True)
+            _ps_unc_by_id, _ps_med_std = {}, None
+
         # ── Process picks in draft order ─────────────────────────────────────
         picks_by_roster: dict = _defaultdict(list)
         for p in picks_sorted:
@@ -47754,6 +47780,7 @@ def api_draft_grades():
                         (ps_slot_counts.get("QB", 0) + ps_slot_counts.get("SF", 0))
                         if pos == "QB" else ps_slot_counts.get(pos)
                     )
+                    _unc = _ps_unc_by_id.get(player_id)
                     pick_score = _compute_pick_score(
                         pos=pos, value=_val, vor=_vor, tier=_tier,
                         age=_d.get("age"), rank_change_7d=mom_by_id.get(player_id),
@@ -47764,6 +47791,9 @@ def api_draft_grades():
                         num_teams=_num_teams, ppg_norm=_ppg_n,
                         ppr=_ppr, tep=_tep, pass_td=_pass_td, is_tier_cliff=_is_cliff,
                         starter_slots=_starter_slots,
+                        adp_std=_unc[0] if _unc else None,
+                        adp_pos_mean=_unc[1] if _unc else None,
+                        adp_median_std=_ps_med_std,
                     )
                     # Consume this player from the at-pick cliff counts for later picks.
                     if _tier is not None:

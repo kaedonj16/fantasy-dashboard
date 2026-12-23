@@ -280,6 +280,13 @@ def extract_draft_metadata(draft: dict, league: Optional[dict] = None,
     }
 
 
+# Segments with fewer drafts than this grade leave-one-out (Batch 3,
+# 2026-12-23; the Dec 2 phase-0 ruling, finally implemented): below it, the
+# graded draft is a large enough share of its own segment that including it
+# measurably grades the draft against itself.
+LOO_SEGMENT_MAX_DRAFTS = 200
+
+
 def _segment_adp_map(conn, d, pick_player_ids) -> dict:
     """{player_id: avg_pick} for the draft's segment.
 
@@ -290,6 +297,18 @@ def _segment_adp_map(conn, d, pick_player_ids) -> dict:
     every time was its bottleneck, because the scan outgrows the pooled
     60s statement_timeout under load and dies as QueryCanceled.
 
+    Leave-one-out (Batch 3): when the segment holds fewer than
+    LOO_SEGMENT_MAX_DRAFTS drafts, the map is recomputed from the raw
+    picks EXCLUDING this draft (``dd.draft_id <> this draft``). That is
+    exact leave-one-out, not an approximation: it recomputes the mean
+    from draft_adp_picks with this draft's picks removed, rather than
+    trying to subtract this draft's contribution from the aggregate
+    (draft_adp stores no per-player pick SUM, so an aggregate-only
+    subtraction could not recover the exact mean anyway). The scan is
+    bounded by the <200-draft segment size. If the LOO recompute comes
+    back empty (e.g. this draft is the segment's only draft), grading
+    falls through to the normal aggregate/fallback path below.
+
     Fallback: when the aggregate has no rows for the segment, or none
     of the draft's own players appear in it (a draft crawled since the
     last compute_adp run), recompute from the raw picks exactly as
@@ -298,6 +317,32 @@ def _segment_adp_map(conn, d, pick_player_ids) -> dict:
     """
     segment = (d["draft_type"], d["season"], bool(d["is_superflex"]),
                int(d["num_teams"] or 12))
+    draft_id = d.get("draft_id") if hasattr(d, "get") else None
+    if draft_id:
+        cnt = conn.execute(
+            "SELECT COUNT(*) AS n FROM draft_adp_drafts "
+            "WHERE draft_type = %s AND season = %s "
+            "  AND COALESCE(is_superflex, FALSE) = %s "
+            "  AND COALESCE(num_teams, 12) = %s",
+            segment,
+        ).fetchone()
+        n_drafts = int(cnt["n"]) if cnt and cnt.get("n") is not None else 0
+        if 0 < n_drafts < LOO_SEGMENT_MAX_DRAFTS:
+            conn.execute("SET LOCAL statement_timeout = '10min'")
+            rows = conn.execute(
+                "SELECT p.player_id, AVG(p.pick_no) AS avg_pick "
+                "FROM draft_adp_picks p "
+                "JOIN draft_adp_drafts dd ON dd.draft_id = p.draft_id "
+                "WHERE dd.draft_type = %s AND dd.season = %s "
+                "  AND COALESCE(dd.is_superflex, FALSE) = %s "
+                "  AND COALESCE(dd.num_teams, 12) = %s "
+                "  AND dd.draft_id <> %s "
+                "GROUP BY p.player_id",
+                segment + (str(draft_id),),
+            ).fetchall()
+            loo_map = {str(r["player_id"]): float(r["avg_pick"]) for r in rows}
+            if loo_map:
+                return loo_map
     rows = conn.execute(
         "SELECT player_id, avg_pick FROM draft_adp "
         "WHERE draft_type = %s AND season = %s "

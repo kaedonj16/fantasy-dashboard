@@ -74,6 +74,11 @@ def _build_cases():
             "passTd": rng.choice([4.0, 6.0]),
             "isTierCliff": rng.choice([True, False]),
             "starterSlots": rng.choice([None, 1, 2, 3]),
+            # Batch 3 ADP uncertainty inputs: shrunk-ADP term must match too.
+            "adpStd": rng.choice([None, 0.0, 2.0, 9.0, 25.0, 60.0]),
+            "adpPosMean": rng.choice([None, 10.0, 48.0, 120.0]),
+            "adpMedianStd": rng.choice([None, 0.0, 5.0, 15.0, 30.0]),
+            "adpUncertaintyEnabled": rng.choice([None, True, False]),
         }
         cases.append(c)
     # Forward pick-asset cases: pos PICK is graded VALUE ONLY (value + ADP
@@ -102,6 +107,9 @@ def _py_score(c):
         total_picks=c["totalPicks"], num_teams=c["numTeams"], ppg_norm=c["ppgNorm"],
         ppr=c["ppr"], tep=c["tep"], pass_td=c["passTd"], is_tier_cliff=c["isTierCliff"],
         starter_slots=c.get("starterSlots"),
+        adp_std=c.get("adpStd"), adp_pos_mean=c.get("adpPosMean"),
+        adp_median_std=c.get("adpMedianStd"),
+        adp_uncertainty_enabled=c.get("adpUncertaintyEnabled"),
     )
 
 
