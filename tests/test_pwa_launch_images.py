@@ -140,8 +140,8 @@ def test_active_theme_splash_logo_is_preloaded():
     # The head boot script creates a preload for ONLY the resolved theme's
     # #appSplash logo, so the logo paints with its background on cold load.
     assert "l.rel='preload';l.as='image'" in APP_PY
-    assert "'/static/BR_Logo_dark.png?v=6c0c4828'" in APP_PY
-    assert "'/static/BR_Logo.png?v=6c0c4828'" in APP_PY
+    assert "'/static/BR_Logo_dark.webp?v=317ddabd'" in APP_PY
+    assert "'/static/BR_Logo.webp?v=6b1bdf16'" in APP_PY
 
 
 def test_generator_script_stays_in_sync():

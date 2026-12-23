@@ -473,8 +473,13 @@ if (typeof window.openPlayerModal === 'undefined') {
   };
   window.openPlayerModal.__stub = true;
 }
-// Prefetch the feature bundle (guests) or the player-modal script (signed-in)
-// once the page is idle so the first real interaction is instant.
+// Prefetch the feature bundle or the player-modal script once the page is
+// idle so the first real interaction is instant -- for signed-in visitors.
+// Guest lite pages deliberately skip the idle prefetch: it pulled in the
+// full feature bundle AND the full dashboard.css (~2.7 MB of source) for
+// every drive-by visit, and most guests never open search or a player
+// card. The stubs above still load both on demand at the first real
+// interaction, so nothing a guest can tap changes behavior.
 // Interactive SEO shells (compare / prospects / breakouts) need feature-half init
 // before first paint is useful -- load eagerly instead of waiting for idle.
 if (window.__FEATURES_JS || window.__PLAYER_MODAL_JS) {
@@ -485,6 +490,7 @@ if (window.__FEATURES_JS || window.__PLAYER_MODAL_JS) {
     '.page-shell[data-page="breakouts"]'
   );
   if (_eagerLite && window.__FEATURES_JS) _pf();
+  else if (window.__FEATURES_JS && !window._isSignedIn) { /* guest lite: on demand only */ }
   else if ('requestIdleCallback' in window) requestIdleCallback(_pf, { timeout: 4000 });
   else setTimeout(_pf, 2500);
 }

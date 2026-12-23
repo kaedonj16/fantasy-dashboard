@@ -1310,11 +1310,10 @@ def _ensure_minified_appjs() -> str:
     the filename to serve. The minified file is regenerated whenever app.js
     changes (tracked via a source-hash sidecar), so it never goes stale. Falls
     back to the unminified app.js if minification is unavailable or declines,
-    so the site never breaks. Minification goes through best_jsmin
-    (esbuild when available, else safe_jsmin): bare rjsmin eats
-    significant spaces inside template literals.
+    so the site never breaks. Minification goes through safe_jsmin: bare
+    rjsmin eats significant spaces inside template literals.
     """
-    from utils.static_minify import best_jsmin, sidecar_matches, sidecar_value
+    from utils.static_minify import safe_jsmin, sidecar_matches, sidecar_value
 
     static_dir = Path(__file__).parent / "static"
     src = static_dir / "app.js"
@@ -1328,7 +1327,7 @@ def _ensure_minified_appjs() -> str:
         if out.exists() and meta.exists() and sidecar_matches(meta.read_text(), src_hash):
             return "app.min.js"  # already current
         text = src.read_text(encoding="utf-8")
-        minified = best_jsmin(text)
+        minified = safe_jsmin(text)
         if minified is None or len(minified) < len(text) * 0.4:
             logger.warning("[app.js] minify declined / sanity check failed, "
                            "serving unminified app.js")
@@ -1356,7 +1355,7 @@ def _ensure_public_js() -> str:
     the marker (player modal, advanced metrics, compare, scorezone, trade calc
     internals) is excluded. Falls back to app.js on any problem so nothing breaks.
     """
-    from utils.static_minify import best_jsmin, sidecar_matches, sidecar_value
+    from utils.static_minify import safe_jsmin, sidecar_matches, sidecar_value
 
     static_dir = Path(__file__).parent / "static"
     src = static_dir / "app.js"
@@ -1393,7 +1392,7 @@ def _ensure_public_js() -> str:
         public_src = core + "\n" + "\n".join(includes) + "\n"
         out.write_text(public_src, encoding="utf-8")
         try:
-            minified = best_jsmin(public_src)
+            minified = safe_jsmin(public_src)
             if minified is not None and len(minified) > 200:
                 out_min.write_text(minified, encoding="utf-8")
                 meta.write_text(sidecar_value(src_hash), encoding="utf-8")
@@ -1421,7 +1420,7 @@ def _ensure_features_js() -> str:
 
     Returns "" on any problem, which tells render_page to fall back to serving the
     full app.js (so the site never breaks)."""
-    from utils.static_minify import best_jsmin, sidecar_matches, sidecar_value
+    from utils.static_minify import safe_jsmin, sidecar_matches, sidecar_value
 
     static_dir = Path(__file__).parent / "static"
     src = static_dir / "app.js"
@@ -1454,7 +1453,7 @@ def _ensure_features_js() -> str:
             feat_src = feat_src.rstrip() + "\n" + modal + "\n"
         out.write_text(feat_src, encoding="utf-8")
         try:
-            minified = best_jsmin(feat_src)
+            minified = safe_jsmin(feat_src)
             if minified is not None and len(minified) > 200:
                 out_min.write_text(minified, encoding="utf-8")
                 meta.write_text(sidecar_value(src_hash), encoding="utf-8")
@@ -3291,8 +3290,8 @@ FORM_BODY = """
 {% endif %}
 
 <div class="fullscreen-loading-overlay" id="dashboardLoadingOverlay" style="display:none;">
-  <img src="/static/BR_Mark.png?v=6c0c4828"      alt="BR Fantasy" class="flo-logo flo-logo-light">
-  <img src="/static/BR_Mark_dark.png?v=6c0c4828" alt="BR Fantasy" class="flo-logo flo-logo-dark">
+  <img src="/static/BR_Mark.webp?v=56f0d2dd"      alt="BR Fantasy" class="flo-logo flo-logo-light">
+  <img src="/static/BR_Mark_dark.webp?v=b3a4d9bb" alt="BR Fantasy" class="flo-logo flo-logo-dark">
   <div class="fullscreen-loading-text">Building your dashboard…</div>
   <div class="fullscreen-loading-subtext">This usually takes a few seconds</div>
   <div class="flo-progress-track"><div class="flo-progress-bar" id="floProgressBar"></div></div>
@@ -3316,7 +3315,7 @@ BASE_HTML = """
          resolved by the boot script above) so the logo paints WITH its splash
          background instead of a beat after it. A static preload cannot know
          the manual theme, so the link is created here, still in <head>. -->
-    <script>(function(){{try{{var l=document.createElement('link');l.rel='preload';l.as='image';l.href=(document.documentElement.getAttribute('data-theme')==='dark')?'/static/BR_Logo_dark.png?v=6c0c4828':'/static/BR_Logo.png?v=6c0c4828';document.head.appendChild(l);}}catch(e){{}}}})();</script>
+    <script>(function(){{try{{var l=document.createElement('link');l.rel='preload';l.as='image';l.href=(document.documentElement.getAttribute('data-theme')==='dark')?'/static/BR_Logo_dark.webp?v=317ddabd':'/static/BR_Logo.webp?v=6b1bdf16';document.head.appendChild(l);}}catch(e){{}}}})();</script>
     <meta name="google-adsense-account" content="ca-pub-9164153092633845">
     <meta name="google-site-verification" content="zuH_tCWKG_L4hm4eRDFit3xfMi-ZPFXwK2s9eap20FA">
     <meta name="google-site-verification" content="I_Fkx1dlwJvI96dzPkbM1TkUzT4Nw8DdCtSLvm7MlD4">
@@ -3449,8 +3448,8 @@ BASE_HTML = """
   <body>
     <!-- Branded loading splash: shown instantly, removed once the page is ready -->
     <div id="appSplash" role="status" aria-label="Loading BR Fantasy">
-      <img src="/static/BR_Logo.png?v=6c0c4828" alt="" class="splash-logo-light" aria-hidden="true">
-      <img src="/static/BR_Logo_dark.png?v=6c0c4828" alt="" class="splash-logo-dark" aria-hidden="true">
+      <img src="/static/BR_Logo.webp?v=6b1bdf16" alt="" class="splash-logo-light" aria-hidden="true">
+      <img src="/static/BR_Logo_dark.webp?v=317ddabd" alt="" class="splash-logo-dark" aria-hidden="true">
     </div>
     <script>
       (function(){{
@@ -7373,7 +7372,7 @@ def build_nav(league_id: Optional[str], active: str, platform: str, season: int)
             "<nav class='top-nav br-mnav' aria-label='Main navigation'>"
             "  <div class='nav-left'>"
             "    <a href='/' aria-label='BR Fantasy home'>"
-            "      <img src='/static/Website_Logo.png?v=6c0c4828' alt='BR Fantasy' class='site-logo'/>"
+            "      <img src='/static/Website_Logo.webp?v=a7597763' alt='BR Fantasy' class='site-logo'/>"
             "    </a>"
             "  </div>"
             "  <div class='nav-center'>"
@@ -7878,7 +7877,7 @@ def build_nav(league_id: Optional[str], active: str, platform: str, season: int)
         f"<nav class='{_mnav_cls}' aria-label='Main navigation'>"
         "  <div class='nav-left'>"
         f"    <a href='{dashboard_url}' aria-label='BR Fantasy dashboard'>"
-        "      <img src='/static/Website_Logo.png?v=6c0c4828' alt='BR Fantasy' class='site-logo'/>"
+        "      <img src='/static/Website_Logo.webp?v=a7597763' alt='BR Fantasy' class='site-logo'/>"
         "    </a>"
         f"    {_chrome_chip}"
         "  </div>"
@@ -9269,7 +9268,12 @@ def render_page(
         paywall_css_v=_PAYWALL_CSS_V,
         css_file=_page_css_file,
         css_v=_page_css_v,
-        critical_css=_CRITICAL_CSS,
+        # The critical CSS is extracted from the HOME page's above-the-fold
+        # selectors (hero / jump nav / stat cards). Inlining its ~36 KB on
+        # every page costs that much HTML on surfaces it wasn't built for;
+        # interior pages load the same rules from the (cached, async)
+        # dashboard bundle instead. Home keeps the inline for first paint.
+        critical_css=_CRITICAL_CSS if active == "home" else "",
         css_async_attr=_css_async_attr,
         css_noscript=_css_noscript,
         viewer_roster_id_js=_json.dumps(str(viewer_roster_id)),
@@ -22884,11 +22888,14 @@ def page_weekly(platform: str, season: int, league_id: str):
         """
         return render_page("BR Fantasy Weekly Hub", league_id, "weekly", body, platform, season)
 
-    # Live windows take the same cached generic path as every other load.
-    # The generic body is viewer-free and the hub's 20s /api/weekly-week
-    # poll re-renders the slides with the live overlay, so first-paint
-    # scores are at most one poll cycle behind and a live load no longer
-    # pays a synchronous non-generic build on the request thread.
+    if _is_nfl_live_window():
+        # Live windows bypass the body cache (scope decision 1): live
+        # scores and win probability must never freeze into a 30-min body.
+        ctx = get_league_ctx_from_cache(platform, league_id, season)
+        ensure_weekly_bits(ctx)
+        body = build_weekly_hub_body(ctx)
+        return render_page("BR Fantasy Weekly Hub", league_id, "weekly", body, platform, season)
+
     def _build() -> str:
         ctx = get_league_ctx_from_cache(platform, league_id, season)
         ensure_weekly_bits(ctx)
@@ -24346,23 +24353,14 @@ def _rz_user_cache_key(platform, league_id, season, week):
 def _rz_user_build(key, platform, league_id, season, week):
     """Run _scorezone_fetch_user, cache it, return (payload, etag).
 
-    The etag is a content hash of the built payload EXCLUDING its
-    ``updated_at`` build-time stamp, so a rebuild whose scores/plays are
-    byte-identical to the previous build reproduces the same etag and the
-    API can answer the poll 304 across rebuilds (the league collect hash
-    has always had this property; the user aggregate's stamp defeated it,
-    so with a 10s live TTL nearly every 8s poll re-downloaded the full
-    ~1MB body). The served payload keeps its real updated_at; only the
-    fingerprint ignores it, exactly like the league scope, whose
-    collected_at stamp likewise lives outside its collect hash."""
+    The etag is a content hash of the built payload (whose updated_at is the
+    build time), so it is stable for the life of the cache entry and changes
+    whenever the aggregate is rebuilt."""
     _rz_token = _rz_build_acquire()
     try:
         d = _scorezone_fetch_user(platform, league_id, season, week)
         try:
-            fp = json.dumps(
-                {k: v for k, v in d.items() if k != "updated_at"},
-                sort_keys=True, default=str,
-            )
+            fp = json.dumps(d, sort_keys=True, default=str)
             etag = '"rzu-%s"' % hashlib.sha1(fp.encode()).hexdigest()[:32]
         except Exception:
             etag = '"rzu-%d"' % int(time.time())
@@ -24671,12 +24669,12 @@ def _scorezone_fetch(platform, league_id, season, week=None, scope="league"):
             # stamped onto this copy only; the cached aggregate is untouched.
             _dir_fp = _rz_stamp_director(d, season, week)
             try:
-                # Fold in the Director fingerprint and games_today (stamped
-                # onto this copy above, not part of the cached aggregate) so
-                # the etag covers everything the response carries.
-                g.rz_etag = '"rzu-%s"' % hashlib.sha1(
-                    ("%s|%s|%s" % (_rz_uetag, _dir_fp, gt)).encode()
-                ).hexdigest()[:32]
+                if _dir_fp:
+                    g.rz_etag = '"rzv-%s"' % hashlib.sha1(
+                        ("%s|%s" % (_rz_uetag, _dir_fp)).encode()
+                    ).hexdigest()[:32]
+                else:
+                    g.rz_etag = _rz_uetag
             except Exception:
                 pass
             return d
@@ -24742,11 +24740,9 @@ def _scorezone_fetch(platform, league_id, season, week=None, scope="league"):
     # viewer id so a mid-session identity change can't serve a stale 304.
     # The Director stamp fingerprint folds in too, so a watchlist edit or a
     # refreshed aggregate can't be hidden by a matching collect etag.
-    # games_today folds in as well: it is stamped onto this copy above and
-    # is part of the response, so a flip must bust the etag.
     try:
         g.rz_etag = '"rzv-%s"' % hashlib.sha1(
-            ("%s|%s|%s|%s" % (_rz_etag, vrid, _dir_fp, gt)).encode()
+            ("%s|%s|%s" % (_rz_etag, vrid, _dir_fp)).encode()
         ).hexdigest()[:32]
     except Exception:
         pass
@@ -25225,12 +25221,7 @@ def api_scorezone_data(platform: str, season: int, league_id: str):
         # to the games map instead of serializing the full ~1MB body
         # (play-by-play + player info) on every poll. The lite ETag hashes
         # the slice itself, so a poll whose game state has not moved answers
-        # 304 even while the underlying play-by-play keeps growing. The
-        # fingerprint excludes the slice's updated_at (the collect time,
-        # which advances on every rebuild): with it included, the hash
-        # changed per rebuild and the 304 never fired across one. The
-        # served body keeps the fresh stamp; only the hash ignores it,
-        # matching the full payload's collect-hash semantics.
+        # 304 even while the underlying play-by-play keeps growing.
         if scope == "league" and request.args.get("lite") == "1":
             data = {
                 "games": data.get("games") or {},
@@ -25243,10 +25234,7 @@ def api_scorezone_data(platform: str, season: int, league_id: str):
                 "updated_at": data.get("updated_at"),
             }
             try:
-                _lite_fp = json.dumps(
-                    {k: v for k, v in data.items() if k != "updated_at"},
-                    sort_keys=True, default=str,
-                )
+                _lite_fp = json.dumps(data, sort_keys=True, default=str)
                 etag = '"rzl-%s"' % hashlib.sha1(_lite_fp.encode()).hexdigest()[:32]
             except Exception:
                 etag = None
@@ -30768,34 +30756,6 @@ def index():
     )
 
 
-# Short server-side render cache for /api/weekly-week. The endpoint's full
-# build (top scorers + highlights + every slide + league scores) is the
-# expensive part, and during games the same viewer polls it every 20s --
-# previously each poll paid a full rebuild just so the ETag could prove
-# nothing changed. A build is now reused for _WEEKLY_WEEK_RENDER_TTL
-# seconds per (platform, league, season, week, viewer roster, ls variant)
-# and the ETag is stored alongside the payload, so a repeat poll inside
-# the window compares against the cached build. Freshness bound: no
-# viewer sees data older than the TTL plus one poll cycle from this cache.
-_WEEKLY_WEEK_RENDER_CACHE: dict = {}
-_WEEKLY_WEEK_RENDER_TTL = 12.0
-_WEEKLY_WEEK_RENDER_CACHE_MAX = 64
-
-
-def _weekly_week_response(payload, etag):
-    """ETag/304 tail shared by fresh /api/weekly-week builds and cache hits."""
-    if etag and request.headers.get("If-None-Match") == etag:
-        resp = app.response_class(status=304)
-        resp.headers["ETag"] = etag
-        resp.headers["Cache-Control"] = "private, no-cache"
-        return resp
-    resp = jsonify(payload)
-    if etag:
-        resp.headers["ETag"] = etag
-    resp.headers["Cache-Control"] = "private, no-cache"
-    return resp
-
-
 @app.route("/api/weekly-week")
 def api_weekly_week():
     platform = (request.args.get("platform") or "").strip().lower()
@@ -30849,15 +30809,6 @@ def api_weekly_week():
         last_final_week = 0  # no finalized weeks → all weeks show projections
 
     resolved_league_id = ctx.get("resolved_league_id", league_id)
-    _api_vid = str((ctx.get("viewer") or {}).get("viewer_roster_id") or "")
-
-    # Render-cache hit: serve the stored build (its ETag still gates a 304)
-    # instead of re-rendering every slide for a repeat poll.
-    _ww_key = (platform, resolved_league_id, season, week, _api_vid,
-               request.args.get("ls") != "0")
-    _ww_hit = _WEEKLY_WEEK_RENDER_CACHE.get(_ww_key)
-    if _ww_hit and (time.time() - _ww_hit[0]) < _WEEKLY_WEEK_RENDER_TTL:
-        return _weekly_week_response(_ww_hit[1], _ww_hit[2])
 
     top_html = render_weekly_top_scorers_for_week(
         resolved_league_id,
@@ -30888,6 +30839,7 @@ def api_weekly_week():
         playoff_week_start=int((ctx.get("league_settings") or {}).get("playoff_week_start") or 0) or None,
     )
 
+    _api_vid = str((ctx.get("viewer") or {}).get("viewer_roster_id") or "")
     # ScoreZone Moments launcher for the viewer's matchup slide. The week-change
     # fetch replaces #weeklyMatchupsContainer, so the launcher must be included
     # here too (not just on the initial page render), or it vanishes when she
@@ -31097,11 +31049,16 @@ def api_weekly_week():
         _ww_etag = '"ww-%s"' % hashlib.sha1(_ww_fp.encode()).hexdigest()[:32]
     except Exception:
         logger.debug("[api_weekly_week] etag failed", exc_info=True)
-    # Store the build for repeat polls inside the render-cache window; the
-    # stored ETag lets those polls 304 without a rebuild.
-    _WEEKLY_WEEK_RENDER_CACHE[_ww_key] = (time.time(), payload, _ww_etag)
-    _prune_ttl_cache(_WEEKLY_WEEK_RENDER_CACHE, _WEEKLY_WEEK_RENDER_CACHE_MAX)
-    return _weekly_week_response(payload, _ww_etag)
+    if _ww_etag and request.headers.get("If-None-Match") == _ww_etag:
+        _ww_resp = app.response_class(status=304)
+        _ww_resp.headers["ETag"] = _ww_etag
+        _ww_resp.headers["Cache-Control"] = "private, no-cache"
+        return _ww_resp
+    _ww_resp = jsonify(payload)
+    if _ww_etag:
+        _ww_resp.headers["ETag"] = _ww_etag
+    _ww_resp.headers["Cache-Control"] = "private, no-cache"
+    return _ww_resp
 
 
 @app.route("/api/refresh-page", methods=["POST"])
@@ -35048,85 +35005,9 @@ def _lp_payload_write_disk(key: bool, model_ts, adp_sig, payload, weekly_sig=())
 # memoized pool. Cached separately because that work used to run on every
 # /api/league-players hit even after the base pool was warm -- the cheat sheet's
 # first paint paid it in full. Board JSON is the slim view=board body.
-_LP_OVERLAY_CACHE: "OrderedDict" = OrderedDict()
+_LP_OVERLAY_CACHE: dict = {}
 _LP_OVERLAY_LOCK = threading.Lock()
-# Overlay entries are full league-players payloads (measured Dec 22, 2026
-# on a production-shape 5,925-player pool: ~2.5 MB serialized each). The
-# old bound was a literal `if len > 12: clear()` at insert time -- the
-# 13th league wiped the other 12. Now LRU-bounded by count AND by total
-# serialized bytes, whichever binds first: at the measured entry size the
-# 32 MB byte budget binds at ~13 entries, so the count raise to 24 only
-# helps when entries are smaller than the full-pool shape.
-_LP_OVERLAY_CACHE_MAX = 24
-_LP_OVERLAY_CACHE_MAX_BYTES = 32 * 1024 * 1024
-_LP_OVERLAY_BYTES: dict = {}
-_LP_BOARD_JSON_CACHE: "OrderedDict" = OrderedDict()
-# Board bodies are serialized strings (measured Dec 22, 2026 on the same
-# production-shape pool: board ~0.27 MB, rankings ~0.62 MB, draft
-# ~1.31 MB). 96 entries at the small end is ~26 MB; the 64 MB byte
-# budget binds first for draft/trade-sized bodies (~49 entries).
-_LP_BOARD_JSON_CACHE_MAX = 96
-_LP_BOARD_JSON_CACHE_MAX_BYTES = 64 * 1024 * 1024
-
-
-def _lp_overlay_payload_bytes(payload) -> int:
-    """Serialized-size estimate for one overlay payload (the byte-budget
-    unit for _LP_OVERLAY_CACHE). Falls back to 0 (count bound only) when
-    the payload cannot be serialized."""
-    try:
-        return len(json.dumps(payload, default=str))
-    except (TypeError, ValueError):
-        return 0
-
-
-def _lp_overlay_cache_prune() -> None:
-    """LRU-evict overlay entries until the count and byte bounds hold.
-
-    Caller must hold _LP_OVERLAY_LOCK (direct external writes/clears are
-    reconciled by dropping size records for keys no longer present).
-    """
-    for stale in [k for k in _LP_OVERLAY_BYTES if k not in _LP_OVERLAY_CACHE]:
-        _LP_OVERLAY_BYTES.pop(stale, None)
-    total = sum(_LP_OVERLAY_BYTES.values())
-    while len(_LP_OVERLAY_CACHE) > 1 and (
-        len(_LP_OVERLAY_CACHE) > _LP_OVERLAY_CACHE_MAX
-        or total > _LP_OVERLAY_CACHE_MAX_BYTES
-    ):
-        evicted_key, _evicted = _LP_OVERLAY_CACHE.popitem(last=False)
-        total -= _LP_OVERLAY_BYTES.pop(evicted_key, 0)
-
-
-def _lp_overlay_cache_put(key, payload) -> None:
-    """Insert an overlay payload under the LRU + byte bounds.
-
-    Caller must hold _LP_OVERLAY_LOCK.
-    """
-    _LP_OVERLAY_CACHE[key] = {"key": key, "payload": payload}
-    _LP_OVERLAY_CACHE.move_to_end(key)
-    _LP_OVERLAY_BYTES[key] = _lp_overlay_payload_bytes(payload)
-    _lp_overlay_cache_prune()
-
-
-def _lp_board_json_cache_get(cache_key):
-    body = _LP_BOARD_JSON_CACHE.get(cache_key)
-    if body is not None:
-        _LP_BOARD_JSON_CACHE.move_to_end(cache_key)
-    return body
-
-
-def _lp_board_json_cache_put(cache_key, body) -> None:
-    """Insert a serialized board body under LRU count + byte bounds
-    (replaces the timestamp-arbitrary _prune_ttl_cache(..., 64): board
-    values are bare strings with no 'ts', so every entry aged as 0)."""
-    _LP_BOARD_JSON_CACHE[cache_key] = body
-    _LP_BOARD_JSON_CACHE.move_to_end(cache_key)
-    total = sum(len(v) for v in _LP_BOARD_JSON_CACHE.values())
-    while len(_LP_BOARD_JSON_CACHE) > 1 and (
-        len(_LP_BOARD_JSON_CACHE) > _LP_BOARD_JSON_CACHE_MAX
-        or total > _LP_BOARD_JSON_CACHE_MAX_BYTES
-    ):
-        _evicted_key, evicted = _LP_BOARD_JSON_CACHE.popitem(last=False)
-        total -= len(evicted)
+_LP_BOARD_JSON_CACHE: dict = {}
 # ETag versions for /api/league-players default-path responses:
 # version_key -> etag. The key embeds every input that determines the body
 # (overlay cache key incl. model_ts + adp_sig, superflex flip, view, and the
@@ -35944,7 +35825,6 @@ def _lp_background_rebuild(key: bool) -> None:
         _lp_build_and_store(key, model_ts, adp_sig, weekly_sig,
                             builder=builder)
     _LP_OVERLAY_CACHE.clear()
-    _LP_OVERLAY_BYTES.clear()
     _LP_BOARD_JSON_CACHE.clear()
     _LP_ETAG_CACHE.clear()
 
@@ -36979,7 +36859,6 @@ def _overlay_league_players_payload(
     with _LP_OVERLAY_LOCK:
         cached = _LP_OVERLAY_CACHE.get(key)
         if cached and cached.get("key") == key:
-            _LP_OVERLAY_CACHE.move_to_end(key)
             return cached["payload"]
 
         payload = dict(payload or {})
@@ -37102,7 +36981,9 @@ def _overlay_league_players_payload(
             logger.debug("[api/league-players] ROS stamp skipped", exc_info=True)
 
         _LP_BOARD_JSON_CACHE.clear()
-        _lp_overlay_cache_put(key, payload)
+        if len(_LP_OVERLAY_CACHE) > 12:
+            _LP_OVERLAY_CACHE.clear()
+        _LP_OVERLAY_CACHE[key] = {"key": key, "payload": payload}
         return payload
 
 
@@ -37174,14 +37055,15 @@ def _board_league_players_response(payload: dict, *, overlay_key, is_sf: bool,
         if not_modified is not None:
             return not_modified
     cache_key = overlay_key + (bool(is_sf),)
-    cached = _lp_board_json_cache_get(cache_key)
+    cached = _LP_BOARD_JSON_CACHE.get(cache_key)
     if cached is not None:
         body = cached
     else:
         from dashboard_services.league_players_board import slim_board_payload
         slim = slim_board_payload(payload, is_superflex=is_sf)
         body = _dumps_league_players(slim)
-        _lp_board_json_cache_put(cache_key, body)
+        _LP_BOARD_JSON_CACHE[cache_key] = body
+        _prune_ttl_cache(_LP_BOARD_JSON_CACHE, 64)
     if version_key is not None:
         return _lp_cacheable_response(body, version_key)
     resp = app.response_class(body, mimetype="application/json")
@@ -37203,7 +37085,7 @@ def _rankings_league_players_response(payload: dict, *, overlay_key, is_sf: bool
         if not_modified is not None:
             return not_modified
     cache_key = ("rankings", overlay_key, bool(is_sf))
-    cached = _lp_board_json_cache_get(cache_key)
+    cached = _LP_BOARD_JSON_CACHE.get(cache_key)
     if cached is not None:
         body = cached
     else:
@@ -37213,7 +37095,8 @@ def _rankings_league_players_response(payload: dict, *, overlay_key, is_sf: bool
         # slimming or rankings rows lose headshots the full view has.
         payload = _stamp_espn_headshot(payload)
         body = _dumps_league_players(slim_rankings_payload(payload))
-        _lp_board_json_cache_put(cache_key, body)
+        _LP_BOARD_JSON_CACHE[cache_key] = body
+        _prune_ttl_cache(_LP_BOARD_JSON_CACHE, 64)
     if version_key is not None:
         return _lp_cacheable_response(body, version_key)
     resp = app.response_class(body, mimetype="application/json")
@@ -37235,7 +37118,7 @@ def _draft_league_players_response(payload: dict, *, overlay_key, is_sf: bool,
         if not_modified is not None:
             return not_modified
     cache_key = ("draft", overlay_key, bool(is_sf))
-    cached = _lp_board_json_cache_get(cache_key)
+    cached = _LP_BOARD_JSON_CACHE.get(cache_key)
     if cached is not None:
         body = cached
     else:
@@ -37245,7 +37128,8 @@ def _draft_league_players_response(payload: dict, *, overlay_key, is_sf: bool,
         # slimming or Draft Room rows lose headshots the full view has.
         payload = _stamp_espn_headshot(payload)
         body = _dumps_league_players(slim_draft_payload(payload))
-        _lp_board_json_cache_put(cache_key, body)
+        _LP_BOARD_JSON_CACHE[cache_key] = body
+        _prune_ttl_cache(_LP_BOARD_JSON_CACHE, 64)
     if version_key is not None:
         return _lp_cacheable_response(body, version_key)
     resp = app.response_class(body, mimetype="application/json")
@@ -37265,7 +37149,7 @@ def _trade_league_players_response(payload: dict, *, overlay_key, is_sf: bool,
         if not_modified is not None:
             return not_modified
     cache_key = ("trade", overlay_key, bool(is_sf), league_type, league_size)
-    cached = _lp_board_json_cache_get(cache_key)
+    cached = _LP_BOARD_JSON_CACHE.get(cache_key)
     if cached is not None:
         body = cached
     else:
@@ -37311,7 +37195,8 @@ def _trade_league_players_response(payload: dict, *, overlay_key, is_sf: bool,
                                   delta_map=delta_map,
                                   indicator_sets=indicator_sets)
         body = _dumps_league_players(slim)
-        _lp_board_json_cache_put(cache_key, body)
+        _LP_BOARD_JSON_CACHE[cache_key] = body
+        _prune_ttl_cache(_LP_BOARD_JSON_CACHE, 64)
     if version_key is not None:
         return _lp_cacheable_response(body, version_key)
     resp = app.response_class(body, mimetype="application/json")
@@ -37413,7 +37298,7 @@ def api_league_players():
         if ((not _sc_season or not _sc_cur or _sc_season == _sc_cur)
                 and _sc_adp not in _sc_labels
                 and not (_sc_plat == "yahoo" and _sc_lg)):
-            _sc_body = _lp_board_json_cache_get(
+            _sc_body = _LP_BOARD_JSON_CACHE.get(
                 ("rankings", overlay_key, bool(_mi_is_sf)))
             if _sc_body is not None:
                 return _lp_cacheable_response(
@@ -37442,7 +37327,7 @@ def api_league_players():
     # for signed-in league users, whose PPG overlay used to force the trade
     # response to no-store on every hit.
     if _view_trade:
-        _trade_body = _lp_board_json_cache_get(
+        _trade_body = _LP_BOARD_JSON_CACHE.get(
             ("trade", overlay_key, bool(_mi_is_sf),
              _trade_league_type, _trade_league_size))
         if _trade_body is not None:
