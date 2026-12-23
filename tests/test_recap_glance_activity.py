@@ -203,31 +203,27 @@ def test_recent_activity_ranks_profile_over_recency_and_caps():
 def test_recap_source_contracts_for_new_sections():
     page = (ROOT / "dashboard_services/pages/recap_page.py").read_text()
 
-    # Week at a Glance carries the per-position top scorers.
-    assert "Top scorers by position" in page
-    assert "{pos_scorers_html}</section>" in page
-    # Top scorers fit a 3x2 grid (3 columns, 2 rows for the six positions),
-    # dropping to 2 columns on phones so names/points stay readable.
-    assert ".rc-pos-grid {{ display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; }}" in page
-    assert "@media (max-width:640px) {{ .rc-pos-grid {{ grid-template-columns:repeat(2,minmax(0,1fr)); }} }}" in page
+    # Top 3 by Position is its own card in the board's main column.
+    assert "Top 3 by position" in page
+    assert "top3_html" in page
+    # Position tiles run three-up in the main column (two on medium
+    # screens, stacked on phones); board CSS lives in dashboard.css.
+    css = (ROOT / "static/dashboard.css").read_text()
+    assert ".rcx-top3 .rc-pos-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr))" in css
     # Injury report: canonical lazy fill, gated to the latest week because
     # the underlying report is a current snapshot.
     assert "ensure_injury_bits" in page and "ensure_activity_bits" in page
     assert 'selected_week == available_weeks[-1]' in page
-    assert "<h2>Injury Report</h2>" in page
-    # Injury report is new-injuries-only and lays out in two columns
-    # (stacking to one on phones).
-    assert "<small>New this week</small>" in page
-    assert "grid-template-columns:repeat(2, minmax(0,1fr))" in page
-    # Mock A layout: activity and injuries live in the right rail with
-    # efficiency, ahead of the full-width sections below the layout grid.
-    assert "<h2>League Activity</h2>" in page
+    assert "Injury Report &middot; League" in page
+    # Mock board layout: activity and injuries live in the right rail
+    # with efficiency, each card self-headed with a label + h3.
+    assert "League Activity &middot; With player names" in page
     # The final assembly is assigned to `body` (a client script is appended
     # before returning) since the generic-body recap rework; the section
     # order assertions below are unchanged.
     ret = page.split("body = ('<main class=\"weekly-recap\">'", 1)[1]
-    assert '<div class="recap-layout"><div class="recap-main">' in ret
-    assert '<aside class="recap-rail">' in ret
-    assert ret.index("scoreboard_html") < ret.index("cards_html") < ret.index("efficiency_html")
-    assert ret.index("efficiency_html") < ret.index("activity_html") < ret.index("injuries_html")
-    assert ret.index("injuries_html") < ret.index("lineup_html") < ret.index("standings_html") < ret.index("up_next_html")
+    assert '<div class="recap-layout rcx-board"><div class="recap-main rcx-stack">' in ret
+    assert '<aside class="recap-rail rcx-stack">' in ret
+    assert ret.index("scoreboard_html") < ret.index("glance_html") < ret.index("top3_html")
+    assert ret.index("top3_html") < ret.index("standings_html") < ret.index("benchmiss_html") < ret.index("up_next_html")
+    assert ret.index("up_next_html") < ret.index("efficiency_html") < ret.index("activity_html") < ret.index("injuries_html") < ret.index("story_html") < ret.index("odds_html")

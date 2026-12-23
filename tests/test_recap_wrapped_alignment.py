@@ -242,14 +242,16 @@ def _build_body(monkeypatch, *, playoff_slide, gotw_slide, ai_next_html=""):
         return build_recap_body(_recap_ctx(), selected_week=3)
 
 
-def test_recap_body_renders_playoff_picture_between_standings_and_up_next(monkeypatch):
+def test_recap_body_omits_playoff_picture_section_but_keeps_status(monkeypatch):
+    # Mock board (2026-12-23): the Playoff Picture section no longer
+    # renders on the recap; its settled groups still drive the
+    # standings Status column, and standings still precede Up Next.
     body = _build_body(monkeypatch, playoff_slide=_playoff_slide(),
                        gotw_slide=_gotw_slide())
-    assert "<h2>Playoff Picture</h2>" in body
-    assert "Pittsburgh Pilots" in body
-    assert (body.index("Standings &amp; Power Rankings")
-            < body.index("<h2>Playoff Picture</h2>")
-            < body.index("Up Next — Week 4"))
+    assert "<h2>Playoff Picture</h2>" not in body
+    assert "recap-playoff-picture" not in body
+    assert (body.index("Standings &middot; After Week 3")
+            < body.index("Week 4 at a glance"))
 
 
 def test_recap_body_omits_playoff_picture_when_helper_returns_none(monkeypatch):
@@ -261,7 +263,7 @@ def test_recap_body_omits_playoff_picture_when_helper_returns_none(monkeypatch):
 def test_recap_body_gotw_card_in_up_next(monkeypatch):
     body = _build_body(monkeypatch, playoff_slide=None,
                        gotw_slide=_gotw_slide(), ai_next_html="")
-    up_next = body.split("Up Next — Week 4", 1)[1]
+    up_next = body.split("Week 4 at a glance", 1)[1]
     assert "rc-gotw" in up_next
     assert 'class="rc-gotw-winbar"' in up_next and "58%" in up_next
     assert "#1 seed · in a bye spot" in up_next
@@ -273,7 +275,7 @@ def test_recap_body_gotw_card_compact_beside_ai_card(monkeypatch):
     ai_html = '<div class="card br-gotw">AI GOTW CARD</div>'
     body = _build_body(monkeypatch, playoff_slide=None,
                        gotw_slide=_gotw_slide(), ai_next_html=ai_html)
-    up_next = body.split("Up Next — Week 4", 1)[1]
+    up_next = body.split("Week 4 at a glance", 1)[1]
     assert "AI GOTW CARD" in up_next
     assert "rc-gotw" in up_next
     # Compact mode: no second duel / win bar next to the AI card's own.
@@ -290,9 +292,12 @@ def test_recap_body_gotw_card_absent_without_game(monkeypatch):
 def test_recap_body_closest_game_is_loser_first_heartbreak(monkeypatch):
     body = _build_body(monkeypatch, playoff_slide=None, gotw_slide=None)
     # Week 3 closest game: Team 4 beat Team 3, 100-90 (margin 10).
-    card = body.split("CLOSEST GAME", 1)[1].split("rc-award-foot", 1)[0]
-    assert card.index("Team 3") < card.index("Team 4")
-    assert "Lost to Team 4 by 10.0" in body.split("CLOSEST GAME", 1)[1]
-    # The biggest-win card keeps the winner-first margin framing.
-    biggest = body.split("BIGGEST WIN", 1)[1]
-    assert "margin 40.0" in biggest
+    # Mock glance grammar: winner "def." loser, margin as the note.
+    card = body.split("Closest game", 1)[1].split("Biggest win", 1)[0] \
+        if "Biggest win" in body.split("Closest game", 1)[1] else \
+        body.split("Closest game", 1)[1]
+    assert card.index("Team 4") < card.index("Team 3")
+    assert "Decided by 10.0" in body.split("Closest game", 1)[1]
+    # The biggest-win card leads with the margin as its big number.
+    biggest = body.split("Biggest win", 1)[1]
+    assert "+40.0" in biggest

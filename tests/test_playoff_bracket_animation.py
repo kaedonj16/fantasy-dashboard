@@ -373,15 +373,17 @@ def test_recap_quarterfinal_week_bracket_animates(monkeypatch):
 
 
 def _standings_card_rows(body):
-    seg = body.split("<h3>Standings</h3>")[1].split(
-        "<h3>Power Rankings</h3>")[0]
+    # Mock board markup (2026-12-23): the standings card is the first
+    # recap-rank-card; rows carry st-wl / st-pf-num cells.
+    seg = body.split('<div class="card recap-rank-card rcx-rank-card">')[1]
+    seg = seg.split('<div class="card recap-rank-card rcx-rank-card">')[0]
     rows = {}
     for chunk in seg.split('<div class="st-row')[1:]:
         rid = chunk.split('data-rid="')[1].split('"')[0]
         rows[rid] = {
             "cls": chunk.split('"')[0],
-            "record": chunk.split('<div class="wl">')[1].split("</div>")[0],
-            "pf": chunk.split('<div class="pf">')[1].split("</div>")[0],
+            "record": chunk.split('<div class="st-wl">')[1].split("</div>")[0],
+            "pf": chunk.split('<span class="st-pf-num">')[1].split("</span>")[0],
         }
     return rows
 

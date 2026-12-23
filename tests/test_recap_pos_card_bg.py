@@ -27,22 +27,30 @@ def _read(*parts):
 
 
 def _pos_col_rule():
-    src = _read("dashboard_services", "pages", "recap_page.py")
-    match = re.search(r"\.rc-pos-col \{\{([^}]+)\}\}", src)
-    assert match, "could not find the .rc-pos-col rule in recap_page.py"
+    # Mock board rebuild (2026-12-23): the position tiles sit inside
+    # the single Top 3 card, so the rule lives in dashboard.css scoped
+    # to that card.
+    css = _read("static", "dashboard.css")
+    match = re.search(r"\.rcx-top3 \.rc-pos-col \{([^}]+)\}", css)
+    assert match, "could not find the .rcx-top3 .rc-pos-col rule in dashboard.css"
     return match.group(1)
 
 
-def test_pos_col_cards_carry_their_own_card_background():
+def test_pos_tiles_sit_on_the_parent_card_background():
+    # The tiles do not paint their own card background (the approved
+    # mock's tiles read as hairline-framed panels on the single Top 3
+    # card's surface); the protection this pin exists for is unchanged
+    # in effect: the Top 3 wrapper is a real .card, which paints
+    # var(--card) itself, so the tiles can never fall back to the
+    # body background the way they did before PR #2831's fix.
+    src = _read("dashboard_services", "pages", "recap_page.py")
+    assert 'class="card rcx-card rcx-top3"' in src
     rule = _pos_col_rule()
-    assert re.search(r"background:\s*var\(--card\)", rule), (
-        ".rc-pos-col must paint its own card background; it used to borrow "
-        "the white body background that PR #2831's body:has(.home-hero) "
-        "scoping withdrew"
-    )
+    assert "background" not in rule
 
 
-def test_pos_col_rule_keeps_its_card_frame():
+def test_pos_col_rule_keeps_its_hairline_frame():
+    # Parity pass 2 (2026-12-23): the mock's tiles are full hairline
+    # panels (border on all sides), not border-top sections.
     rule = _pos_col_rule()
     assert "border:1px solid var(--border)" in rule
-    assert "border-radius:10px" in rule

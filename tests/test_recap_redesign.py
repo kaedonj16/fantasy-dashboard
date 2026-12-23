@@ -151,16 +151,18 @@ def test_regular_week_keeps_header_scoreboard_and_gains_context(monkeypatch):
     assert "Weekly Wrapped" in body
     assert "recap-history-link" in body
     assert 'id="recapShareBtn"' in body
-    # Scoreboard and glance awards stay in a regular week.
+    # Scoreboard and glance cards stay in a regular week.
     assert "recap-scoreboard-section" in body
-    assert "HIGH SCORER" in body
+    assert "High score" in body
     # Luck check: single-week all-play against the actual result.
     assert "Luck check" in body
     assert "against the whole league" in body
     # Last 3 Form rail card on the latest week.
     assert "Last 3 Form" in body
-    # Standings rows carry PA next to PF.
-    assert " PA</div>" in body
+    # Standings carries separate PF and PA columns.
+    assert '<span class="rcx-th-r">PF</span>' in body
+    assert '<span class="rcx-th-r rcx-th-pa">PA</span>' in body
+    assert "st-pa-num" in body
 
 
 def test_hero_is_the_only_header_and_carries_the_stat_strip(monkeypatch):
@@ -209,16 +211,16 @@ def test_playoff_week_bracket_fronts_page_and_scoreboard_is_gone(monkeypatch):
     # Bracket is the front of the page; the scoreboard section is gone.
     assert "recap-playoff-bracket" in body
     assert "recap-scoreboard-section" not in body
-    assert body.index("Playoff Bracket") < body.index("Standings &amp; Power Rankings")
-    # Glance award cards are dropped in a verified playoff week.
-    assert "HIGH SCORER" not in body
-    assert "LOW SCORER" not in body
+    assert body.index("recap-playoff-bracket") < body.index("Final Standings")
+    # Glance cards are dropped in a verified playoff week.
+    assert "High score" not in body
+    assert "Low score" not in body
     # Status pills: Alpha and Bravo had byes, Foxtrot and Echo are out.
     assert 'rc-status rc-status--bye' in body
     assert 'rc-status rc-status--out' in body
     # The standings card carries the Playoff line too, and the frozen
     # final-regular-season label from the #3908 behavior stays.
-    standings_seg = body.split("<h3>Standings</h3>")[1].split("</section>")[0]
+    standings_seg = body.split("Final standings &middot; seeds locked")[1].split("Power Rankings")[0]
     assert "pp-cut" in standings_seg
     assert "Final standings" in body
 
@@ -246,7 +248,7 @@ def test_waiver_impact_line_credits_the_adding_team(monkeypatch):
                           "completed_weeks": [], "incomplete": {}}):
         with app_module.app.test_request_context("/"):
             body = recap_page.build_recap_body(ctx, selected_week=13)
-    assert "Waiver add" in body
+    assert 'rc-act-kind--waiver">Add<' in body
     assert "Started &middot; scored 21.5" in body
 
 
