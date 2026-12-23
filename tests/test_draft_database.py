@@ -1391,3 +1391,78 @@ def test_grade_summary_non_startup_ignores_values():
                             values_by_player=vals)
     assert "basis" not in s["at_draft"]
     assert "team_grades" not in s["at_draft"]
+# ── Startup horizon split (Batch 5B) ────────────────────────────────────
+
+def test_grade_summary_startup_horizon_split_fields():
+    from utils.draft_grade import dr_grade_letter
+    picks, adp, pos, vals, ppg = _startup_composite_fixture()
+    s = build_grade_summary(picks, adp, pos, num_teams=4,
+                            draft_type="startup", ppg_by_player=ppg,
+                            values_by_player=vals)
+    ad = s["at_draft"]
+    assert ad["basis"] == "startup_composite"
+    for t in ad["team_grades"]:
+        # Compete IS the headline composite: same number, and the
+        # headline letter is still the letter of that number.
+        assert t["compete"] == t["score"]
+        assert t["grade"] == dr_grade_letter(t["compete"])
+        # Outlook is additive and on the same 0-100 scale.
+        assert "outlook" in t
+        assert 0.0 <= t["outlook"] <= 100.0
+    bd = ad["best_draft"]
+    assert bd["compete"] == ad["team_grades"][0]["compete"]
+    assert bd["outlook"] == ad["team_grades"][0]["outlook"]
+    assert bd["grade"] == ad["team_grades"][0]["grade"]
+    assert bd["score"] == bd["compete"]
+
+
+def test_grade_summary_startup_horizon_absent_on_letter_average():
+    picks, adp, pos, vals, ppg = _startup_composite_fixture()
+    s = build_grade_summary(picks, adp, pos, num_teams=4,
+                            draft_type="startup", ppg_by_player=ppg)
+    bd = s["at_draft"]["best_draft"]
+    assert bd["basis"] == "letter_average"
+    # No composite, no horizon split: never invent sub-scores.
+    assert "compete" not in bd
+    assert "outlook" not in bd
+
+
+def _rebuild_shaped_fixture():
+    """2-team startup. Roster Y drafted the high-value young core
+    (values 1.3x) whose players barely score yet (PPG near zero next
+    to value); roster V drafted a mid-value win-now core (0.85x) with
+    full PPG. Y's Starters term is the weak leg; its Value and
+    Construction are strong."""
+    cycle = ["QB", "RB", "RB", "WR", "WR", "WR", "TE", "RB", "WR", "QB",
+             "RB", "WR"]
+    picks, adp, pos, vals, ppg = [], {}, {}, {}, {}
+    pn = 0
+    for rnd in range(12):
+        for rid in ("Y", "V"):
+            pn += 1
+            pid = "t%sp%d" % (rid, rnd)
+            picks.append({"player_id": pid, "pick_no": pn,
+                          "round": rnd + 1, "roster_id": rid,
+                          "team": "Team %s" % rid})
+            adp[pid] = float(pn)
+            pos[pid] = cycle[rnd]
+            base = max(50.0, 3200.0 - pn * 55.0)
+            if rid == "Y":
+                vals[pid] = base * 1.3
+                ppg[pid] = base / 2200.0
+            else:
+                vals[pid] = base * 0.85
+                ppg[pid] = base / 200.0
+    return picks, adp, pos, vals, ppg
+
+
+def test_horizon_split_rebuild_reads_higher_on_outlook():
+    picks, adp, pos, vals, ppg = _rebuild_shaped_fixture()
+    s = build_grade_summary(picks, adp, pos, num_teams=2,
+                            draft_type="startup", ppg_by_player=ppg,
+                            values_by_player=vals)
+    tg = {t["roster_id"]: t for t in s["at_draft"]["team_grades"]}
+    young = tg["Y"]
+    # The whole point of 5B: the rebuild's headline stays the plain
+    # composite, but its Outlook (no Starters term) reads higher.
+    assert young["outlook"] > young["compete"]

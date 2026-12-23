@@ -205,3 +205,69 @@ def test_kdef_timing_parity():
         assert (js is None) == (py is None)
         if js is not None:
             assert int(js) == int(py), (c["draftType"], js, py)
+
+
+# --- Batch 5B: Outlook split parity (47/0/53) ---------------------------
+
+def test_outlook_split_parity():
+    # The Outlook re-read (Value + Construction renormalized 35/40 ->
+    # 47/53, Starters excluded) must agree across the mirror: JS via
+    # options.splitOverride, Python via the weight kwargs.
+    cases = []
+    for c in _build_cases():
+        oc = dict(c)
+        oc["options"] = dict(c.get("options") or {})
+        oc["options"]["splitOverride"] = [47, 0, 53]
+        cases.append(oc)
+    js_out = _js_totals(cases)
+    mismatches = []
+    for c, js in zip(cases, js_out):
+        opt = c.get("options") or {}
+        py = dr_team_grade_score(
+            c["picks"], slots=c["slots"], targets=c["targets"],
+            num_teams=c["numTeams"], draft_type=c["draftType"],
+            league_ppg_list=c["leaguePpg"], league_val_list=c["leagueVal"],
+            league_players=c["leaguePlayers"],
+            league_teams=opt.get("leagueTeams"),
+            peer_starter_ppg=opt.get("peerStarterPpg"),
+            peer_starter_val=opt.get("peerStarterVal"),
+            peer_value_ps=opt.get("peerValuePs"),
+            value_weight=47, starter_weight=0, balance_weight=53,
+        )
+        if (js is None) != (py is None):
+            mismatches.append((js, py))
+        elif js is not None and int(js) != int(py):
+            mismatches.append((js, py))
+    assert not mismatches, (
+        f"{len(mismatches)} outlook mismatches, first: {mismatches[0]}")
+
+
+def test_team_grade_outlook_helper_matches_override():
+    # BRTeamGrade.teamGradeOutlook (what the Draft Room calls) must be
+    # exactly teamGradeComposite with the Outlook split override.
+    case = _build_cases()[0]
+    case["options"] = dict(case.get("options") or {})
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+        json.dump([case], f)
+        cases_path = f.name
+    driver = (
+        "const tg = require(%s);\n"
+        "const cases = require(%s);\n"
+        "const c = cases[0];\n"
+        "const args = [c.picks, c.slots, c.targets, c.numTeams, c.draftType,"
+        " c.leaguePpg, c.leagueVal, c.leaguePlayers, c.options || {}];\n"
+        "const a = tg.teamGradeOutlook.apply(null, args);\n"
+        "const o = Object.assign({}, c.options || {}, {splitOverride: [47, 0, 53]});\n"
+        "const b = tg.teamGradeComposite(c.picks, c.slots, c.targets,"
+        " c.numTeams, c.draftType, c.leaguePpg, c.leagueVal, c.leaguePlayers, o);\n"
+        "process.stdout.write(JSON.stringify([a && a.total, b && b.total]));\n"
+        % (json.dumps(str(TEAM_JS)), json.dumps(cases_path))
+    )
+    try:
+        res = subprocess.run(["node", "-e", driver], capture_output=True,
+                             text=True, timeout=30)
+    finally:
+        Path(cases_path).unlink(missing_ok=True)
+    assert res.returncode == 0, res.stderr
+    via_helper, via_override = json.loads(res.stdout)
+    assert via_helper == via_override

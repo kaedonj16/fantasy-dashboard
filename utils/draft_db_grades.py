@@ -142,11 +142,18 @@ ROOKIE_PERF_NOTE = "Performance grades land after Week 18."
 #: recorded per draft. Rebuilds on read carry no dynasty values, so a
 #: rebuilt startup summary honestly reports the letter-average basis
 #: until the crawler regrades it with values loaded.
+#: Version 7 adds the Batch 5B horizon split on the startup composite
+#: basis: each composite team grade (and ``best_draft``) also carries
+#: ``compete`` (the standard composite, unchanged) and ``outlook``
+#: (Value + Construction renormalized 35/40 -> 47/53, Starters
+#: excluded; see ``OUTLOOK_SPLIT``). The headline letter and score do
+#: not change. Letter-average drafts carry neither field: without
+#: values there is no composite to re-read.
 #: Readers that serve grades off the persisted summary (the Draft
 #: Database board) treat any other version as stale and rebuild it
 #: with ``rebuild_summary_from_persisted`` rather than serving the
 #: old model's verdicts.
-GRADE_SUMMARY_VERSION = 6
+GRADE_SUMMARY_VERSION = 7
 
 #: Coverage reason codes (Batch 2B). Every pick in a grade summary
 #: carries exactly one of these in its per-pick ``coverage`` field.
@@ -394,6 +401,15 @@ _STARTUP_TARGETS_SF = {"QB": 3, "RB": 5, "WR": 5, "TE": 2}
 #: draft falls back to the letter average (basis recorded either way).
 STARTUP_COMPOSITE_MIN_VALUE_COVERAGE = 0.5
 
+#: Batch 5B horizon split (startup composite only). Outlook re-scores
+#: the same picks with the Value and Construction caps renormalized
+#: (the shipped startup 35/40 split becomes 47/53) and the Starters cap
+#: at zero, so a deliberate rebuild is not graded down for a light
+#: first-year lineup. Compete is the standard composite, unchanged.
+#: The JS mirror is ``BRTeamGrade.teamGradeOutlook`` in
+#: static/draft_grade_team.js (pinned by tests/test_team_grade_parity.py).
+OUTLOOK_SPLIT = (47, 0, 53)
+
 
 def _pool_replacement(sorted_desc: List[float], rank: int) -> Optional[float]:
     """Value at 1-based replacement ``rank`` in a desc-sorted pool
@@ -533,13 +549,27 @@ def startup_composite_team_grades(
             league_teams=league_teams, sf=bool(is_superflex))
         if raw is None:
             continue
-        out.append({
+        # Batch 5B: the same rows re-scored on the Outlook split
+        # (Value + Construction only). Additive: the headline grade
+        # and score above stay the standard composite.
+        outlook_raw = dr_team_grade_score(
+            t["rows"], slots=slots, targets=targets,
+            num_teams=int(num_teams or 12), draft_type="startup",
+            league_ppg_list=league_ppg_list, league_val_list=league_val_list,
+            league_teams=league_teams, sf=bool(is_superflex),
+            value_weight=OUTLOOK_SPLIT[0], starter_weight=OUTLOOK_SPLIT[1],
+            balance_weight=OUTLOOK_SPLIT[2])
+        entry = {
             "roster_id": t["roster_id"],
             "team": t["team"],
             "grade": dr_grade_letter(raw),
             "score": round(float(raw), 1),
+            "compete": round(float(raw), 1),
             "graded_picks": len(t["rows"]),
-        })
+        }
+        if outlook_raw is not None:
+            entry["outlook"] = round(float(outlook_raw), 1)
+        out.append(entry)
     if len(out) < 2:
         return []
     out.sort(key=lambda t: (-t["score"], -t["graded_picks"], t["team"] or ""))
@@ -714,7 +744,10 @@ def build_grade_summary(picks: List[dict], adp_map: Dict[str, float],
                 "graded_picks": top["graded_picks"],
                 "score": top["score"],
                 "basis": basis,
+                "compete": top["compete"],
             }
+            if top.get("outlook") is not None:
+                best_draft["outlook"] = top["outlook"]
         elif best_draft is not None:
             best_draft = {**best_draft, "basis": basis}
         at_draft_extra = {"basis": basis}
