@@ -297,12 +297,22 @@ def seat_flex_starts(positions_out: Dict[str, list],
         int(reqs.get("SUPER_FLEX") or 0) + int(reqs.get("SFLEX") or 0)
         + qwt_slots)
 
+    def _sf_seat_score(p):
+        # Superflex-seat comparison value: a QB row may carry an
+        # ``sf_score`` (his projection re-anchored cross-position
+        # value, see superflex_qb_cross_position_value); every other
+        # row, and QBs without one, seat on their start score.
+        v = p.get("sf_score")
+        if v is not None:
+            return v or 0
+        return p.get("_score") or 0
+
     def _pool(positions):
         return sorted(
             (p for pos in positions_out for p in positions_out[pos]
              if not p.get("start") and not p.get("on_bye")
              and pos in positions),
-            key=lambda x: x.get("_score") or 0, reverse=True)
+            key=_sf_seat_score, reverse=True)
 
     if flex_slots:
         all_flex = sorted(
@@ -476,6 +486,7 @@ def projection_upgrades(
     max_swaps: int = 2,
     injury_status: Optional[Dict[str, str]] = None,
     locked_pids: Optional[Set[str]] = None,
+    superflex_proj_map: Optional[Dict[str, float]] = None,
 ) -> List[dict]:
     """Same-position bench-for-starter swaps that raise projected points.
 
@@ -530,7 +541,9 @@ def projection_upgrades(
     if not pids or not proj_map or not roster_positions or not starter_set:
         return []
 
-    opt_set, _opt_pts = compute_optimal_lineup(proj_map, pos_map, roster_positions, pids)
+    opt_set, _opt_pts = compute_optimal_lineup(
+        proj_map, pos_map, roster_positions, pids,
+        superflex_proj_map=superflex_proj_map)
     if not opt_set:
         return []
 
@@ -806,6 +819,91 @@ def starting_slots(roster_positions: Iterable) -> list[str]:
             if (s := canonicalize_slot(raw)) and s not in BENCH_SLOT_NAMES]
 
 
+# ── Superflex QB cross-position leg (2026-12-23) ──────────────────────
+# Start score is a WITHIN-position rating: each position's score is built
+# with position-specific legs (QB form scale 5.5 vs 4.0 elsewhere, QB
+# matchup band +/-5% vs +/-2%, QB usage dropped entirely), and the
+# Weeks 6-12 tier audit (2026-12-03) found it tracks actual points far
+# worse at QB (score/points correlation .22) than at RB (.44), WR (.42)
+# or TE (.38). Comparing a QB's raw start score directly against an
+# RB/WR/TE's for the one cross-position seat a Superflex league adds --
+# the SUPER_FLEX / OP / QB-WR-TE slot -- therefore manufactures calls
+# neither scale earned: a QB projected 15.3 whose score was discounted
+# to ~11 by the QB legs lost that seat to an RB projected 13.2 scoring
+# ~13.4, i.e. the solver benched the higher-projected QB for a lower-
+# projected RB in a format whose whole point is starting a second QB.
+#
+# The leg re-anchors a QB's CROSS-POSITION value to his projection --
+# the one cross-position currency (points are points) -- while keeping
+# a bounded slice of his score's own signal: the score's deviation
+# from projection is clamped to +/-QB_SUPERFLEX_SCORE_BAND. Within-QB
+# decisions (the dedicated QB slot, QB vs QB) keep the full score;
+# RB/WR/TE values are untouched (their scores backtest comparably);
+# 1QB leagues never see the leg at all. A weak QB still loses the seat
+# to an elite RB/WR: a QB projected ~8 re-anchors to at most ~8.4,
+# nowhere near an 18-point flex option. There is no always-start-a-QB
+# rule here -- the QB wins exactly when his (band-clamped) projection
+# says he out-scores the field for that seat.
+QB_SUPERFLEX_SCORE_BAND = 0.05
+
+
+def superflex_qb_cross_position_value(score, proj) -> float:
+    """A QB's value when compared cross-position for a Superflex seat:
+    ``proj`` scaled by the start score's ratio to projection, clamped
+    to +/-QB_SUPERFLEX_SCORE_BAND. Falls back to the raw score when
+    either input is unusable or the projection is not positive (a
+    zero line means no game this week; form must not resurrect it,
+    the same rule compute_start_score's base blend follows)."""
+    try:
+        s = float(score)
+        p = float(proj)
+    except (TypeError, ValueError):
+        try:
+            return float(score or 0.0)
+        except (TypeError, ValueError):
+            return 0.0
+    if p <= 0 or s <= 0:
+        return s
+    ratio = min(1.0 + QB_SUPERFLEX_SCORE_BAND,
+                max(1.0 - QB_SUPERFLEX_SCORE_BAND, s / p))
+    return round(p * ratio, 4)
+
+
+def superflex_solver_scores(score_map, pos_map, roster_positions, proj_map):
+    """Return the solver value map for a start-score solve, with the
+    Superflex QB leg applied when the lineup actually starts a
+    Superflex seat (``is_superflex_lineup`` over the slots being
+    solved, so a pinned Superflex slot in a partial solve is left
+    alone). Any other lineup -- and any solve without a projection
+    map -- returns the input map unchanged, so projection-only and
+    historical-actuals solvers are byte-identical to before."""
+    if not proj_map or not score_map:
+        return score_map
+    try:
+        if not is_superflex_lineup(roster_positions):
+            return score_map
+    except Exception:
+        return score_map
+    proj_by_pid = {}
+    for k, v in proj_map.items():
+        if v is not None:
+            try:
+                proj_by_pid[_pid(k)] = float(v)
+            except (TypeError, ValueError):
+                continue
+    if not proj_by_pid:
+        return score_map
+    out = dict(score_map)
+    for pid, pos in (pos_map or {}).items():
+        pid = _pid(pid)
+        if canonicalize_slot(pos) != "QB":
+            continue
+        if pid in out and pid in proj_by_pid:
+            out[pid] = superflex_qb_cross_position_value(
+                out[pid], proj_by_pid[pid])
+    return out
+
+
 def assign_optimal_lineup(
     pts_map: Mapping,
     player_positions: Mapping,
@@ -813,6 +911,7 @@ def assign_optimal_lineup(
     all_pids: Iterable,
     *,
     prefer_starters: Iterable = (),
+    superflex_proj_map: Mapping = None,
 ) -> dict:
     """Return the exact maximum-weight legal slot assignment.
 
@@ -835,6 +934,14 @@ def assign_optimal_lineup(
                 pass
     pids = list(dict.fromkeys(_pid(p) for p in all_pids if _pid(p) not in {"", "0"}))
     pids = [p for p in pids if p in scores and positions.get(p)]
+    if superflex_proj_map:
+        # Start-score solves opt in with their projection map: QB
+        # values are re-anchored for the Superflex cross-position
+        # comparison (see superflex_solver_scores). Callers solving
+        # on projections or actual points never pass it and are
+        # unchanged.
+        scores = superflex_solver_scores(
+            scores, positions, roster_positions, superflex_proj_map)
 
     # Key by occupied *slots*, not used players.  Fantasy rosters can contain
     # 25-40 players but generally have <= 12 starter slots, so this bounds the
@@ -945,7 +1052,7 @@ def assign_fixed_lineup(starters: Iterable, player_positions: Mapping,
 
 
 def analyze_lineup(pts_map, player_positions, roster_positions, all_pids, starters,
-                   official_total=None) -> dict:
+                   official_total=None, *, superflex_proj_map=None) -> dict:
     """Build comparable actual/optimal totals and reconciled grouped changes."""
     pids = list(dict.fromkeys(_pid(p) for p in all_pids if _pid(p) not in {"", "0"}))
     scores = {_pid(k): (None if v is None else float(v)) for k, v in pts_map.items()}
@@ -964,7 +1071,8 @@ def analyze_lineup(pts_map, player_positions, roster_positions, all_pids, starte
         return result
     actual = round(sum(scores[p] for p in actual_ids), 2)
     optimal = assign_optimal_lineup(scores, player_positions, roster_positions, pids,
-                                    prefer_starters=actual_ids)
+                                    prefer_starters=actual_ids,
+                                    superflex_proj_map=superflex_proj_map)
     if not optimal["complete"]:
         details = [f"{slot}: no eligible rostered {slot.lower()}" for slot in optimal["unfilled_slots"]]
         return {**result, "complete": False, "reason": "incomplete required lineup",
@@ -1021,9 +1129,11 @@ def analyze_team_week(matchup_rows, roster_id, players_map, roster_positions, *,
     return out
 
 
-def compute_optimal_lineup(pts_map, player_positions, roster_positions, all_pids):
+def compute_optimal_lineup(pts_map, player_positions, roster_positions, all_pids,
+                           *, superflex_proj_map=None):
     """Backward-compatible ``(starter_set, total)`` API."""
-    out = assign_optimal_lineup(pts_map, player_positions, roster_positions, all_pids)
+    out = assign_optimal_lineup(pts_map, player_positions, roster_positions, all_pids,
+                                superflex_proj_map=superflex_proj_map)
     return out["starters"], out["total"]
 
 

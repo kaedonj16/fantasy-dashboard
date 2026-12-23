@@ -1062,7 +1062,8 @@ def _roster_start_sit(bundle, entities, pack, tools, entry_for, raw_proj):
         from utils.lineup_slots import canonicalize_slot, slot_eligible_positions
         from utils.lineups import assign_fixed_lineup, assign_optimal_lineup
         optimal = assign_optimal_lineup(solver_map, pos_map, roster_positions,
-                                        list(solver_map), prefer_starters=starters)
+                                        list(solver_map), prefer_starters=starters,
+                                        superflex_proj_map=proj_map if score_map else None)
         actual = assign_fixed_lineup(starters, pos_map, roster_positions) or []
         tools.append("utils.lineups.assign_optimal_lineup")
     except Exception:

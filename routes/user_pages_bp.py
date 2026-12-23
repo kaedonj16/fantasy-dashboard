@@ -1651,6 +1651,7 @@ def _scan_actions_league(state, lg):
                     max_swaps=2,
                     injury_status=inj_map_swap,
                     locked_pids=locked_pids,
+                    superflex_proj_map=proj_map if _score_driven else None,
                 )
                 for _sw in swaps[:2]:
                     _in = str(_sw.get("in") or "")
