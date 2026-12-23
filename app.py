@@ -20268,6 +20268,8 @@ def api_dashboard_section():
     all-time awards card, cache-only with a background fill kick.
     section=hero: the hero strip re-rendered for the resolved viewer
     (the generic body's hero is league-generic by construction).
+    section=risers: the viewer's Usage movers card (his own roster's
+    usage risers/fallers; the generic body carries only a mount).
     section=actions serves through _dashboard_actions_html_cached:
     its compute is a full pass, so repeat fills are cache hits.
 
@@ -20285,7 +20287,7 @@ def api_dashboard_section():
         season = 0
     resp = None
     _sections = ("injury", "matchup", "actions", "awards", "gm", "review",
-                 "hero")
+                 "hero", "risers")
     if section not in _sections or not league_id or not season:
         resp = jsonify({"ready": False, "error": "bad params"})
         resp.status_code = 400
@@ -20318,12 +20320,14 @@ def api_dashboard_section():
                 dashboard_hero_section_html,
                 dashboard_matchup_preview_html,
                 dashboard_season_review_html,
+                dashboard_usage_movers_section_html,
             )
             _renderers = {
                 "matchup": dashboard_matchup_preview_html,
                 "gm": dashboard_gm_card_html,
                 "review": dashboard_season_review_html,
                 "hero": dashboard_hero_section_html,
+                "risers": dashboard_usage_movers_section_html,
             }
             if section in ("matchup", "actions"):
                 ensure_weekly_bits(ctx)

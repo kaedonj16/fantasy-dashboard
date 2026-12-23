@@ -1700,6 +1700,28 @@ def dashboard_hero_section_html(ctx: dict) -> str:
         div_records=div_records)["strip_html"]
 
 
+def dashboard_usage_movers_section_html(ctx: dict) -> str:
+    """The viewer's Usage movers card for /api/dashboard-section.
+
+    The card renders the viewer's own rostered players only, so the
+    generic (per-league cached) body cannot carry it: it rides as an
+    invisible mount and this renders the card from the cache-only
+    ctx's per-request viewer stamp. Returns "" when no viewer is
+    resolved or nobody on the roster qualifies -- the client then
+    removes the mount. The anchor id is stamped here exactly as the
+    inline path stamps it in build_dashboard_body, so the "Risers"
+    jump chip lands on the filled card.
+    """
+    from app import _render_usage_movers  # noqa: E402  (lazy)
+
+    viewer = ctx.get("viewer") or {}
+    card = _render_usage_movers(ctx, viewer.get("viewer_roster_id")) or ""
+    if card:
+        card = card.replace(
+            "<section", '<section id="dash-sec-risers"', 1)
+    return card
+
+
 def _dashboard_hero(ctx, *, mp_state, last_final_week, div_info,
                     owner_to_rid, div_records):
     """Hero strip for the dashboard: stat cards + team identity.
@@ -2231,6 +2253,13 @@ def build_dashboard_body(ctx: dict, defer_injury: bool = False,
         # The season review is the viewer's own card; the generic body
         # carries an invisible mount the section API fills per viewer.
         season_review_html = _DASH_REVIEW_MOUNT_HTML
+    if generic:
+        # The Usage movers card is likewise the viewer's own roster
+        # only: the inline render above always saw the stripped
+        # (empty) viewer and returned "", so the generic body carries
+        # the risers mount and the section API fills the card per
+        # viewer (dashboard_usage_movers_section_html).
+        usage_movers_html = _DASH_RISERS_MOUNT_HTML
 
     # Tour / empty leagues can hand over a columnless or empty frame. Bind
     # finalized_df on every path -- awards still consume it below. Match
@@ -3106,6 +3135,11 @@ _DASH_AWARDS_PENDING_HTML = (
 # needs no chrome of its own.
 _DASH_GM_MOUNT_HTML = '<div data-dash-section="gm"></div>'
 _DASH_REVIEW_MOUNT_HTML = '<div data-dash-section="review"></div>'
+# The risers mount carries the card's anchor id (like the matchup /
+# awards mounts carry theirs) so the "Risers" jump chip's target
+# exists from first paint; the filled card carries the same id.
+_DASH_RISERS_MOUNT_HTML = (
+    '<div data-dash-section="risers" id="dash-sec-risers"></div>')
 
 
 def _dash_generic_fill_script(platform, season, league_id) -> str:
@@ -3224,7 +3258,7 @@ def _dash_generic_fill_script(platform, season, league_id) -> str:
     startedAt[section] = 0;
     fill(section, 0);
   }});
-  ['hero', 'matchup', 'actions', 'awards', 'gm', 'review']
+  ['hero', 'matchup', 'actions', 'awards', 'gm', 'review', 'risers']
     .forEach(function(section) {{
       pending[section] = true;
       fill(section, 0);
