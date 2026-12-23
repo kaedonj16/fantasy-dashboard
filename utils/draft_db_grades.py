@@ -82,11 +82,10 @@ from __future__ import annotations
 
 from typing import Dict, List, Optional
 
+from utils.draft import dr_rookie_team_score
 from utils.draft_recap import performance_grade, rank_values
 
 CORE_POSITIONS = ("QB", "RB", "WR", "TE")
-
-_GRADE_VAL = {"A+": 5, "A": 4, "B": 3, "C": 2, "D": 1, "F": 0, "N/A": 2}
 
 ROOKIE_PERF_NOTE = "Performance grades land after Week 18."
 
@@ -99,11 +98,16 @@ ROOKIE_PERF_NOTE = "Performance grades land after Week 18."
 #: applying the performance family to startup drafts (see the module
 #: docstring): a startup's picks are graded on the at-draft/market
 #: family only, never on the season that was in progress when it ran.
+#: Version 4 keeps the v3 model but rescales the at-draft team letter
+#: (``team_grade``, the best_draft grade): the per-pick-mean letter
+#: moved onto the canonical 0-100 letter anchors shared with the
+#: composite scale, so a persisted v3 best_draft letter is on the old
+#: scale and must not be served as if it were the new one.
 #: Readers that serve grades off the persisted summary (the Draft
 #: Database board) treat any other version as stale and rebuild it
 #: with ``rebuild_summary_from_persisted`` rather than serving the
 #: old model's verdicts.
-GRADE_SUMMARY_VERSION = 3
+GRADE_SUMMARY_VERSION = 4
 
 
 def pick_grade(adp_diff: Optional[float], bpa_gap: Optional[int],
@@ -143,22 +147,19 @@ def pick_grade(adp_diff: Optional[float], bpa_gap: Optional[int],
 
 
 def team_grade(pick_letters: List[str]) -> str:
-    """The /api/draft-grades team letter: mean of per-pick letter values."""
-    letters = [g for g in pick_letters if g and g != "N/A"]
-    if not letters:
-        return "N/A"
-    avg = sum(_GRADE_VAL.get(g, 2) for g in letters) / len(letters)
-    if avg >= 4.5:
-        return "A+"
-    if avg >= 3.5:
-        return "A"
-    if avg >= 2.5:
-        return "B"
-    if avg >= 1.5:
-        return "C"
-    if avg >= 0.5:
-        return "D"
-    return "F"
+    """The /api/draft-grades team letter for a pick-by-pick class.
+
+    RESCALED at GRADE_SUMMARY_VERSION 4 (Batch 1B): this used to average
+    coarse letter values (A+ = 5 ... F = 0) and letter on its own .5-step
+    bands -- a second A-F vocabulary that collided with the composite
+    scale (dr_grade_letter), rounded mixed classes up to their best
+    letter, and put 72% of corpus teams in its D/F band (research
+    2026-12-22 report 01 s5.2). It now delegates to the shared
+    dr_team_letter_from_pick_letters: mean of the canonical 0-100
+    letter scores, lettered by dr_grade_letter, so a letter means one
+    thing on every surface."""
+    from utils.draft import dr_team_letter_from_pick_letters
+    return dr_team_letter_from_pick_letters(pick_letters)
 
 
 def _pick_out(p: dict, extra: dict) -> dict:
@@ -249,7 +250,9 @@ def build_grade_summary(picks: List[dict], adp_map: Dict[str, float],
             "grade": team_grade(e["letters"]),
             "avg_adp_diff": round(sum(e["diffs"]) / len(e["diffs"]), 1),
             "graded_picks": len(e["letters"]),
-            "_gv": sum(_GRADE_VAL.get(g, 2) for g in e["letters"]) / len(e["letters"]),
+            # Best-draft ordering rides the same canonical scale the
+            # letter now comes from (mean 0-100 letter score).
+            "_gv": (dr_rookie_team_score(e["letters"]) or 0.0),
         } for e in by_roster.values()]
         teams.sort(key=lambda t: (-t["_gv"], -t["graded_picks"], t["team"] or ""))
         top = dict(teams[0])

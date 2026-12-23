@@ -66,6 +66,13 @@ and the tier decides how loudly it ships.
 
 CHANGELOG = [
     {
+        "date": "2026-12-23",
+        "tag": "update",
+        "title": "Draft grades, one scale",
+        "text": "Team draft grades now use one letter scale everywhere, so a grade means the same thing on the Draft Database, the Teams page and your Draft Recap. Some team grades will shift a step or two, and startup recaps are now labelled startup instead of redraft.",
+        "link": "/draft-database"
+    },
+    {
         "date": "2026-12-22",
         "tag": "update",
         "title": "Weekly Recap, redesigned",

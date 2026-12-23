@@ -291,10 +291,17 @@ def test_payload_rookie_grades_within_class(monkeypatch):
     assert payload["slot_teams"]["1"] == "Team 1"
 
 
-def test_payload_redraft_grades_against_whole_pool(monkeypatch):
+def test_payload_startup_grades_against_whole_pool(monkeypatch):
+    # Batch 1B: Recap no longer flattens startup to "redraft". The
+    # fake league carries no Sleeper settings.type, so a 12-round
+    # draft classifies startup; the grading basis is unchanged
+    # (league-wide finish, exactly what the flattened "redraft" mode
+    # used) -- only the label is honest now.
     appmod = _fake_app(monkeypatch, rounds=12, draft_type="snake")
     payload = appmod._draft_recap_payload("sleeper", "FAKE", 2026)
-    assert payload["status"] == "ok" and payload["mode"] == "redraft"
+    assert payload["status"] == "ok" and payload["mode"] == "startup"
+    assert payload["draft_type"] == "startup"
+    assert payload["draft_label"] == "2026 startup draft"
     by_pid = {r["player_id"]: r for r in payload["picks"]}
     # Same player, redraft basis: whole-pool finish (WR3), not class (WR2).
     assert by_pid["107"]["delta_pick"] == 4 - 3
@@ -303,6 +310,19 @@ def test_payload_redraft_grades_against_whole_pool(monkeypatch):
     # appeared (101/104/108 drafted + 202 undrafted), so he finishes RB5.
     assert by_pid["106"]["finish_ppg"] == 5
     assert by_pid["106"]["delta_pick"] == 3 - 5
+
+
+def test_payload_redraft_league_stays_redraft(monkeypatch):
+    # A Sleeper redraft league (settings.type 0) with a long draft is
+    # a redraft recap under the shared classifier, labelled as such.
+    appmod = _fake_app(monkeypatch, rounds=12, draft_type="snake")
+    league = {"name": "Fake League", "settings": {"type": 0},
+              "scoring_settings": {"rec": 1.0},
+              "roster_positions": ["QB", "RB", "WR", "TE", "FLEX"]}
+    monkeypatch.setattr(appmod, "get_league", lambda *a, **k: league)
+    payload = appmod._draft_recap_payload("sleeper", "FAKE", 2026)
+    assert payload["status"] == "ok" and payload["mode"] == "redraft"
+    assert payload["draft_label"] == "2026 redraft draft"
 
 
 # ── Injury exemption (payload level) ─────────────────────────────────────────

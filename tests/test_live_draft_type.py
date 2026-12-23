@@ -27,6 +27,12 @@ def _patch_league_type(monkeypatch, type_code):
     (12, 1, "redraft"),
     (15, 2, "startup"),    # true dynasty startup
     (15, None, "startup"), # unknown league type -> startup
+    # The 6-9 round band (Batch 1B, shared classifier): follows the
+    # league, never "rookie" -- the endpoint used to call these rookie.
+    (7, 0, "redraft"),
+    (7, 1, "redraft"),
+    (7, 2, "startup"),
+    (9, None, "startup"),
 ])
 def test_live_draft_type(monkeypatch, rounds, type_code, expected):
     _patch_league_type(monkeypatch, type_code)
