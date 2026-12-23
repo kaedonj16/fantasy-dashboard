@@ -38093,7 +38093,13 @@ def _slv_roster_snapshot(ctx: dict, roster_id: str, is_sf: bool) -> list:
             "name": name or spid,
             "pos": meta.get("position") or meta.get("pos") or "",
             "team": meta.get("team") or "",
-            "headshot": _rz_espn_headshot(spid, pidx) or meta.get("espnHeadshot") or "",
+            # The digest renders these in 36px avatar discs, so ship the
+            # ESPN combiner crop at 110 (the small-avatar standard, over
+            # 2x) instead of the raw 600px full PNG (~258 KB -> ~10 KB,
+            # same cquality=100).
+            "headshot": _hires_headshot_url(
+                _rz_espn_headshot(spid, pidx) or meta.get("espnHeadshot") or "", 110
+            ),
             "value": value,
             "injury": injury if inj_active else "",
         })
