@@ -154,8 +154,13 @@ def test_preview_cards_render_mock_panels():
         assert probe in body, probe
     # The public (stored-feed) render carries none of the mock panels:
     # the stored feed has no glance/map data, so nothing is invented.
+    # (Assert on markup: the page <script> legitimately names the map
+    # classes for the Carries/Yards toggle.)
+    import re as _re
     live = build_impact_tracker_body(2026, preview=False)
-    assert "it-card-glance" not in live and "it-card-map" not in live
+    live_markup = _re.sub(r"<script>.*?</script>", "", live, flags=_re.S)
+    assert "it-card-glance" not in live_markup
+    assert "it-card-map" not in live_markup
     assert "Working for him" not in live
 
 

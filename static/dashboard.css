@@ -69923,6 +69923,8 @@ html.br-scroll-locked {
 .it-map-toggle { display: inline-flex; gap: 2px; background: var(--m-surface); border: 1px solid var(--m-line); border-radius: 99px; padding: 2px; }
 .it-map-toggle span { font-size: 11px; font-weight: 800; padding: 3px 9px; border-radius: 99px; color: var(--m-muted); line-height: 1.2; }
 .it-map-toggle span.on { background: var(--m-navy); color: #fff; }
+.it-map-toggle button { font: inherit; font-size: 11px; font-weight: 800; padding: 3px 9px; border: 0; border-radius: 99px; background: none; color: var(--m-muted); line-height: 1.2; cursor: pointer; }
+.it-map-toggle button.on { background: var(--m-navy); color: #fff; }
 .it-map-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 16px; margin-top: 7px; }
 .it-map-block { min-width: 0; }
 .it-map-block-head { font-size: 12.5px; font-weight: 800; color: var(--m-navy); line-height: 1.25; }
