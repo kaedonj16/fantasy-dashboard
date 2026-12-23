@@ -1121,11 +1121,11 @@ def test_fetch_fresh_document_waits_out_a_stale_document():
     src = _freshness_iife()
     fetch = src[src.index("function fetchFreshDocument"):src.index("// Stuck-run watchdog")]
     # Only the stale-document error retries, on a bounded backoff
-    # (up to 3 attempts total), and every wait respects the run's
+    # (up to 6 attempts total), and every wait respects the run's
     # abort signal.
     assert "err.message !== 'stale refreshed document'" in fetch
     assert "signal.aborted" in fetch
-    assert "STALE_RETRY_DELAYS_MS = [1250, 2500]" in fetch
+    assert "STALE_RETRY_DELAYS_MS = [1250, 2500, 4000, 6000, 8000]" in fetch
     assert "attemptWithStaleWait" in fetch
     assert fetch.count("attempt()") >= 2
 
@@ -1160,7 +1160,7 @@ var document = {
 window.matchMedia = function(){ return { matches: true }; };
 var setInterval = function(){ return 0; };
 var realSetTimeout = globalThis.setTimeout;
-// Compress ONLY the stale-wait backoff delays (they total ~3.75s of
+// Compress ONLY the stale-wait backoff delays (they total ~21.75s of
 // real time) and the 900ms success hide, so the bounded attempts run
 // in milliseconds. Every other app timer keeps its real delay -- in
 // particular the 90s stuck-run watchdog must NOT fire mid-test.
@@ -1202,9 +1202,9 @@ function wait(ms){ return new Promise(function(resolve){ realSetTimeout(resolve,
     if (overlay.style.display !== 'none') process.exit(8);
   } else {
     // Every document stale: the loop is BOUNDED (1 initial attempt +
-    // 2 backoff retries = 3 fetches), then the run fails honestly
+    // 5 backoff retries = 6 fetches), then the run fails honestly
     // (failure card stays up, busy cleared) instead of waiting forever.
-    if (docFetches !== 3) process.exit(5);
+    if (docFetches !== 6) process.exit(5);
     if (sectionCalls !== 0) process.exit(6);
     if (overlay.style.display !== 'flex') process.exit(7);
   }
