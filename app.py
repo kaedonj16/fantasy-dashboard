@@ -4043,7 +4043,8 @@ def _revalidate_league_sections(platform, league_id, season) -> dict:
     return result
 
 
-def get_page_html_from_cache(platform: str, season: int, league_id: str, page: str) -> Optional[str]:
+def get_page_html_from_cache(platform: str, season: int, league_id: str, page: str,
+                             ttl: float = PAGE_HTML_TTL) -> Optional[str]:
     bust = _league_bust_mtime(platform, season, league_id)
     # Fast path: check in-process memory first
     entry = DASHBOARD_CACHE.get(_cache_key(platform, season, league_id))
@@ -4051,7 +4052,7 @@ def get_page_html_from_cache(platform: str, season: int, league_id: str, page: s
         rec = entry.get("page_html", {}).get(page)
         if rec:
             ts, html = rec
-            if time.time() - ts <= PAGE_HTML_TTL and ts >= bust:
+            if time.time() - ts <= ttl and ts >= bust:
                 return html
 
     # Cross-worker fallback: /tmp file - all gunicorn workers share the container fs
@@ -4059,7 +4060,7 @@ def get_page_html_from_cache(platform: str, season: int, league_id: str, page: s
         path = _page_html_tmp_path(platform, season, league_id, page)
         if os.path.exists(path):
             mtime = os.path.getmtime(path)
-            if time.time() - mtime <= PAGE_HTML_TTL and mtime >= bust:
+            if time.time() - mtime <= ttl and mtime >= bust:
                 html = open(path, encoding="utf-8").read()
                 _ck = _cache_key(platform, season, league_id)
                 with _DASHBOARD_CACHE_LOCK:
@@ -14942,12 +14943,31 @@ def build_standings_as_of_week(ctx: dict, week: int, *, include_team_stats: bool
     from utils.standings import median_match_enabled
 
     df_weekly = ctx["df_weekly"]
+    # Memoized on the ctx: one recap body build asks for the same
+    # (week, include_team_stats) cap up to four times (current week,
+    # frozen final table, prior week, frozen baseline), and each repeat
+    # re-ran the finalize_team_stats pass. The memo is keyed to the
+    # identity of the source frames, so a section refresh or the proj
+    # column pass (both replace df_weekly / matchups_by_week objects)
+    # resets it instead of serving a stale cap. The ``_cache`` prefix
+    # keeps it out of the Redis ctx slice (see _league_ctx_redis_slice).
+    _memo = ctx.get("_cache_standings_asof_memo")
+    if not (isinstance(_memo, dict) and _memo.get("df") is df_weekly
+            and _memo.get("mbw") is ctx.get("matchups_by_week")):
+        _memo = {"df": df_weekly, "mbw": ctx.get("matchups_by_week"),
+                 "entries": {}}
+        ctx["_cache_standings_asof_memo"] = _memo
+    _memo_key = (int(week), bool(include_team_stats))
+    if _memo_key in _memo["entries"]:
+        return _memo["entries"][_memo_key]
+
     wk = pd.to_numeric(df_weekly["week"], errors="coerce")
     fin = df_weekly[(df_weekly["finalized"] == True) & (wk <= int(week))].copy()
 
     new_ctx = dict(ctx)
     new_ctx["df_weekly"] = fin
     if not include_team_stats:
+        _memo["entries"][_memo_key] = new_ctx
         return new_ctx
 
     owner_avatar = {}
@@ -14967,6 +14987,7 @@ def build_standings_as_of_week(ctx: dict, week: int, *, include_team_stats: bool
         regular_season_weeks=regular_season_length(_settings),
         median_match=median_match_enabled(_settings),
     )
+    _memo["entries"][_memo_key] = new_ctx
     return new_ctx
 
 
@@ -30302,7 +30323,13 @@ def recap_og_image(platform: str, season: int, league_id: str):
         week = None
 
     try:
-        ctx = get_league_ctx_from_cache(platform, league_id, season)
+        # Cache-only: a social crawler must never trigger a synchronous
+        # 7-28s league build. A cold ctx renders the generic card below
+        # (league name placeholder, no scores, SAMPLE PREVIEW stamp);
+        # the getter's best-effort path warms the ctx in the background,
+        # so later shares get the real card.
+        ctx = get_league_ctx_from_cache(platform, league_id, season,
+                                        allow_build=False)
     except Exception:
         ctx = {}
     league = ctx.get("league") or {}
