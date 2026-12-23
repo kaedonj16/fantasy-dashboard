@@ -5163,6 +5163,21 @@ _LIVE_MATCHUP_MISS_SINCE: dict = {}
 # Keys with the ONE queued retry for a heavy-gate-dropped rebuild already
 # scheduled, so repeated drops cannot stack timers.
 _LIVE_MATCHUP_RETRY_SCHEDULED: set = set()
+# Win probabilities priced by the bundle build itself, per league/week:
+# key -> {(left_rid, right_rid): (state_hash, left_prob_or_None)}. The
+# bundle build (background thread, heavy-gated) prices every matchup
+# once per rebuild and stores the result here; the card and League
+# Scores endpoints then read their prob from this store instead of
+# running a 2,000-sim Monte Carlo per matchup on the request thread.
+# The state hash covers the exact sim inputs (locked points + pending
+# slices), so a rebuild whose score state has not moved reuses the
+# stored prob and runs zero sims. Entries are replaced wholesale by
+# each build for the key and pruned with the bundle cache.
+_LIVE_MATCHUP_WIN_PROBS: dict = {}
+# Sentinel for "the bundle build did not price this pair" -- distinct
+# from a priced prob of None (neither model could price the game),
+# which is a real stored result the endpoints must not re-derive.
+_LIVE_PROB_NOT_PRICED = object()
 
 
 class _LiveMatchupPendingExpired(Exception):
@@ -5242,6 +5257,30 @@ def _site_win_prob_left(left, right, status_by_pid, proj_map, *,
     except Exception:
         logger.debug("[win-prob] site win prob failed", exc_info=True)
         return None
+
+
+def _bundle_priced_win_prob(platform, resolved_league_id, season, week,
+                            left, right):
+    """The bundle build's precomputed LEFT win probability for one pair.
+
+    Returns _LIVE_PROB_NOT_PRICED when the build for this league/week
+    did not price the pair (old bundle, pricing pass failed, pair not
+    in the slate) -- the caller then prices it per request exactly as
+    it did before the pricing pass existed. A stored None is a real
+    result (neither model could price the game) and is returned as-is.
+    """
+    try:
+        key = (str(platform), str(resolved_league_id), int(season), int(week))
+    except (TypeError, ValueError):
+        return _LIVE_PROB_NOT_PRICED
+    priced = _LIVE_MATCHUP_WIN_PROBS.get(key)
+    if not priced:
+        return _LIVE_PROB_NOT_PRICED
+    entry = priced.get((str(left.get("roster_id") or ""),
+                        str(right.get("roster_id") or "")))
+    if entry is None:
+        return _LIVE_PROB_NOT_PRICED
+    return entry[1]
 
 
 def _finalized_fantasy_week(ctx: dict, roster_id: str, requested_week: int,
@@ -5378,6 +5417,141 @@ def _portfolio_week_receipts(platform, resolved_league_id, season, week, ctx,
     }
 
 
+def _price_live_matchups(key, platform, resolved_league_id, season, week, ctx,
+                         matchups, status_by_pid, proj_map):
+    """Price every matchup of a freshly built bundle, on the build thread.
+
+    The card and League Scores endpoints used to each run the 2,000-sim
+    win-prob model per matchup on the request thread: the sim's own
+    line cache absorbed an unchanged slate, but every score change
+    re-simmed the affected games for every viewer's next poll on every
+    worker. Pricing here instead -- once per bundle build, behind the
+    same heavy gate as the build -- means request threads only read
+    the stored prob, and all surfaces quote the number priced from
+    this exact bundle (the scores they display come from it too).
+
+    Inputs mirror the endpoints' own pricing exactly: the same live
+    game-progress lookups (frac/margin from today's NFL scores) and the
+    same raw-file projection backfill, applied to a COPY of the bundle
+    proj_map across the whole slate (each endpoint backfills only its
+    own teams from the same file with the same function, so the priced
+    values are the ones the endpoints would have computed).
+
+    Hash check before the sim loop: each pair's state hash is built
+    from the sim's own input decomposition (locked points + pending
+    slices, the material the line cache keys on, plus full_proj / NFL
+    team which feed the profiles and copula). The sim is seeded from
+    that same state, so an unchanged hash means the stored prob is
+    the exact number a re-run would produce -- reuse it and run zero
+    sims. Only pairs whose state actually moved are re-priced.
+    """
+    import hashlib
+
+    from dashboard_services.matchups import (
+        _line_pending_slices, _proj_value_for_pid,
+        make_frac_lookup, make_margin_lookup,
+    )
+
+    pairs = []
+    for m in matchups or []:
+        _left = m.get("left") or {}
+        _right = m.get("right") or {}
+        if _right.get("roster_id"):
+            pairs.append((_left, _right))
+    if not pairs:
+        _LIVE_MATCHUP_WIN_PROBS[key] = {}
+        return
+
+    # Live game progress, built exactly as both endpoints build it.
+    try:
+        from datetime import date as _date
+
+        from dashboard_services.api import (
+            build_team_game_lookup, get_nfl_scores_for_date,
+        )
+        _scores_body = get_nfl_scores_for_date(
+            _date.today().strftime("%Y%m%d"), timeout=5)
+        _team_game_lookup = (
+            build_team_game_lookup(_scores_body) if _scores_body else {})
+    except Exception:
+        _team_game_lookup = {}
+    frac_lookup = make_frac_lookup(_team_game_lookup)
+    margin_lookup = make_margin_lookup(_team_game_lookup)
+
+    # Raw-file projection backfill on a copy (the bundle's proj_map is
+    # shared with every bundle reader and is never mutated).
+    pricing_proj = proj_map
+    scoring_settings = (ctx or {}).get("raw_scoring_settings") or {}
+    try:
+        from utils.utils import load_week_projection
+        raw_week_map = load_week_projection(int(season), int(week)) or {}
+    except Exception:
+        raw_week_map = {}
+    if raw_week_map:
+        pricing_proj = dict(proj_map)
+        for _left, _right in pairs:
+            for _team in (_left, _right):
+                for _p in ((_team or {}).get("starters") or []):
+                    if not _p:
+                        continue  # empty slot placeholder
+                    _pid = _p.get("pid")
+                    if (_pid is None or str(_pid) in pricing_proj
+                            or _pid in pricing_proj):
+                        continue
+                    _val = _proj_value_for_pid(
+                        pricing_proj, _pid, raw_week_map=raw_week_map,
+                        scoring_settings=scoring_settings,
+                        pos=_p.get("pos") or "",
+                    )
+                    if _val:
+                        pricing_proj[str(_pid)] = _val
+
+    prev = _LIVE_MATCHUP_WIN_PROBS.get(key) or {}
+    priced = {}
+    for _left, _right in pairs:
+        pair_key = (str(_left.get("roster_id") or ""),
+                    str(_right.get("roster_id") or ""))
+        state_hash = None
+        try:
+            l_lock, l_pending = _line_pending_slices(
+                _left, status_by_pid, pricing_proj,
+                frac_lookup, margin_lookup)
+            r_lock, r_pending = _line_pending_slices(
+                _right, status_by_pid, pricing_proj,
+                frac_lookup, margin_lookup)
+
+            def _spec(pending):
+                return tuple(
+                    (str(e["pid"]), round(e["mean"], 2),
+                     round(e["frac"], 3), round(e["full_proj"], 2),
+                     str(e.get("nfl") or ""))
+                    for e in pending)
+
+            state_hash = hashlib.sha1(repr((
+                str(resolved_league_id), int(season), int(week),
+                round(l_lock, 2), round(r_lock, 2),
+                _spec(l_pending), _spec(r_pending),
+            )).encode()).hexdigest()
+        except Exception:
+            state_hash = None
+        old = prev.get(pair_key)
+        if state_hash is not None and old is not None and old[0] == state_hash:
+            priced[pair_key] = old
+            continue
+        prob = _site_win_prob_left(
+            _left, _right, status_by_pid, pricing_proj,
+            frac_lookup=frac_lookup, margin_lookup=margin_lookup,
+            season=season, week=week, league_id=resolved_league_id,
+        )
+        priced[pair_key] = (state_hash, prob)
+    _LIVE_MATCHUP_WIN_PROBS[key] = priced
+    # Bound the store with the bundle cache it shadows.
+    if len(_LIVE_MATCHUP_WIN_PROBS) > 200:
+        for k in [k for k in _LIVE_MATCHUP_WIN_PROBS
+                  if k not in _LIVE_MATCHUP_CACHE]:
+            _LIVE_MATCHUP_WIN_PROBS.pop(k, None)
+
+
 def _compute_live_matchups(key, platform, resolved_league_id, season, week, ctx):
     """Compute the live pieces for one league/week and store them in the cache.
 
@@ -5448,6 +5622,17 @@ def _compute_live_matchups(key, platform, resolved_league_id, season, week, ctx)
             _lk = _LIVE_MATCHUP_LOCKS.get(k)
             if _lk is not None and not _lk.locked():
                 _LIVE_MATCHUP_LOCKS.pop(k, None)
+    # Price the slate once, here on the build thread, so the card and
+    # League Scores request threads never run the win-prob sims (see
+    # _price_live_matchups). Best-effort: a pricing failure leaves the
+    # previous store (or none) in place and the endpoints fall back to
+    # pricing per request, exactly as they did before this pass existed.
+    try:
+        _price_live_matchups(
+            key, platform, resolved_league_id, season, week, ctx,
+            matchups, status_by_pid, proj_map)
+    except Exception:
+        logger.debug("[portfolio] live matchup pricing failed", exc_info=True)
     return result
 
 
@@ -6584,11 +6769,18 @@ def api_portfolio_matchup():
     # matchup's original left team, so convert to your side.
     win_prob = None
     if has_opp:
-        _left_prob = _site_win_prob_left(
-            _pair_left, _pair_right, status_by_pid, proj_map,
-            frac_lookup=_frac_lookup, margin_lookup=_margin_lookup,
-            season=season, week=week, league_id=resolved_league_id,
-        )
+        # Priced once by the bundle build (see _price_live_matchups);
+        # the per-request model run below is only the fallback for a
+        # bundle the build did not price.
+        _left_prob = _bundle_priced_win_prob(
+            platform, resolved_league_id, season, week,
+            _pair_left, _pair_right)
+        if _left_prob is _LIVE_PROB_NOT_PRICED:
+            _left_prob = _site_win_prob_left(
+                _pair_left, _pair_right, status_by_pid, proj_map,
+                frac_lookup=_frac_lookup, margin_lookup=_margin_lookup,
+                season=season, week=week, league_id=resolved_league_id,
+            )
         if _left_prob is not None:
             win_prob = round(
                 (_left_prob if _viewer_is_left else 1.0 - _left_prob)
@@ -6846,11 +7038,18 @@ def api_matchup_league_scores():
             # cards (sim first, analytic fallback, with margin_lookup);
             # this endpoint used to run the analytic model alone, so
             # its list quoted different odds from the carousel above it.
-            _left_prob = _site_win_prob_left(
-                left, right, status_by_pid, proj_map,
-                frac_lookup=_frac_lookup, margin_lookup=_margin_lookup,
-                season=season, week=week, league_id=resolved_league_id,
-            )
+            # The prob itself was priced once by the bundle build (see
+            # _price_live_matchups) from this same bundle; the model run
+            # below is only the fallback for a pair the build did not
+            # price.
+            _left_prob = _bundle_priced_win_prob(
+                platform, resolved_league_id, season, week, left, right)
+            if _left_prob is _LIVE_PROB_NOT_PRICED:
+                _left_prob = _site_win_prob_left(
+                    left, right, status_by_pid, proj_map,
+                    frac_lookup=_frac_lookup, margin_lookup=_margin_lookup,
+                    season=season, week=week, league_id=resolved_league_id,
+                )
             if _left_prob is not None:
                 win_prob = round(_left_prob * 100.0, 1)
         pids = [p.get("pid") for p in (left.get("starters") or []) if p]
