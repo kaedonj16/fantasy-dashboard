@@ -6863,21 +6863,21 @@ function showLoginGate(target, opts) {
     // first version did -- landed the refresh modal on its failure
     // card for a refresh that was actually working. Instead, on the
     // stale error ONLY, keep refetching with the same beforeTs on a
-    // backoff (delays below: up to 6 attempts total); a fresh answer
+    // backoff (delays below: up to 3 attempts total); a fresh answer
     // succeeds the run, any other error throws immediately, and a
     // stale answer on the final attempt throws the stale error so
-    // the run settles as a normal failure. The waits total ~21.75s,
+    // the run settles as a normal failure. The waits total ~3.75s,
     // so when stale answers return quickly (the busy-degrade case)
     // the whole loop fits comfortably under the 90s stuck-run
     // watchdog. Every wait respects the run's abort signal: a
     // cancelled run never retries.
-    var STALE_RETRY_DELAYS_MS = [1250, 2500, 4000, 6000, 8000];
+    var STALE_RETRY_DELAYS_MS = [1250, 2500];
     function abortableWait(ms) {
       return refreshAbortableWait(ms, signal);
     }
     // Freshness-probe wait (auto-revalidate only, opts.probeFreshness):
     // the document loop below spends a full page render on every stale
-    // retry, and its ~22s of waits can still run out before a cold
+    // retry, and its ~4s of waits can still run out before a cold
     // rebuild lands (7-28s, 30-60s live) -- the first-load-after-15-min
     // failure. When the caller opts in, a stale answer instead polls
     // the cheap cache-only /api/league-freshness probe (a bare cache

@@ -24355,6 +24355,15 @@ def _scorezone_collect(platform, league_id, season, week):
 # (expires_ts, etag, collected_at, payload); callers must never mutate the
 # cached payload dict.
 _RZ_COLLECT_CACHE: dict = {}
+# Build-time lite (drive-bar) fingerprint per collect key: a content hash
+# of the collect's games map, computed once in _rz_collect_build. The
+# lite poll variant serves only the games map, so its ETag is derived
+# from this fingerprint (folded with the per-request Director stamp and
+# games_today in _scorezone_fetch) instead of re-serializing and hashing
+# the slice on every 8s poll. Kept in step with _RZ_COLLECT_CACHE by the
+# build's prune; a missing entry just means the poll falls back to
+# hashing the slice itself.
+_RZ_COLLECT_LITE_FP: dict = {}
 # TTL is per-payload, not one number. A collect with a game live gets the
 # short live TTL: on a store hit a rebuild is cheap (plays come from the
 # Postgres play store, and the upstream pieces it still needs -- matchups,
@@ -24471,9 +24480,26 @@ def _rz_collect_build(key, platform, league_id, season, week):
             etag = '"rz-%s"' % hashlib.sha1(fp.encode()).hexdigest()[:32]
         except Exception:
             etag = '"rz-%d"' % int(collected_at)
+        # Lite fingerprint from the same build: the games map is the only
+        # collect-derived field the lite slice carries, so hashing it
+        # here (once per build) covers the slice exactly; the per-request
+        # fields the slice also carries (games_today, Director rows) are
+        # folded in at fetch time in _scorezone_fetch.
+        try:
+            _lite_src = json.dumps(
+                {"games": d.get("games") or {}},
+                sort_keys=True, default=str)
+            lite_fp = hashlib.sha1(_lite_src.encode()).hexdigest()[:32]
+        except Exception:
+            lite_fp = None
         with _RZ_COLLECT_LOCK:
             _RZ_COLLECT_CACHE[key] = (time.time() + _rz_collect_ttl_for(d), etag, collected_at, d)
             _prune_ttl_cache(_RZ_COLLECT_CACHE, _RZ_COLLECT_CACHE_MAX)
+            if lite_fp:
+                _RZ_COLLECT_LITE_FP[key] = lite_fp
+            for _lk in [k for k in _RZ_COLLECT_LITE_FP
+                        if k not in _RZ_COLLECT_CACHE]:
+                _RZ_COLLECT_LITE_FP.pop(_lk, None)
         return d, etag, collected_at
     finally:
         _rz_build_release(_rz_token)
@@ -24970,6 +24996,20 @@ def _scorezone_fetch(platform, league_id, season, week=None, scope="league"):
         g.rz_etag = '"rzv-%s"' % hashlib.sha1(
             ("%s|%s|%s|%s" % (_rz_etag, vrid, _dir_fp, gt)).encode()
         ).hexdigest()[:32]
+        # Lite (drive-bar) etag, derived from the build-time fingerprint
+        # of the collect's games map: the lite slice carries the games
+        # map plus per-request fields, so folding in the Director
+        # fingerprint (its game rows land in the served games map) and
+        # games_today covers the whole lite response -- the same
+        # coverage the old per-poll slice hash had, with no per-poll
+        # serialization. Absent when this collect predates the
+        # fingerprint store; the endpoint then hashes the slice itself.
+        _lite_fp = _RZ_COLLECT_LITE_FP.get(
+            (str(platform), season, str(league_id), week))
+        if _lite_fp:
+            g.rz_lite_etag = '"rzl-%s"' % hashlib.sha1(
+                ("%s|%s|%s" % (_lite_fp, _dir_fp, gt)).encode()
+            ).hexdigest()[:32]
     except Exception:
         pass
     return d
@@ -25445,14 +25485,19 @@ def api_scorezone_data(platform: str, season: int, league_id: str):
         # Lite variant (league scope only): the matchup-board drive bars read
         # only the per-game state, so slice the shared, cached collect down
         # to the games map instead of serializing the full ~1MB body
-        # (play-by-play + player info) on every poll. The lite ETag hashes
-        # the slice itself, so a poll whose game state has not moved answers
-        # 304 even while the underlying play-by-play keeps growing. The
-        # fingerprint excludes the slice's updated_at (the collect time,
-        # which advances on every rebuild): with it included, the hash
-        # changed per rebuild and the 304 never fired across one. The
-        # served body keeps the fresh stamp; only the hash ignores it,
-        # matching the full payload's collect-hash semantics.
+        # (play-by-play + player info) on every poll. The lite ETag is
+        # derived at collect build time from the games map (folded with
+        # the Director stamp and games_today in _scorezone_fetch), so a
+        # poll whose game state has not moved answers 304 even while the
+        # underlying play-by-play keeps growing, with no per-poll
+        # serialization of the slice. The fingerprint excludes the
+        # slice's updated_at (the collect time, which advances on every
+        # rebuild): with it included, the hash changed per rebuild and
+        # the 304 never fired across one. The served body keeps the
+        # fresh stamp; only the hash ignores it, matching the full
+        # payload's collect-hash semantics. When the fetch carried no
+        # derived tag (a collect that predates the fingerprint store),
+        # fall back to hashing the slice here, exactly as before.
         if scope == "league" and request.args.get("lite") == "1":
             data = {
                 "games": data.get("games") or {},
@@ -25464,14 +25509,20 @@ def api_scorezone_data(platform: str, season: int, league_id: str):
                 "games_today": data.get("games_today"),
                 "updated_at": data.get("updated_at"),
             }
+            etag = None
             try:
-                _lite_fp = json.dumps(
-                    {k: v for k, v in data.items() if k != "updated_at"},
-                    sort_keys=True, default=str,
-                )
-                etag = '"rzl-%s"' % hashlib.sha1(_lite_fp.encode()).hexdigest()[:32]
+                etag = g.get("rz_lite_etag") if hasattr(g, "get") else getattr(g, "rz_lite_etag", None)
             except Exception:
                 etag = None
+            if not etag:
+                try:
+                    _lite_fp = json.dumps(
+                        {k: v for k, v in data.items() if k != "updated_at"},
+                        sort_keys=True, default=str,
+                    )
+                    etag = '"rzl-%s"' % hashlib.sha1(_lite_fp.encode()).hexdigest()[:32]
+                except Exception:
+                    etag = None
             if etag and request.headers.get("If-None-Match") == etag:
                 response = app.response_class(status=304)
                 response.headers["ETag"] = etag
