@@ -4172,7 +4172,7 @@ function pmSwitchTab(tab, clickEvent) {
           window.brEmptyState(panel, { icon: 'search', title: 'No game logs', message: 'No game-by-game data is available for this player yet.', compact: true });
           return;
         }
-        panel.innerHTML = _buildStatsHTML(logsByYear, false, (pmTabBar && pmTabBar.dataset.pmPosition) || '', data.season_teams || {}, { ppgRank: (pmTabBar && pmTabBar.dataset.pmPpgRank) || '' });
+        panel.innerHTML = _buildStatsHTML(logsByYear, false, (pmTabBar && pmTabBar.dataset.pmPosition) || '', data.season_teams || {}, { seasonFinishes: data.season_finishes || {} });
       })
       .catch(() => {
         if (panel.isConnected) {
@@ -6828,9 +6828,10 @@ function _buildStatsHTML(game_logs_by_year, skipHeader, positionHint, seasonTeam
   // Per-season headline stats for the merged season summary card (below).
   // Real games only: total is the sum of the season's fantasy points and
   // median / best come from that season's played weeks, exactly as the old
-  // standalone top strip computed them for the latest season. The PPG Rank
-  // is only passed in (opts.ppgRank) for the current season, so past-season
-  // cards render a blank Rank cell instead of a fabricated rank.
+  // standalone top strip computed them for the latest season. Each season's
+  // Finish (total-points positional finish, e.g. WR2) comes from
+  // opts.seasonFinishes, keyed by year; a season with no finish entry
+  // renders a dash instead of a fabricated rank.
   const _seasonHeadline = (realGames, agg) => {
     const _wkPts = realGames.map((g) => _num(g.fantasy_pts)).filter((v) => v != null).sort((a, b) => a - b);
     const median = !_wkPts.length ? null
@@ -6843,8 +6844,19 @@ function _buildStatsHTML(game_logs_by_year, skipHeader, positionHint, seasonTeam
     });
     return { total: agg.pts, ppg: agg.n ? agg.pts / agg.n : null, median, bestPts, bestWeek };
   };
-  const _rankStr = (opts && opts.ppgRank != null && String(opts.ppgRank).trim() !== '')
-    ? String(opts.ppgRank).trim() : '';
+  const _finishes = (opts && opts.seasonFinishes) || {};
+  const _finishStr = (yr) => {
+    const v = _finishes[yr] != null ? _finishes[yr] : _finishes[String(yr)];
+    return (v != null && String(v).trim() !== '') ? String(v).trim() : '';
+  };
+  // Finish cell for the closed-season strip: same .ms markup as
+  // _stripHTML, with data-avg/data-tot both set to the finish so the
+  // Averages/Totals toggle leaves it unchanged.
+  const _finishCell = (yr, proj) => {
+    const f = (!proj && POS) ? _finishStr(yr) : '';
+    const label = f ? _pmEsc(POS + f) : '-';
+    return `<div class="ms"><i>Finish</i><b data-avg="${label}" data-tot="${label}">${label}</b></div>`;
+  };
 
   let statsHTML = '';
   if (game_logs_by_year && Object.keys(game_logs_by_year).length > 0) {
@@ -6943,9 +6955,9 @@ function _buildStatsHTML(game_logs_by_year, skipHeader, positionHint, seasonTeam
       // Merged concise summary card for this season (full-log view only;
       // the summary-only compare strip stays in the season header). Row 1
       // carries the old top strip's headline stats for THIS season; row 2
-      // is the season strip minus its duplicated G / Pts cells. The Rank
-      // pill shows only for the latest season, the one opts.ppgRank
-      // describes; past seasons get a blank Rank cell.
+      // is the season strip minus its duplicated G / Pts cells. The Finish
+      // cell shows THIS season's own total-points finish from
+      // opts.seasonFinishes; seasons without one get a dash.
       let _sumCardHTML = '';
       if (!_summaryOnly) {
         const _hl = _seasonHeadline(realGames, agg);
@@ -6954,14 +6966,15 @@ function _buildStatsHTML(game_logs_by_year, skipHeader, positionHint, seasonTeam
         if (isProjection) {
           _row1 = _cell('Total', '~' + fmtPts(projTotalPts))
             + _cell('PPG', '~' + _r1(projPpg))
-            + _cell('Rank', '-')
+            + _cell('Finish', '-')
             + _cell('Gms', String(projGames))
             + _cell('Median', '-')
             + _cell('Best', '-');
         } else {
-          const _rankCell = (isFirstYear && _rankStr && POS)
-            ? `<div class="gl-sum-cell"><span class="gl-sum-label">Rank</span><span class="gl-sum-rank">${_pmEsc(POS + _rankStr)}</span></div>`
-            : _cell('Rank', '-');
+          const _finStr = _finishStr(year);
+          const _rankCell = (_finStr && POS)
+            ? `<div class="gl-sum-cell"><span class="gl-sum-label">Finish</span><span class="gl-sum-rank">${_pmEsc(POS + _finStr)}</span></div>`
+            : _cell('Finish', '-');
           _row1 = _cell('Total', agg.n ? _r1(_hl.total) : '-')
             + _cell('PPG', _hl.ppg != null ? _r1(_hl.ppg) : '-')
             + _rankCell
@@ -7070,7 +7083,7 @@ function _buildStatsHTML(game_logs_by_year, skipHeader, positionHint, seasonTeam
               ${teamBadge}
               ${isProjection ? '<span class="game-log-proj-badge">Projected</span>' : ''}
             </div>
-            ${_summaryOnly ? `<div class="mini-stats">${_stripHTML(stripItems, stripN)}</div>` : ''}
+            ${_summaryOnly ? `<div class="mini-stats">${_stripHTML(stripItems, stripN)}</div>` : `<div class="mini-stats">${_finishCell(year, isProjection)}${_stripHTML(stripItems, stripN)}</div>`}
           </div>${_summaryOnly ? '' : `
           <div class="game-log-year-content${isFirstYear ? ' expanded' : ''}" id="year-${year}">
             ${_sumCardHTML}

@@ -543,6 +543,103 @@ def test_renderer_stamps_glc_column_classes():
     assert "glc-date" in td_classes[0] and "glc-pts" in td_classes[2]
 
 
+# ── Closed-season strip + per-season Finish ─────────────────────────────
+
+WR_GAMES_2026 = [
+    {"week": 1, "date": "20260910", "opponent": "BUF", "fantasy_pts": 25.0,
+     "stats": _zero_stats(rec=8, rec_tgt=10, rec_yd=120, rec_td=1),
+     "adv": {"snap_pct": 90}},
+]
+
+WR_GAMES_2025 = [
+    {"week": 1, "date": "20250907", "opponent": "SF", "fantasy_pts": 20.0,
+     "stats": _zero_stats(rec=7, rec_tgt=9, rec_yd=100, rec_td=1),
+     "adv": {"snap_pct": 80}},
+    {"week": 2, "date": "20250914", "opponent": "@PIT", "fantasy_pts": 10.0,
+     "stats": _zero_stats(rec=5, rec_tgt=6, rec_yd=60),
+     "adv": {"snap_pct": 75}},
+]
+
+
+def _render_finish():
+    driver = """
+global.window = global;
+global.localStorage = { _s: {}, getItem: function (k) { return k in this._s ? this._s[k] : null; },
+  setItem: function (k, v) { this._s[k] = String(v); } };
+global.document = { addEventListener: function () {}, querySelectorAll: function () { return []; } };
+global.requestAnimationFrame = function () { return 0; };
+global.fmtPts = function (v) { return (Math.round(v * 10) / 10).toFixed(1); };
+global._pmEsc = function (s) { return String(s == null ? '' : s); };
+""" + _gamelog_slice() + """
+const LOGS = { "2026": %s, "2025": %s };
+const out = {};
+out.withFinish = _buildStatsHTML(LOGS, false, 'WR', {},
+  { seasonFinishes: { "2026": 1, "2025": 2 } });
+out.noFinish = _buildStatsHTML(LOGS, false, 'WR', {}, {});
+process.stdout.write(JSON.stringify(out));
+""" % (json.dumps(WR_GAMES_2026), json.dumps(WR_GAMES_2025))
+    res = subprocess.run(["node", "-e", driver], capture_output=True,
+                         text=True, timeout=30)
+    assert res.returncode == 0, res.stderr
+    return json.loads(res.stdout)
+
+
+def _header_strips(html):
+    # Plain header strips only; the expanded summary card's averages row
+    # carries the extra gl-sum-avgs class and is not a header strip.
+    return re.findall(r'<div class="mini-stats">(.*?)</div>\s*</div>', html, re.S)
+
+
+@pytestmark_node
+def test_closed_season_header_strip_with_finish():
+    html = _render_finish()["withFinish"]
+    strips = _header_strips(html)
+    assert len(strips) == 2  # one per season header, newest first
+    closed = strips[1]  # 2025 renders closed (not the first year)
+    # Finish is the first cell, total-points finish for THAT season, and
+    # its avg/tot pair is identical so the toggle never flips it.
+    assert '<i>Finish</i><b data-avg="WR2" data-tot="WR2">WR2</b>' in closed
+    # Strip cells carry both modes for the Averages/Totals toggle:
+    # 2025 Pts is 15.0 per game, 30.0 total.
+    assert 'data-avg="15.0" data-tot="30.0"' in closed
+    # The expanded first season's header carries its own finish too
+    # (hidden by CSS while open; see the CSS contract test below).
+    assert '<i>Finish</i><b data-avg="WR1" data-tot="WR1">WR1</b>' in strips[0]
+
+
+@pytestmark_node
+def test_summary_card_finish_per_season():
+    html = _render_finish()["withFinish"]
+    cards = re.findall(r'<div class="gl-sum-card">(.*?)</div>\s*<div class="table-wrap">',
+                       html, re.S)
+    assert len(cards) == 2
+    assert '<span class="gl-sum-label">Finish</span>' in cards[0]
+    assert "WR1" in cards[0]  # 2026's own finish, expanded first season
+    assert "WR2" in cards[1]  # 2025's own finish, not the latest season's
+    assert '<span class="gl-sum-label">Rank</span>' not in html
+
+
+@pytestmark_node
+def test_finish_dash_when_no_finish_known():
+    html = _render_finish()["noFinish"]
+    strips = _header_strips(html)
+    assert '<i>Finish</i><b data-avg="-" data-tot="-">-</b>' in strips[1]
+    assert '<span class="gl-sum-label">Finish</span><span class="gl-sum-val">-</span>' in html
+
+
+def test_strip_hidden_while_expanded_css():
+    rule = re.search(
+        r"\.game-log-year-header:has\(\+ \.game-log-year-content\.expanded\)"
+        r" \.mini-stats \{([^}]+)\}", CSS_SRC)
+    assert rule and "display: none" in rule.group(1)
+
+
+def test_callers_pass_season_finishes():
+    assert "seasonFinishes: data.season_finishes || {}" in PM_SRC
+    appjs = (ROOT / "static" / "app.js").read_text()
+    assert "seasonFinishes: data.season_finishes || {}" in appjs
+
+
 @pytestmark_node
 def test_renderer_stamps_colgroup_percentages():
     # The colgroup leads the table: two frozen cols, then one col per

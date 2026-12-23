@@ -33022,6 +33022,7 @@ function _cmpLoadGameLogs(pid, position, containerId) {
         // The compare modal and the standalone /compare page both show the
         // full game-by-game logs so the two surfaces align.
         summaryOnly: false,
+        seasonFinishes: data.season_finishes || {},
       });
     })
     .catch(() => {
