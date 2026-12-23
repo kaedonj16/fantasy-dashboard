@@ -103,6 +103,8 @@
     --z-chrome: 9999;
     --ease-glide: cubic-bezier(.32, .72, 0, 1);
     --ease-soft: cubic-bezier(.22, 1, .36, 1);
+    --dot-alert: #E24B4A;
+    --dock-bottom: 0px;
     --dock-safe-bottom: 0px;
 }
 
@@ -127,11 +129,16 @@
     --shadow-lg: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 16px 36px rgba(0, 0, 0, 0.55);
     --card-bg: var(--card);
     --surface: var(--card);
+    --dot-alert: #FF6B69;
 }
 
 @media (max-width: 768px) {
     :root {
-        --dock-safe-bottom: calc(56px + env(safe-area-inset-bottom));
+        /* Same dock math as dashboard.css: the floating dock sits 20px off
+           the screen bottom on notch phones (34px safe-area inset - 14px),
+           with a 6px floor; clearance = 64px bar + offset + 2px. */
+        --dock-bottom: max(6px, calc(env(safe-area-inset-bottom) - 14px));
+        --dock-safe-bottom: calc(64px + var(--dock-bottom) + 2px);
     }
 }
 
@@ -919,22 +926,67 @@ table, .standings-table {
     display: none;
 }
 
+/* Mobile top-bar search / notifications shortcuts: hidden on desktop (the
+   full search input and changelog bell live in the utility bar there); the
+   max-width:768px block below re-shows them as 38px icon buttons. */
+.br-top-search,
+.br-top-notif {
+    display: none;
+}
+
+/* Unread-count badge (copied from dashboard.css): the guest bell buttons
+   render .count-badge spans, and the lite packs carried no base rule. */
+.count-badge {
+    position: absolute;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 16px;
+    min-width: 16px;
+    padding: 0 5px;
+    box-sizing: border-box;
+    border-radius: var(--radius-pill);
+    background: var(--dot-alert);
+    border: 2px solid var(--card);
+    color: #fff;
+    font-family: inherit;
+    font-size: 10px;
+    font-weight: 800;
+    line-height: 1;
+    text-align: center;
+    pointer-events: none;
+    z-index: 2;
+}
+
+.count-badge[hidden] {
+    display: none;
+}
+
 @media (max-width: 768px) {
     .has-tabbar { padding-bottom: var(--dock-safe-bottom); }
 
+    /* Floating dock: same geometry/treatment as the signed-in dock in
+       dashboard.css (parity pinned by tests/test_guest_lite_dock_parity.py).
+       Keep the two copies in sync. */
     .br-tabbar {
         display: flex;
         position: fixed;
-        left: 0;
-        right: 0;
-        bottom: 0;
+        left: max(16px, env(safe-area-inset-left));
+        right: max(16px, env(safe-area-inset-right));
+        bottom: var(--dock-bottom);
         z-index: var(--z-chrome);
         background: var(--bg);
-        border-top: 1px solid var(--border);
-        padding-bottom: env(safe-area-inset-bottom);
-        padding-left: env(safe-area-inset-left);
-        padding-right: env(safe-area-inset-right);
-        box-shadow: 0 -1px 0 rgba(0, 0, 0, .04);
+        background: color-mix(in srgb, var(--bg) 92%, transparent);
+        -webkit-backdrop-filter: blur(14px) saturate(1.5);
+        backdrop-filter: blur(14px) saturate(1.5);
+        border: 1px solid var(--border);
+        border-color: rgba(18, 45, 75, .10);
+        border-radius: 20px;
+        box-shadow: 0 16px 40px rgba(18, 45, 75, .18);
+    }
+
+    :root[data-theme="dark"] .br-tabbar {
+        border-color: var(--border);
     }
 
     .br-tabbar-item {
@@ -945,13 +997,13 @@ table, .standings-table {
         flex-direction: column;
         align-items: center;
         justify-content: center;
-        gap: 3px;
-        height: 56px;
+        gap: 4px;
+        height: 64px;
         text-decoration: none;
         color: var(--text-muted);
-        font-size: var(--fs-micro);
+        font-size: 11px;
         font-weight: 600;
-        letter-spacing: .01em;
+        letter-spacing: .03em;
         -webkit-tap-highlight-color: transparent;
         background: none;
         border: 0;
@@ -959,14 +1011,39 @@ table, .standings-table {
         padding: 0;
         font-family: inherit;
         cursor: pointer;
+        transition: color .12s ease, opacity .12s ease;
+    }
+
+    .br-tabbar-item .nav-svg-icon {
+        display: block;
+        transition: color .12s ease;
+    }
+
+    .br-tabbar-item > *:not(.alert-dot) {
+        position: relative;
+        z-index: 1;
+    }
+
+    .br-tabbar-item .alert-dot {
+        top: 8px;
+        right: auto;
+        left: 50%;
+        margin-left: 8px;
+        z-index: 1;
     }
 
     .br-tabbar-item.active {
-        color: var(--accent);
+        /* The gliding pill is the active signal; the icon/label stay a strong
+           neutral instead of recoloring (one signal, not two). */
+        color: var(--text);
     }
 
     .br-tabbar-item.active .br-tabbar-lbl {
         font-weight: 700;
+    }
+
+    .br-tabbar-item:active {
+        opacity: .6;
     }
 
     .br-tabbar-lbl {
@@ -982,11 +1059,11 @@ table, .standings-table {
         left: 0;
         z-index: 0;
         top: 0;
-        bottom: env(safe-area-inset-bottom);
-        transition: transform .38s var(--ease-soft);
+        bottom: 0;
         width: calc(100% / var(--n, 5));
         transform: translateX(calc(var(--i, 0) * 100%));
-        padding: 6px 10px;
+        transition: transform .38s var(--ease-soft);
+        padding: 6px;
         box-sizing: border-box;
         pointer-events: none;
     }
@@ -1000,14 +1077,13 @@ table, .standings-table {
         display: block;
         width: 100%;
         height: 100%;
-        border-radius: 16px;
+        border-radius: 14px;
         background: var(--accent-soft);
         background: color-mix(in srgb, var(--text) 10%, transparent);
-        box-shadow: inset 0 -2px 0 var(--accent);
     }
 
     .br-more-tab.active {
-        color: var(--accent);
+        color: var(--text);
     }
 
     .top-nav.br-mnav .nav-center,
@@ -1030,6 +1106,64 @@ table, .standings-table {
 
     .top-nav.br-mnav .site-logo {
         width: 92px;
+    }
+
+    .top-nav.br-mnav .nav-left {
+        padding-right: 100px;
+    }
+
+    /* Mobile top-bar shortcuts: plain icon buttons pinned top-right, copied
+       from dashboard.css so the guest header matches signed-in pages. */
+    .top-nav.br-mnav .br-top-search,
+    .top-nav.br-mnav .br-top-notif {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        position: absolute;
+        top: 50%;
+        transform: translateY(-50%);
+        width: 38px;
+        height: 38px;
+        border: 0;
+        border-radius: 0;
+        background: transparent;
+        color: var(--text);
+        cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+    }
+
+    .top-nav.br-mnav .br-top-search {
+        right: 12px;
+    }
+
+    .top-nav.br-mnav .br-top-notif {
+        right: 58px;
+    }
+
+    .top-nav.br-mnav .br-top-search:active,
+    .top-nav.br-mnav .br-top-notif:active {
+        transform: translateY(-50%) scale(.94);
+    }
+
+    .top-nav.br-mnav .br-top-notif-dot {
+        position: absolute;
+        top: 5px;
+        right: 5px;
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--dot-alert);
+        border: 2px solid var(--card);
+        pointer-events: none;
+    }
+
+    .top-nav.br-mnav .br-top-notif .count-badge {
+        top: 1px;
+        right: 1px;
+    }
+
+    .top-nav.br-mnav .br-top-notif-dot[hidden] {
+        display: none;
     }
 
     .br-sheet-scrim {
