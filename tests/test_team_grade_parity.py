@@ -132,3 +132,76 @@ def test_team_grade_composites_match():
         elif js is not None and int(js) != int(py):
             mismatches.append((js, py))
     assert not mismatches, f"{len(mismatches)} composite mismatches, first: {mismatches[0]}"
+
+
+# --- Batch 6B: redraft K/DEF timing deduction (parity + behavior) ---
+
+def _kdef_picks(early_k=0, early_def=0, late_kdef=True):
+    # 12-team, 16-round redraft-shaped roster. Core picks spread over
+    # rounds 1-14; K/DEF picks placed early (round 5) or late (round 15).
+    picks = []
+    core = ["QB", "RB", "RB", "WR", "WR", "WR", "TE", "RB", "WR", "TE",
+            "QB", "RB", "WR", "RB"]
+    for i, pos in enumerate(core):
+        picks.append({"id": f"c{i}", "pos": pos, "ps": 70, "pn": i * 12 + 1,
+                      "val": 4000.0, "ppg": 12.0})
+    n = 0
+    for _ in range(early_k):
+        picks.append({"id": f"ek{n}", "pos": "K", "ps": None, "pn": 4 * 12 + 1,
+                      "val": 0.0, "ppg": None}); n += 1
+    for _ in range(early_def):
+        picks.append({"id": f"ed{n}", "pos": "DEF", "ps": None, "pn": 4 * 12 + 2,
+                      "val": 0.0, "ppg": None}); n += 1
+    if late_kdef:
+        picks.append({"id": "lk", "pos": "K", "ps": None, "pn": 14 * 12 + 1,
+                      "val": 0.0, "ppg": None})
+        picks.append({"id": "ld", "pos": "DEF", "ps": None, "pn": 15 * 12 + 1,
+                      "val": 0.0, "ppg": None})
+    return picks
+
+
+def _score(picks, draft_type="redraft", **kw):
+    return dr_team_grade_score(
+        picks, slots=SLOTS_1QB, targets=TARGETS, num_teams=12,
+        draft_type=draft_type, league_ppg_list=[12.0] * 20,
+        league_val_list=[4000.0] * 20, league_players=None, **kw)
+
+
+def test_kdef_timing_deduction_behavior():
+    base = _score(_kdef_picks(), kdef_timing_points=0.0)
+    one = _score(_kdef_picks(early_k=1))
+    two = _score(_kdef_picks(early_k=1, early_def=1))
+    three = _score(_kdef_picks(early_k=2, early_def=1))
+    assert base - one == 1.0
+    assert base - two == 2.0
+    assert base - three == 2.0  # capped at 2 points
+    # Late K/DEF (final two rounds) is free.
+    assert _score(_kdef_picks()) == base
+    # Startup is inert.
+    assert (_score(_kdef_picks(early_k=1), draft_type="startup")
+            == _score(_kdef_picks(early_k=1), draft_type="startup",
+                      kdef_timing_points=0.0))
+    # A K/DEF pick with no pick number cannot be timed: no deduction.
+    picks = _kdef_picks()
+    picks.append({"id": "nk", "pos": "K", "ps": None, "pn": None,
+                  "val": 0.0, "ppg": None})
+    assert _score(picks) == base
+
+
+def test_kdef_timing_parity():
+    cases = []
+    for ek, ed in [(0, 0), (1, 0), (0, 1), (1, 1), (2, 1)]:
+        for dt in ("redraft", "startup"):
+            cases.append({
+                "picks": _kdef_picks(early_k=ek, early_def=ed),
+                "slots": SLOTS_1QB, "targets": TARGETS, "numTeams": 12,
+                "draftType": dt, "leaguePpg": [12.0] * 20,
+                "leagueVal": [4000.0] * 20, "leaguePlayers": None,
+                "options": {},
+            })
+    js_out = _js_totals(cases)
+    for c, js in zip(cases, js_out):
+        py = _score(c["picks"], draft_type=c["draftType"])
+        assert (js is None) == (py is None)
+        if js is not None:
+            assert int(js) == int(py), (c["draftType"], js, py)
