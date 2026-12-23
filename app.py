@@ -20349,20 +20349,29 @@ def page_dashboard(platform: str, season: int, league_id: str):
     # thread: the warm probe kicks a background warm and the load falls
     # through to the polling skeleton until the generic body lands.
     cached_body = get_page_html_from_cache(platform, season, league_id, "dashboard")
+    probe = None
     if cached_body:
-        # Page-cache hit: no body build at all. The viewer probe still
-        # runs (cache-only) so the shell stamps this league's viewer id
-        # instead of whatever league the session visited last.
+        # Page-cache hit candidate: no body build at all. The viewer
+        # probe runs (cache-only) so the shell stamps this league's
+        # viewer id instead of whatever league the session visited
+        # last. The body cache is shared across workers while the ctx
+        # cache is per-worker, so the cached body is served ONLY on a
+        # probe hit: on a probe miss the viewer is unresolved in this
+        # worker and render_page would stamp whatever roster id the
+        # session last held (another league's team, or none -- the
+        # guest-equivalent league-leaders view). A miss falls through
+        # to the cold flow below, which resolves the viewer once the
+        # ctx lands.
         probe = get_league_ctx_from_cache(
             platform, league_id, season, allow_build=False)
-        if probe:
-            try:
-                get_viewer_session_for_league(
-                    probe.get("users") or [], probe.get("rosters") or [],
-                    platform, league_id, season)
-            except Exception:
-                logger.debug("[dashboard] viewer resolve on cache hit failed",
-                             exc_info=True)
+    if cached_body and probe:
+        try:
+            get_viewer_session_for_league(
+                probe.get("users") or [], probe.get("rosters") or [],
+                platform, league_id, season)
+        except Exception:
+            logger.debug("[dashboard] viewer resolve on cache hit failed",
+                         exc_info=True)
         _dash_body_ms = 0
         _dash_tr = time.monotonic()
         _dash_resp = render_page("BR Fantasy Dashboard", league_id, "dashboard", cached_body, platform, season)
