@@ -146,7 +146,7 @@ def model_value_cache_version(*args, **kwargs):
 # true cache miss renders a hydratable shell.
 
 _PORTFOLIO_SWR_GAME_DAY_TTL_S = 15 * 60
-_PORTFOLIO_SWR_TTL_S = 60 * 60
+_PORTFOLIO_SWR_TTL_S = 30 * 60
 
 _refresh_pool = None
 _refresh_pool_lock = threading.Lock()
@@ -936,7 +936,7 @@ def page_portfolio():
 
     # Stale-while-revalidate: serve each league's card from the Postgres
     # portfolio summary cache -- 15 minutes fresh on game days (scores move
-    # fast), 1 hour otherwise. A stale full card still renders (marked stale)
+    # fast), 30 minutes otherwise. A stale full card still renders (marked stale)
     # and kicks a bounded background refresh; only a miss renders a hydratable
     # shell, so the page never blocks on summary computation and a TTL expiry
     # never blanks the whole portfolio at once.
@@ -1273,6 +1273,800 @@ def build_watchlist_page_body() -> str:
     """
 
 
+class _ActionsScanState:
+    """Mutable state shared by one actions-scan pass (or a single-league
+    fragment scan): the request-scope inputs every league scan reads,
+    plus the accumulators the per-league body writes. Extracted from
+    api_portfolio_actions so the SAME per-league scan can run for one
+    league the moment its portfolio card settles (see
+    _kick_actions_fragment_scan) instead of only inside a full pass."""
+
+    def __init__(self, *, account_id, viewer_user_id, season, week,
+                 in_season, week_games, teams_playing, nfl_players,
+                 model_value_table, waiver_base_min, actions_key,
+                 actions, board_meta, board_value_cache):
+        self.account_id = account_id
+        self.viewer_user_id = viewer_user_id
+        self.season = season
+        self.week = week
+        self.in_season = in_season
+        self.week_games = week_games
+        self.teams_playing = teams_playing
+        self.nfl_players = nfl_players
+        self.model_value_table = model_value_table
+        self.waiver_base_min = waiver_base_min
+        self.actions_key = actions_key
+        self.actions = actions
+        self.board_meta = board_meta
+        self.board_value_cache = board_value_cache
+        self.scan_scanned = 0
+        self.scan_skipped_cold = 0
+        self.scan_skipped_no_roster = 0
+        self.shared_proj_map = None
+        self.shared_proj_tried = False
+        self.league_times: list = []
+        self.frag_hits = 0
+
+
+def _scan_actions_league(state, lg):
+    """Scan ONE league for the Front Office board: lineup issues, bench
+    swaps, injury stash/drop, the waiver add, roster-slot and calendar
+    nudges, plus the board group header meta. Appends to state.actions /
+    state.board_meta and leaves a per-league fragment when the league
+    counted as scanned. This is the per-league body of the full pass in
+    api_portfolio_actions, extracted verbatim (2026-12-22) so a settled
+    card can kick it for its own league while the context is warm."""
+    from utils.cross_league_actions import (
+        calendar_action,
+        injury_stash_action,
+        lineup_actions_from_issues,
+        make_action,
+        roster_slot_action,
+        select_waiver_add,
+        waiver_pickup_action,
+    )
+    from utils.lineup_issues import find_lineup_issues, projection_upgrades
+    from utils.scorezone_user import match_viewer_roster
+
+    account_id = state.account_id
+    viewer_user_id = state.viewer_user_id
+    season = state.season
+    week = state.week
+    in_season = state.in_season
+    week_games = state.week_games
+    teams_playing = state.teams_playing
+    nfl_players = state.nfl_players
+    model_value_table = state.model_value_table
+    _waiver_base_min = state.waiver_base_min
+    _actions_key = state.actions_key
+    actions = state.actions
+    board_meta = state.board_meta
+    _board_value_cache = state.board_value_cache
+    _league_times = state.league_times
+    _lg_t0 = time.monotonic()
+    lid = str(lg.get("league_id") or "")
+    plat = str(lg.get("platform") or "sleeper").lower()
+    lg_season = int(lg.get("season") or season)
+    if not lid:
+        return
+    _frag_key = None
+    _frag_actions_start = len(actions)
+    _scanned_before = state.scan_scanned
+    if _actions_key is not None:
+        _frag_key = (_actions_key, plat, lid, lg_season)
+        _frag = _get_action_fragment(_frag_key)
+        if _frag is not None:
+            state.frag_hits += 1
+            # A recent pass already scanned this league; reuse its
+            # fragment rather than rescanning a context the cache
+            # carousel may have evicted since (see _ACTIONS_FRAGMENTS).
+            actions.extend(copy.deepcopy(_frag["actions"]))
+            if _frag.get("board_meta") is not None:
+                board_meta[f"{plat}|{lid}"] = copy.deepcopy(
+                    _frag["board_meta"])
+            state.scan_scanned += 1
+            return
+    try:
+        lctx = get_league_ctx_from_cache(plat, lid, lg_season, allow_build=False) or {}
+    except Exception:
+        state.scan_skipped_cold += 1
+        return
+    if not lctx:
+        # Cold cache: a background warm was kicked. Skip this league for now so
+        # the digest returns promptly instead of blocking on a cold build (the
+        # old behavior serially built every league, taking 100s+ on a miss).
+        state.scan_skipped_cold += 1
+        return
+    rosters = lctx.get("rosters") or []
+    league_obj = lctx.get("league") or {}
+    league_name = league_obj.get("name") or lg.get("name") or lid
+    viewer_roster = None
+    if account_id:
+        try:
+            from dashboard_services.accounts import resolve_account_viewer_for_league
+            av = resolve_account_viewer_for_league(
+                account_id, plat, lid, lg_season,
+                lctx.get("users") or [], rosters,
+            )
+            rid = str((av or {}).get("viewer_roster_id") or "")
+            if rid:
+                viewer_roster = next(
+                    (r for r in rosters if str(r.get("roster_id") or "") == rid), None
+                )
+        except Exception:
+            viewer_roster = None
+    if viewer_roster is None:
+        try:
+            viewer_roster = match_viewer_roster(
+                rosters,
+                team_id=lg.get("team_id"),
+                owner_id=sleeper_owner_id_for_account(
+                    account_id, viewer_user_id, plat,
+                ),
+            )
+        except Exception:
+            # One league's identity data must not abort the whole
+            # scan (it previously escaped as a 500 and leaked the
+            # single-flight mark): count it unresolved, move on.
+            logger.debug("[portfolio-actions] roster match failed",
+                         exc_info=True)
+            viewer_roster = None
+    if not viewer_roster:
+        state.scan_skipped_no_roster += 1
+        return
+    # Roster matched: the scans below actually run for this league.
+    # Mid-scan sub-scan failures are best-effort and do not un-count it.
+    state.scan_scanned += 1
+    # Board group header meta (v25): record line, cache-only playoff
+    # odds, posture. Best-effort; the header degrades to the name.
+    try:
+        from dashboard_services import portfolio_board as _pb_meta
+        _vs = viewer_roster.get("settings") or {}
+        _mw = int(_vs.get("wins") or 0)
+        _ml = int(_vs.get("losses") or 0)
+        _mt = int(_vs.get("ties") or 0)
+        _ranked = sorted(
+            rosters,
+            key=lambda r: (
+                -int((r.get("settings") or {}).get("wins") or 0),
+                -float((r.get("settings") or {}).get("fpts") or 0),
+            ),
+        )
+        _rk = next(
+            (i + 1 for i, r in enumerate(_ranked)
+             if str(r.get("roster_id")) == str(viewer_roster.get("roster_id"))),
+            None,
+        )
+        _odds = _pb_meta.odds_for_ctx(lctx, plat, viewer_roster.get("roster_id"))
+        # Same Teams-parity window posture the league cards carry, so
+        # a board group header can never disagree with its card.
+        from dashboard_services.ai.context_builders import (
+            ctx_scoring_type as _ctx_scoring_type,
+            league_format_value_lookup as _lg_value_lookup,
+        )
+        _win = _pb_meta.window_posture_for(
+            lctx, rosters,
+            _lg_value_lookup(lctx, _cache=_board_value_cache),
+            viewer_roster.get("roster_id"), odds_pct=_odds.get("pct"))
+        if _win:
+            _posture = (_win["label"], _win["cls"])
+        else:
+            _posture = _pb_meta.posture_for(
+                _odds.get("pct"), _mw, _ml,
+                is_redraft=_ctx_scoring_type(lctx) == "redraft")
+        # Playoff mode: the header posture runs on alive
+        # status + title odds, same as the league cards.
+        _pstate = _pb_meta.playoff_state_for_ctx(
+            lctx, plat, viewer_roster.get("roster_id"))
+        if _pstate.get("playoffs_started"):
+            _pposture = _pb_meta.playoff_posture_for(
+                alive=_pstate.get("alive"),
+                title_pct=_pstate.get("title_pct"))
+            if _pposture:
+                _posture = _pposture
+        _rec = f"{_mw}-{_ml}" + (f"-{_mt}" if _mt else "")
+        if _rk:
+            _suf = ("th" if 10 <= _rk % 100 <= 20 else
+                    {1: "st", 2: "nd", 3: "rd"}.get(_rk % 10, "th"))
+            _rec += f" · {_rk}{_suf} of {len(rosters)}"
+        _bmeta = {
+            "league_name": league_name,
+            "record_line": _rec,
+            "odds_pct": _odds.get("pct"),
+            "odds_delta": _odds.get("delta"),
+            "posture": _posture[0],
+            "roster_id": str(viewer_roster.get("roster_id") or ""),
+            # Structured record facts beside the formatted
+            # record line, so the deep dive's Brief can rank
+            # leagues (flagship / deep end) without parsing
+            # display text back apart.
+            "wins": _mw,
+            "losses": _ml,
+            "ties": _mt,
+            "rank": _rk,
+            "team_count": len(rosters),
+            "playoffs_started": bool(_pstate.get("playoffs_started")),
+            "playoff_alive": _pstate.get("alive"),
+            "title_odds_pct": _pstate.get("title_pct"),
+        }
+        # Free riders from data already in hand in this loop:
+        # the viewer's points for (the standing sort above
+        # already reads fpts off every roster's settings) and
+        # the league's calendar weeks (the calendar nudge
+        # below reads the same settings). No new fetches.
+        try:
+            _pf = float(_vs.get("fpts"))
+            _bmeta["points_for"] = _pf
+        except (TypeError, ValueError):
+            pass
+        _bset = (league_obj.get("settings")
+                 or lctx.get("league_settings") or {})
+        for _skey, _mkey in (
+                ("trade_deadline", "trade_deadline_week"),
+                ("playoff_week_start", "playoff_week_start")):
+            try:
+                _sv = int(_bset.get(_skey) or 0)
+            except (TypeError, ValueError):
+                _sv = 0
+            if 1 <= _sv <= 18:
+                _bmeta[_mkey] = _sv
+        board_meta[f"{plat}|{lid}"] = _bmeta
+    except Exception:
+        logger.debug("[portfolio-actions] board meta failed", exc_info=True)
+    starters = [str(p) for p in (viewer_roster.get("starters") or [])]
+    if starters and nfl_players:
+        info = {}
+        for pid in starters:
+            pl = nfl_players.get(pid) or {}
+            info[pid] = {
+                "name": pl.get("full_name") or pl.get("last_name") or "",
+                "team": pl.get("team") or "",
+                "injury_status": pl.get("injury_status") or "",
+            }
+        try:
+            issues = find_lineup_issues(
+                starters, info, teams_playing or None)
+            actions.extend(lineup_actions_from_issues(
+                issues, platform=plat, season=lg_season,
+                league_id=lid, league_name=league_name,
+            ))
+        except Exception:
+            logger.debug("[portfolio-actions] lineup scan failed",
+                         exc_info=True)
+    # Bench-swap parity (Part C): the Start-X-over-Y alerts the
+    # league dashboard Next Steps produces, on the same math:
+    # the solver runs on the blended start score (the pool from
+    # start_score_pool_scores under this league's own scoring
+    # settings, exactly as Next Steps / Start/Sit / Autopilot /
+    # Lineup Lab rank it) with the score path's 0.5 min_gain.
+    # Raw projections are only the fail-open fallback when the
+    # pool cannot score anyone (min_gain 2.0, projection copy).
+    # Max 2 per league, locked players excluded from both sides.
+    # Best-effort like every other sub-scan.
+    if in_season and starters:
+        try:
+            proj_map = {}
+            pbw = lctx.get("proj_by_week") or {}
+            wk_proj = {}
+            if isinstance(pbw, dict):
+                wk_proj = pbw.get(week) or pbw.get(str(week)) or {}
+            if isinstance(wk_proj, dict):
+                proj_map = {
+                    str(k): v for k, v in (wk_proj.get("projections") or {}).items()
+                }
+            if not proj_map:
+                if not state.shared_proj_tried:
+                    state.shared_proj_tried = True
+                    try:
+                        _bpw = build_projections_by_week(season, week, None) or {}
+                        _wk = {}
+                        if isinstance(_bpw, dict):
+                            _wk = _bpw.get(week) or _bpw.get(str(week)) or {}
+                        if isinstance(_wk, dict):
+                            state.shared_proj_map = {
+                                str(k): v
+                                for k, v in (_wk.get("projections") or {}).items()
+                            } or None
+                    except Exception:
+                        state.shared_proj_map = None
+                proj_map = dict(state.shared_proj_map or {})
+            if proj_map:
+                from utils.lineups import locked_teams_from_games
+                _reserve = {str(p) for p in (viewer_roster.get("reserve") or []) if p}
+                _taxi = {str(p) for p in (viewer_roster.get("taxi") or []) if p}
+                eligible = [
+                    str(p) for p in (viewer_roster.get("players") or [])
+                    if str(p) not in _reserve and str(p) not in _taxi
+                ]
+                _pidx = lctx.get("players_index") or {}
+                pos_map = {}
+                name_map = {}
+                inj_map_swap = {}
+                for _pid in eligible:
+                    _pl = nfl_players.get(_pid) or {}
+                    _meta = _pidx.get(_pid) or {}
+                    pos_map[_pid] = str(
+                        _pl.get("position") or _meta.get("position")
+                        or _meta.get("pos") or ""
+                    )
+                    name_map[_pid] = (
+                        _pl.get("full_name") or _meta.get("full_name")
+                        or _meta.get("name") or _pl.get("last_name") or ""
+                    )
+                    inj_map_swap[_pid] = str(_pl.get("injury_status") or "")
+                for _pid in starters:
+                    if _pid not in name_map:
+                        _pl = nfl_players.get(_pid) or {}
+                        name_map[_pid] = (
+                            _pl.get("full_name") or _pl.get("last_name") or ""
+                        )
+                locked_teams = locked_teams_from_games(week_games)
+                locked_pids = {
+                    _pid for _pid in eligible
+                    if str((nfl_players.get(_pid) or {}).get("team") or "").upper()
+                    in locked_teams
+                }
+                # Rank the solver on the league's blended start
+                # score, not raw projections (mirrors Next Steps
+                # in app.py _next_steps_lineup_actions): the
+                # projection-only solver contradicted the boards
+                # (Week 13: it said start Judkins, proj 11.5 /
+                # score 10.94, over Gordon, proj 9.7 / score
+                # 11.35). The pool's by_pid values ARE that score
+                # under this league's own scoring settings;
+                # players the pool does not score (a missing
+                # bundle) keep their projection in the map,
+                # and a pool failure leaves the whole map
+                # projection-based (fail-open).
+                value_map = dict(proj_map)
+                score_by_pid = {}
+                try:
+                    _pool = start_score_pool_scores(
+                        lg_season, week,
+                        lctx.get("raw_scoring_settings")
+                        or lctx.get("scoring_settings"),
+                    ) or {}
+                    if _pool.get("kind") == "score":
+                        for _spid, _sval in (
+                                _pool.get("by_pid") or {}).items():
+                            try:
+                                score_by_pid[str(_spid)] = float(_sval)
+                            except (TypeError, ValueError):
+                                continue
+                except Exception:
+                    score_by_pid = {}
+                if score_by_pid:
+                    for _pid in eligible:
+                        if _pid in score_by_pid:
+                            value_map[_pid] = score_by_pid[_pid]
+                _score_driven = bool(score_by_pid)
+                # On the score scale the solver's 2.0-point bar
+                # is wrong: start scores compress projection
+                # gaps, and a score edge under 0.5 is a coin
+                # flip, not a nudge (Next Steps' floor).
+                swaps = projection_upgrades(
+                    starters, eligible, value_map, pos_map,
+                    lctx.get("roster_positions") or [],
+                    min_gain=0.5 if _score_driven else 2.0,
+                    max_swaps=2,
+                    injury_status=inj_map_swap,
+                    locked_pids=locked_pids,
+                )
+                for _sw in swaps[:2]:
+                    _in = str(_sw.get("in") or "")
+                    _out = str(_sw.get("out") or "")
+                    if not _in or not _out:
+                        continue
+                    _in_name = name_map.get(_in) or f"Player {_in}"
+                    _out_name = name_map.get(_out) or f"Player {_out}"
+                    try:
+                        _in_proj = float(proj_map.get(_in) or 0)
+                        _out_proj = float(proj_map.get(_out) or 0)
+                    except (TypeError, ValueError):
+                        _in_proj = _out_proj = 0.0
+                    try:
+                        _in_val = float(value_map.get(_in) or 0)
+                        _out_val = float(value_map.get(_out) or 0)
+                    except (TypeError, ValueError):
+                        _in_val = _out_val = 0.0
+                    _gain = float(_sw.get("gain") or (_in_val - _out_val))
+                    # Severity: the existing formula, applied to
+                    # the gain the solver actually used (start
+                    # score on the score path, projected points
+                    # on the fallback).
+                    _sev = min(1.0, 0.5 + _gain / 10.0)
+                    # Copy must match the math that made the
+                    # call: when both sides carry a pool start
+                    # score the decision was score-driven, so
+                    # quote the scores, never a projected-points
+                    # gain the projections don't support.
+                    _both_scored = _in in score_by_pid and _out in score_by_pid
+                    if _both_scored:
+                        _detail = (
+                            f"{_in_name}'s start score is "
+                            f"{score_by_pid[_in]:.1f} vs "
+                            f"{_out_name}'s {score_by_pid[_out]:.1f}"
+                        )
+                    else:
+                        _detail = (
+                            f"{_in_name} projects {_in_proj:.1f} "
+                            f"vs {_out_name}'s {_out_proj:.1f}"
+                        )
+                    _act = make_action(
+                        kind="lineup",
+                        platform=plat, season=lg_season, league_id=lid,
+                        league_name=league_name,
+                        title=f"Start {_in_name} over {_out_name}",
+                        detail=_detail,
+                        href=(
+                            f"/{plat}/{int(lg_season)}/{lid}"
+                            "/waivers?tab=startsit"
+                        ),
+                        severity=_sev,
+                        dismiss_key=f"swap:{_out}>{_in}",
+                    )
+                    # Board (v25): Done verification reads the lineup
+                    # back; evidence carries the rows behind the
+                    # call (start scores on the score path,
+                    # projections on the fallback).
+                    _act["verify"] = {"type": "swap", "in": _in, "out": _out}
+                    if _both_scored:
+                        _act["evidence"] = [
+                            {"k": "Start", "v": f"{_in_name} · start score {score_by_pid[_in]:.1f}"},
+                            {"k": "Bench", "v": f"{_out_name} · start score {score_by_pid[_out]:.1f}"},
+                            {"k": "Gain", "v": f"+{_gain:.1f} start score"},
+                        ]
+                    else:
+                        _act["evidence"] = [
+                            {"k": "Start", "v": f"{_in_name} · proj {_in_proj:.1f}"},
+                            {"k": "Bench", "v": f"{_out_name} · proj {_out_proj:.1f}"},
+                            {"k": "Gain", "v": f"+{_gain:.1f} projected pts"},
+                        ]
+                    _teams = {
+                        str((nfl_players.get(_p) or {}).get("team") or "").upper()
+                        for _p in (_in, _out)
+                    }
+                    _lock = None
+                    for _g in week_games:
+                        if {_g.get("home"), _g.get("away")} & _teams:
+                            _ep = _g.get("gameTime_epoch")
+                            if _ep and (_lock is None or float(_ep) < _lock):
+                                _lock = float(_ep)
+                    if _lock:
+                        _act["lock_epoch"] = _lock
+                    actions.append(_act)
+        except Exception:
+            logger.debug("[portfolio-actions] swap scan failed", exc_info=True)
+    # One injury stash/drop hint per league (active-roster candidates only;
+    # players already in reserve/IR do not need a stash/move-to-IR tip).
+    _league_drop_act = None
+    try:
+        from utils.injury_plan import injury_plan, ir_capacity
+        from dashboard_services.injury_return import weeks_out_for_player
+        values_by_id = {
+            str(r.get("id") or ""): r
+            for r in (lctx.get("model_value_table") or [])
+            if r.get("id")
+        }
+        reserve_set = {str(p) for p in (viewer_roster.get("reserve") or []) if p}
+        capacity = ir_capacity(
+            lctx.get("roster_positions") or [], viewer_roster.get("reserve") or [],
+            reserve_slots=(lctx.get("league") or {}).get("reserve_slots"),
+        )
+        for pid in [str(p) for p in (viewer_roster.get("players") or [])][:40]:
+            pl = nfl_players.get(pid) or {}
+            st = str(pl.get("injury_status") or "").strip()
+            if not st or st.lower() in ("active", "act"):
+                continue
+            plan = injury_plan(
+                status=st,
+                espn_weeks=weeks_out_for_player(pid),
+                player_value=float((values_by_id.get(pid) or {}).get("value") or 0) or None,
+                has_open_ir_slot=capacity["has_open_ir_slot"],
+                already_on_ir=pid in reserve_set,
+            )
+            if not plan or plan.get("verdict") not in ("Move to IR", "Drop candidate"):
+                continue
+            act = injury_stash_action(
+                platform=plat, season=lg_season, league_id=lid,
+                league_name=league_name,
+                player_name=pl.get("full_name") or pl.get("last_name") or "Player",
+                verdict=plan["verdict"],
+                weeks_label=plan.get("weeks_label") or "",
+                already_on_ir=pid in reserve_set,
+                ir_used=capacity["ir_used"], ir_slots=capacity["ir_slots"],
+            )
+            if act:
+                # Board (v25): an IR move verifies against the reserve
+                # list; a drop verifies against the roster itself.
+                act["verify"] = {
+                    "type": "ir" if plan["verdict"] == "Move to IR" else "drop",
+                    "pid": pid,
+                }
+                act["evidence"] = [
+                    {"k": "Status", "v": st},
+                    {"k": "Time out", "v": plan.get("weeks_label") or ""},
+                    {"k": "IR room",
+                     "v": f"{capacity['ir_used']} of {capacity['ir_slots']} slots used"},
+                ]
+                actions.append(act)
+                if plan["verdict"] == "Drop candidate":
+                    # The waiver block below pairs this drop with
+                    # the league's add (the freed spot's use).
+                    _league_drop_act = act
+                break
+    except Exception:
+        pass
+
+    # Waiver add only when the player clears the quality bar (startable
+    # rank / roster hole) -- not merely the highest leftover FA value.
+    try:
+        if model_value_table:
+            from app import (
+                _league_is_redraft,
+                _waiver_rank_label_key,
+                _waiver_value_keys,
+            )
+            from utils.lineup_slots import is_superflex_lineup
+            from utils.value_helpers import format_rank_key
+            is_rd = _league_is_redraft(lctx)
+            rp = lctx.get("roster_positions") or []
+            is_sf = is_superflex_lineup(rp)
+            vf, vfb = _waiver_value_keys(lctx)
+            rank_label_key = _waiver_rank_label_key(lctx)
+            rank_key = format_rank_key(is_redraft=is_rd, is_sf=is_sf)
+            rostered_ids = {
+                str(p) for r in rosters for p in (r.get("players") or [])
+            }
+            players_index = dict(lctx.get("players_index") or {})
+            for pid in (viewer_roster.get("players") or []):
+                spid = str(pid)
+                pl = nfl_players.get(spid) or {}
+                prev = players_index.get(spid) or {}
+                players_index[spid] = {
+                    **prev,
+                    "position": pl.get("position") or prev.get("position"),
+                    "team": pl.get("team") or prev.get("team"),
+                    "injury_status": pl.get("injury_status") or prev.get("injury_status") or "",
+                    "name": pl.get("full_name") or prev.get("name"),
+                }
+            inj_by_pid = {
+                str(k): str((v or {}).get("injury_status") or "")
+                for k, v in (nfl_players or {}).items()
+                if isinstance(v, dict) and v.get("injury_status")
+            }
+            # Selector opportunity inputs (item 2 parity): the same
+            # per-week maps + weekly availability the Waivers page path
+            # builds, from the one shared construction, so calendar
+            # need and the lineup-gain classification finally run on
+            # this path too.
+            _opp = {}
+            try:
+                from utils.waivers import selector_opportunity_inputs
+                _pos_by_pid = {
+                    str(_k): str((_v or {}).get("position")
+                                 or (_v or {}).get("pos") or "").upper()
+                    for _k, _v in players_index.items()
+                }
+                _cand_rows = []
+                for _row in model_value_table:
+                    if not isinstance(_row, dict):
+                        continue
+                    _cpid = str(_row.get("id") or "")
+                    _cpos = str(_row.get("position")
+                                or _row.get("pos") or "").upper()
+                    if not _cpid or _cpid in rostered_ids:
+                        continue
+                    if _cpos not in {"QB", "RB", "WR", "TE"}:
+                        continue
+                    _pos_by_pid.setdefault(_cpid, _cpos)
+                    _cand_rows.append(_row)
+
+                def _row_value(_r):
+                    try:
+                        return float(_r.get(vf) or _r.get(vfb) or 0.0)
+                    except (TypeError, ValueError):
+                        return 0.0
+
+                _cand_rows.sort(key=lambda r: -_row_value(r))
+                _opp = selector_opportunity_inputs(
+                    season=lg_season, week=week,
+                    roster_pids=[str(p) for p in
+                                 (viewer_roster.get("players") or [])],
+                    candidate_pids=[str(r.get("id") or "")
+                                    for r in _cand_rows[:96]],
+                    positions_by_pid=_pos_by_pid,
+                    players_index=players_index,
+                    raw_scoring_settings=lctx.get("raw_scoring_settings") or {},
+                )
+            except Exception:
+                logger.debug("[portfolio-actions] waiver opportunity inputs failed",
+                             exc_info=True)
+                _opp = {}
+            hit = select_waiver_add(
+                model_value_table, rostered_ids,
+                value_key=vf, fallback_key=vfb,
+                rank_key=rank_key, rank_label_key=rank_label_key,
+                is_redraft=is_rd, is_sf=is_sf,
+                n_teams=len(rosters) or 12,
+                roster_players=list(viewer_roster.get("players") or []),
+                roster_positions=rp,
+                pidx=players_index,
+                min_value=_waiver_base_min,
+                injured_status_by_pid=inj_by_pid,
+                weekly_availability=_opp.get("weekly_availability") or None,
+                lineup_weekly=_opp.get("weekly_maps"),
+                weekly_pts_by_pid=_opp.get("weekly_pts_by_pid"),
+                forward_pts_by_pid=_opp.get("forward_pts_by_pid") or None,
+            )
+            if hit:
+                _wact = waiver_pickup_action(
+                    platform=plat, season=lg_season, league_id=lid,
+                    league_name=league_name,
+                    player_name=hit["name"],
+                    position=hit.get("position") or "",
+                    is_redraft=is_rd,
+                    pos_rank_label=hit.get("pos_rank_label") or "",
+                    value=float(hit.get("value") or 0),
+                    reason=hit.get("reason") or "",
+                    severity=float(hit.get("severity") or 0),
+                    starter_gap=float(hit.get("starter_gap") or 0),
+                    pos_rank=hit.get("pos_rank"),
+                    is_sf=is_sf,
+                    n_teams=len(rosters) or 12,
+                    player_id=str(hit.get("player_id") or ""),
+                )
+                if _wact:
+                    # Board (v25): a claim cannot verify at click time
+                    # (claims process later), so Done lands as marked.
+                    _wact["verify"] = {
+                        "type": "claim",
+                        "pid": str(hit.get("player_id") or ""),
+                    }
+                    _wact["evidence"] = [
+                        {"k": "Add",
+                         "v": f"{hit['name']} · value {float(hit.get('value') or 0):,.0f}"},
+                        {"k": "Why", "v": hit.get("reason") or ""},
+                    ]
+                    # Waiver pairing: the shared selector already
+                    # named the drop this add requires (its
+                    # add_drop outcome cleared the x1.05 bar
+                    # against that actual player). Surface it as
+                    # the detail's final segment + an evidence
+                    # row; no drop exists for open-spot/stash
+                    # outcomes, and none is invented there.
+                    _drop = hit.get("drop") or {}
+                    _drop_name = str(_drop.get("name") or "").strip()
+                    if _drop_name:
+                        _drop_pos = str(
+                            _drop.get("position") or "").strip()
+                        _seg = (f"Drop {_drop_name} ({_drop_pos})"
+                                if _drop_pos else f"Drop {_drop_name}")
+                        _wact["detail"] = (
+                            (_wact["detail"] + " · ")
+                            if _wact.get("detail") else ""
+                        ) + _seg
+                        _wact["evidence"].append({
+                            "k": "Drop",
+                            "v": (f"{_drop_name} · {_drop_pos}"
+                                  if _drop_pos else _drop_name),
+                        })
+                    # Fact chips: the segments that compose the
+                    # detail, so the client can render them as
+                    # chips instead of one dotted sentence. The
+                    # detail string itself is unchanged.
+                    if _wact.get("detail"):
+                        _wact["facts"] = [
+                            _s.strip()
+                            for _s in str(_wact["detail"]).split(" · ")
+                            if _s.strip()
+                        ]
+                    actions.append(_wact)
+                    # Drop side of the pairing: this league's
+                    # injury "Drop candidate" move names the add
+                    # its freed spot enables (same pass, no new
+                    # engine call).
+                    if _league_drop_act is not None:
+                        _add_pos = str(
+                            hit.get("position") or "").strip()
+                        _pair = (
+                            f"Add {hit['name']} ({_add_pos}) "
+                            "with the freed spot"
+                            if _add_pos else
+                            f"Add {hit['name']} with the freed spot"
+                        )
+                        _league_drop_act["detail"] = (
+                            (_league_drop_act["detail"] + " · ")
+                            if _league_drop_act.get("detail") else ""
+                        ) + _pair
+                        _league_drop_act.setdefault(
+                            "evidence", []).append({
+                                "k": "Add",
+                                "v": (f"{hit['name']} · {_add_pos}"
+                                      if _add_pos else hit["name"]),
+                            })
+    except Exception:
+        logger.debug("[portfolio-actions] waiver pickup failed", exc_info=True)
+
+    # Wasted roster capacity: IR-eligible players in active spots, recovered
+    # players stuck on IR, open taxi slots (Sleeper IR/taxi; taxi is
+    # dynasty-only -- leftover taxi_slots on keeper/redraft are ignored).
+    try:
+        settings = (
+            league_obj.get("settings")
+            or lctx.get("league_settings")
+            or {}
+        )
+        from utils.roster_compliance import (
+            effective_taxi_slots,
+            roster_compliance_issues,
+        )
+        reserve_slots = int(settings.get("reserve_slots") or 0)
+        taxi_slots = effective_taxi_slots(
+            settings, league=league_obj, platform=plat,
+        )
+        if reserve_slots > 0 or taxi_slots > 0:
+            r_players = [str(p) for p in (viewer_roster.get("players") or [])]
+            r_info = {}
+            for pid in r_players:
+                pl = nfl_players.get(pid) or {}
+                r_info[pid] = {
+                    "name": pl.get("full_name") or pl.get("last_name") or "",
+                    "injury_status": pl.get("injury_status") or "",
+                    "years_exp": pl.get("years_exp"),
+                }
+            r_issues = roster_compliance_issues(
+                players=r_players,
+                starters=starters,
+                reserve=[str(p) for p in (viewer_roster.get("reserve") or [])],
+                taxi=[str(p) for p in (viewer_roster.get("taxi") or [])],
+                player_info=r_info,
+                reserve_slots=reserve_slots,
+                taxi_slots=taxi_slots,
+                current_week=week,
+            )
+            r_act = roster_slot_action(
+                r_issues, platform=plat, season=lg_season,
+                league_id=lid, league_name=league_name,
+            )
+            if r_act:
+                actions.append(r_act)
+    except Exception:
+        logger.debug("[portfolio-actions] roster slot check failed", exc_info=True)
+
+    # Calendar nudge: trade deadline / playoff countdown (in-season only).
+    if in_season:
+        try:
+            settings = (
+                league_obj.get("settings")
+                or lctx.get("league_settings")
+                or {}
+            )
+            c_act = calendar_action(
+                platform=plat, season=lg_season, league_id=lid,
+                league_name=league_name, week=week,
+                trade_deadline=int(settings.get("trade_deadline") or 0),
+                playoff_week_start=int(settings.get("playoff_week_start") or 0),
+            )
+            if c_act:
+                actions.append(c_act)
+        except Exception:
+            logger.debug("[portfolio-actions] calendar nudge failed", exc_info=True)
+
+    # Iteration end: a league counted as scanned in this pass
+    # leaves a fragment, so the next pass can reuse it even if
+    # the league's context has been evicted from DASHBOARD_CACHE
+    # by then (see _ACTIONS_FRAGMENTS). Cold and no-roster
+    # outcomes are deliberately not fragmented: they re-attempt
+    # on every pass.
+    if _frag_key is not None and state.scan_scanned > _scanned_before:
+        _store_action_fragment(
+            _frag_key, actions[_frag_actions_start:],
+            board_meta.get(f"{plat}|{lid}"))
+        _league_times.append(
+            (lid, round((time.monotonic() - _lg_t0) * 1000)))
+
+
 @user_pages_bp.route("/api/portfolio-actions")
 def api_portfolio_actions():
     """Cross-league action digest for My Leagues (roadmap R04).
@@ -1328,7 +2122,7 @@ def api_portfolio_actions():
     def _actions_cache_hit_response(payload, hit_ts):
         """Serve a fresh complete scan from _ACTIONS_CACHE.
 
-        Scoped strengthening of the existing 60s cache (no precompute
+        Scoped strengthening of the existing scan cache (no precompute
         rewrite): the response now advertises its remaining TTL as a
         private Cache-Control max-age plus an X-Actions-Cache marker, so
         any standards-based client/proxy layer can reuse the exact window
@@ -1478,732 +2272,25 @@ def api_portfolio_actions():
         # hid inside the pass. Times land in the summary line at the
         # end of the compute, slowest leagues named.
         _scan_t0 = time.monotonic()
-        _league_times: list = []
-        _frag_hits = 0
+        _scan_state = _ActionsScanState(
+            account_id=account_id, viewer_user_id=viewer_user_id,
+            season=season, week=week, in_season=in_season,
+            week_games=week_games, teams_playing=teams_playing,
+            nfl_players=nfl_players,
+            model_value_table=model_value_table,
+            waiver_base_min=_waiver_base_min, actions_key=_actions_key,
+            actions=actions, board_meta=board_meta,
+            board_value_cache=_board_value_cache,
+        )
         for lg in (league_inputs or [])[:12]:
-            _lg_t0 = time.monotonic()
-            lid = str(lg.get("league_id") or "")
-            plat = str(lg.get("platform") or "sleeper").lower()
-            lg_season = int(lg.get("season") or season)
-            if not lid:
-                continue
-            _frag_key = None
-            _frag_actions_start = len(actions)
-            _scanned_before = scan_scanned
-            if _actions_key is not None:
-                _frag_key = (_actions_key, plat, lid, lg_season)
-                _frag = _get_action_fragment(_frag_key)
-                if _frag is not None:
-                    _frag_hits += 1
-                    # A recent pass already scanned this league; reuse its
-                    # fragment rather than rescanning a context the cache
-                    # carousel may have evicted since (see _ACTIONS_FRAGMENTS).
-                    actions.extend(copy.deepcopy(_frag["actions"]))
-                    if _frag.get("board_meta") is not None:
-                        board_meta[f"{plat}|{lid}"] = copy.deepcopy(
-                            _frag["board_meta"])
-                    scan_scanned += 1
-                    continue
-            try:
-                lctx = get_league_ctx_from_cache(plat, lid, lg_season, allow_build=False) or {}
-            except Exception:
-                scan_skipped_cold += 1
-                continue
-            if not lctx:
-                # Cold cache: a background warm was kicked. Skip this league for now so
-                # the digest returns promptly instead of blocking on a cold build (the
-                # old behavior serially built every league, taking 100s+ on a miss).
-                scan_skipped_cold += 1
-                continue
-            rosters = lctx.get("rosters") or []
-            league_obj = lctx.get("league") or {}
-            league_name = league_obj.get("name") or lg.get("name") or lid
-            viewer_roster = None
-            if account_id:
-                try:
-                    from dashboard_services.accounts import resolve_account_viewer_for_league
-                    av = resolve_account_viewer_for_league(
-                        account_id, plat, lid, lg_season,
-                        lctx.get("users") or [], rosters,
-                    )
-                    rid = str((av or {}).get("viewer_roster_id") or "")
-                    if rid:
-                        viewer_roster = next(
-                            (r for r in rosters if str(r.get("roster_id") or "") == rid), None
-                        )
-                except Exception:
-                    viewer_roster = None
-            if viewer_roster is None:
-                try:
-                    viewer_roster = match_viewer_roster(
-                        rosters,
-                        team_id=lg.get("team_id"),
-                        owner_id=sleeper_owner_id_for_account(
-                            account_id, viewer_user_id, plat,
-                        ),
-                    )
-                except Exception:
-                    # One league's identity data must not abort the whole
-                    # scan (it previously escaped as a 500 and leaked the
-                    # single-flight mark): count it unresolved, move on.
-                    logger.debug("[portfolio-actions] roster match failed",
-                                 exc_info=True)
-                    viewer_roster = None
-            if not viewer_roster:
-                scan_skipped_no_roster += 1
-                continue
-            # Roster matched: the scans below actually run for this league.
-            # Mid-scan sub-scan failures are best-effort and do not un-count it.
-            scan_scanned += 1
-            # Board group header meta (v25): record line, cache-only playoff
-            # odds, posture. Best-effort; the header degrades to the name.
-            try:
-                from dashboard_services import portfolio_board as _pb_meta
-                _vs = viewer_roster.get("settings") or {}
-                _mw = int(_vs.get("wins") or 0)
-                _ml = int(_vs.get("losses") or 0)
-                _mt = int(_vs.get("ties") or 0)
-                _ranked = sorted(
-                    rosters,
-                    key=lambda r: (
-                        -int((r.get("settings") or {}).get("wins") or 0),
-                        -float((r.get("settings") or {}).get("fpts") or 0),
-                    ),
-                )
-                _rk = next(
-                    (i + 1 for i, r in enumerate(_ranked)
-                     if str(r.get("roster_id")) == str(viewer_roster.get("roster_id"))),
-                    None,
-                )
-                _odds = _pb_meta.odds_for_ctx(lctx, plat, viewer_roster.get("roster_id"))
-                # Same Teams-parity window posture the league cards carry, so
-                # a board group header can never disagree with its card.
-                from dashboard_services.ai.context_builders import (
-                    ctx_scoring_type as _ctx_scoring_type,
-                    league_format_value_lookup as _lg_value_lookup,
-                )
-                _win = _pb_meta.window_posture_for(
-                    lctx, rosters,
-                    _lg_value_lookup(lctx, _cache=_board_value_cache),
-                    viewer_roster.get("roster_id"), odds_pct=_odds.get("pct"))
-                if _win:
-                    _posture = (_win["label"], _win["cls"])
-                else:
-                    _posture = _pb_meta.posture_for(
-                        _odds.get("pct"), _mw, _ml,
-                        is_redraft=_ctx_scoring_type(lctx) == "redraft")
-                # Playoff mode: the header posture runs on alive
-                # status + title odds, same as the league cards.
-                _pstate = _pb_meta.playoff_state_for_ctx(
-                    lctx, plat, viewer_roster.get("roster_id"))
-                if _pstate.get("playoffs_started"):
-                    _pposture = _pb_meta.playoff_posture_for(
-                        alive=_pstate.get("alive"),
-                        title_pct=_pstate.get("title_pct"))
-                    if _pposture:
-                        _posture = _pposture
-                _rec = f"{_mw}-{_ml}" + (f"-{_mt}" if _mt else "")
-                if _rk:
-                    _suf = ("th" if 10 <= _rk % 100 <= 20 else
-                            {1: "st", 2: "nd", 3: "rd"}.get(_rk % 10, "th"))
-                    _rec += f" · {_rk}{_suf} of {len(rosters)}"
-                _bmeta = {
-                    "league_name": league_name,
-                    "record_line": _rec,
-                    "odds_pct": _odds.get("pct"),
-                    "odds_delta": _odds.get("delta"),
-                    "posture": _posture[0],
-                    "roster_id": str(viewer_roster.get("roster_id") or ""),
-                    # Structured record facts beside the formatted
-                    # record line, so the deep dive's Brief can rank
-                    # leagues (flagship / deep end) without parsing
-                    # display text back apart.
-                    "wins": _mw,
-                    "losses": _ml,
-                    "ties": _mt,
-                    "rank": _rk,
-                    "team_count": len(rosters),
-                    "playoffs_started": bool(_pstate.get("playoffs_started")),
-                    "playoff_alive": _pstate.get("alive"),
-                    "title_odds_pct": _pstate.get("title_pct"),
-                }
-                # Free riders from data already in hand in this loop:
-                # the viewer's points for (the standing sort above
-                # already reads fpts off every roster's settings) and
-                # the league's calendar weeks (the calendar nudge
-                # below reads the same settings). No new fetches.
-                try:
-                    _pf = float(_vs.get("fpts"))
-                    _bmeta["points_for"] = _pf
-                except (TypeError, ValueError):
-                    pass
-                _bset = (league_obj.get("settings")
-                         or lctx.get("league_settings") or {})
-                for _skey, _mkey in (
-                        ("trade_deadline", "trade_deadline_week"),
-                        ("playoff_week_start", "playoff_week_start")):
-                    try:
-                        _sv = int(_bset.get(_skey) or 0)
-                    except (TypeError, ValueError):
-                        _sv = 0
-                    if 1 <= _sv <= 18:
-                        _bmeta[_mkey] = _sv
-                board_meta[f"{plat}|{lid}"] = _bmeta
-            except Exception:
-                logger.debug("[portfolio-actions] board meta failed", exc_info=True)
-            starters = [str(p) for p in (viewer_roster.get("starters") or [])]
-            if starters and nfl_players:
-                info = {}
-                for pid in starters:
-                    pl = nfl_players.get(pid) or {}
-                    info[pid] = {
-                        "name": pl.get("full_name") or pl.get("last_name") or "",
-                        "team": pl.get("team") or "",
-                        "injury_status": pl.get("injury_status") or "",
-                    }
-                try:
-                    issues = find_lineup_issues(
-                        starters, info, teams_playing or None)
-                    actions.extend(lineup_actions_from_issues(
-                        issues, platform=plat, season=lg_season,
-                        league_id=lid, league_name=league_name,
-                    ))
-                except Exception:
-                    logger.debug("[portfolio-actions] lineup scan failed",
-                                 exc_info=True)
-            # Bench-swap parity (Part C): the Start-X-over-Y alerts the
-            # league dashboard Next Steps produces, on the same math:
-            # the solver runs on the blended start score (the pool from
-            # start_score_pool_scores under this league's own scoring
-            # settings, exactly as Next Steps / Start/Sit / Autopilot /
-            # Lineup Lab rank it) with the score path's 0.5 min_gain.
-            # Raw projections are only the fail-open fallback when the
-            # pool cannot score anyone (min_gain 2.0, projection copy).
-            # Max 2 per league, locked players excluded from both sides.
-            # Best-effort like every other sub-scan.
-            if in_season and starters:
-                try:
-                    proj_map = {}
-                    pbw = lctx.get("proj_by_week") or {}
-                    wk_proj = {}
-                    if isinstance(pbw, dict):
-                        wk_proj = pbw.get(week) or pbw.get(str(week)) or {}
-                    if isinstance(wk_proj, dict):
-                        proj_map = {
-                            str(k): v for k, v in (wk_proj.get("projections") or {}).items()
-                        }
-                    if not proj_map:
-                        if not shared_proj_tried:
-                            shared_proj_tried = True
-                            try:
-                                _bpw = build_projections_by_week(season, week, None) or {}
-                                _wk = {}
-                                if isinstance(_bpw, dict):
-                                    _wk = _bpw.get(week) or _bpw.get(str(week)) or {}
-                                if isinstance(_wk, dict):
-                                    shared_proj_map = {
-                                        str(k): v
-                                        for k, v in (_wk.get("projections") or {}).items()
-                                    } or None
-                            except Exception:
-                                shared_proj_map = None
-                        proj_map = dict(shared_proj_map or {})
-                    if proj_map:
-                        from utils.lineups import locked_teams_from_games
-                        _reserve = {str(p) for p in (viewer_roster.get("reserve") or []) if p}
-                        _taxi = {str(p) for p in (viewer_roster.get("taxi") or []) if p}
-                        eligible = [
-                            str(p) for p in (viewer_roster.get("players") or [])
-                            if str(p) not in _reserve and str(p) not in _taxi
-                        ]
-                        _pidx = lctx.get("players_index") or {}
-                        pos_map = {}
-                        name_map = {}
-                        inj_map_swap = {}
-                        for _pid in eligible:
-                            _pl = nfl_players.get(_pid) or {}
-                            _meta = _pidx.get(_pid) or {}
-                            pos_map[_pid] = str(
-                                _pl.get("position") or _meta.get("position")
-                                or _meta.get("pos") or ""
-                            )
-                            name_map[_pid] = (
-                                _pl.get("full_name") or _meta.get("full_name")
-                                or _meta.get("name") or _pl.get("last_name") or ""
-                            )
-                            inj_map_swap[_pid] = str(_pl.get("injury_status") or "")
-                        for _pid in starters:
-                            if _pid not in name_map:
-                                _pl = nfl_players.get(_pid) or {}
-                                name_map[_pid] = (
-                                    _pl.get("full_name") or _pl.get("last_name") or ""
-                                )
-                        locked_teams = locked_teams_from_games(week_games)
-                        locked_pids = {
-                            _pid for _pid in eligible
-                            if str((nfl_players.get(_pid) or {}).get("team") or "").upper()
-                            in locked_teams
-                        }
-                        # Rank the solver on the league's blended start
-                        # score, not raw projections (mirrors Next Steps
-                        # in app.py _next_steps_lineup_actions): the
-                        # projection-only solver contradicted the boards
-                        # (Week 13: it said start Judkins, proj 11.5 /
-                        # score 10.94, over Gordon, proj 9.7 / score
-                        # 11.35). The pool's by_pid values ARE that score
-                        # under this league's own scoring settings;
-                        # players the pool does not score (a missing
-                        # bundle) keep their projection in the map,
-                        # and a pool failure leaves the whole map
-                        # projection-based (fail-open).
-                        value_map = dict(proj_map)
-                        score_by_pid = {}
-                        try:
-                            _pool = start_score_pool_scores(
-                                lg_season, week,
-                                lctx.get("raw_scoring_settings")
-                                or lctx.get("scoring_settings"),
-                            ) or {}
-                            if _pool.get("kind") == "score":
-                                for _spid, _sval in (
-                                        _pool.get("by_pid") or {}).items():
-                                    try:
-                                        score_by_pid[str(_spid)] = float(_sval)
-                                    except (TypeError, ValueError):
-                                        continue
-                        except Exception:
-                            score_by_pid = {}
-                        if score_by_pid:
-                            for _pid in eligible:
-                                if _pid in score_by_pid:
-                                    value_map[_pid] = score_by_pid[_pid]
-                        _score_driven = bool(score_by_pid)
-                        # On the score scale the solver's 2.0-point bar
-                        # is wrong: start scores compress projection
-                        # gaps, and a score edge under 0.5 is a coin
-                        # flip, not a nudge (Next Steps' floor).
-                        swaps = projection_upgrades(
-                            starters, eligible, value_map, pos_map,
-                            lctx.get("roster_positions") or [],
-                            min_gain=0.5 if _score_driven else 2.0,
-                            max_swaps=2,
-                            injury_status=inj_map_swap,
-                            locked_pids=locked_pids,
-                        )
-                        for _sw in swaps[:2]:
-                            _in = str(_sw.get("in") or "")
-                            _out = str(_sw.get("out") or "")
-                            if not _in or not _out:
-                                continue
-                            _in_name = name_map.get(_in) or f"Player {_in}"
-                            _out_name = name_map.get(_out) or f"Player {_out}"
-                            try:
-                                _in_proj = float(proj_map.get(_in) or 0)
-                                _out_proj = float(proj_map.get(_out) or 0)
-                            except (TypeError, ValueError):
-                                _in_proj = _out_proj = 0.0
-                            try:
-                                _in_val = float(value_map.get(_in) or 0)
-                                _out_val = float(value_map.get(_out) or 0)
-                            except (TypeError, ValueError):
-                                _in_val = _out_val = 0.0
-                            _gain = float(_sw.get("gain") or (_in_val - _out_val))
-                            # Severity: the existing formula, applied to
-                            # the gain the solver actually used (start
-                            # score on the score path, projected points
-                            # on the fallback).
-                            _sev = min(1.0, 0.5 + _gain / 10.0)
-                            # Copy must match the math that made the
-                            # call: when both sides carry a pool start
-                            # score the decision was score-driven, so
-                            # quote the scores, never a projected-points
-                            # gain the projections don't support.
-                            _both_scored = _in in score_by_pid and _out in score_by_pid
-                            if _both_scored:
-                                _detail = (
-                                    f"{_in_name}'s start score is "
-                                    f"{score_by_pid[_in]:.1f} vs "
-                                    f"{_out_name}'s {score_by_pid[_out]:.1f}"
-                                )
-                            else:
-                                _detail = (
-                                    f"{_in_name} projects {_in_proj:.1f} "
-                                    f"vs {_out_name}'s {_out_proj:.1f}"
-                                )
-                            _act = make_action(
-                                kind="lineup",
-                                platform=plat, season=lg_season, league_id=lid,
-                                league_name=league_name,
-                                title=f"Start {_in_name} over {_out_name}",
-                                detail=_detail,
-                                href=(
-                                    f"/{plat}/{int(lg_season)}/{lid}"
-                                    "/waivers?tab=startsit"
-                                ),
-                                severity=_sev,
-                                dismiss_key=f"swap:{_out}>{_in}",
-                            )
-                            # Board (v25): Done verification reads the lineup
-                            # back; evidence carries the rows behind the
-                            # call (start scores on the score path,
-                            # projections on the fallback).
-                            _act["verify"] = {"type": "swap", "in": _in, "out": _out}
-                            if _both_scored:
-                                _act["evidence"] = [
-                                    {"k": "Start", "v": f"{_in_name} · start score {score_by_pid[_in]:.1f}"},
-                                    {"k": "Bench", "v": f"{_out_name} · start score {score_by_pid[_out]:.1f}"},
-                                    {"k": "Gain", "v": f"+{_gain:.1f} start score"},
-                                ]
-                            else:
-                                _act["evidence"] = [
-                                    {"k": "Start", "v": f"{_in_name} · proj {_in_proj:.1f}"},
-                                    {"k": "Bench", "v": f"{_out_name} · proj {_out_proj:.1f}"},
-                                    {"k": "Gain", "v": f"+{_gain:.1f} projected pts"},
-                                ]
-                            _teams = {
-                                str((nfl_players.get(_p) or {}).get("team") or "").upper()
-                                for _p in (_in, _out)
-                            }
-                            _lock = None
-                            for _g in week_games:
-                                if {_g.get("home"), _g.get("away")} & _teams:
-                                    _ep = _g.get("gameTime_epoch")
-                                    if _ep and (_lock is None or float(_ep) < _lock):
-                                        _lock = float(_ep)
-                            if _lock:
-                                _act["lock_epoch"] = _lock
-                            actions.append(_act)
-                except Exception:
-                    logger.debug("[portfolio-actions] swap scan failed", exc_info=True)
-            # One injury stash/drop hint per league (active-roster candidates only;
-            # players already in reserve/IR do not need a stash/move-to-IR tip).
-            _league_drop_act = None
-            try:
-                from utils.injury_plan import injury_plan, ir_capacity
-                from dashboard_services.injury_return import weeks_out_for_player
-                values_by_id = {
-                    str(r.get("id") or ""): r
-                    for r in (lctx.get("model_value_table") or [])
-                    if r.get("id")
-                }
-                reserve_set = {str(p) for p in (viewer_roster.get("reserve") or []) if p}
-                capacity = ir_capacity(
-                    lctx.get("roster_positions") or [], viewer_roster.get("reserve") or [],
-                    reserve_slots=(lctx.get("league") or {}).get("reserve_slots"),
-                )
-                for pid in [str(p) for p in (viewer_roster.get("players") or [])][:40]:
-                    pl = nfl_players.get(pid) or {}
-                    st = str(pl.get("injury_status") or "").strip()
-                    if not st or st.lower() in ("active", "act"):
-                        continue
-                    plan = injury_plan(
-                        status=st,
-                        espn_weeks=weeks_out_for_player(pid),
-                        player_value=float((values_by_id.get(pid) or {}).get("value") or 0) or None,
-                        has_open_ir_slot=capacity["has_open_ir_slot"],
-                        already_on_ir=pid in reserve_set,
-                    )
-                    if not plan or plan.get("verdict") not in ("Move to IR", "Drop candidate"):
-                        continue
-                    act = injury_stash_action(
-                        platform=plat, season=lg_season, league_id=lid,
-                        league_name=league_name,
-                        player_name=pl.get("full_name") or pl.get("last_name") or "Player",
-                        verdict=plan["verdict"],
-                        weeks_label=plan.get("weeks_label") or "",
-                        already_on_ir=pid in reserve_set,
-                        ir_used=capacity["ir_used"], ir_slots=capacity["ir_slots"],
-                    )
-                    if act:
-                        # Board (v25): an IR move verifies against the reserve
-                        # list; a drop verifies against the roster itself.
-                        act["verify"] = {
-                            "type": "ir" if plan["verdict"] == "Move to IR" else "drop",
-                            "pid": pid,
-                        }
-                        act["evidence"] = [
-                            {"k": "Status", "v": st},
-                            {"k": "Time out", "v": plan.get("weeks_label") or ""},
-                            {"k": "IR room",
-                             "v": f"{capacity['ir_used']} of {capacity['ir_slots']} slots used"},
-                        ]
-                        actions.append(act)
-                        if plan["verdict"] == "Drop candidate":
-                            # The waiver block below pairs this drop with
-                            # the league's add (the freed spot's use).
-                            _league_drop_act = act
-                        break
-            except Exception:
-                pass
-
-            # Waiver add only when the player clears the quality bar (startable
-            # rank / roster hole) -- not merely the highest leftover FA value.
-            try:
-                if model_value_table:
-                    from app import (
-                        _league_is_redraft,
-                        _waiver_rank_label_key,
-                        _waiver_value_keys,
-                    )
-                    from utils.lineup_slots import is_superflex_lineup
-                    from utils.value_helpers import format_rank_key
-                    is_rd = _league_is_redraft(lctx)
-                    rp = lctx.get("roster_positions") or []
-                    is_sf = is_superflex_lineup(rp)
-                    vf, vfb = _waiver_value_keys(lctx)
-                    rank_label_key = _waiver_rank_label_key(lctx)
-                    rank_key = format_rank_key(is_redraft=is_rd, is_sf=is_sf)
-                    rostered_ids = {
-                        str(p) for r in rosters for p in (r.get("players") or [])
-                    }
-                    players_index = dict(lctx.get("players_index") or {})
-                    for pid in (viewer_roster.get("players") or []):
-                        spid = str(pid)
-                        pl = nfl_players.get(spid) or {}
-                        prev = players_index.get(spid) or {}
-                        players_index[spid] = {
-                            **prev,
-                            "position": pl.get("position") or prev.get("position"),
-                            "team": pl.get("team") or prev.get("team"),
-                            "injury_status": pl.get("injury_status") or prev.get("injury_status") or "",
-                            "name": pl.get("full_name") or prev.get("name"),
-                        }
-                    inj_by_pid = {
-                        str(k): str((v or {}).get("injury_status") or "")
-                        for k, v in (nfl_players or {}).items()
-                        if isinstance(v, dict) and v.get("injury_status")
-                    }
-                    # Selector opportunity inputs (item 2 parity): the same
-                    # per-week maps + weekly availability the Waivers page path
-                    # builds, from the one shared construction, so calendar
-                    # need and the lineup-gain classification finally run on
-                    # this path too.
-                    _opp = {}
-                    try:
-                        from utils.waivers import selector_opportunity_inputs
-                        _pos_by_pid = {
-                            str(_k): str((_v or {}).get("position")
-                                         or (_v or {}).get("pos") or "").upper()
-                            for _k, _v in players_index.items()
-                        }
-                        _cand_rows = []
-                        for _row in model_value_table:
-                            if not isinstance(_row, dict):
-                                continue
-                            _cpid = str(_row.get("id") or "")
-                            _cpos = str(_row.get("position")
-                                        or _row.get("pos") or "").upper()
-                            if not _cpid or _cpid in rostered_ids:
-                                continue
-                            if _cpos not in {"QB", "RB", "WR", "TE"}:
-                                continue
-                            _pos_by_pid.setdefault(_cpid, _cpos)
-                            _cand_rows.append(_row)
-
-                        def _row_value(_r):
-                            try:
-                                return float(_r.get(vf) or _r.get(vfb) or 0.0)
-                            except (TypeError, ValueError):
-                                return 0.0
-
-                        _cand_rows.sort(key=lambda r: -_row_value(r))
-                        _opp = selector_opportunity_inputs(
-                            season=lg_season, week=week,
-                            roster_pids=[str(p) for p in
-                                         (viewer_roster.get("players") or [])],
-                            candidate_pids=[str(r.get("id") or "")
-                                            for r in _cand_rows[:96]],
-                            positions_by_pid=_pos_by_pid,
-                            players_index=players_index,
-                            raw_scoring_settings=lctx.get("raw_scoring_settings") or {},
-                        )
-                    except Exception:
-                        logger.debug("[portfolio-actions] waiver opportunity inputs failed",
-                                     exc_info=True)
-                        _opp = {}
-                    hit = select_waiver_add(
-                        model_value_table, rostered_ids,
-                        value_key=vf, fallback_key=vfb,
-                        rank_key=rank_key, rank_label_key=rank_label_key,
-                        is_redraft=is_rd, is_sf=is_sf,
-                        n_teams=len(rosters) or 12,
-                        roster_players=list(viewer_roster.get("players") or []),
-                        roster_positions=rp,
-                        pidx=players_index,
-                        min_value=_waiver_base_min,
-                        injured_status_by_pid=inj_by_pid,
-                        weekly_availability=_opp.get("weekly_availability") or None,
-                        lineup_weekly=_opp.get("weekly_maps"),
-                        weekly_pts_by_pid=_opp.get("weekly_pts_by_pid"),
-                        forward_pts_by_pid=_opp.get("forward_pts_by_pid") or None,
-                    )
-                    if hit:
-                        _wact = waiver_pickup_action(
-                            platform=plat, season=lg_season, league_id=lid,
-                            league_name=league_name,
-                            player_name=hit["name"],
-                            position=hit.get("position") or "",
-                            is_redraft=is_rd,
-                            pos_rank_label=hit.get("pos_rank_label") or "",
-                            value=float(hit.get("value") or 0),
-                            reason=hit.get("reason") or "",
-                            severity=float(hit.get("severity") or 0),
-                            starter_gap=float(hit.get("starter_gap") or 0),
-                            pos_rank=hit.get("pos_rank"),
-                            is_sf=is_sf,
-                            n_teams=len(rosters) or 12,
-                            player_id=str(hit.get("player_id") or ""),
-                        )
-                        if _wact:
-                            # Board (v25): a claim cannot verify at click time
-                            # (claims process later), so Done lands as marked.
-                            _wact["verify"] = {
-                                "type": "claim",
-                                "pid": str(hit.get("player_id") or ""),
-                            }
-                            _wact["evidence"] = [
-                                {"k": "Add",
-                                 "v": f"{hit['name']} · value {float(hit.get('value') or 0):,.0f}"},
-                                {"k": "Why", "v": hit.get("reason") or ""},
-                            ]
-                            # Waiver pairing: the shared selector already
-                            # named the drop this add requires (its
-                            # add_drop outcome cleared the x1.05 bar
-                            # against that actual player). Surface it as
-                            # the detail's final segment + an evidence
-                            # row; no drop exists for open-spot/stash
-                            # outcomes, and none is invented there.
-                            _drop = hit.get("drop") or {}
-                            _drop_name = str(_drop.get("name") or "").strip()
-                            if _drop_name:
-                                _drop_pos = str(
-                                    _drop.get("position") or "").strip()
-                                _seg = (f"Drop {_drop_name} ({_drop_pos})"
-                                        if _drop_pos else f"Drop {_drop_name}")
-                                _wact["detail"] = (
-                                    (_wact["detail"] + " · ")
-                                    if _wact.get("detail") else ""
-                                ) + _seg
-                                _wact["evidence"].append({
-                                    "k": "Drop",
-                                    "v": (f"{_drop_name} · {_drop_pos}"
-                                          if _drop_pos else _drop_name),
-                                })
-                            # Fact chips: the segments that compose the
-                            # detail, so the client can render them as
-                            # chips instead of one dotted sentence. The
-                            # detail string itself is unchanged.
-                            if _wact.get("detail"):
-                                _wact["facts"] = [
-                                    _s.strip()
-                                    for _s in str(_wact["detail"]).split(" · ")
-                                    if _s.strip()
-                                ]
-                            actions.append(_wact)
-                            # Drop side of the pairing: this league's
-                            # injury "Drop candidate" move names the add
-                            # its freed spot enables (same pass, no new
-                            # engine call).
-                            if _league_drop_act is not None:
-                                _add_pos = str(
-                                    hit.get("position") or "").strip()
-                                _pair = (
-                                    f"Add {hit['name']} ({_add_pos}) "
-                                    "with the freed spot"
-                                    if _add_pos else
-                                    f"Add {hit['name']} with the freed spot"
-                                )
-                                _league_drop_act["detail"] = (
-                                    (_league_drop_act["detail"] + " · ")
-                                    if _league_drop_act.get("detail") else ""
-                                ) + _pair
-                                _league_drop_act.setdefault(
-                                    "evidence", []).append({
-                                        "k": "Add",
-                                        "v": (f"{hit['name']} · {_add_pos}"
-                                              if _add_pos else hit["name"]),
-                                    })
-            except Exception:
-                logger.debug("[portfolio-actions] waiver pickup failed", exc_info=True)
-
-            # Wasted roster capacity: IR-eligible players in active spots, recovered
-            # players stuck on IR, open taxi slots (Sleeper IR/taxi; taxi is
-            # dynasty-only -- leftover taxi_slots on keeper/redraft are ignored).
-            try:
-                settings = (
-                    league_obj.get("settings")
-                    or lctx.get("league_settings")
-                    or {}
-                )
-                from utils.roster_compliance import (
-                    effective_taxi_slots,
-                    roster_compliance_issues,
-                )
-                reserve_slots = int(settings.get("reserve_slots") or 0)
-                taxi_slots = effective_taxi_slots(
-                    settings, league=league_obj, platform=plat,
-                )
-                if reserve_slots > 0 or taxi_slots > 0:
-                    r_players = [str(p) for p in (viewer_roster.get("players") or [])]
-                    r_info = {}
-                    for pid in r_players:
-                        pl = nfl_players.get(pid) or {}
-                        r_info[pid] = {
-                            "name": pl.get("full_name") or pl.get("last_name") or "",
-                            "injury_status": pl.get("injury_status") or "",
-                            "years_exp": pl.get("years_exp"),
-                        }
-                    r_issues = roster_compliance_issues(
-                        players=r_players,
-                        starters=starters,
-                        reserve=[str(p) for p in (viewer_roster.get("reserve") or [])],
-                        taxi=[str(p) for p in (viewer_roster.get("taxi") or [])],
-                        player_info=r_info,
-                        reserve_slots=reserve_slots,
-                        taxi_slots=taxi_slots,
-                        current_week=week,
-                    )
-                    r_act = roster_slot_action(
-                        r_issues, platform=plat, season=lg_season,
-                        league_id=lid, league_name=league_name,
-                    )
-                    if r_act:
-                        actions.append(r_act)
-            except Exception:
-                logger.debug("[portfolio-actions] roster slot check failed", exc_info=True)
-
-            # Calendar nudge: trade deadline / playoff countdown (in-season only).
-            if in_season:
-                try:
-                    settings = (
-                        league_obj.get("settings")
-                        or lctx.get("league_settings")
-                        or {}
-                    )
-                    c_act = calendar_action(
-                        platform=plat, season=lg_season, league_id=lid,
-                        league_name=league_name, week=week,
-                        trade_deadline=int(settings.get("trade_deadline") or 0),
-                        playoff_week_start=int(settings.get("playoff_week_start") or 0),
-                    )
-                    if c_act:
-                        actions.append(c_act)
-                except Exception:
-                    logger.debug("[portfolio-actions] calendar nudge failed", exc_info=True)
-
-            # Iteration end: a league counted as scanned in this pass
-            # leaves a fragment, so the next pass can reuse it even if
-            # the league's context has been evicted from DASHBOARD_CACHE
-            # by then (see _ACTIONS_FRAGMENTS). Cold and no-roster
-            # outcomes are deliberately not fragmented: they re-attempt
-            # on every pass.
-            if _frag_key is not None and scan_scanned > _scanned_before:
-                _store_action_fragment(
-                    _frag_key, actions[_frag_actions_start:],
-                    board_meta.get(f"{plat}|{lid}"))
-                _league_times.append(
-                    (lid, round((time.monotonic() - _lg_t0) * 1000)))
-
+            _scan_actions_league(_scan_state, lg)
+        scan_scanned = _scan_state.scan_scanned
+        scan_skipped_cold = _scan_state.scan_skipped_cold
+        scan_skipped_no_roster = _scan_state.scan_skipped_no_roster
+        shared_proj_map = _scan_state.shared_proj_map
+        shared_proj_tried = _scan_state.shared_proj_tried
+        _league_times = _scan_state.league_times
+        _frag_hits = _scan_state.frag_hits
         try:
             _ranked_actions = rank_cross_league_actions(actions, limit=8)
         except Exception:
@@ -3530,7 +3617,12 @@ _INSIGHTS_INFLIGHT_STALE_S = 120.0  # seconds
 _ACTIONS_CACHE: dict = {}
 _ACTIONS_INFLIGHT: dict = {}
 _ACTIONS_LOCK = threading.Lock()
-_ACTIONS_TTL = 60.0  # seconds
+_ACTIONS_TTL = 300.0  # seconds; matches _ACTIONS_FRAGMENT_TTL (2026-12-22):
+# a complete scan's inputs (ctx, projections, values) do not change faster
+# than the fragments it was assembled from, and Done states are re-attached
+# at serve time (_reattach_done_states), so the old 60s window only bought
+# full rescans. Env-free constant on purpose, like the fragment TTL's
+# default; the fragment TTL stays the env-tunable one.
 # Pending background scans, keyed like _ACTIONS_CACHE: {"event", "payload",
 # "started"}. The scan runs on a daemon thread (see api_portfolio_actions)
 # so a client-side abort or a saturated request thread can no longer kill
@@ -3554,9 +3646,9 @@ except Exception:
 # refuse any incomplete actions payload on first sight, but the
 # actions endpoint is async: a cache miss spawns a background scan
 # and answers with the deferred incomplete payload immediately, and a
-# complete scan is only cached for _ACTIONS_TTL (60s), so a Generate
-# click more than a minute after the board landed failed even for a
-# healthy scan. The deep dive now waits on the in-flight scan's
+# complete scan was only cached for _ACTIONS_TTL (60s at the time), so a
+# Generate click more than a minute after the board landed failed even
+# for a healthy scan. The deep dive now waits on the in-flight scan's
 # pending holder (see _wait_for_inflight_scan in the deep-dive route)
 # for a bounded total window before deciding what it can honestly
 # build. The window stays well under the Generate client's fetch
@@ -3634,6 +3726,139 @@ def _store_action_fragment(key, actions_slice, board_meta_entry):
                 _ACTIONS_FRAGMENTS.pop(_oldest, None)
 
 
+# ── Settled-card fragment kicks (2026-12-22) ─────────────────────────
+# A full actions pass can only fragment leagues whose context is warm at
+# that instant, and the Front Office board itself starts only after the
+# league cards settle (the Dec 22 load order: Overview -> cards ->
+# Insights -> Front Office). The moment a card settles is therefore the
+# one moment its league's context is guaranteed warm, so the card
+# endpoint kicks the single-league scan for THAT league then (see
+# _scan_actions_league): the fragment is already fresh when the board
+# later assembles, and the board's pass reuses it instead of rescanning.
+# The kick is single-flight per fragment, skipped entirely when a fresh
+# fragment already exists, and gated by _ACTIONS_COMPUTE_SEM plus the
+# aggregate heavy gate, drop-not-queue: on contention it simply does not
+# run, and a later card settle (or the board's own pass) re-kicks. It
+# never runs on a request thread and never for an unsettled card, so it
+# cannot compete with cards still loading.
+_FRAGMENT_KICK_INFLIGHT: set = set()
+_FRAGMENT_KICK_LOCK = threading.Lock()
+
+
+def _kick_actions_fragment_scan(user_key, season, week, lg,
+                                account_id, viewer_user_id):
+    """Kick a background single-league actions scan that leaves its
+    fragment in _ACTIONS_FRAGMENTS. Returns True only when a scan was
+    actually scheduled. Callers: api_portfolio_card, on settle only."""
+    if not user_key or not season or not week or not lg:
+        return False
+    lid = str(lg.get("league_id") or "")
+    plat = str(lg.get("platform") or "sleeper").lower()
+    try:
+        lg_season = int(lg.get("season") or season)
+    except (TypeError, ValueError):
+        lg_season = season
+    if not lid:
+        return False
+    actions_key = (user_key, season, week)
+    frag_key = (actions_key, plat, lid, lg_season)
+    if _get_action_fragment(frag_key) is not None:
+        return False
+    with _FRAGMENT_KICK_LOCK:
+        if frag_key in _FRAGMENT_KICK_INFLIGHT:
+            return False
+        _FRAGMENT_KICK_INFLIGHT.add(frag_key)
+
+    def _run():
+        try:
+            if not _ACTIONS_COMPUTE_SEM.acquire(blocking=False):
+                return
+            try:
+                from app import (
+                    _heavy_job_end,
+                    _heavy_job_start,
+                    _heavy_kick_acquire,
+                )
+                agg_token = _heavy_kick_acquire()
+                if agg_token is None:
+                    return
+                prev = _heavy_job_start(agg_token)
+                try:
+                    # The same preamble the full pass builds, from the
+                    # shared TTL caches (players index, value table,
+                    # week schedule): cheap when warm, and every input
+                    # is league-independent except the league itself.
+                    try:
+                        from dashboard_services.api import get_nfl_players
+                        nfl_players = get_nfl_players() or {}
+                    except Exception:
+                        nfl_players = {}
+                    nfl_state = get_nfl_state() or {}
+                    in_season = bool(
+                        week and nfl_state.get("season_type")
+                        in ("reg", "post"))
+                    week_games: list = []
+                    teams_playing: set = set()
+                    if in_season:
+                        try:
+                            from utils.utils import load_week_schedule
+                            week_games = list(
+                                load_week_schedule(season, week) or [])
+                            for g in week_games:
+                                for side in ("home", "away"):
+                                    t = str(g.get(side) or "").upper()
+                                    if t:
+                                        teams_playing.add(t)
+                        except Exception:
+                            week_games = []
+                            teams_playing = set()
+                    try:
+                        model_value_table = list(
+                            get_model_value_table_cached() or [])
+                    except Exception:
+                        model_value_table = []
+                    try:
+                        from utils.waiver_score import (
+                            WEIGHTS as _WAIVER_WEIGHTS,
+                        )
+                        waiver_base_min = float(_WAIVER_WEIGHTS.min_value)
+                    except Exception:
+                        waiver_base_min = 25.0
+                    state = _ActionsScanState(
+                        account_id=account_id,
+                        viewer_user_id=viewer_user_id,
+                        season=season, week=week, in_season=in_season,
+                        week_games=week_games,
+                        teams_playing=teams_playing,
+                        nfl_players=nfl_players,
+                        model_value_table=model_value_table,
+                        waiver_base_min=waiver_base_min,
+                        actions_key=actions_key,
+                        actions=[], board_meta={}, board_value_cache={},
+                    )
+                    _scan_actions_league(state, lg)
+                finally:
+                    _heavy_job_end(agg_token, prev)
+            finally:
+                _ACTIONS_COMPUTE_SEM.release()
+        except Exception:
+            logger.debug("[portfolio-actions] fragment kick scan failed",
+                         exc_info=True)
+        finally:
+            with _FRAGMENT_KICK_LOCK:
+                _FRAGMENT_KICK_INFLIGHT.discard(frag_key)
+
+    try:
+        threading.Thread(target=_run, daemon=True).start()
+    except Exception:
+        with _FRAGMENT_KICK_LOCK:
+            _FRAGMENT_KICK_INFLIGHT.discard(frag_key)
+        logger.debug("[portfolio-actions] fragment kick spawn failed",
+                     exc_info=True)
+        return False
+    return True
+
+
 def _latest_partial_payload(actions_key):
     """Most recent finished pass payload for this viewer, while fresh."""
     if actions_key is None:
@@ -3672,7 +3897,7 @@ def _prune_actions_latest_locked() -> None:
 def _reattach_done_states(payload, user_key, season, week):
     """Refresh ``mv.done`` on a served board payload from the Done store.
 
-    Cached payloads (_ACTIONS_CACHE, 60s) and latest-pass payloads
+    Cached payloads (_ACTIONS_CACHE, 300s) and latest-pass payloads
     (_ACTIONS_LATEST, 300s) are assembled before any Done clicks that
     land while they are fresh, and the move-done POST/DELETE never
     invalidates them, so serving one verbatim resurrects a just-Done
@@ -3757,7 +3982,7 @@ _BYE_CACHE_LOCK = threading.Lock()
 # 300s fresh TTL is safe (the insights TTL is 60s because the Rooting
 # Guide carries live scores); a hit pays no preamble at all.
 _BYE_TTL = 300.0  # seconds
-_BYE_STALE_S = 3600.0  # serve-stale grace for Bye Watch
+_BYE_STALE_S = 1800.0  # serve-stale grace for Bye Watch
 _BYE_INFLIGHT: dict = {}
 _BYE_INFLIGHT_LOCK = threading.Lock()
 _BYE_INFLIGHT_STALE_S = 120.0  # seconds, mirrors _INSIGHTS_INFLIGHT_STALE_S
@@ -3877,10 +4102,12 @@ def _pf_disk_put(kind, key, payload):
 # far longer (11 leagues) and re-kick on every board load: with both
 # slots busy, an insights/bye kick was silently dropped and its
 # progress depended on a later client retry winning the same race
-# again. One dedicated slot keeps the bound strict (at most ONE
-# insights/bye compute at a time per worker, one daemon thread) while
-# removing the starvation; no pool is raised anywhere.
-_INSIGHTS_COMPUTE_SEM = threading.BoundedSemaphore(1)
+# again. Two dedicated slots keep the bound strict (at most TWO
+# insights/bye computes at a time per worker; raised from the
+# Render-era 1 -- the computes still acquire the aggregate heavy
+# gate, so this changes the mix, not the total peak) while removing
+# the starvation; no pool is raised anywhere.
+_INSIGHTS_COMPUTE_SEM = threading.BoundedSemaphore(2)
 
 
 def _pf_kick_background(kind, key, identity):
@@ -4924,7 +5151,7 @@ _LIVE_MATCHUP_NEGATIVE_TTL = 5.0  # seconds
 # silently, retried only by the next poll) left the card skeleton up for
 # the whole game window. The same bound settles a card whose summary has
 # been stale far past its SWR TTL (see api_portfolio_card).
-_LIVE_MATCHUP_PENDING_BOUND_S = 75.0  # seconds
+_LIVE_MATCHUP_PENDING_BOUND_S = 150.0  # seconds
 _LIVE_MATCHUP_LOCKS: dict = {}
 _LIVE_MATCHUP_LOCKS_GUARD = threading.Lock()
 # Keys with a background stale-while-revalidate rebuild in flight, so a burst
@@ -5812,6 +6039,37 @@ def api_portfolio_card():
         state = "pending" if pending else "ready"
         summary_pending = not _summary_fresh and not _summary_settle_stale
 
+    if state == "ready":
+        # Front Office fragment pre-scan (2026-12-22): this card just
+        # settled, so its league context is warm right now. Kick the
+        # single-league actions scan for it in the background so the
+        # league's fragment is fresh when the Front Office board (last
+        # in the load order, after Insights) assembles. The board is
+        # PRO-gated, so the kick is skipped for non-PRO viewers; the
+        # kick itself is heavy-gated and drop-not-queue, and no-ops
+        # when a fresh fragment already exists (see
+        # _kick_actions_fragment_scan).
+        try:
+            from dashboard_services.subscriptions import (
+                has_premium_for_viewer,
+            )
+            _viewer_username = session.get("viewer_username")
+            _viewer_user_id = session.get("viewer_user_id")
+            if (has_premium_for_viewer(
+                    _viewer_username, _viewer_user_id, None, "sleeper",
+                    season)
+                    or has_premium_for_viewer(
+                        _viewer_username, _viewer_user_id, league_id,
+                        platform, season)):
+                _nflk = get_nfl_state() or {}
+                _kick_actions_fragment_scan(
+                    _user_key(), int(_nflk.get("season") or season),
+                    int(_nflk.get("week") or 0), membership, account_id,
+                    _viewer_user_id)
+        except Exception:
+            logger.debug("portfolio card fragment kick failed league=%s",
+                         league_id, exc_info=True)
+
     total_ms = round((clock() - started) * 1000)
     logger.info(
         "portfolio_card account=%s platform=%s league=%s season=%s auth_ms=%s context_state=%s "
@@ -5824,6 +6082,129 @@ def api_portfolio_card():
                     "summary_pending": bool(summary_pending),
                     "matchup_pending": bool((matchup or {}).get("pending")),
                     "summary": summary, "matchup": matchup})
+
+
+# ── Postseason bracket cache (2026-12-22) ────────────────────────────
+# _portfolio_postseason used to call the provider's get_bracket live on
+# the card request thread whenever the viewer had no plain current
+# matchup -- exactly the bye / eliminated / toilet-bowl states the card
+# exists to show. For ESPN the bracket is derived from the schedule and
+# for Fleaflicker from multiple playoff-week scoreboards, so a cold or
+# expired provider read landed inside the card request. Brackets now
+# follow the live-matchup SWR shape: the request thread only ever reads
+# this cache; a miss or a stale entry kicks ONE background rebuild
+# (single-flight per league, aggregate-heavy-gated, drop-not-queue) and
+# the read answers "no bracket yet", which _portfolio_postseason turns
+# into NO postseason state at all -- the fail-closed rule (never
+# manufacture a strip / seed / round claim) applied to cache misses.
+# When a bracket IS cached (fresh, or stale inside the grace while its
+# rebuild runs) the payload built from it is byte-identical to the old
+# live-read path: the entry stores exactly what get_bracket returned.
+_BRACKET_CACHE: dict = {}
+_BRACKET_TTL = 300.0  # seconds fresh (matches the provider TTL shape)
+_BRACKET_STALE_GRACE = 3600.0  # serve-stale window while a rebuild runs
+# A rebuild that produced no bracket at all (provider down, or the
+# platform derives none) is cached only for this short negative window
+# so a burst of card polls coalesces into one provider attempt, then
+# the next read re-kicks instead of treating "no bracket" as settled.
+_BRACKET_NEGATIVE_TTL = 60.0  # seconds
+_BRACKET_LOCKS_GUARD = threading.Lock()
+_BRACKET_REBUILDING: set = set()
+
+
+def _fetch_brackets_live(platform, resolved_league_id, season):
+    """The one live bracket read, moved off the request thread: the
+    provider's winners + losers brackets for one league/season, exactly
+    as _portfolio_postseason used to fetch them inline."""
+    from dashboard_services.platform_api import get_bracket
+    winners = get_bracket(platform, resolved_league_id, "winners",
+                          int(season)) or []
+    losers = get_bracket(platform, resolved_league_id, "losers",
+                         int(season)) or []
+    return winners, losers
+
+
+def _kick_bracket_rebuild(key, platform, resolved_league_id, season):
+    """Single-flight background bracket rebuild for one league.
+
+    Aggregate-heavy-gated like every other background mechanism: an
+    over-cap kick is dropped (the rebuilding mark clears), callers keep
+    serving the stale entry or no postseason state, and the next card
+    poll re-kicks. Never runs on the caller's thread."""
+    with _BRACKET_LOCKS_GUARD:
+        if key in _BRACKET_REBUILDING:
+            return
+        _BRACKET_REBUILDING.add(key)
+
+    def _run():
+        try:
+            from app import (
+                _heavy_job_end,
+                _heavy_job_start,
+                _heavy_kick_acquire,
+            )
+            agg_token = _heavy_kick_acquire()
+            if agg_token is None:
+                return
+            prev = _heavy_job_start(agg_token)
+            try:
+                winners, losers = _fetch_brackets_live(
+                    platform, resolved_league_id, season)
+                _BRACKET_CACHE[key] = (time.time(), winners, losers)
+                if len(_BRACKET_CACHE) > 256:
+                    cutoff = time.time() - (
+                        _BRACKET_TTL + _BRACKET_STALE_GRACE)
+                    for k in [k for k, v in _BRACKET_CACHE.items()
+                              if v[0] < cutoff]:
+                        _BRACKET_CACHE.pop(k, None)
+            finally:
+                _heavy_job_end(agg_token, prev)
+        except Exception:
+            logger.debug("[portfolio-matchup] bracket rebuild failed",
+                         exc_info=True)
+        finally:
+            with _BRACKET_LOCKS_GUARD:
+                _BRACKET_REBUILDING.discard(key)
+
+    try:
+        threading.Thread(target=_run, daemon=True).start()
+    except Exception:
+        with _BRACKET_LOCKS_GUARD:
+            _BRACKET_REBUILDING.discard(key)
+        logger.debug("[portfolio-matchup] bracket rebuild spawn failed",
+                     exc_info=True)
+
+
+def _brackets_cached(platform, resolved_league_id, season):
+    """(winners, losers) for one league/season from the bracket cache,
+    or None when nothing usable is cached yet.
+
+    Fresh entries return as-is. A stale entry inside the grace is
+    served while a background rebuild refreshes it. A negative entry
+    (a rebuild found no bracket) reads as an empty pair inside its
+    short TTL and as a miss past it. A true miss kicks a rebuild and
+    returns None: the caller renders no postseason state for this
+    request (fail-closed) and the next poll lands on the warm entry."""
+    try:
+        key = (str(platform), str(resolved_league_id), int(season))
+    except (TypeError, ValueError):
+        return None
+    ent = _BRACKET_CACHE.get(key)
+    if ent is not None:
+        ts, winners, losers = ent
+        age = time.time() - ts
+        if not winners and not losers:
+            if age < _BRACKET_NEGATIVE_TTL:
+                return [], []
+            _kick_bracket_rebuild(key, platform, resolved_league_id, season)
+            return None
+        if age < _BRACKET_TTL:
+            return winners, losers
+        if age <= _BRACKET_TTL + _BRACKET_STALE_GRACE:
+            _kick_bracket_rebuild(key, platform, resolved_league_id, season)
+            return winners, losers
+    _kick_bracket_rebuild(key, platform, resolved_league_id, season)
+    return None
 
 
 def _portfolio_postseason(ctx, platform, league_id, season, viewer_rid, week):
@@ -5847,14 +6228,21 @@ def _portfolio_postseason(ctx, platform, league_id, season, viewer_rid, week):
         pws = 0
     if not pws or not week or int(week) < pws:
         return {}
+    # Cache-only bracket read (2026-12-22): the live provider fetch
+    # moved into the background rebuild behind _brackets_cached. A cold
+    # cache answers None and this card renders NO postseason state for
+    # this request (fail-closed) instead of paying a live ESPN schedule
+    # derivation or Fleaflicker scoreboard fan-out on the request
+    # thread; the kicked rebuild warms the entry for the next poll.
     try:
-        from dashboard_services.platform_api import get_bracket
         resolved = ctx.get("resolved_league_id") or league_id
-        winners = get_bracket(platform, resolved, "winners", int(season)) or []
-        losers = get_bracket(platform, resolved, "losers", int(season)) or []
+        _cached = _brackets_cached(platform, resolved, int(season))
     except Exception:
         logger.debug("[portfolio-matchup] bracket load failed", exc_info=True)
         return {}
+    if _cached is None:
+        return {}
+    winners, losers = _cached
     if not winners and not losers:
         return {}
     rounds = sorted({
