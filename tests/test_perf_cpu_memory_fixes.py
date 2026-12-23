@@ -79,17 +79,19 @@ def test_cron_uses_db_markers_for_both_backfills():
 
 # ── P2: gunicorn recycle threshold ────────────────────────────────────────────
 
-def test_gunicorn_max_requests_recycles_on_8gb_cadence():
-    # Recycling caps per-request memory accumulation. 1000 was the 2GB
-    # Render cadence (10000 correlated with OOM crashes there and was
-    # reverted); on the 8GB Hetzner box (2026-12-20) 10000 + jitter 2000
-    # is the deliberate setting -- frequent-enough recycling to bound the
-    # allocator ratchet, without repaying the post-fork warmup every
-    # ~1000 requests. Pin it so the value never drifts silently again.
+def test_gunicorn_max_requests_recycles_before_ratchet_bites():
+    # Recycling caps per-request memory accumulation. 10000 + jitter
+    # 2000 (the 2026-12-20 Hetzner setting) lost to the allocator
+    # ratchet in the Dec 22 incident: workers crossed the 1.6 GB
+    # guardrail in 15-40 min of active use and were SIGKILLed, with
+    # ~1.1 GB of RSS in no cache store (glibc arena retention).
+    # 1500 + jitter 500 is Kaedon's Dec 22 call, paired with
+    # MALLOC_ARENA_MAX=2 in the web env. Pin it so the value never
+    # drifts silently again.
     src = (ROOT / "data_building" / "updates" / "startup.py").read_text(encoding="utf-8")
-    assert '"--max-requests", "10000"' in src
-    assert '"--max-requests-jitter", "2000"' in src
-    assert '"--max-requests", "1000"' not in src
+    assert '"--max-requests", "1500"' in src
+    assert '"--max-requests-jitter", "500"' in src
+    assert '"--max-requests", "10000"' not in src
 
 
 # ── P3: /api/league-players ETag caching ──────────────────────────────────────

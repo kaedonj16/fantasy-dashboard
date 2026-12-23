@@ -154,17 +154,19 @@ def main():
         "--keep-alive", "5",
         # Recycle workers periodically: caps how long per-request memory
         # accumulation (allocator retention) can grow before the worker
-        # is replaced. 1000 was a Render-era setting: on the 2GB box,
-        # 10000 correlated with OOM crashes. On the 8GB Hetzner box the
-        # same retention has ~4x the headroom, and every recycle repays
-        # the full post-fork cache warmup while requests queue on the
-        # remaining workers -- the recycle churn was a measurable source
-        # of TTFB variance (identical back-to-back page loads swinging
-        # 0.35s -> 1.09s, 2026-12-20 measurements). 10000 + jitter 2000
-        # still recycles each worker regularly; watch worker RSS in the
-        # periodic [memory] snapshots after deploy.
-        "--max-requests", "10000",
-        "--max-requests-jitter", "2000",
+        # is replaced. 10000 + jitter 2000 was tried on the 8GB Hetzner
+        # box (2026-12-20) to cut recycle-churn TTFB variance, but the
+        # Dec 22 incident proved the ratchet wins: workers crossed the
+        # 1.6 GB guardrail within 15-40 min of active use (~1.1 GB of a
+        # busy worker's RSS was stranded freed memory in glibc arenas,
+        # no cache store accounted for it) and were SIGKILLed. League
+        # ctxs now hydrate from the Redis shared slice in seconds, so
+        # the recycle re-pay is small. 1500 + jitter 500 (Kaedon's call,
+        # Dec 22) restores frequent recycling; MALLOC_ARENA_MAX=2 is set
+        # in the web app env as the companion arena cap. Watch worker
+        # RSS in the periodic [memory] snapshots after deploy.
+        "--max-requests", "1500",
+        "--max-requests-jitter", "500",
         "--preload",
         "--access-logfile", "-",
         "--error-logfile", "-",
