@@ -271,8 +271,17 @@ def _player_out(pid, players_map) -> dict:
         "position": info.get("pos") or info.get("position") or "",
         "team": info.get("team") or "",
         "espn_id": espn_id or None,
+        # The board's photo rail is 64 CSS px wide; the raw /full PNG
+        # (600x436) makes the browser do the whole downscale at render
+        # time and reads soft at rail size. ESPN's combiner -- the
+        # transform app.py's _hires_headshot_url applies on other
+        # surfaces for exactly this -- resamples server-side at
+        # cquality=100. w=264 is 2x the rail's 2x-display width and
+        # returns a 264x192 PNG of the SAME photo (verified live
+        # against /full/{id}.png: same asset, 200 image/png).
         "headshot": (
-            f"https://a.espncdn.com/i/headshots/nfl/players/full/{espn_id}.png"
+            "https://a.espncdn.com/combiner/i?img=/i/headshots/nfl/players/"
+            f"full/{espn_id}.png&w=264&scale=crop&cquality=100"
             if espn_id else None
         ),
     }
@@ -769,6 +778,12 @@ def api_draft_database_adp():
 _PAGE_CSS = """
       .ddb-page-card { max-width: 960px; }
       @media(min-width: 1100px) { .ddb-page-card { max-width: 1100px; } }
+      /* Board view open: the card goes near full width (only the
+         page's own padding stays on each side) so a 10-16 team board
+         needs far less sideways scrolling. List/ADP views keep the
+         capped width above; openBoard adds the class, Back removes
+         it. */
+      .ddb-page-card.ddb-board-open { max-width: none; }
       .ddb-page-header { border-bottom: 1px solid var(--border); padding-bottom: 16px; margin-bottom: 0; }
       .ddb-page-header h2 { margin: 0 0 4px; font-size: 22px; }
       .ddb-page-sub { font-size: 13px; color: var(--text-muted); }
@@ -885,20 +900,34 @@ _PAGE_CSS = """
          board scrolls. The scroll box carries edge shadows that
          show only while more columns sit off that side, plus a
          sideways-scroll hint on narrow screens. Phone columns are
-         108px on a 20px rail and the board bleeds toward the card
-         edge (below). */
-      .ddb-board-scroll { overflow: auto; min-width: 0; max-height: min(74vh, 680px); border: 1px solid var(--border); border-radius: 12px; padding: 10px; background-color: var(--bg-alt); background-image: linear-gradient(to right, var(--bg-alt) 30%, transparent), linear-gradient(to left, var(--bg-alt) 30%, transparent), linear-gradient(to right, rgba(18,45,75,.18), transparent 16px), linear-gradient(to left, rgba(18,45,75,.18), transparent 16px); background-repeat: no-repeat; background-size: 28px 100%, 28px 100%, 14px 100%, 14px 100%; background-position: left center, right center, left center, right center; background-attachment: local, local, scroll, scroll; box-shadow: 0 1px 3px rgba(18,45,75,.05); overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--accent) 45%, var(--border)) transparent; }
+         108px on a 28px rail and the board bleeds toward the card
+         edge (below).
+         Sticky geometry: the scroll box itself carries NO padding
+         (the 10px inset lives on .ddb-cols, which scrolls with the
+         content). Padding on the scroll box left a window above the
+         stuck headers and left of the stuck rail where scrolled
+         cells showed through (R1 tops peeking over the navy bars,
+         picks bleeding behind the R labels). The headers stick at
+         top: -10px so they pin flush over that inset, fully opaque,
+         above every cell; the rail sticks flush at left: 0 with a
+         solid background on every rail cell and a higher z-index,
+         and its corner cell caps the header row.
+         Height: desktop max-height 846px = the 46px header + 8
+         rounds of 96px cells (814px) plus the 10px top/bottom
+         insets and a sliver of round 9 as a scroll affordance --
+         up from 680px, which fit the header + only ~6 rounds. */
+      .ddb-board-scroll { overflow: auto; min-width: 0; max-height: min(88vh, 846px); border: 1px solid var(--border); border-radius: 12px; padding: 0; background-color: var(--bg-alt); background-image: linear-gradient(to right, var(--bg-alt) 30%, transparent), linear-gradient(to left, var(--bg-alt) 30%, transparent), linear-gradient(to right, rgba(18,45,75,.18), transparent 16px), linear-gradient(to left, rgba(18,45,75,.18), transparent 16px); background-repeat: no-repeat; background-size: 28px 100%, 28px 100%, 14px 100%, 14px 100%; background-position: left center, right center, left center, right center; background-attachment: local, local, scroll, scroll; box-shadow: 0 1px 3px rgba(18,45,75,.05); overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--accent) 45%, var(--border)) transparent; }
       .ddb-board-scroll::-webkit-scrollbar { height: 8px; width: 8px; }
       .ddb-board-scroll::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--accent) 45%, var(--border)); border-radius: 4px; }
       .ddb-board-scroll::-webkit-scrollbar-track { background: transparent; }
       .ddb-board-hint { display: none; font-size: 11px; font-weight: 600; color: var(--text-muted); text-align: right; margin: 6px 2px 0; }
       @media(max-width: 900px) { .ddb-board-hint { display: block; } }
-      .ddb-cols { display: flex; gap: 4px; width: max-content; min-width: 100%; }
-      .ddb-railcol { flex: none; width: 26px; position: sticky; left: 0; z-index: 8; background: var(--bg-alt); }
-      .ddb-railh { height: 46px; position: sticky; top: 0; z-index: 8; background: var(--bg-alt); }
-      .ddb-railcell { height: 96px; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 12px; color: var(--text); }
+      .ddb-cols { display: flex; gap: 4px; width: max-content; min-width: 100%; padding: 10px; box-sizing: border-box; }
+      .ddb-railcol { flex: none; width: 34px; position: sticky; left: 0; z-index: 11; background: var(--bg-alt); }
+      .ddb-railh { height: 46px; position: sticky; top: -10px; z-index: 12; background: var(--bg-alt); }
+      .ddb-railcell { height: 96px; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 12px; color: var(--text); background: var(--bg-alt); }
       .ddb-col { flex: none; width: 168px; display: flex; flex-direction: column; background: var(--card); border: 1px solid color-mix(in srgb, var(--text) 18%, var(--card)); border-radius: 10px; box-shadow: 0 1px 3px rgba(18,45,75,.08); }
-      .ddb-colh { position: sticky; top: 0; z-index: 6; height: 46px; box-sizing: border-box; background: #122d4b; color: #fff; font-weight: 800; font-size: 12px; line-height: 1.25; padding: 8px; border-radius: 9px 9px 0 0; display: flex; align-items: flex-start; gap: 6px; }
+      .ddb-colh { position: sticky; top: -10px; z-index: 10; height: 46px; box-sizing: border-box; background: #122d4b; color: #fff; font-weight: 800; font-size: 12px; line-height: 1.25; padding: 8px; border-radius: 9px 9px 0 0; display: flex; align-items: flex-start; gap: 6px; }
       .ddb-colh-name { overflow-wrap: anywhere; min-width: 0; }
       .ddb-youpill { flex: none; display: inline-block; font-size: 9px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; background: var(--info); color: #fff; border-radius: 5px; padding: 2px 7px; line-height: 1.3; }
       .ddb-bcell { position: relative; height: 96px; display: flex; flex-direction: column; border-top: 1px solid var(--border); overflow: hidden; background: var(--card); min-width: 0; }
@@ -914,19 +943,22 @@ _PAGE_CSS = """
       .ddb-bcell-pos { font-weight: 800; color: var(--pos, #64748b); }
       .ddb-bcell-strip { padding: 4px 8px; font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; color: var(--gc, #64748b); background: color-mix(in srgb, var(--gc, #64748b) 10%, transparent); border-top: 2px solid var(--gc, #64748b); }
       .ddb-bcell-strip b { font-weight: 800; }
-      /* Phone board: 108px columns on a 20px rail, 3px gaps, the
+      /* Phone board: 108px columns on a 28px rail, 3px gaps, the
          same shared cell template as desktop with a 36px photo
          rail and taller 108px cells (names wrap by word into the
          narrower column). The board bleeds 18px toward each card
          edge (the card sits 25px inside the viewport: 12px
          page-root padding + 1px border + 12px card padding),
          widening the board viewport so the rail plus three full
-         teams fit across a 390px phone. */
+         teams fit across a 390px phone. Height: 46px header + 6
+         rounds of 108px (694px) inside the 85vh cap, a round more
+         than the old shared 680px cap fit at this cell size. */
       @media(max-width: 640px) {
-        .ddb-board-scroll { margin-left: -18px; margin-right: -18px; border-left: none; border-right: none; border-radius: 0; padding: 6px; }
-        .ddb-cols { gap: 3px; }
+        .ddb-board-scroll { margin-left: -18px; margin-right: -18px; border-left: none; border-right: none; border-radius: 0; padding: 0; max-height: min(85vh, 720px); }
+        .ddb-cols { gap: 3px; padding: 6px; }
         .ddb-col { width: 108px; }
-        .ddb-railcol { width: 20px; }
+        .ddb-railcol { width: 28px; }
+        .ddb-railh, .ddb-colh { top: -6px; }
         .ddb-railcell { height: 108px; }
         .ddb-bcell { height: 108px; }
         .ddb-bcell-top { gap: 5px; }
@@ -1173,6 +1205,9 @@ _PAGE_JS = """
       function openBoard(draftId) {
         view = 'board';
         boardDraftId = draftId;
+        // The board view widens the page card to near full width;
+        // showList/setTab remove the class again.
+        document.querySelector('.ddb-page-card').classList.add('ddb-board-open');
         // List-only chrome (tabs, filters, sort) leaves with the list.
         document.getElementById('ddbChrome').style.display = 'none';
         document.getElementById('ddbListView').style.display = 'none';
@@ -1229,12 +1264,17 @@ _PAGE_JS = """
         html += '</div></div>';
         if (cols > 4) html += '<div class="ddb-board-hint">Scroll sideways for all ' + cols + ' teams</div>';
         if (d.performance_note) html += '<div class="ddb-board-note">' + esc(d.performance_note) + '</div>';
-        html += '<div class="ddb-board-note">Grades rate what each pick returned for its cost once the season is played: the letter and the verdict come from the same score, a pick\\'s finish at his position versus where he was drafted at it. Before performance grades exist, the letter is the at-draft grade against market ADP.</div>';
+        if (String(d.draft_type || '').toLowerCase() === 'startup') {
+          html += '<div class="ddb-board-note">Startup grades are at-draft grades: each pick rated against startup ADP, the current dynasty market outlook for the seasons ahead. A startup is never graded on the season that was already being played when it ran.</div>';
+        } else {
+          html += '<div class="ddb-board-note">Grades rate what each pick returned for its cost once the season is played: the letter and the verdict come from the same score, a pick\\'s finish at his position versus where he was drafted at it. Before performance grades exist, the letter is the at-draft grade against market ADP.</div>';
+        }
         bv.innerHTML = html;
         document.getElementById('ddbBackBtn').addEventListener('click', showList);
       }
       function showList() {
         view = 'drafts';
+        document.querySelector('.ddb-page-card').classList.remove('ddb-board-open');
         document.getElementById('ddbChrome').style.display = '';
         document.getElementById('ddbBoardView').style.display = 'none';
         document.getElementById('ddbAdpView').style.display = 'none';
@@ -1274,6 +1314,7 @@ _PAGE_JS = """
 
       function setTab(t) {
         view = t;
+        document.querySelector('.ddb-page-card').classList.remove('ddb-board-open');
         // ADP ordering is fixed by ADP itself, so the list Sort control
         // does nothing on that view: hide it there, restore on Drafts.
         document.getElementById('ddbSortGroup').hidden = (t === 'adp');

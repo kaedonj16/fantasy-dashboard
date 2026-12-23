@@ -236,7 +236,10 @@ def test_list_api_superlatives_label_family(monkeypatch):
     assert d["superlative_family"] == "at_draft"
     assert d["best_draft_family"] == "at_draft"
     assert d["biggest_steal"]["name"] == "Player One"
-    assert d["biggest_steal"]["headshot"].endswith("/111.png")
+    # Headshots go through ESPN's combiner at 2x rail width (the
+    # _hires_headshot_url transform), not the raw /full PNG.
+    assert "/111.png" in d["biggest_steal"]["headshot"]
+    assert "combiner" in d["biggest_steal"]["headshot"]
 
 
 # ── Board API + YOU rule ────────────────────────────────────────────────────
@@ -301,7 +304,8 @@ def test_board_headshot_fallback_when_no_espn_id(monkeypatch):
     data = client.get("/api/draft-database/d1/board").get_json()
     cells = {c["player_id"]: c for row in data["rounds"]
              for c in row["cells"] if c}
-    assert cells["p1"]["headshot"].endswith("/111.png")
+    assert "/111.png" in cells["p1"]["headshot"]
+    assert "w=264" in cells["p1"]["headshot"]
     assert cells["p3"]["headshot"] is None  # initials fallback in the UI
 
 
@@ -518,8 +522,10 @@ def test_grade_summary_performance_family_wins_headline():
     pos["p4"] = "WR"
     adp["p4"] = 55.0
     ppg = {"p1": 5.0, "p4": 20.0, "p2": 15.0, "p3": 18.0}
+    # Redraft: the draft preceded the season being graded, so the
+    # performance family applies and wins the headline.
     s = build_grade_summary(picks, adp, pos, num_teams=12,
-                            draft_type="startup", ppg_by_player=ppg)
+                            draft_type="redraft", ppg_by_player=ppg)
     perf = s["performance"]
     assert perf is not None and perf["family"] == "performance"
     # p4 was the 2nd WR drafted but finished WR1: delta +1... p1 was WR1
@@ -528,6 +534,32 @@ def test_grade_summary_performance_family_wins_headline():
     assert s["per_pick"]["p4"]["verdict"] in ("Hit", "As drafted", "Steal")
     head = headline_superlatives(s)
     assert head["family"] == "performance"
+
+
+def test_grade_summary_startup_never_performance_graded():
+    # A startup draft is for the seasons ahead (Kaedon's Dec 2026
+    # startup graded on 2026 numbers: a top prospect at 2.08 read as
+    # an F Bust). Even with a full PPG map supplied, a startup keeps
+    # the at-draft family only: no performance block, no performance
+    # verdicts, and per-pick letters identical to the no-PPG build.
+    adp = {"p1": 12.0, "p2": 25.0, "p3": 11.0, "p4": 55.0}
+    pos = {"p1": "WR", "p2": "RB", "p3": "QB", "p4": "WR"}
+    picks = _summary_picks() + [
+        {"player_id": "p4", "pick_no": 50, "round": 5, "roster_id": "2", "team": "Team Two"},
+    ]
+    ppg = {"p1": 5.0, "p4": 20.0, "p2": 15.0, "p3": 18.0}
+    s = build_grade_summary(picks, adp, pos, num_teams=12,
+                            draft_type="startup", ppg_by_player=ppg)
+    assert s["performance"] is None
+    assert s["performance_note"] is None
+    base = build_grade_summary(picks, adp, pos, num_teams=12,
+                               draft_type="startup")
+    for pid, entry in s["per_pick"].items():
+        assert entry["verdict"] is None
+        assert entry["score"] is None
+        assert entry["grade"] == base["per_pick"][pid]["grade"]
+    head = headline_superlatives(s)
+    assert head["family"] == "at_draft"
 
 
 def test_grade_summary_rookie_pending_note():
@@ -860,17 +892,45 @@ def test_page_board_cells_are_hybrid_photo_ledger():
     assert "WR: '#f97316'" in ddb._PAGE_JS
     assert "TE: '#a855f7'" in ddb._PAGE_JS
     # Geometry from the approved mock: 168px desktop columns on a
-    # 26px rail with 4px gaps; phones get 108px columns on a 20px
+    # 34px rail with 4px gaps; phones get 108px columns on a 28px
     # rail, 3px gaps, 36px photo rails and taller 108px cells, and
     # the board still bleeds toward the card edge.
     assert ".ddb-cols { display: flex; gap: 4px;" in src
-    assert ".ddb-cols { gap: 3px; }" in src
-    assert ".ddb-railcol { flex: none; width: 26px;" in src
-    assert ".ddb-railcol { width: 20px; }" in src
+    assert ".ddb-cols { gap: 3px; padding: 6px; }" in src
+    assert ".ddb-railcol { flex: none; width: 34px;" in src
+    assert ".ddb-railcol { width: 28px; }" in src
     assert ".ddb-col { width: 108px; }" in src
     assert ".ddb-bcell-photo { width: 36px; }" in src
     assert ".ddb-bcell { height: 108px; }" in src
     assert "margin-left: -18px; margin-right: -18px;" in src
+
+
+def test_page_board_sticky_headers_cover_scrolled_cells():
+    src = open("routes/draft_db_bp.py").read()
+    # No padding on the scroll box itself (it left a window above the
+    # stuck headers / left of the stuck rail where cells showed
+    # through); the inset lives on .ddb-cols and the headers stick
+    # over it, fully opaque, above the cells.
+    assert ".ddb-board-scroll { overflow: auto; min-width: 0; max-height: min(88vh, 846px);" in src
+    assert "border-radius: 12px; padding: 0;" in src
+    assert ".ddb-cols { display: flex; gap: 4px; width: max-content; min-width: 100%; padding: 10px;" in src
+    assert ".ddb-colh { position: sticky; top: -10px; z-index: 10;" in src
+    assert ".ddb-railcol { flex: none; width: 34px; position: sticky; left: 0; z-index: 11;" in src
+    assert ".ddb-railh { height: 46px; position: sticky; top: -10px; z-index: 12;" in src
+    # Every rail cell carries the solid rail background so picks can
+    # never bleed through behind the R labels.
+    assert ".ddb-railcell { height: 96px; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 12px; color: var(--text); background: var(--bg-alt); }" in src
+    # Height math: 846px cap = 46px header + 8 rounds x 96px + insets.
+    assert "max-height: min(85vh, 720px);" in src  # phone: 46 + 6 x 108 + inset
+
+
+def test_page_board_open_widens_card():
+    src = open("routes/draft_db_bp.py").read()
+    assert ".ddb-page-card.ddb-board-open { max-width: none; }" in src
+    assert "classList.add('ddb-board-open')" in ddb._PAGE_JS
+    assert "classList.remove('ddb-board-open')" in ddb._PAGE_JS
+    # Startup boards explain the at-draft grading basis.
+    assert "Startup grades are at-draft grades" in ddb._PAGE_JS
 
 
 def test_page_toolbar_is_one_clean_card():
@@ -942,6 +1002,20 @@ def test_rebuild_summary_from_persisted_regrades_with_current_model():
     assert rebuild_summary_from_persisted(
         rebuilt, picks, pos, ppg, num_teams=10,
         draft_type="redraft") is None
+
+
+def test_rebuild_startup_summary_drops_performance_family():
+    # A stale summary for a STARTUP draft rebuilds without the
+    # performance family even though PPG is supplied: the rebuilt
+    # picks carry at-draft letters and no verdicts.
+    picks, pos, ppg = _eight_wr_fixture()
+    stale = _stale_summary(picks, ppg)
+    rebuilt = rebuild_summary_from_persisted(
+        stale, picks, pos, ppg, num_teams=10, draft_type="startup")
+    assert rebuilt is not None
+    assert rebuilt["version"] == GRADE_SUMMARY_VERSION
+    assert rebuilt["performance"] is None
+    assert all(e["verdict"] is None for e in rebuilt["per_pick"].values())
 
 
 def test_performance_grade_jsn_anchor_wr3_pick7_overall3_is_steal():

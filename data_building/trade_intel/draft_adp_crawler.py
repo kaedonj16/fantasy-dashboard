@@ -82,8 +82,12 @@ RECRAWL_DAYS = 30
 # Fresh lane ("both" mode): a current-season league that has been crawled
 # but has not yielded a stored draft yet is re-checked on this short cycle,
 # so a draft completed just after its last crawl is picked up within days
-# instead of waiting for the flat RECRAWL_DAYS rotation. Lane shares of the
-# "both" batch: fresh / new / existing (the remainder).
+# instead of waiting for the flat RECRAWL_DAYS rotation. Next-season
+# leagues (season > current) stay on the short cycle even after a draft
+# is stored: that pool is tiny (311 leagues in Dec 2026) and it is where
+# offseason startups live -- a December startup for next year must not
+# fall back to the 30-day rotation. Lane shares of the "both" batch:
+# fresh / new / existing (the remainder).
 FRESH_RECRAWL_DAYS = 3
 _BOTH_FRESH_SHARE = 0.20
 _BOTH_NEW_SHARE = 0.50
@@ -677,7 +681,16 @@ def _leagues_to_crawl(batch_size: int, crawl_mode: str = "both", recrawl_days: i
           1. fresh: crawled more than FRESH_RECRAWL_DAYS ago, current-season
              league, and no draft stored for it yet -- the leagues most
              likely to have completed a draft since their last check.
-          2. new: never crawled, newest discoveries first.
+             Next-season leagues stay in this lane even with a draft
+             stored (see FRESH_RECRAWL_DAYS note above).
+          2. new: never crawled, newest season first, then newest
+             discoveries first. Discovery adds thousands of mostly
+             historical-season leagues a day; season-first ordering
+             keeps a just-discovered current/next-season league (the
+             ones holding this week's startups) from queueing behind
+             that backfill flood -- measured Dec 2026: a season-2026
+             startup completed Dec 10 waited 9 days for its first
+             crawl, the Dec 13 one 6 days.
           3. existing: not crawled in recrawl_days, oldest stamp first.
         A league picked by two lanes is de-duplicated (first lane wins).
     """
@@ -728,9 +741,10 @@ def _leagues_to_crawl(batch_size: int, crawl_mode: str = "both", recrawl_days: i
                   AND t.last_draft_adp_crawled_at IS NOT NULL
                   AND t.last_draft_adp_crawled_at < NOW() - INTERVAL '%s days'
                   AND COALESCE(t.season, %s) >= %s
-                  AND NOT EXISTS (
+                  AND (NOT EXISTS (
                       SELECT 1 FROM draft_adp_drafts d
                       WHERE d.league_id = t.league_id)
+                       OR COALESCE(t.season, %s) > %s)
                 ORDER BY t.last_draft_adp_crawled_at ASC
                 LIMIT %s)
                 UNION ALL
@@ -740,7 +754,7 @@ def _leagues_to_crawl(batch_size: int, crawl_mode: str = "both", recrawl_days: i
                 WHERE crawl_enabled = TRUE
                   AND league_type IN (0, 2)
                   AND last_draft_adp_crawled_at IS NULL
-                ORDER BY discovered_at DESC
+                ORDER BY COALESCE(season, 0) DESC, discovered_at DESC
                 LIMIT %s)
                 UNION ALL
                 (SELECT league_id, num_teams, is_superflex,
@@ -755,8 +769,9 @@ def _leagues_to_crawl(batch_size: int, crawl_mode: str = "both", recrawl_days: i
                 ORDER BY priority ASC, league_id
                 LIMIT %s
             """
-            params = (FRESH_RECRAWL_DAYS, season, season, fresh_batch,
-                      new_batch, recrawl_days, existing_batch, batch_size)
+            params = (FRESH_RECRAWL_DAYS, season, season, season, season,
+                      fresh_batch, new_batch, recrawl_days, existing_batch,
+                      batch_size)
             rows = conn.execute(query, params).fetchall()
             seen: set = set()
             out: list[dict] = []
