@@ -19,6 +19,16 @@ def _helpers():
     pytest.importorskip("flask")
     from routes import draft_api_bp as bp
     return bp
+
+
+@pytest.fixture(autouse=True)
+def _clear_board_sim_cache():
+    # The mock-board sim result is cached by board hash; tests stub the
+    # sim per test, so start from a cold cache.
+    bp = _helpers()
+    bp._board_sim_cache.clear()
+    yield
+    bp._board_sim_cache.clear()
 DRAFT_JS = (ROOT / "static" / "draft_room.js").read_text(encoding="utf-8")
 ADMIN = (ROOT / "routes" / "draft_api_bp.py").read_text(encoding="utf-8")
 

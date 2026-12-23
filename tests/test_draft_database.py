@@ -18,6 +18,16 @@ import routes.draft_db_bp as ddb
 from utils.draft_db_grades import build_grade_summary, headline_superlatives
 
 
+@pytest.fixture(autouse=True)
+def _clear_adp_segment_cache():
+    # The ADP endpoint now reads adp_service's 600s segment cache; each
+    # test installs its own fake connection, so start from a cold cache.
+    from dashboard_services import adp_service
+    adp_service._SEGMENT_CACHE.clear()
+    yield
+    adp_service._SEGMENT_CACHE.clear()
+
+
 # ── Fake DB ─────────────────────────────────────────────────────────────────
 
 class _Cursor:

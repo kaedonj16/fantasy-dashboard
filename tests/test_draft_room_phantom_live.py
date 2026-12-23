@@ -139,6 +139,7 @@ def detect_client(monkeypatch):
     app.secret_key = "test"
     app.register_blueprint(bp.draft_api_bp)
     bp._detect_history_cache.clear()
+    bp._detect_default_cache.clear()
     calls = []
     delays = {"L3": 0.15, "L2": 0.0, "L1": 0.0}   # newest league is SLOWEST
 
@@ -161,6 +162,7 @@ def detect_client(monkeypatch):
         client._calls = calls  # type: ignore[attr-defined]
         yield client
     bp._detect_history_cache.clear()
+    bp._detect_default_cache.clear()
 
 
 def test_history_detect_shape_and_order_preserved(detect_client):
@@ -188,11 +190,16 @@ def test_history_detect_second_load_is_cached(detect_client):
     assert len(detect_client._calls) == 3   # no provider calls on cache hit
 
 
-def test_detect_without_history_is_not_cached(detect_client):
+def test_detect_without_history_current_league_only_and_briefly_cached(
+        detect_client):
+    # Without history=1 only the current league is queried (no chain
+    # walk). Since the Dec 22 draft-caches batch the default response is
+    # cached for 45s, so the dashboard countdown's repeat ticks inside
+    # that window do not re-hit the provider.
     url = "/api/draft/detect?platform=sleeper&league_id=L3&season=2026"
     detect_client.get(url)
     detect_client.get(url)
-    assert detect_client._calls == ["L3", "L3"]   # current league only, live
+    assert detect_client._calls == ["L3"]   # current league only, cached
 
 
 def test_history_detect_dedupes_across_seasons(detect_client, monkeypatch):

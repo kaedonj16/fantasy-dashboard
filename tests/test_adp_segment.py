@@ -12,8 +12,19 @@ from __future__ import annotations
 
 import math
 
+import pytest
+
 import dashboard_services.db as dbmod
 from dashboard_services import adp_service
+
+
+@pytest.fixture(autouse=True)
+def _clear_segment_cache():
+    # Segment results are cached for 600s (see _segment_cached); each
+    # test installs its own fake connection, so start from a cold cache.
+    adp_service._SEGMENT_CACHE.clear()
+    yield
+    adp_service._SEGMENT_CACHE.clear()
 
 
 def _percentile_disc(sorted_vals, frac):

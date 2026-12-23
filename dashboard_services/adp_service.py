@@ -1115,10 +1115,41 @@ def fetch_crawler_adp_live(
 # stored draft_type ("startup" / "rookie" / "redraft") directly, not
 # the resolver scoring axis. num_teams=None blends across sizes 8-18
 # (sample-weighted, like fetch_crawler_adp; std_pick is then None --
-# a blended stddev would not be honest). Not cached: callers fetch one
-# segment list per page view, not per player.
+# a blended stddev would not be honest).
+#
+# Cached exactly like fetch_crawler_adp above (600s TTL + single-flight
+# lock): the Draft Database ADP view re-asks for the same segment on
+# every view and filter change, and each uncached ask re-ran the
+# segment GROUP BY plus the percentile_disc pick-range scan over the
+# whole segment. The underlying crawl data changes at most daily, so a
+# 600s window cannot go meaningfully stale.
 _SEGMENT_DRAFT_TYPES = ("startup", "rookie", "redraft")
 _SEGMENT_LIMIT = 300
+_SEGMENT_CACHE: Dict[tuple, tuple] = {}
+_SEGMENT_CACHE_TTL = _CRAWLER_ADP_TTL  # 600s, same window as fetch_crawler_adp
+_SEGMENT_LOCK = threading.Lock()
+
+
+def _segment_cached(key: tuple, compute, fallback):
+    """fetch_crawler_adp's cache + single-flight pattern for segments.
+
+    On a lock timeout, serve a stale entry if one exists, else the
+    fallback (the uncached functions already fail soft to [] / 0, so a
+    stampede degrades to the pre-cache behavior, never an error)."""
+    hit = _SEGMENT_CACHE.get(key)
+    if hit is not None and (time.time() - hit[0]) < _SEGMENT_CACHE_TTL:
+        return hit[1]
+    if not _SEGMENT_LOCK.acquire(timeout=3.0):
+        return hit[1] if hit is not None else fallback
+    try:
+        fresh = _SEGMENT_CACHE.get(key)
+        if fresh is not None and (time.time() - fresh[0]) < _SEGMENT_CACHE_TTL:
+            return fresh[1]
+        out = compute()
+        _SEGMENT_CACHE[key] = (time.time(), out)
+        return out
+    finally:
+        _SEGMENT_LOCK.release()
 
 
 def _segment_row(r, drafts=None) -> dict:
@@ -1186,6 +1217,30 @@ def _segment_hilo(conn, season: int, is_sf: bool, draft_type: str,
 def fetch_crawler_adp_segment(season: int, is_sf: bool, draft_type: str,
                               num_teams=None,
                               min_samples: int = 20) -> list:
+    """Rich season ADP rows for one segment (600s cache + single-flight;
+    see _segment_cached). Returns a copy so callers can never mutate the
+    cached rows list."""
+    if draft_type not in _SEGMENT_DRAFT_TYPES:
+        return []
+    try:
+        min_i = max(1, int(min_samples))
+    except (TypeError, ValueError):
+        min_i = 20
+    key = ("season", int(season), bool(is_sf), draft_type,
+           int(num_teams) if num_teams else None, min_i)
+    out = _segment_cached(
+        key,
+        lambda: _fetch_crawler_adp_segment_uncached(
+            season, is_sf, draft_type, num_teams=num_teams,
+            min_samples=min_i),
+        [],
+    )
+    return list(out)
+
+
+def _fetch_crawler_adp_segment_uncached(season: int, is_sf: bool,
+                                        draft_type: str, num_teams=None,
+                                        min_samples: int = 20) -> list:
     """Rich season ADP rows for one segment from the draft_adp table.
 
     Row shape: {player_id, adp, avg_round, std_pick, sample_size,
@@ -1264,6 +1319,35 @@ def fetch_crawler_adp_live_segment(season: int, is_sf: bool,
                                    draft_type: str, num_teams=None,
                                    days: int = BRFANTASY_LIVE_DAYS,
                                    min_samples: int = BRFANTASY_LIVE_MIN_SAMPLES) -> list:
+    """Rich Live ADP rows for one segment (600s cache + single-flight;
+    see _segment_cached). Returns a copy so callers can never mutate the
+    cached rows list."""
+    if draft_type not in _SEGMENT_DRAFT_TYPES:
+        return []
+    try:
+        days_i = max(1, int(days))
+    except (TypeError, ValueError):
+        days_i = BRFANTASY_LIVE_DAYS
+    try:
+        min_i = max(1, int(min_samples))
+    except (TypeError, ValueError):
+        min_i = BRFANTASY_LIVE_MIN_SAMPLES
+    key = ("live", int(season), bool(is_sf), draft_type,
+           int(num_teams) if num_teams else None, days_i, min_i)
+    out = _segment_cached(
+        key,
+        lambda: _fetch_crawler_adp_live_segment_uncached(
+            season, is_sf, draft_type, num_teams=num_teams,
+            days=days_i, min_samples=min_i),
+        [],
+    )
+    return list(out)
+
+
+def _fetch_crawler_adp_live_segment_uncached(
+        season: int, is_sf: bool, draft_type: str, num_teams=None,
+        days: int = BRFANTASY_LIVE_DAYS,
+        min_samples: int = BRFANTASY_LIVE_MIN_SAMPLES) -> list:
     """Rich Live ADP rows for one segment from raw draft_adp_picks.
 
     Same window and floor as fetch_crawler_adp_live (COALESCE
@@ -1328,6 +1412,30 @@ def fetch_crawler_adp_live_segment(season: int, is_sf: bool,
 def count_crawler_adp_segment_drafts(season: int, is_sf: bool,
                                      draft_type: str, num_teams=None,
                                      days=None) -> int:
+    """How many drafts in one segment exist (600s cache + single-flight;
+    see _segment_cached)."""
+    if draft_type not in _SEGMENT_DRAFT_TYPES:
+        return 0
+    days_key = None
+    if days:
+        try:
+            days_key = max(1, int(days))
+        except (TypeError, ValueError):
+            days_key = BRFANTASY_LIVE_DAYS
+    key = ("count", int(season), bool(is_sf), draft_type,
+           int(num_teams) if num_teams else None, days_key)
+    return _segment_cached(
+        key,
+        lambda: _count_crawler_adp_segment_drafts_uncached(
+            season, is_sf, draft_type, num_teams=num_teams, days=days),
+        0,
+    )
+
+
+def _count_crawler_adp_segment_drafts_uncached(season: int, is_sf: bool,
+                                               draft_type: str,
+                                               num_teams=None,
+                                               days=None) -> int:
     """How many drafts in one segment exist (the Draft Database's basis
     counts). With ``days``, only drafts inside the Live window
     (COALESCE draft_started_at/crawled_at) count. 0 on any failure."""
