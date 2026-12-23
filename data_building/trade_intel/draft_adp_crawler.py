@@ -321,6 +321,91 @@ def _segment_adp_map(conn, d, pick_player_ids) -> dict:
     return {str(r["player_id"]): float(r["avg_pick"]) for r in rows}
 
 
+def _segment_adp_stats(conn, d, pick_player_ids) -> dict:
+    """{player_id: {"mean", "std", "sample_size"}} for the draft's segment.
+
+    Same two sources as _segment_adp_map (the draft_adp aggregate first,
+    a raw-picks recompute as fallback), but carrying the std and sample
+    size the aggregate already computes. Used only by the draft-era
+    snapshot writer (utils/draft_snapshot); grading itself still reads
+    the mean-only map above, unchanged.
+    """
+    segment = (d["draft_type"], d["season"], bool(d["is_superflex"]),
+               int(d["num_teams"] or 12))
+    rows = conn.execute(
+        "SELECT player_id, avg_pick, std_pick, sample_size FROM draft_adp "
+        "WHERE draft_type = %s AND season = %s "
+        "  AND is_superflex = %s AND num_teams = %s",
+        segment,
+    ).fetchall()
+    stats = {
+        str(r["player_id"]): {
+            "mean": float(r["avg_pick"]) if r["avg_pick"] is not None else None,
+            "std": float(r["std_pick"]) if r.get("std_pick") is not None else None,
+            "sample_size": (int(r["sample_size"])
+                            if r.get("sample_size") is not None else None),
+        } for r in rows
+    }
+    if stats and any(str(pid) in stats for pid in pick_player_ids):
+        return stats
+    conn.execute("SET LOCAL statement_timeout = '10min'")
+    rows = conn.execute(
+        "SELECT p.player_id, AVG(p.pick_no) AS avg_pick, "
+        "STDDEV(p.pick_no) AS std_pick, COUNT(*) AS sample_size "
+        "FROM draft_adp_picks p "
+        "JOIN draft_adp_drafts dd ON dd.draft_id = p.draft_id "
+        "WHERE dd.draft_type = %s AND dd.season = %s "
+        "  AND COALESCE(dd.is_superflex, FALSE) = %s "
+        "  AND COALESCE(dd.num_teams, 12) = %s "
+        "GROUP BY p.player_id",
+        segment,
+    ).fetchall()
+    return {
+        str(r["player_id"]): {
+            "mean": float(r["avg_pick"]) if r["avg_pick"] is not None else None,
+            "std": float(r["std_pick"]) if r.get("std_pick") is not None else None,
+            "sample_size": (int(r["sample_size"])
+                            if r.get("sample_size") is not None else None),
+        } for r in rows
+    }
+
+
+def _store_draft_era_snapshot(conn, d, pick_rows, model_values,
+                              positions=None) -> None:
+    """Freeze the inputs this grading pass resolved, first-write-wins.
+
+    Writes one draft_era_snapshots row per drafted player for the
+    draft's segment (migration 090): segment ADP mean/std/n from the
+    same aggregate the grade used, and the model value from the
+    player_values rows already read above. Projected PPG and tier are
+    NOT resolved on this path (projected PPG comes from
+    utils/projections.resolve_projected_ppg, which the crawler does not
+    call; the weekly-metrics PPG read here is realised production, not
+    a projection) -- they are stored NULL rather than fetched or
+    backfilled from a different signal. Never raises: a snapshot
+    failure must not fail grading.
+    """
+    try:
+        from utils.draft_snapshot import build_snapshot_rows, write_snapshot_rows
+
+        pids = [r["player_id"] for r in pick_rows]
+        adp_stats = _segment_adp_stats(conn, d, pids)
+        rows = build_snapshot_rows(
+            season=d["season"],
+            draft_type=str(d["draft_type"] or ""),
+            is_superflex=bool(d["is_superflex"]),
+            num_teams=int(d["num_teams"] or 12),
+            player_ids=pids,
+            adp_stats=adp_stats,
+            model_values=model_values,
+            positions=positions,
+        )
+        write_snapshot_rows(conn, rows)
+    except Exception:
+        logger.warning("[draft_adp] era snapshot failed for %s",
+                       d.get("draft_id"), exc_info=True)
+
+
 def compute_and_store_grade_summary(conn, draft_id: str) -> Optional[dict]:
     """Build + persist the grade summary for a stored draft.
 
@@ -371,15 +456,27 @@ def compute_and_store_grade_summary(conn, draft_id: str) -> Optional[dict]:
 
         pids = [r["player_id"] for r in pick_rows]
         positions: dict[str, str] = {}
+        model_values: dict[str, float] = {}
         ppg: dict[str, float] = {}
         try:
             for r in conn.execute(
-                    "SELECT player_id, position FROM player_values "
+                    "SELECT player_id, position, value_1qb, value_sf "
+                    "FROM player_values "
                     "WHERE player_id = ANY(%s)", (pids,)).fetchall():
                 if r.get("position"):
                     positions[str(r["player_id"])] = str(r["position"])
+                # The segment's format decides which value column is the
+                # model value the snapshot freezes (calibrated columns
+                # are a display overlay; grading reads the raw model).
+                raw_val = r.get("value_sf") if d["is_superflex"] \
+                    else r.get("value_1qb")
+                if raw_val is None:
+                    raw_val = r.get("value_1qb")
+                if raw_val is not None:
+                    model_values[str(r["player_id"])] = float(raw_val)
         except Exception:
             positions = {}
+            model_values = {}
         try:
             for r in conn.execute(
                     "SELECT player_id, AVG(ppr_pts) AS ppg "
@@ -404,6 +501,10 @@ def compute_and_store_grade_summary(conn, draft_id: str) -> Optional[dict]:
             "grades_computed_at = NOW() WHERE draft_id = %s",
             (_json.dumps(summary), draft_id),
         )
+        # Freeze the inputs this pass resolved alongside the summary
+        # (Batch 2A); first-write-wins, so re-grades never move the
+        # draft-era capture.
+        _store_draft_era_snapshot(conn, d, pick_rows, model_values, positions)
         return summary
     except Exception:
         logger.warning("[draft_adp] grade summary failed for %s",
