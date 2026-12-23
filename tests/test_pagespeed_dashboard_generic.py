@@ -125,6 +125,80 @@ def test_dashboard_warm_generic_body_is_cache_hit_for_both_viewers(monkeypatch):
     assert "Alpha" not in outs[0] and "Beta" not in outs[1]
 
 
+def test_dashboard_body_hit_ctx_miss_falls_to_cold_flow(monkeypatch):
+    """Regression: the page_html body cache is shared across workers
+    but the ctx cache is per-worker. A body hit with a ctx miss in
+    THIS worker must NOT serve the generic body -- the viewer is
+    unresolved here, so render_page would stamp whatever roster id
+    the session last held (another league's team, or none). The load
+    falls through to the cold flow, which resolves the viewer once
+    the ctx lands."""
+    import app as appmod
+
+    calls = {"render": [], "viewer_resolve": 0, "serve": None}
+
+    monkeypatch.setattr(appmod, "get_page_html_from_cache",
+                        lambda *a: "<body>GENERIC DASHBOARD</body>")
+    # Every cache-only probe misses in this worker.
+    monkeypatch.setattr(appmod, "get_league_ctx_from_cache",
+                        lambda *a, **kw: {})
+
+    def fake_render(title, league_id, active, body, platform, season, **kw):
+        calls["render"].append(body)
+        return body
+
+    def fake_serve(platform, season, league_id, cache_key, title, active,
+                   build_fn, label, og_tags=None):
+        calls["serve"] = cache_key
+        return "SKELETON"
+
+    monkeypatch.setattr(appmod, "render_page", fake_render)
+    monkeypatch.setattr(appmod, "_serve_cached_or_background", fake_serve)
+    monkeypatch.setattr(
+        appmod, "get_viewer_session_for_league",
+        lambda *a, **kw: calls.__setitem__(
+            "viewer_resolve", calls["viewer_resolve"] + 1))
+
+    with appmod.app.test_request_context("/sleeper/2026/123/dashboard"):
+        out = appmod.page_dashboard("sleeper", 2026, "123")
+    # Cold flow, not the cached body; the generic body was never
+    # rendered and no viewer resolution was attempted from a miss.
+    assert out == "SKELETON"
+    assert calls["serve"] == "dashboard"
+    assert calls["render"] == []
+    assert calls["viewer_resolve"] == 0
+
+
+def test_dashboard_body_hit_ctx_hit_serves_cached_body(monkeypatch):
+    """Warm counterpart: body hit + probe hit serves the cached body
+    directly (no rebuild, no skeleton) after resolving this league's
+    viewer from the probed ctx."""
+    import app as appmod
+
+    generic_body = "<body>GENERIC DASHBOARD</body>"
+    resolved = []
+
+    monkeypatch.setattr(appmod, "get_page_html_from_cache",
+                        lambda *a: generic_body)
+    monkeypatch.setattr(appmod, "get_league_ctx_from_cache",
+                        lambda *a, **kw: _dash_ctx({}))
+    monkeypatch.setattr(
+        appmod, "render_page",
+        lambda title, league_id, active, body, platform, season, **kw: body)
+    monkeypatch.setattr(
+        appmod, "get_viewer_session_for_league",
+        lambda users, rosters, *a, **kw: resolved.append(1))
+    monkeypatch.setattr(
+        appmod, "_serve_cached_or_background",
+        lambda *a, **kw: (_ for _ in ()).throw(
+            AssertionError("cold flow used on a warm probe hit")))
+
+    with appmod.app.test_request_context("/sleeper/2026/123/dashboard"):
+        out = appmod.page_dashboard("sleeper", 2026, "123")
+    assert out == generic_body
+    assert resolved == [1]
+
+
 def test_dashboard_section_renders_are_per_viewer(monkeypatch):
     """The viewer-specific data the generic body omits flows only
     through the per-request section API, keyed to the ctx's viewer
