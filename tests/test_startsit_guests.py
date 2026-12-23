@@ -265,10 +265,13 @@ def test_parse_guest_pids_dedupes_and_caps():
     assert len(appmod._parse_guest_pids("1,2,3,4,5,6,7")) == appmod._SS_GUEST_CAP
 
 
-def test_guests_force_live_path_over_bundles(ss_client, monkeypatch):
-    # Precomputed bundles cover the roster only. Without guests the bundle
-    # projection wins; with a guest the whole request takes the live path
-    # so roster and guest rows stay comparable.
+def test_guests_stay_live_while_roster_rows_keep_bundles(ss_client,
+                                                          monkeypatch):
+    # Bundles apply per row: a guest has no bundle and takes the live
+    # path, but the roster rows keep their bundles in the same payload
+    # (the bundle and live paths share one derivation, so the rows stay
+    # comparable). Before the per-row split, any guest forced the whole
+    # request onto the live path.
     import data_building.start_score_bundle as bundle_mod
     roster = ["rb1", "rb2", "rb3", "rb4", "qb1"]
     monkeypatch.setattr(bundle_mod, "variant_for_exact_scoring",
@@ -279,7 +282,7 @@ def test_guests_force_live_path_over_bundles(ss_client, monkeypatch):
     plain = ss_client.get(BASE).get_json()
     assert _rb_rows(plain)["rb1"]["proj_pts"] == 99.0
     withg = ss_client.get(BASE + "&guests=rbF").get_json()
-    assert _rb_rows(withg)["rb1"]["proj_pts"] == 20.0
+    assert _rb_rows(withg)["rb1"]["proj_pts"] == 99.0
     assert _rb_rows(withg)["rbF"]["proj_pts"] == 9.0
 
 
