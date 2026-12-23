@@ -60,7 +60,7 @@ from dashboard_services.api import (
     get_total_rosters,
     resolve_league_id_for_season,
 )
-from dashboard_services.awards import compute_awards_alltime, compute_awards_season, render_awards_section
+from dashboard_services.awards import awards_alltime_cache_peek, compute_awards_alltime, compute_awards_season, render_awards_section
 from dashboard_services.display_names import team_label_from_user, username_from_user
 from dashboard_services.changelog import CHANGELOG
 from dashboard_services.injuries import build_injury_report, render_injury_watch
@@ -11272,6 +11272,97 @@ def _fill_injury_section_async(platform: str, league_id: str, season: int) -> No
             _INJURY_FILL_INFLIGHT.discard(key)
 
 
+_AWARDS_FILL_INFLIGHT: set = set()
+_AWARDS_FILL_LOCK = threading.Lock()
+
+
+def _fill_awards_section_async(platform: str, league_id: str, season: int,
+                               players_map, users, rosters,
+                               finalized_df) -> None:
+    """Background-fill the all-time awards cache for a dashboard section
+    read that missed it.
+
+    Same bounded shape as _fill_injury_section_async: deduped per league,
+    one aggregate background slot (_BG_HEAVY_SEM, dropped kicks un-mark so
+    a later read can re-kick), daemon thread. The multi-season provider
+    sweep inside compute_awards_alltime never runs on a request thread.
+    """
+    key = _cache_key(platform, season, league_id)
+    with _AWARDS_FILL_LOCK:
+        if key in _AWARDS_FILL_INFLIGHT:
+            return
+        _AWARDS_FILL_INFLIGHT.add(key)
+
+    if not _BG_HEAVY_SEM.acquire(blocking=False):
+        with _AWARDS_FILL_LOCK:
+            _AWARDS_FILL_INFLIGHT.discard(key)
+        return
+
+    def _run() -> None:
+        _prev = _heavy_job_start("slot")
+        try:
+            compute_awards_alltime(
+                platform, league_id, season, players_map, users, rosters,
+                finalized_df,
+            )
+        except Exception:
+            logger.debug("[awards-fill] background fill failed", exc_info=True)
+        finally:
+            _heavy_job_end("slot", _prev)
+            with _AWARDS_FILL_LOCK:
+                _AWARDS_FILL_INFLIGHT.discard(key)
+
+    try:
+        threading.Thread(
+            target=_run, name=f"awards-fill-{platform}-{league_id}",
+            daemon=True,
+        ).start()
+    except Exception:
+        _BG_HEAVY_SEM.release()
+        with _AWARDS_FILL_LOCK:
+            _AWARDS_FILL_INFLIGHT.discard(key)
+
+
+def _dashboard_awards_html(ctx: dict):
+    """Rendered dashboard awards section, cache-only (playoff-tile
+    pattern): the all-time computation serves from its cache; on a miss
+    a background fill is kicked and None is returned so the caller can
+    answer pending. Falls back to the single-season card when the
+    all-time cache holds nothing (mirrors build_dashboard_body). Returns
+    the section HTML (possibly "") once the cache has an answer.
+    """
+    from dashboard_services.pages.dashboard_page import _dashboard_prep
+
+    platform = ctx.get("platform", "sleeper")
+    league_id = ctx["league_id"]
+    season = ctx["current_season"]
+    hit, alltime = awards_alltime_cache_peek(platform, league_id)
+    if not hit:
+        prep = _dashboard_prep(ctx)
+        _fill_awards_section_async(
+            platform, league_id, season, ctx.get("players_map"),
+            ctx.get("users"), ctx.get("rosters"), prep["finalized_df"],
+        )
+        return None
+    if alltime:
+        awards, is_alltime = alltime, True
+    else:
+        prep = _dashboard_prep(ctx)
+        awards = compute_awards_season(
+            prep["finalized_df"], ctx.get("players_map"), league_id,
+            platform, season, ctx.get("users"), ctx.get("rosters"),
+        )
+        is_alltime = False
+    section = render_awards_section(
+        awards, alltime=is_alltime,
+        team_rid_by_name=_owner_to_rid_map(
+            roster_map=ctx.get("roster_map"), df_weekly=ctx.get("df_weekly")),
+    )
+    return section.replace(
+        '<section class="os-side-plain">',
+        '<section class="os-side-plain" id="dash-sec-awards">', 1)
+
+
 def refresh_league_ctx_section(platform: str, league_id: str, page: str, season: int,
                                full: bool = False) -> dict:
     """Refresh the cached league context. By default only the sections the given
@@ -14930,6 +15021,60 @@ def _standings_panels(ctx: dict, power_rankings=None, prev_power_ranks=None) -> 
         "playoffs_started": _po_started_st,
         "path_live": _path_live,
     }
+
+
+_STANDINGS_WEEK_CACHE: dict = {}
+_STANDINGS_WEEK_CACHE_MAX = 96
+
+
+def _standings_week_panels_cached(ctx: dict, platform: str, season: int,
+                                  league_id: str, week: int) -> dict:
+    """Rendered /api/standings-week panels, memoized per ctx build.
+
+    The key carries the ctx's cache-sync stamp, so a league refresh (a
+    new ctx build) invalidates every week automatically; finalized weeks
+    are immutable within one ctx build, so a repeat week-selector click
+    is a pure cache hit instead of 1-3 capped standings rebuilds plus
+    two power-rankings builds. Values ride the (ts, payload) tuple shape
+    _prune_ttl_cache understands.
+    """
+    key = (platform, season, league_id, week, ctx.get("_cache_synced_at"))
+    hit = _STANDINGS_WEEK_CACHE.get(key)
+    if hit is not None:
+        return hit[1]
+
+    capped = build_standings_as_of_week(ctx, week)
+    # Same split the weekly recap follows, so the same week reads the
+    # same everywhere: the latest finalized week is the standings
+    # page's default load (live blended list, with last week's blended
+    # list as the movement baseline); older weeks rank by the
+    # performance PowerScore in the capped team_stats.
+    _weeks = _standings_available_weeks(ctx)
+    _power_rankings = None
+    _prev_power_ranks = None
+    if _weeks and week >= _weeks[-1]:
+        from dashboard_services.ai.context_builders import (
+            build_power_rankings_context,
+        )
+        _power_rankings = (
+            build_power_rankings_context(capped) or {}
+        ).get("teams") or []
+        if len(_weeks) >= 2:
+            _prev_capped = build_standings_as_of_week(ctx, _weeks[-2])
+            _prev_teams = (
+                build_power_rankings_context(_prev_capped) or {}
+            ).get("teams") or []
+            _prev_power_ranks = {
+                str(t.get("roster_id")): int(t.get("rank") or (i + 1))
+                for i, t in enumerate(_prev_teams)
+                if t.get("roster_id") is not None
+            }
+    panels = _standings_panels(
+        capped, power_rankings=_power_rankings,
+        prev_power_ranks=_prev_power_ranks)
+    _STANDINGS_WEEK_CACHE[key] = (time.time(), panels)
+    _prune_ttl_cache(_STANDINGS_WEEK_CACHE, _STANDINGS_WEEK_CACHE_MAX)
+    return panels
 
 
 def build_standings_as_of_week(ctx: dict, week: int, *, include_team_stats: bool = True) -> dict:
@@ -20078,14 +20223,17 @@ def _get_league_ctx_from_cache_impl(
 
 @app.route("/api/dashboard-section")
 def api_dashboard_section():
-    """Shell-first dashboard sections (Option C), filled client-side.
+    """Shell-first dashboard sections, filled client-side.
 
-    section=injury: the Injury Watch card. Cache-only: a cold league ctx
-    answers pending (the best-effort getter kicks a background warm); a
-    warm ctx whose injury sweep is still deferred kicks the bounded
-    background fill and answers pending; once the sweep lands, the section
-    renders for this request's viewer (from the ctx's per-request viewer
-    stamp) and is returned per request, never stored league-keyed.
+    section=injury: the Injury Watch card. section=matchup / actions /
+    gm / review: the viewer-specific sections the generic (per-league
+    cached) dashboard body carries as lazy mounts. section=awards: the
+    all-time awards card, cache-only with a background fill kick.
+
+    Every section is cache-only: a cold league ctx answers pending (the
+    best-effort getter kicks a background warm); a warm ctx renders the
+    section for this request's viewer (from the ctx's per-request viewer
+    stamp) and it is returned per request, never stored league-keyed.
     """
     section = request.args.get("section", "")
     platform = request.args.get("platform", "sleeper")
@@ -20095,24 +20243,50 @@ def api_dashboard_section():
     except (TypeError, ValueError):
         season = 0
     resp = None
-    if section != "injury" or not league_id or not season:
+    _sections = ("injury", "matchup", "actions", "awards", "gm", "review")
+    if section not in _sections or not league_id or not season:
         resp = jsonify({"ready": False, "error": "bad params"})
         resp.status_code = 400
     else:
         ctx = get_league_ctx_from_cache(platform, league_id, season, allow_build=False)
         if not ctx:
             resp = jsonify({"ready": False, "pending": True})
-        elif ctx.get("injury_df") is None:
-            _fill_injury_section_async(platform, league_id, season)
-            resp = jsonify({"ready": False, "pending": True})
+        elif section == "injury":
+            if ctx.get("injury_df") is None:
+                _fill_injury_section_async(platform, league_id, season)
+                resp = jsonify({"ready": False, "pending": True})
+            else:
+                from dashboard_services.pages.dashboard_page import (
+                    _dashboard_injury_watch_html,
+                )
+                viewer_rid = (ctx.get("viewer") or {}).get("viewer_roster_id")
+                resp = jsonify({
+                    "ready": True,
+                    "html": _dashboard_injury_watch_html(ctx, viewer_rid),
+                })
+        elif section == "awards":
+            awards_html = _dashboard_awards_html(ctx)
+            if awards_html is None:
+                resp = jsonify({"ready": False, "pending": True})
+            else:
+                resp = jsonify({"ready": True, "html": awards_html})
         else:
             from dashboard_services.pages.dashboard_page import (
-                _dashboard_injury_watch_html,
+                dashboard_action_queue_html,
+                dashboard_gm_card_html,
+                dashboard_matchup_preview_html,
+                dashboard_season_review_html,
             )
-            viewer_rid = (ctx.get("viewer") or {}).get("viewer_roster_id")
+            _renderers = {
+                "matchup": dashboard_matchup_preview_html,
+                "actions": dashboard_action_queue_html,
+                "gm": dashboard_gm_card_html,
+                "review": dashboard_season_review_html,
+            }
+            if section in ("matchup", "actions"):
+                ensure_weekly_bits(ctx)
             resp = jsonify({
-                "ready": True,
-                "html": _dashboard_injury_watch_html(ctx, viewer_rid),
+                "ready": True, "html": _renderers[section](ctx) or "",
             })
     resp.headers["Cache-Control"] = "private, no-store"
     return resp
@@ -20121,25 +20295,33 @@ def api_dashboard_section():
 @app.route("/<platform>/<int:season>/<league_id>/dashboard")
 def page_dashboard(platform: str, season: int, league_id: str):
     _dash_t0 = time.monotonic()
-    ctx = get_league_ctx_from_cache(platform, league_id, season)
-    _dash_ctx_ms = int((time.monotonic() - _dash_t0) * 1000)
-
     _dash_weekly_ms = 0
-    if ctx.get("offseason_mode"):
-        body = build_offseason_dashboard_body(ctx)
-    else:
-        _dash_tw = time.monotonic()
-        ensure_weekly_bits(ctx)
-        _dash_weekly_ms = int((time.monotonic() - _dash_tw) * 1000)
-        # Shell-first: Injury Watch is a pending mount filled from
-        # /api/dashboard-section, so the page load no longer pays the
-        # injury sweep inline. The body itself is NOT cached (Dashboard
-        # stays Option C only: its personalized sections are the product).
-        body = build_dashboard_body(ctx, defer_injury=True)
-    _dash_body_ms = int((time.monotonic() - _dash_t0) * 1000) \
-        - _dash_ctx_ms - _dash_weekly_ms
+    _dash_ctx_ms = 0
+    ctx: dict = {}
+
+    def _log_shell(resp, ctx_state: str):
+        logger.info(
+            "dashboard_shell platform=%s league=%s season=%s "
+            "ctx_state=%s ctx_ms=%d weekly_ms=%d body_ms=%d render_ms=%d "
+            "total_ms=%d",
+            platform, league_id, season, ctx_state,
+            _dash_ctx_ms, _dash_weekly_ms, _dash_body_ms, _dash_render_ms,
+            int((time.monotonic() - _dash_t0) * 1000),
+        )
+        return resp
 
     if str(request.args.get("league_pro") or "") == "1":
+        # The PRO welcome banner is request-specific: it stays on the
+        # legacy inline path and is never written into the page cache.
+        ctx = get_league_ctx_from_cache(platform, league_id, season)
+        _dash_ctx_ms = int((time.monotonic() - _dash_t0) * 1000)
+        if ctx.get("offseason_mode"):
+            body = build_offseason_dashboard_body(ctx)
+        else:
+            _dash_tw = time.monotonic()
+            ensure_weekly_bits(ctx)
+            _dash_weekly_ms = int((time.monotonic() - _dash_tw) * 1000)
+            body = build_dashboard_body(ctx, defer_injury=True)
         body = (
             '<div class="os-card" id="leagueProWelcome" style="margin-bottom:16px;padding:14px 16px;">'
             '<div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap;">'
@@ -20150,21 +20332,76 @@ def page_dashboard(platform: str, season: int, league_id: str):
             '<button type="button" class="btn" onclick="var el=document.getElementById(\'leagueProWelcome\');'
             'if(el)el.remove();">Dismiss</button></div></div>'
         ) + body
+        _dash_body_ms = int((time.monotonic() - _dash_t0) * 1000) \
+            - _dash_ctx_ms - _dash_weekly_ms
+        _dash_tr = time.monotonic()
+        _dash_resp = render_page("BR Fantasy Dashboard", league_id, "dashboard", body, platform, season)
+        _dash_render_ms = int((time.monotonic() - _dash_tr) * 1000)
+        return _log_shell(_dash_resp, "stale" if ctx.get("_cache_stale") else (
+            "empty" if not ctx else "fresh"))
 
-    _dash_tr = time.monotonic()
-    _dash_resp = render_page("BR Fantasy Dashboard", league_id, "dashboard", body, platform, season)
-    _dash_render_ms = int((time.monotonic() - _dash_tr) * 1000)
-    logger.info(
-        "dashboard_shell platform=%s league=%s season=%s "
-        "ctx_state=%s ctx_ms=%d weekly_ms=%d body_ms=%d render_ms=%d "
-        "total_ms=%d",
-        platform, league_id, season,
-        "stale" if ctx.get("_cache_stale") else (
-            "empty" if not ctx else "fresh"),
-        _dash_ctx_ms, _dash_weekly_ms, _dash_body_ms, _dash_render_ms,
-        int((time.monotonic() - _dash_t0) * 1000),
-    )
-    return _dash_resp
+    # Shell-first: the dashboard body is league-generic (the Weekly Hub
+    # pattern). It is cached per league in page_html (30-min TTL); the
+    # viewer-specific sections (matchup preview, action queue, awards,
+    # Front Office prompt, season review) render as lazy mounts the
+    # client fills from the cache-only /api/dashboard-section, and Injury
+    # Watch stays a deferred mount. A cold ctx never builds on this
+    # thread: the warm probe kicks a background warm and the load falls
+    # through to the polling skeleton until the generic body lands.
+    cached_body = get_page_html_from_cache(platform, season, league_id, "dashboard")
+    if cached_body:
+        # Page-cache hit: no body build at all. The viewer probe still
+        # runs (cache-only) so the shell stamps this league's viewer id
+        # instead of whatever league the session visited last.
+        probe = get_league_ctx_from_cache(
+            platform, league_id, season, allow_build=False)
+        if probe:
+            try:
+                get_viewer_session_for_league(
+                    probe.get("users") or [], probe.get("rosters") or [],
+                    platform, league_id, season)
+            except Exception:
+                logger.debug("[dashboard] viewer resolve on cache hit failed",
+                             exc_info=True)
+        _dash_body_ms = 0
+        _dash_tr = time.monotonic()
+        _dash_resp = render_page("BR Fantasy Dashboard", league_id, "dashboard", cached_body, platform, season)
+        _dash_render_ms = int((time.monotonic() - _dash_tr) * 1000)
+        return _log_shell(_dash_resp, "cache")
+
+    ctx = get_league_ctx_from_cache(
+        platform, league_id, season, allow_build=False)
+    _dash_ctx_ms = int((time.monotonic() - _dash_t0) * 1000)
+    if ctx:
+        if ctx.get("offseason_mode"):
+            body = build_offseason_dashboard_body(ctx, generic=True)
+        else:
+            _dash_tw = time.monotonic()
+            ensure_weekly_bits(ctx)
+            _dash_weekly_ms = int((time.monotonic() - _dash_tw) * 1000)
+            body = build_dashboard_body(ctx, defer_injury=True, generic=True)
+        store_page_html(platform, season, league_id, "dashboard", body)
+        _dash_body_ms = int((time.monotonic() - _dash_t0) * 1000) \
+            - _dash_ctx_ms - _dash_weekly_ms
+        _dash_tr = time.monotonic()
+        _dash_resp = render_page("BR Fantasy Dashboard", league_id, "dashboard", body, platform, season)
+        _dash_render_ms = int((time.monotonic() - _dash_tr) * 1000)
+        return _log_shell(_dash_resp, "stale" if ctx.get("_cache_stale") else "fresh")
+
+    def _build():
+        bg_ctx = get_league_ctx_from_cache(platform, league_id, season)
+        if not bg_ctx:
+            return None
+        if bg_ctx.get("offseason_mode"):
+            return build_offseason_dashboard_body(bg_ctx, generic=True)
+        ensure_weekly_bits(bg_ctx)
+        return build_dashboard_body(bg_ctx, defer_injury=True, generic=True)
+
+    _dash_body_ms = 0
+    _dash_render_ms = 0
+    return _serve_cached_or_background(
+        platform, season, league_id, "dashboard", "BR Fantasy Dashboard",
+        "dashboard", _build, "Loading dashboard")
 
 
 # ── League info pages (standings / waivers / scout) ───────────────────────────
@@ -24355,6 +24592,15 @@ def _scorezone_collect(platform, league_id, season, week):
 # (expires_ts, etag, collected_at, payload); callers must never mutate the
 # cached payload dict.
 _RZ_COLLECT_CACHE: dict = {}
+# Build-time lite (drive-bar) fingerprint per collect key: a content hash
+# of the collect's games map, computed once in _rz_collect_build. The
+# lite poll variant serves only the games map, so its ETag is derived
+# from this fingerprint (folded with the per-request Director stamp and
+# games_today in _scorezone_fetch) instead of re-serializing and hashing
+# the slice on every 8s poll. Kept in step with _RZ_COLLECT_CACHE by the
+# build's prune; a missing entry just means the poll falls back to
+# hashing the slice itself.
+_RZ_COLLECT_LITE_FP: dict = {}
 # TTL is per-payload, not one number. A collect with a game live gets the
 # short live TTL: on a store hit a rebuild is cheap (plays come from the
 # Postgres play store, and the upstream pieces it still needs -- matchups,
@@ -24471,9 +24717,26 @@ def _rz_collect_build(key, platform, league_id, season, week):
             etag = '"rz-%s"' % hashlib.sha1(fp.encode()).hexdigest()[:32]
         except Exception:
             etag = '"rz-%d"' % int(collected_at)
+        # Lite fingerprint from the same build: the games map is the only
+        # collect-derived field the lite slice carries, so hashing it
+        # here (once per build) covers the slice exactly; the per-request
+        # fields the slice also carries (games_today, Director rows) are
+        # folded in at fetch time in _scorezone_fetch.
+        try:
+            _lite_src = json.dumps(
+                {"games": d.get("games") or {}},
+                sort_keys=True, default=str)
+            lite_fp = hashlib.sha1(_lite_src.encode()).hexdigest()[:32]
+        except Exception:
+            lite_fp = None
         with _RZ_COLLECT_LOCK:
             _RZ_COLLECT_CACHE[key] = (time.time() + _rz_collect_ttl_for(d), etag, collected_at, d)
             _prune_ttl_cache(_RZ_COLLECT_CACHE, _RZ_COLLECT_CACHE_MAX)
+            if lite_fp:
+                _RZ_COLLECT_LITE_FP[key] = lite_fp
+            for _lk in [k for k in _RZ_COLLECT_LITE_FP
+                        if k not in _RZ_COLLECT_CACHE]:
+                _RZ_COLLECT_LITE_FP.pop(_lk, None)
         return d, etag, collected_at
     finally:
         _rz_build_release(_rz_token)
@@ -24970,6 +25233,20 @@ def _scorezone_fetch(platform, league_id, season, week=None, scope="league"):
         g.rz_etag = '"rzv-%s"' % hashlib.sha1(
             ("%s|%s|%s|%s" % (_rz_etag, vrid, _dir_fp, gt)).encode()
         ).hexdigest()[:32]
+        # Lite (drive-bar) etag, derived from the build-time fingerprint
+        # of the collect's games map: the lite slice carries the games
+        # map plus per-request fields, so folding in the Director
+        # fingerprint (its game rows land in the served games map) and
+        # games_today covers the whole lite response -- the same
+        # coverage the old per-poll slice hash had, with no per-poll
+        # serialization. Absent when this collect predates the
+        # fingerprint store; the endpoint then hashes the slice itself.
+        _lite_fp = _RZ_COLLECT_LITE_FP.get(
+            (str(platform), season, str(league_id), week))
+        if _lite_fp:
+            g.rz_lite_etag = '"rzl-%s"' % hashlib.sha1(
+                ("%s|%s|%s" % (_lite_fp, _dir_fp, gt)).encode()
+            ).hexdigest()[:32]
     except Exception:
         pass
     return d
@@ -25445,14 +25722,19 @@ def api_scorezone_data(platform: str, season: int, league_id: str):
         # Lite variant (league scope only): the matchup-board drive bars read
         # only the per-game state, so slice the shared, cached collect down
         # to the games map instead of serializing the full ~1MB body
-        # (play-by-play + player info) on every poll. The lite ETag hashes
-        # the slice itself, so a poll whose game state has not moved answers
-        # 304 even while the underlying play-by-play keeps growing. The
-        # fingerprint excludes the slice's updated_at (the collect time,
-        # which advances on every rebuild): with it included, the hash
-        # changed per rebuild and the 304 never fired across one. The
-        # served body keeps the fresh stamp; only the hash ignores it,
-        # matching the full payload's collect-hash semantics.
+        # (play-by-play + player info) on every poll. The lite ETag is
+        # derived at collect build time from the games map (folded with
+        # the Director stamp and games_today in _scorezone_fetch), so a
+        # poll whose game state has not moved answers 304 even while the
+        # underlying play-by-play keeps growing, with no per-poll
+        # serialization of the slice. The fingerprint excludes the
+        # slice's updated_at (the collect time, which advances on every
+        # rebuild): with it included, the hash changed per rebuild and
+        # the 304 never fired across one. The served body keeps the
+        # fresh stamp; only the hash ignores it, matching the full
+        # payload's collect-hash semantics. When the fetch carried no
+        # derived tag (a collect that predates the fingerprint store),
+        # fall back to hashing the slice here, exactly as before.
         if scope == "league" and request.args.get("lite") == "1":
             data = {
                 "games": data.get("games") or {},
@@ -25464,14 +25746,20 @@ def api_scorezone_data(platform: str, season: int, league_id: str):
                 "games_today": data.get("games_today"),
                 "updated_at": data.get("updated_at"),
             }
+            etag = None
             try:
-                _lite_fp = json.dumps(
-                    {k: v for k, v in data.items() if k != "updated_at"},
-                    sort_keys=True, default=str,
-                )
-                etag = '"rzl-%s"' % hashlib.sha1(_lite_fp.encode()).hexdigest()[:32]
+                etag = g.get("rz_lite_etag") if hasattr(g, "get") else getattr(g, "rz_lite_etag", None)
             except Exception:
                 etag = None
+            if not etag:
+                try:
+                    _lite_fp = json.dumps(
+                        {k: v for k, v in data.items() if k != "updated_at"},
+                        sort_keys=True, default=str,
+                    )
+                    etag = '"rzl-%s"' % hashlib.sha1(_lite_fp.encode()).hexdigest()[:32]
+                except Exception:
+                    etag = None
             if etag and request.headers.get("If-None-Match") == etag:
                 response = app.response_class(status=304)
                 response.headers["ETag"] = etag
@@ -25868,18 +26156,6 @@ def _rankings_ssr_content(limit: int = 150, scoring_type: str = "dynasty",
     ranked = ranked[:limit]
     if not ranked:
         return "", ""
-
-    # The SSR top-N is exactly the set a rankings viewer is likeliest to
-    # click: kick a player-precompute pass with those ids as the priority
-    # set so their modal bundles exist before the click. The kick is
-    # deduped per (season, model ts, priority set) and admitted through
-    # the aggregate heavy-job cap, so repeat renders cost nothing; it
-    # never blocks or raises into the render.
-    try:
-        _kick_player_precompute(priority_ids=tuple(
-            str(p.get("id")) for p in ranked if p.get("id") is not None))
-    except Exception:
-        logger.debug("rankings SSR: precompute kick skipped", exc_info=True)
 
     rows = []
     items = []
@@ -38552,57 +38828,6 @@ _INDICATORS_REBUILD_STATE: dict = {}  # fmt_key -> {"inflight": bool, "last_fail
 _INDICATORS_REBUILD_STATE_LOCK = threading.Lock()
 _INDICATORS_REBUILD_FAIL_BACKOFF_S = 30.0
 
-# Shared (cross-worker) last-good for player-indicators, via
-# dashboard_services.player_details_store (Redis, fail-soft to absent).
-# The in-process last-good above only helps the worker that computed
-# the format: after a worker recycle -- or on a sibling worker that
-# never computed it -- the first request still paid the full
-# synchronous compute (prod logged 6,270ms calls on 2026-12-22 with
-# the in-process SWR already live). The shared entry wraps the payload
-# with its table_ts so an adopting worker can tell a current-table
-# entry from a stale one, exactly like the in-process path. The bound
-# mirrors the player-precompute bundle's 6h stale window: indicator
-# inputs are daily-cadence (values/history refresh daily), so a shared
-# last-good inside that bound is safe to serve while the background
-# recompute runs; past it the entry is a miss and the cold path
-# computes synchronously, as today.
-_INDICATORS_SHARED_NS = "pind"
-_INDICATORS_SHARED_TTL = 6 * 3600  # store lifetime AND stale-serve bound
-
-
-def _indicators_shared_store(fmt_key, table_ts, payload, now) -> None:
-    """Publish a fresh payload to the shared last-good store. Never
-    raises; an oversized payload or a down store just skips the publish
-    (the in-process layers above are unaffected)."""
-    try:
-        from dashboard_services import player_details_store as _pds
-        _pds.set_json(_INDICATORS_SHARED_NS, fmt_key,
-                      {"table_ts": float(table_ts or 0), "payload": payload},
-                      now, _INDICATORS_SHARED_TTL)
-    except Exception:
-        logger.debug("[player-indicators] shared store failed",
-                     exc_info=True)
-
-
-def _indicators_shared_last_good(fmt_key):
-    """(table_ts, ts, payload) from the shared store, or None on any
-    miss/failure. Never raises."""
-    try:
-        from dashboard_services import player_details_store as _pds
-        hit = _pds.get_json(_INDICATORS_SHARED_NS, fmt_key,
-                            _INDICATORS_SHARED_TTL)
-        if not hit:
-            return None
-        wrapper = hit.get("payload") or {}
-        payload = wrapper.get("payload")
-        if not isinstance(payload, dict):
-            return None
-        return (float(wrapper.get("table_ts") or 0),
-                float(hit.get("ts") or 0), payload)
-    except Exception:
-        logger.debug("[player-indicators] shared get failed", exc_info=True)
-        return None
-
 
 def _indicators_store(fmt_key, table_ts, payload) -> None:
     """Store a fresh indicators payload in both cache layers: the exact
@@ -38613,7 +38838,6 @@ def _indicators_store(fmt_key, table_ts, payload) -> None:
                    (now, payload), 12)
     _lru_cache_put(_PLAYER_INDICATORS_LAST_GOOD, fmt_key,
                    (table_ts, now, payload), 12)
-    _indicators_shared_store(fmt_key, table_ts, payload, now)
 
 
 def _indicators_background_recompute(fmt_key) -> None:
@@ -38687,11 +38911,8 @@ def _get_player_indicators_cached(league_type: str, league_size: int,
     window (the exact entry may have been LRU-evicted). Stale path: the
     value table moved or the window lapsed and this format has a
     last-good -- serve it immediately and kick ONE background recompute.
-    A worker with no in-process last-good first adopts the shared
-    (cross-worker) last-good for the format, if one exists inside its
-    6h bound, and takes the same stale path. Cold path: no last-good
-    for THIS format anywhere (never another format's) -- compute
-    synchronously, single-flight, with a post-lock re-check so a
+    Cold path: no last-good for THIS format (never another format's) --
+    compute synchronously, single-flight, with a post-lock re-check so a
     thundering herd collapses to one compute. Compute exceptions
     propagate to the caller, exactly as a direct
     ``_compute_player_indicators`` call did.
@@ -38704,16 +38925,6 @@ def _get_player_indicators_cached(league_type: str, league_size: int,
     if hit and now - hit[0] < _PLAYER_INDICATORS_TTL:
         return hit[1]
     last_good = _PLAYER_INDICATORS_LAST_GOOD.get(fmt_key)
-    if last_good is None:
-        # Cross-worker last-good: a sibling worker may already hold a
-        # payload for this format in the shared store. Adopt it as this
-        # worker's last-good and fall into the same SWR path below --
-        # serve it now, recompute in the background -- instead of
-        # paying the synchronous compute on this request.
-        last_good = _indicators_shared_last_good(fmt_key)
-        if last_good is not None:
-            _lru_cache_put(_PLAYER_INDICATORS_LAST_GOOD, fmt_key,
-                           last_good, 12)
     if last_good is not None:
         _lru_cache_put(_PLAYER_INDICATORS_LAST_GOOD, fmt_key, last_good, 24)
         if last_good[0] == table_ts and now - last_good[1] < _PLAYER_INDICATORS_TTL:

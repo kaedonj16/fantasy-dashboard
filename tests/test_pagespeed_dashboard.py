@@ -1,12 +1,15 @@
-"""Phase 5 (viewer-scoped pages speed scope): Dashboard stays Option C.
+"""Dashboard speed scope: shell-first generic body + section fills.
 
-The dashboard body is NOT cached (its personalized sections are the
-product). Instead the page goes shell-first for the one section whose
-inline cost is a deferred sweep: Injury Watch renders as a pending mount
-and the client fills it from the cache-only /api/dashboard-section API
-(playoff-tile pattern), so the page load no longer pays
-ensure_injury_bits inline. The section builder was extracted verbatim
-from build_dashboard_body, so the API renders identical markup.
+The dashboard body is built league-generic (viewer stripped) and cached
+per league in page_html, Weekly Hub style; the viewer-specific sections
+(matchup preview, action queue, awards, Front Office prompt, season
+review) render as lazy mounts the client fills from the cache-only
+/api/dashboard-section API, and Injury Watch stays a deferred mount on
+the same API (playoff-tile pattern), so the page load never pays the
+injury sweep or the awards multi-season sweep inline, and a cold league
+ctx never builds synchronously on the request thread. Section builders
+were extracted verbatim from build_dashboard_body, so the API renders
+identical markup to the inline path.
 """
 from __future__ import annotations
 
@@ -24,7 +27,8 @@ APP_SRC = (ROOT / "app.py").read_text(encoding="utf-8")
 
 
 def test_dashboard_builder_defers_injury():
-    assert "def build_dashboard_body(ctx: dict, defer_injury: bool = False)" in DASH_SRC
+    assert "def build_dashboard_body(ctx: dict, defer_injury: bool = False," in DASH_SRC
+    assert "generic: bool = False" in DASH_SRC
     assert "_DASH_INJURY_PENDING_HTML" in DASH_SRC
     assert 'id="dashInjuryWatch"' in DASH_SRC
     assert "/api/dashboard-section" in DASH_SRC
@@ -33,13 +37,20 @@ def test_dashboard_builder_defers_injury():
     assert "_dashboard_injury_watch_html(ctx, viewer_roster_id)" in DASH_SRC
 
 
-def test_dashboard_route_uses_deferred_injury_and_no_body_cache():
+def test_dashboard_route_uses_generic_body_cache():
     start = APP_SRC.index("def page_dashboard")
-    route = APP_SRC[start:start + 1600]
+    end = APP_SRC.index("def _sleeper_trending_adds", start)
+    route = APP_SRC[start:end]
+    # The generic body enters the page_html cache and a cold ctx falls
+    # through to the background-build skeleton: the warm path probes
+    # cache-only, never with the default (building) getter.
+    assert "store_page_html" in route
+    assert "_serve_cached_or_background" in route
+    assert "allow_build=False" in route
+    assert "generic=True" in route
     assert "build_dashboard_body(ctx, defer_injury=True)" in route
-    # Dashboard must not enter the page_html body cache.
-    assert "store_page_html" not in route
-    assert "_serve_cached_or_background" not in route
+    # The request-specific PRO banner stays on the legacy inline path.
+    assert "league_pro" in route
 
 
 def test_dashboard_section_endpoint_contract():

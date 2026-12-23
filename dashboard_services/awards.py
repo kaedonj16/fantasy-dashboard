@@ -438,6 +438,22 @@ def _compute_awards_alltime(platform: str, league_id: str, season: int,
     return d
 
 
+def awards_alltime_cache_peek(platform: str, league_id: str):
+    """Cache-only read of the all-time awards cache.
+
+    Returns ``(True, awards)`` on a fresh hit (the awards dict may be {}
+    when the league has no history), ``(False, None)`` on a miss. Never
+    computes: callers on request threads serve the warm value or kick a
+    background compute (the playoff-tile pattern) instead of paying the
+    multi-season sweep inline.
+    """
+    key = (str(platform or "").lower(), str(league_id or ""))
+    hit = _ALLTIME_AWARDS_CACHE.get(key)
+    if hit and time.time() - hit[0] < _ALLTIME_AWARDS_TTL:
+        return True, hit[1]
+    return False, None
+
+
 def compute_awards_alltime(platform: str, league_id: str, season, players_map: dict,
                            users, rosters, finalized_df) -> dict:
     """All-time league awards across seasons (newest-first, capped).

@@ -65,8 +65,15 @@ def test_recap_and_standings_week_api_share_the_same_split():
     assert "power_teams = _power_teams_for(historical_ctx)" in recap
     assert "prior_power_teams = _power_teams_for(prior_ctx)" in recap
 
+    # The standings-week split lives in app._standings_week_panels_cached
+    # (the panels are memoized per ctx build); /api/standings-week in the
+    # blueprint delegates to it, so the API still applies the same split.
     api = (ROOT / "routes/league_pages_bp.py").read_text()
     week_api = api.split("def api_standings_week", 1)[1]
-    assert "_power_rankings = None" in week_api
-    assert "week >= _weeks[-1]" in week_api
-    assert "build_power_rankings_context(capped)" in week_api
+    assert "_standings_week_panels_cached" in week_api
+
+    app_src = (ROOT / "app.py").read_text()
+    panels_fn = app_src.split("def _standings_week_panels_cached", 1)[1]
+    assert "_power_rankings = None" in panels_fn
+    assert "week >= _weeks[-1]" in panels_fn
+    assert "build_power_rankings_context(capped)" in panels_fn
