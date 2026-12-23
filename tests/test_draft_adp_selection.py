@@ -10,7 +10,11 @@ connection, in the style of test_trade_crawl_selection_timeout.py:
   picked up.
 - "both" mode leads with a fresh lane: current-season leagues that
   were crawled more than FRESH_RECRAWL_DAYS ago and have no stored
-  draft yet, re-checked on that short cycle.
+  draft yet, re-checked on that short cycle. Next-season leagues
+  stay in the fresh lane even with a draft stored (the offseason
+  startup pool), and the new lane orders newest season first so a
+  just-discovered current/next-season league is not stuck behind
+  the historical-season discovery flood.
 - Lane caps split the batch fresh/new/existing (20/50/30), and a
   league picked by two lanes is returned once.
 - Keepers (league_type 1) stay excluded in every mode.
@@ -67,10 +71,19 @@ def test_both_mode_recheck_lanes_oldest_stamp_first():
     _, executed = _run("both")
     q = executed[0][0]
     # Fresh lane + existing lane both order oldest-first; only the
-    # never-crawled lane orders by discovery recency.
+    # never-crawled lane orders by discovery recency (after season).
     assert q.count("last_draft_adp_crawled_at ASC") == 2
     assert "last_draft_adp_crawled_at DESC" not in q
-    assert "ORDER BY discovered_at DESC" in q
+    assert "discovered_at DESC" in q
+
+
+def test_both_mode_new_lane_newest_season_first():
+    _, executed = _run("both")
+    q = executed[0][0]
+    # A just-discovered current/next-season league (this week's
+    # startups) must not queue behind thousands of historical-season
+    # discoveries: the never-crawled lane sorts season DESC first.
+    assert "ORDER BY COALESCE(season, 0) DESC, discovered_at DESC" in q
 
 
 # ── Fresh lane ───────────────────────────────────────────────────────────────
@@ -81,23 +94,27 @@ def test_both_mode_fresh_lane_shape():
     assert "NOT EXISTS" in q
     assert "draft_adp_drafts" in q
     # Fresh lane leads the batch (priority 0) on the short cycle, and the
-    # season filter is parameterized with the current season twice
-    # (COALESCE default + comparison).
+    # season filter is parameterized with the current season four times
+    # (COALESCE default + comparison, for both the >= current-season
+    # gate and the > current-season stay-fresh clause).
     assert "0 as priority" in q
     assert params[0] == dac.FRESH_RECRAWL_DAYS
     assert params[1] == params[2] == dac._current_season()
+    assert params[3] == params[4] == dac._current_season()
+    # Next-season leagues stay fresh even with a draft stored.
+    assert "OR COALESCE(t.season, %s) > %s" in q
 
 
 def test_both_mode_lane_caps_split_batch():
     _, executed = _run("both", batch=2000, recrawl_days=30)
     _, params = executed[0]
-    # (fresh_days, season, season, fresh_cap, new_cap,
+    # (fresh_days, season x4, fresh_cap, new_cap,
     #  recrawl_days, existing_cap, total_cap)
-    assert params[3] == 400    # 20% fresh
-    assert params[4] == 1000   # 50% new
-    assert params[5] == 30
-    assert params[6] == 600    # 30% existing (remainder)
-    assert params[7] == 2000
+    assert params[5] == 400    # 20% fresh
+    assert params[6] == 1000   # 50% new
+    assert params[7] == 30
+    assert params[8] == 600    # 30% existing (remainder)
+    assert params[9] == 2000
 
 
 def test_both_mode_dedupes_leagues_picked_by_two_lanes():

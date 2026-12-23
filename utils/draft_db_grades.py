@@ -32,6 +32,19 @@ as the live endpoints define them:
     performance grades land after Week 18, mirroring the recap's
     pending state.
 
+    Performance grading only applies when the draft preceded the
+    season being graded (a redraft league drafted in August is fairly
+    judged on that season). STARTUP drafts are the exception and never
+    take the performance family: a startup is drafted for the seasons
+    ahead -- a December startup is building for next year -- so judging
+    its picks on the season that was already being played when it ran
+    grades the wrong thing entirely (a 2027 rookie taken at 2.08 in a
+    Dec 2026 startup read as an F Bust off 2026 numbers). Startup picks
+    keep the at-draft family: pick versus the segment's startup ADP,
+    i.e. the current dynasty market outlook. The gate lives in
+    ``build_grade_summary`` itself so every caller (crawler, backfill,
+    board rebuild) inherits it.
+
 Summary shape (JSON, stored on draft_adp_drafts.grade_summary):
 
     {
@@ -82,11 +95,15 @@ ROOKIE_PERF_NOTE = "Performance grades land after Week 18."
 #: at-draft letters); version 2 is the unified performance model in
 #: utils/draft_recap.py (``performance_grade``: return vs cost in
 #: positional context, elite-finish floors, one score behind both the
-#: letter and the verdict). Readers that serve grades off the persisted
-#: summary (the Draft Database board) treat any other version as stale
-#: and rebuild it with ``rebuild_summary_from_persisted`` rather than
-#: serving the old model's verdicts.
-GRADE_SUMMARY_VERSION = 2
+#: letter and the verdict). Version 3 keeps that model but stops
+#: applying the performance family to startup drafts (see the module
+#: docstring): a startup's picks are graded on the at-draft/market
+#: family only, never on the season that was in progress when it ran.
+#: Readers that serve grades off the persisted summary (the Draft
+#: Database board) treat any other version as stale and rebuild it
+#: with ``rebuild_summary_from_persisted`` rather than serving the
+#: old model's verdicts.
+GRADE_SUMMARY_VERSION = 3
 
 
 def pick_grade(adp_diff: Optional[float], bpa_gap: Optional[int],
@@ -168,6 +185,8 @@ def build_grade_summary(picks: List[dict], adp_map: Dict[str, float],
     positions: {player_id: position}.
     ppg_by_player: {player_id: season PPG} when performance data exists
     for the draft's season, else None (performance family stays empty).
+    Ignored for startup drafts: their picks are graded on the at-draft
+    (market) family only, however much PPG data the caller supplies.
     """
     ordered = sorted(
         (p for p in picks if p.get("player_id") and p.get("pick_no")),
@@ -253,9 +272,13 @@ def build_grade_summary(picks: List[dict], adp_map: Dict[str, float],
     }
 
     # ── Performance family ────────────────────────────────────────────────
+    # Startup drafts never take performance grades (module docstring):
+    # the draft is for the seasons ahead, so the season in progress when
+    # it ran is the wrong yardstick. Their per-pick letters stay the
+    # at-draft letters and the headline family stays at_draft.
     performance = None
     performance_note = None
-    if ppg_by_player:
+    if ppg_by_player and str(draft_type or "").strip().lower() != "startup":
         # Graded pool: core-position picks with a PPG line. Draft rank
         # and finish rank are both taken inside this pool (recap
         # rookie-mode class-finish basis), so the percentile edge in
