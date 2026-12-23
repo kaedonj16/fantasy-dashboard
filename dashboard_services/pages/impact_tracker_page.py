@@ -295,7 +295,7 @@ def _tile_lv(t):
     return " lv2" if v >= 61 else " lv1" if v >= 59 else ""
 
 
-def _map_tiles_html(group):
+def _map_tiles_html(group, view=None, hidden=False):
     tiles_list = group.get("tiles") or []
     tiles = "".join(
         f'<div class="it-tile{_tile_lv(t)}">'
@@ -304,8 +304,10 @@ def _map_tiles_html(group):
         f'<div class="it-tile-small">{html.escape(t.get("small") or "")}</div></div>'
         for t in tiles_list)
     wide = " wide" if len(tiles_list) > 3 else ""
+    view_attr = f' data-map-view="{view}"' if view else ""
+    hidden_attr = " hidden" if hidden else ""
     return f"""
-        <div class="it-map-block">
+        <div class="it-map-block"{view_attr}{hidden_attr}>
           <div class="it-map-block-head">{html.escape(group.get('head') or '')}</div>
           <div class="it-map-block-sub">{html.escape(group.get('sub') or '')}</div>
           <div class="it-map-tiles{wide}">{tiles}</div>
@@ -318,15 +320,42 @@ def _card_map_html(ev):
     m = ev.get("map") or {}
     if not m:
         return ""
+    # The Carries/Yards toggle is live only when the event carries a
+    # real second view (left_yards); without one the labels stay plain
+    # spans so no dead control ships.
+    left_yards = m.get("left_yards") or {}
     toggle = ""
     if m.get("toggle"):
-        segs = "".join(
-            f'<span class="on" >{html.escape(seg)}</span>' if i == 0 else
-            f'<span>{html.escape(seg)}</span>'
-            for i, seg in enumerate(m["toggle"]))
+        if left_yards:
+            segs = "".join(
+                f'<button type="button" class="on" data-map-set="carries" '
+                f'aria-pressed="true" onclick="itSetMapView(this)">'
+                f'{html.escape(seg)}</button>' if i == 0 else
+                f'<button type="button" data-map-set="yards" '
+                f'aria-pressed="false" onclick="itSetMapView(this)">'
+                f'{html.escape(seg)}</button>'
+                for i, seg in enumerate(m["toggle"]))
+        else:
+            segs = "".join(
+                f'<span class="on" >{html.escape(seg)}</span>' if i == 0 else
+                f'<span>{html.escape(seg)}</span>'
+                for i, seg in enumerate(m["toggle"]))
         toggle = f'<div class="it-map-toggle">{segs}</div>'
-    caption = (f'<p class="it-map-caption">{html.escape(m["caption"])}</p>'
-               if m.get("caption") else "")
+    left_html = _map_tiles_html(m.get("left") or {},
+                                view="carries" if left_yards else None)
+    if left_yards:
+        yards_group = dict(left_yards)
+        yards_group.setdefault("head", (m.get("left") or {}).get("head"))
+        left_html += _map_tiles_html(yards_group, view="yards", hidden=True)
+    caption = ""
+    if m.get("caption"):
+        caption = (f'<p class="it-map-caption" data-map-caption="carries">'
+                   f'{html.escape(m["caption"])}</p>') \
+            if left_yards else \
+            (f'<p class="it-map-caption">{html.escape(m["caption"])}</p>')
+    if left_yards and m.get("caption_yards"):
+        caption += (f'<p class="it-map-caption" data-map-caption="yards" '
+                    f'hidden>{html.escape(m["caption_yards"])}</p>')
     return f"""
       <div class="it-card-map">
         <div class="it-map-head">
@@ -334,7 +363,7 @@ def _card_map_html(ev):
           {toggle}
         </div>
         <div class="it-map-pair">
-          {_map_tiles_html(m.get('left') or {})}
+          {left_html}
           {_map_tiles_html(m.get('right') or {})}
         </div>
         {caption}
@@ -780,6 +809,26 @@ function itToggleWhy(id, btn) {{
   var open = el.hasAttribute('hidden');
   if (open) {{ el.removeAttribute('hidden'); }} else {{ el.setAttribute('hidden', ''); }}
   btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+}}
+function itSetMapView(btn) {{
+  var map = btn.closest('.it-card-map');
+  if (!map) return;
+  var view = btn.getAttribute('data-map-set');
+  map.querySelectorAll('.it-map-toggle button').forEach(function(b) {{
+    var on = b === btn;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  }});
+  map.querySelectorAll('[data-map-view]').forEach(function(el) {{
+    if (el.getAttribute('data-map-view') === view) {{
+      el.removeAttribute('hidden');
+    }} else {{ el.setAttribute('hidden', ''); }}
+  }});
+  map.querySelectorAll('[data-map-caption]').forEach(function(el) {{
+    if (el.getAttribute('data-map-caption') === view) {{
+      el.removeAttribute('hidden');
+    }} else {{ el.setAttribute('hidden', ''); }}
+  }});
 }}
 function itSetFormat(btn) {{
   btn.parentNode.querySelectorAll('button').forEach(function(b) {{
