@@ -308,13 +308,16 @@ if (typeof window !== 'undefined') {
   // fall back to ESPN CDN which the browser fetches directly. Prefer the shared
   // helpers when app.js/public.js already loaded them.
   var playerImgUrl = function(p){
-    if (window.brPlayerImgUrl) return window.brPlayerImgUrl(p);
     var pos = String(p.position || '').toUpperCase();
     if ((pos === 'DEF' || pos === 'DST' || pos === 'D/ST') && (p.team || p.id)){
+      if (window.brPlayerImgUrl) return window.brPlayerImgUrl(p);
       var t = String(p.team || p.id || '').toUpperCase();
       if (t === 'WSH') t = 'WAS';
       return '/static/images/team_logos/' + t + '.png';
     }
+    // Draft-room photos render in 30-44px circles (.dr-hs), so use the
+    // local hsUrl (combiner w=160) instead of brPlayerImgUrl's w=360:
+    // same cquality=100, still over 2x the largest slot.
     return hsUrl(p.id, p.espnHeadshot);
   };
   // Inline onerror for DEF logo <img> tags: try ESPN CDN, then hide.
@@ -357,7 +360,10 @@ if (typeof window !== 'undefined') {
     var name = String((p && p.name) || '').replace(/[^A-Za-z.' -]/g, '').trim();
     var ini = name.split(/\s+/).map(function(w){ return w.charAt(0); }).join('').slice(0, 2).toUpperCase() || '?';
     var team = String((p && p.team) || '').toUpperCase();
-    var url = (p && (p.espnHeadshot || playerImgUrl(p))) || '';
+    // Never the raw espnHeadshot: at 30-44px the combiner crop at w=128
+    // (over 2x, same cquality=100) replaces the 600px full PNG
+    // (~258 KB -> ~14 KB). Non-ESPN URLs pass through untouched.
+    var url = (p && (p.espnHeadshot ? _drHiResHeadshot(p.espnHeadshot, 128) : playerImgUrl(p))) || '';
     var h = '<span class="dr-hs' + (sizeCls ? ' ' + sizeCls : '') + (team ? ' t-' + team : '')
       + '" style="--ring:' + posColor(p && p.position) + '">'
       + '<span class="dr-hs-ini" aria-hidden="true">' + esc(ini) + '</span>';
@@ -7807,7 +7813,10 @@ if (typeof window !== 'undefined') {
       var hs = pl.espnHeadshot || full.espnHeadshot || '';
       var eid = pl.espnID || pl.espn_id || full.espnID || full.espn_id || '';
       if (!hs && eid) hs = 'https://a.espncdn.com/i/headshots/nfl/players/full/' + eid + '.png';
-      if (hs) url = hs;
+      // Board rails render at 64px (.dr-ph): the combiner crop at w=160
+      // (2.5x, same cquality=100) replaces the raw 600px full PNG
+      // (~258 KB -> ~20 KB per board photo).
+      if (hs) url = _drHiResHeadshot(hs, 160);
       else url = playerImgUrl(full.id != null ? full : pl);
     }
     if (!url) return '<div class="dr-ph"></div>';

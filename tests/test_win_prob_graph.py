@@ -778,7 +778,10 @@ def test_endpoint_returns_series_with_key_play(monkeypatch):
     assert bomb["side"] == "left"
     assert bomb["pts"] == pytest.approx(13.0)
     assert bomb["text"] == "60 Yard Touchdown Catch"
-    assert bomb["headshot"].endswith("/999.png")
+    # The URL now comes back as the combiner crop (w=180 for the 84px
+    # popover bust, 2026-12-22 image right-sizing), still keyed to the
+    # player's ESPN id path.
+    assert "/999.png" in bomb["headshot"]
 
 
 def test_endpoint_unavailable_without_plays(monkeypatch):
@@ -814,8 +817,12 @@ def test_endpoint_headshot_built_from_espn_id_only(monkeypatch):
     body = client.get(_URL).get_json()
     keys = [p["key"] for p in body["points"] if p.get("key")]
     bomb = [k for k in keys if k["name"] == "Left WR"][0]
+    # Built from the espnID as before, then right-sized through the
+    # combiner at w=180 (2026-12-22 image pass).
     assert bomb["headshot"] == (
-        "https://a.espncdn.com/i/headshots/nfl/players/full/4432620.png"
+        "https://a.espncdn.com/combiner/i?img="
+        "/i/headshots/nfl/players/full/4432620.png"
+        "&w=180&scale=crop&cquality=100"
     )
 
 
