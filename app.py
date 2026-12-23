@@ -20978,7 +20978,7 @@ def api_start_sit_options():
     if not league_id:
         return jsonify({"error": "league_id required"}), 400
 
-    payload, status = _build_start_sit_options(
+    payload, status = _get_start_sit_options(
         platform, league_id, season,
         _parse_guest_pids(request.args.get("guests")))
     return jsonify(payload), status
@@ -21144,11 +21144,23 @@ def _build_start_sit_options(platform: str, league_id: str, season: int,
     current_week = int(ctx.get("current_week") or 1)  # default week 1 in offseason
 
     # ── Precomputed start-score bundles (daily cron) ────────────────────────
-    # When this league's scoring is exactly covered by one canonical variant
-    # and the batch has a bundle for every rostered player, the expensive
-    # per-request gathering below (stat-file scoring, usage map, conditions,
-    # consistency) is skipped: each player's score inputs come from the bundle
-    # plus a live injury overlay. Anything else falls back to the live path.
+    # When this league's scoring is exactly covered by one canonical variant,
+    # each rostered player's score inputs can come from the batch's bundle
+    # plus a live injury overlay instead of the expensive per-request
+    # gathering below (stat-file scoring, usage map, conditions,
+    # consistency). Bundles apply PER ROW, not per request: a row with a
+    # bundle scores from it; a row without one takes the live path. Guests
+    # never have a bundle (the batch covers rostered players), and a team
+    # defense never can (spec §4.2): the bundle build's universe comes from
+    # players_index, which carries no DEF entries -- the live path's
+    # _lookup_proj does serve DEF projections: the projections-by-week
+    # maps carry team-code entries (verified: "NO" -> 9.5 pts). The two
+    # paths feed compute_start_score the same derivation
+    # (derive_start_sit_inputs is the single source the bundle build and
+    # the live fallback share), so bundled and live rows stay comparable
+    # on one page. The gatherings below therefore run whenever ANY row
+    # needs live inputs, and are skipped only when every roster row is
+    # bundled and the request carries no guests.
     _ss_variant = None
     _ss_bundles: dict = {}
     try:
@@ -21159,37 +21171,16 @@ def _build_start_sit_options(platform: str, league_id: str, season: int,
         _ss_variant = _ss_variant_for(
             ctx.get("raw_scoring_settings") or ctx.get("scoring_settings") or {})
         if _ss_variant:
-            _got = _ss_load_bundles(season, current_week, _ss_variant, player_ids) or {}
-            if len(_got) >= len(set(player_ids)) and player_ids:
-                _ss_bundles = _got
+            _ss_bundles = _ss_load_bundles(
+                season, current_week, _ss_variant, player_ids) or {}
     except Exception:
         logger.debug("[start-sit] bundle lookup skipped", exc_info=True)
         _ss_variant, _ss_bundles = None, {}
-    _ss_use_bundles = bool(_ss_variant and _ss_bundles)
-    if guest_pids:
-        # Bundles cover the viewer's roster only -- a guest has no bundle --
-        # so any request carrying guests takes the live path for every row
-        # (roster and guest alike, keeping their numbers comparable).
-        _ss_bundles = {}
-        _ss_use_bundles = False
-    if _ss_use_bundles:
-        # DEF rows always take the live path (spec §4.2): the bundle
-        # build's universe comes from players_index, which carries no DEF
-        # entries, so a team defense can never have a bundle. The coverage
-        # check above already degrades such rosters to live today; force
-        # it explicitly so a future bundle-build change cannot silently
-        # score a DEF row from missing bundle inputs. The live path's
-        # _lookup_proj does serve DEF projections: the projections-by-week
-        # maps carry team-code entries (verified: "NO" -> 9.5 pts).
-        for _pid in list(player_ids) + list(guest_pids):
-            _pos_chk, _, _ = _ss_resolve_identity(
-                _pid, rows_by_id.get(_pid), players_index.get(_pid),
-                players_full.get(_pid), _ss_teams_index,
-                _start_sit_groups(lineup_requirements))
-            if _pos_chk == "DEF":
-                _ss_bundles = {}
-                _ss_use_bundles = False
-                break
+    _ss_needs_live = (
+        not _ss_bundles
+        or bool(guest_pids)
+        or any(str(_pid) not in _ss_bundles for _pid in player_ids)
+    )
 
     # ── FPTS-against data (for "Def vs pos" pts/gm display) ──────────────────
     fpts_against: dict = {}
@@ -21256,10 +21247,10 @@ def _build_start_sit_options(platform: str, league_id: str, season: int,
 
     # ── Live game conditions: Vegas implied team totals + weather ─────────────
     # Cached and fully best-effort; on any failure rows just fall back to the
-    # static dome/cold venue tags. Skipped when precomputed bundles cover the
-    # roster (implied_total / weather_kind come from the bundle instead).
+    # static dome/cold venue tags. Skipped when every row is bundle-covered
+    # (implied_total / weather_kind come from the bundle instead).
     game_conditions: dict = {}
-    if not _ss_use_bundles:
+    if _ss_needs_live:
         try:
             from utils.game_conditions import build_week_conditions
             if week_games:
@@ -21271,7 +21262,7 @@ def _build_start_sit_options(platform: str, league_id: str, season: int,
     # week, computed once on the live fallback path. The bundle path carries
     # the flag per bundle instead (game_conditions is empty there).
     from utils.start_sit_score import bottom_teams_by_implied_total
-    _ss_low_total_teams = bottom_teams_by_implied_total(game_conditions) if not _ss_use_bundles else set()
+    _ss_low_total_teams = bottom_teams_by_implied_total(game_conditions) if _ss_needs_live else set()
 
     # ── Opponent play volume ("opp plays faced"): pace / possession context ──
     # Offensive plays each NFL defense faces per game, from open play-by-play.
@@ -21296,9 +21287,9 @@ def _build_start_sit_options(platform: str, league_id: str, season: int,
     weekly_pts_map: dict = {}
     prior_pts_map: dict = {}
     prior_season: Optional[int] = None
-    # Skipped when precomputed bundles cover the roster (bust_rate comes from
-    # the bundle instead).
-    if not _ss_use_bundles:
+    # Skipped when every row is bundle-covered (bust_rate comes from the
+    # bundle instead).
+    if _ss_needs_live:
         try:
             from utils.consistency import BLEND_FULL_SEASON as _BLEND_FULL
             from utils.league_scoring import stamp_scoring_aliases
@@ -21330,13 +21321,13 @@ def _build_start_sit_options(platform: str, league_id: str, season: int,
     # ── Weekly projections scored with this league's settings ────────────────
     # Score the raw Sleeper week file the same way the player modal does
     # (weekly_projection_points). A flattened ctx bundle can lag a scoring
-    # fix, so it is only a fallback. Skipped when precomputed bundles cover
-    # the roster (proj_pts comes from the bundle instead).
+    # fix, so it is only a fallback. Skipped when every row is bundle-covered
+    # (proj_pts comes from the bundle instead).
     from utils.fantasy_scoring import weekly_projection_points as _ss_wpp
     _ss_scoring = ctx.get("raw_scoring_settings") or ctx.get("scoring_settings") or {}
     _raw_week_map: dict = {}
     _wk_proj: dict = {}
-    if not _ss_use_bundles:
+    if _ss_needs_live:
         try:
             from utils.utils import load_week_projection as _ss_lwp
             _raw_week_map = _ss_lwp(int(season), int(current_week)) or {}
@@ -21396,13 +21387,13 @@ def _build_start_sit_options(platform: str, league_id: str, season: int,
     # present; a no-production week counts as 0.0), season PPG is all
     # played weeks, recent PPG is the last 3 played weeks. The same
     # derivation supplies the rating's usage delta and played-game count.
-    # Skipped when precomputed bundles cover the roster (the inputs come
-    # from the bundle instead).
+    # Skipped when every row is bundle-covered (the inputs come from the
+    # bundle instead).
     season_ppg: dict = {}
     recent_ppg_map: dict = {}  # last 3 played weeks (the rating's form input)
     last4_ppg_map: dict = {}  # last 4 played weeks (base-blend form input; shown as "L4 PPG")
     _ss_derived: dict = {}
-    if not _ss_use_bundles:
+    if _ss_needs_live:
         try:
             from data_building.start_score_bundle import (
                 derive_start_sit_inputs as _derive_ss_inputs,
@@ -21440,10 +21431,10 @@ def _build_start_sit_options(platform: str, league_id: str, season: int,
         return _ss_last4_lazy["map"].get(pid)
 
     # ── Weekly usage trends: rising/falling role nudges close calls ──────────
-    # Skipped when precomputed bundles cover the roster (usage inputs come
-    # from the bundle instead). This is the per-request full-season DB scan.
+    # Skipped when every row is bundle-covered (usage inputs come from the
+    # bundle instead). This is the per-request full-season DB scan.
     _ss_usage_trends: dict = {}
-    if not _ss_use_bundles:
+    if _ss_needs_live:
         try:
             from data_building.weekly_metrics import get_usage_trends as _get_ut
             _ss_usage_trends = _get_ut(int(season))
@@ -21470,9 +21461,17 @@ def _build_start_sit_options(platform: str, league_id: str, season: int,
                 from utils.league_scoring import stamp_scoring_aliases as _ss_stamp_abs
                 _abs_raw = ctx.get("raw_scoring_settings") or ctx.get("scoring_settings") or {}
                 _abs_eff = _ss_stamp_abs(_abs_raw) if _abs_raw else {}
+            # Reuse the consistency section's loads when they are the
+            # identical calls (same stamped settings object): the current
+            # season's map whenever it was loaded, and the prior map when
+            # the crossfade settled on season - 1. Anything else loads
+            # fresh, exactly as before.
             _ss_productive = _ss_prod_fn(
-                _load_season_weekly_points(int(season), _abs_eff),
-                _load_season_weekly_points(int(season) - 1, _abs_eff),
+                weekly_pts_map
+                or _load_season_weekly_points(int(season), _abs_eff),
+                prior_pts_map
+                if (prior_season == int(season) - 1 and prior_pts_map)
+                else _load_season_weekly_points(int(season) - 1, _abs_eff),
             )
         except Exception:
             _ss_productive = None
@@ -21523,7 +21522,7 @@ def _build_start_sit_options(platform: str, league_id: str, season: int,
         # Precomputed bundle for this player (None on the live fallback path).
         # Injury status always comes from the live player map below, never the
         # bundle: Q tags change intraday, the batch runs daily.
-        _bun = _ss_bundles.get(pid) if _ss_use_bundles else None
+        _bun = _ss_bundles.get(pid)
         if _bun is not None:
             s_ppg = _bun.get("season_ppg") or 0.0
             recent_ppg = _bun.get("recent_ppg") or 0.0
@@ -22404,12 +22403,29 @@ _SS_STRIP_TTL = 120.0
 # drops an already-rostered guest, so a roster player's build IS the
 # no-guest build), so that canonical build is cached once per
 # (league, viewer, week) and every roster player's strip distills from it.
-# Guest (non-roster) players keep their per-player build: their guest row
-# exists only in a build that carries them, and a guest forces the live
-# path for the whole payload, so guest payloads are never mixed into this
-# cache and roster verdicts never come from a guest-flavoured build.
-_SS_OPTIONS_CACHE: dict = {}  # key -> (monotonic ts, payload)
-_SS_OPTIONS_TTL = 120.0
+# Guest (non-roster) players keep their per-player build in the strip: their
+# guest row exists only in a build that carries them, so roster verdicts
+# never come from a guest-flavoured build.
+#
+# This cache is also the response cache for /api/start-sit-options itself
+# (via _get_start_sit_options): the endpoint used to re-run the full build
+# on every call while the Lineup Lab -- a comparable payload -- served
+# repeats from a three-tier cache. The shape mirrors the Lab's exactly:
+# per-entry TTL decided when the payload is stored (300s standard, 30s
+# while any game of the week is in progress, so live state and injury
+# news stay near-fresh), an in-process tier bounded by _SS_OPTIONS_MAX,
+# and a Redis shared tier (below) so a payload built by any worker -- or
+# before this worker's last recycle -- serves while still inside its TTL
+# window. The key carries everything the payload varies by: league,
+# season, week, viewer roster, the ctx content signature (roster
+# membership, starting slots, scoring), the profile-inputs signature
+# (mid-week injury/usage changes in the players index invalidate), and
+# the guest set. Only successful (200) payloads are stored; the 401/409/
+# 503 paths never land here. Callers must never mutate a cached payload.
+_SS_OPTIONS_CACHE: dict = {}  # key -> (monotonic ts, ttl seconds, payload)
+_SS_OPTIONS_TTL = 300.0
+_SS_OPTIONS_LIVE_TTL = 30.0
+_SS_OPTIONS_LOCK = threading.Lock()
 _SS_OPTIONS_MAX = 64
 
 
@@ -22436,6 +22452,136 @@ def _ss_ctx_signature(ctx) -> str:
             tuple(str(p) for p in (r.get("taxi") or [])),
         ))
     return hashlib.sha256(repr(parts).encode("utf-8")).hexdigest()
+
+
+# Shared tier for the options cache: the same fail-soft Redis envelope as
+# the Lineup Lab payload cache (see _lab_payload_shared_get), under its
+# own key prefix. Without REDIS_URL (local dev, tests) every call here is
+# a no-op and behavior is exactly the in-process cache alone.
+
+
+def _ss_shared_key(cache_key) -> str:
+    raw = json.dumps([str(p) for p in cache_key],
+                     default=str).encode("utf-8")
+    return "start_sit_options:" + hashlib.sha256(raw).hexdigest()[:32]
+
+
+def _ss_payload_shared_get(cache_key):
+    """(payload, remaining_ttl_seconds) from the shared tier, or None."""
+    client = _lab_redis_client()
+    if client is None:
+        return None
+    try:
+        raw = client.get(_ss_shared_key(cache_key))
+    except Exception:
+        return None
+    if not raw:
+        return None
+    try:
+        env = json.loads(raw)
+        ts = float(env.get("ts") or 0)
+        ttl = float(env.get("ttl") or 0)
+        payload = env.get("payload")
+    except Exception:
+        return None
+    if not isinstance(payload, dict) or ttl <= 0:
+        return None
+    remaining = ttl - (time.time() - ts)
+    if remaining <= 0:
+        return None
+    return payload, remaining
+
+
+def _ss_payload_shared_put(cache_key, ttl, payload):
+    client = _lab_redis_client()
+    if client is None:
+        return
+    try:
+        env = {"ts": time.time(), "ttl": float(ttl), "payload": payload}
+        client.setex(_ss_shared_key(cache_key), max(1, int(ttl)),
+                     json.dumps(env, default=str))
+    except Exception:
+        logger.debug("[start-sit] shared payload store skipped",
+                     exc_info=True)
+
+
+def _ss_options_ttl(season, week) -> float:
+    """TTL for a built options payload: the short live TTL while any game
+    of the week is in progress, the standard TTL otherwise. Decided from
+    the week's schedule (the same file the build reads); when the
+    schedule cannot prove no game is live, stay conservative and take
+    the short TTL -- the Lab's rule for unprovable all-final state."""
+    try:
+        from utils.game_status import (
+            normalize_game_status_from_scoreboard as _ss_norm_status,
+        )
+        from utils.utils import load_week_sched as _ss_lws
+        games = _ss_lws(int(season), int(week)) or []
+        if any(isinstance(g, dict) and _ss_norm_status(g) == "in"
+               for g in games):
+            return _SS_OPTIONS_LIVE_TTL
+    except Exception:
+        return _SS_OPTIONS_LIVE_TTL
+    return _SS_OPTIONS_TTL
+
+
+def _get_start_sit_options(platform: str, league_id: str, season: int,
+                           guest_pids=()):
+    """Start/Sit options payload + HTTP status, cache-fronted.
+
+    Serves _build_start_sit_options through _SS_OPTIONS_CACHE (see the
+    cache comment above). Any pre-check failure (signed out, ctx
+    unavailable, no linked team) defers to the builder itself, which
+    produces the exact same error payload as an uncached call; only 200
+    payloads are stored.
+    """
+    if not _session_signed_in():
+        return _build_start_sit_options(platform, league_id, season,
+                                        guest_pids)
+    try:
+        ctx = get_league_ctx_from_cache(platform, league_id, season)
+    except Exception:
+        return _build_start_sit_options(platform, league_id, season,
+                                        guest_pids)
+    viewer_roster_id = (ctx.get("viewer") or {}).get("viewer_roster_id")
+    if not viewer_roster_id:
+        return _build_start_sit_options(platform, league_id, season,
+                                        guest_pids)
+    week = int(ctx.get("current_week") or 1)
+    from data_building.player_distributions import profile_inputs_signature
+    cache_key = (
+        platform, league_id, int(season), str(viewer_roster_id), week,
+        _ss_ctx_signature(ctx),
+        profile_inputs_signature(int(season), week),
+        tuple(str(p) for p in (guest_pids or ())),
+    )
+    with _SS_OPTIONS_LOCK:
+        hit = _SS_OPTIONS_CACHE.get(cache_key)
+        if hit and time.monotonic() - hit[0] < hit[1]:
+            return hit[2], 200
+    # Shared tier: a payload built by any worker (or before this worker's
+    # last recycle) serves here while still inside its TTL window, and
+    # backfills the in-process tier with the remaining freshness.
+    _shared = _ss_payload_shared_get(cache_key)
+    if _shared is not None:
+        _shared_payload, _shared_remaining = _shared
+        with _SS_OPTIONS_LOCK:
+            _SS_OPTIONS_CACHE[cache_key] = (
+                time.monotonic(), _shared_remaining, _shared_payload)
+        return _shared_payload, 200
+    payload, status = _build_start_sit_options(
+        platform, league_id, season, guest_pids)
+    if status == 200:
+        ttl = _ss_options_ttl(season, payload.get("current_week") or week)
+        with _SS_OPTIONS_LOCK:
+            _SS_OPTIONS_CACHE[cache_key] = (time.monotonic(), ttl, payload)
+            if len(_SS_OPTIONS_CACHE) > _SS_OPTIONS_MAX:
+                _oldest = min(
+                    _SS_OPTIONS_CACHE,
+                    key=lambda k: _SS_OPTIONS_CACHE[k][0])
+                del _SS_OPTIONS_CACHE[_oldest]
+        _ss_payload_shared_put(cache_key, ttl, payload)
+    return payload, status
 
 
 def _ss_ordinal(n: int) -> str:
@@ -22499,21 +22645,11 @@ def api_player_startsit_strip():
     payload = None
     status = None
     if _is_roster_player:
-        _okey = (platform, league_id, int(season), str(viewer_roster_id),
-                 int(ctx.get("current_week") or 1), _ss_ctx_signature(ctx))
-        _ohit = _SS_OPTIONS_CACHE.get(_okey)
-        if _ohit and time.monotonic() - _ohit[0] < _SS_OPTIONS_TTL:
-            payload, status = _ohit[1], 200
-        else:
-            payload, status = _build_start_sit_options(
-                platform, league_id, season, [])
-            if status == 200:
-                _SS_OPTIONS_CACHE[_okey] = (time.monotonic(), payload)
-                if len(_SS_OPTIONS_CACHE) > _SS_OPTIONS_MAX:
-                    _oldest = min(
-                        _SS_OPTIONS_CACHE,
-                        key=lambda k: _SS_OPTIONS_CACHE[k][0])
-                    del _SS_OPTIONS_CACHE[_oldest]
+        # The canonical no-guest build, through the same cache-fronted
+        # getter the options endpoint uses (one shared entry per
+        # league/viewer/week, guest builds never mixed in).
+        payload, status = _get_start_sit_options(
+            platform, league_id, season, [])
     if payload is None:
         payload, status = _build_start_sit_options(
             platform, league_id, season, [player_id])
@@ -22690,6 +22826,15 @@ def api_player_startsit_strip():
 # state stays near-fresh; all-final and pre-game payloads keep the full
 # TTL.
 _LAB_PAYLOAD_CACHE: dict = {}  # key -> (monotonic ts, ttl seconds, payload)
+# Single-flight state for in-progress Lab builds, keyed like
+# _LAB_PAYLOAD_CACHE. Each value is a threading.Event set when the build
+# finishes (success or failure). Concurrent cold requests for the same
+# key share one build instead of each recomputing ~40 distribution
+# profiles (the ScoreZone collect pattern, _RZ_COLLECT_INFLIGHT).
+_LAB_PAYLOAD_INFLIGHT: dict = {}
+# A waiter must never hang longer than a build reasonably takes, even if
+# the builder thread dies without signalling.
+_LAB_PAYLOAD_WAIT_TIMEOUT = 90.0
 _LAB_PAYLOAD_TTL = 300.0
 _LAB_PAYLOAD_LIVE_TTL = 30.0
 _LAB_PAYLOAD_LOCK = threading.Lock()
@@ -22707,17 +22852,28 @@ _LAB_PAYLOAD_MAX = 64
 # exactly the in-process cache alone.
 
 
+_LAB_REDIS_CLIENTS: dict = {}  # REDIS_URL -> client, built once per URL
+
+
 def _lab_redis_client():
     url = (os.environ.get("REDIS_URL") or "").strip()
     if not url:
         return None
+    client = _LAB_REDIS_CLIENTS.get(url)
+    if client is not None:
+        return client
     try:
         import redis as _redis_lib
-        return _redis_lib.from_url(
+        client = _redis_lib.from_url(
             url, socket_connect_timeout=1.5, socket_timeout=1.5,
             decode_responses=True)
     except Exception:
         return None
+    # One client per URL, reused by every get/put: a redis-py client is a
+    # thread-safe connection pool, so per-call construction was pure
+    # overhead (and a fresh pool per call could not amortize connects).
+    _LAB_REDIS_CLIENTS[url] = client
+    return client
 
 
 def _lab_shared_key(cache_key) -> str:
@@ -22802,6 +22958,41 @@ def _lab_payload_ttl(payload: dict) -> float:
     return _LAB_PAYLOAD_TTL
 
 
+def _lab_build_payload_response(cache_key, ctx, league_id,
+                                viewer_roster_id, season, week, platform,
+                                guest_pids):
+    """Build one Lab payload, store it in both cache tiers, and return
+    the route response: 200 with the payload, or the 409/503 error
+    responses (never cached)."""
+    try:
+        from data_building.lineup_lab import build_lineup_lab_payload
+        payload = build_lineup_lab_payload(
+            ctx=ctx,
+            league_id=league_id,
+            viewer_roster_id=viewer_roster_id,
+            season=season,
+            week=week,
+            platform=platform,
+            guest_pids=guest_pids,
+        )
+    except LookupError as e:
+        return jsonify({"state": "team_not_linked", "message": str(e)}), 409
+    except Exception:
+        logger.warning("lineup lab build failed", exc_info=True)
+        return jsonify({"state": "temporarily_unavailable", "retryable": True,
+                        "message": "Lineup Lab is temporarily unavailable."}), 503
+    payload["state"] = "loaded"
+    _built_ttl = _lab_payload_ttl(payload)
+    with _LAB_PAYLOAD_LOCK:
+        _LAB_PAYLOAD_CACHE[cache_key] = (
+            time.monotonic(), _built_ttl, payload)
+        if len(_LAB_PAYLOAD_CACHE) > _LAB_PAYLOAD_MAX:
+            oldest = min(_LAB_PAYLOAD_CACHE, key=lambda k: _LAB_PAYLOAD_CACHE[k][0])
+            del _LAB_PAYLOAD_CACHE[oldest]
+    _lab_payload_shared_put(cache_key, _built_ttl, payload)
+    return jsonify(payload)
+
+
 @app.route("/api/lineup-lab")
 def api_lineup_lab():
     """Lineup Lab payload: starters + eligible bench + opponent distribution.
@@ -22862,33 +23053,36 @@ def api_lineup_lab():
                 time.monotonic(), _shared_remaining, _shared_payload)
         return jsonify(_shared_payload)
 
-    try:
-        from data_building.lineup_lab import build_lineup_lab_payload
-        payload = build_lineup_lab_payload(
-            ctx=ctx,
-            league_id=league_id,
-            viewer_roster_id=viewer_roster_id,
-            season=season,
-            week=week,
-            platform=platform,
-            guest_pids=guest_pids,
-        )
-    except LookupError as e:
-        return jsonify({"state": "team_not_linked", "message": str(e)}), 409
-    except Exception:
-        logger.warning("lineup lab build failed", exc_info=True)
-        return jsonify({"state": "temporarily_unavailable", "retryable": True,
-                        "message": "Lineup Lab is temporarily unavailable."}), 503
-    payload["state"] = "loaded"
-    _built_ttl = _lab_payload_ttl(payload)
-    with _LAB_PAYLOAD_LOCK:
-        _LAB_PAYLOAD_CACHE[cache_key] = (
-            time.monotonic(), _built_ttl, payload)
-        if len(_LAB_PAYLOAD_CACHE) > _LAB_PAYLOAD_MAX:
-            oldest = min(_LAB_PAYLOAD_CACHE, key=lambda k: _LAB_PAYLOAD_CACHE[k][0])
-            del _LAB_PAYLOAD_CACHE[oldest]
-    _lab_payload_shared_put(cache_key, _built_ttl, payload)
-    return jsonify(payload)
+    # Single-flight: while one thread builds this key, concurrent cold
+    # requests wait on the in-flight build (bounded) and then serve the
+    # stored payload, instead of each duplicating the build.
+    for _attempt in range(2):
+        with _LAB_PAYLOAD_LOCK:
+            hit = _LAB_PAYLOAD_CACHE.get(cache_key)
+            if hit and time.monotonic() - hit[0] < hit[1]:
+                return jsonify(hit[2])
+            _inflight = _LAB_PAYLOAD_INFLIGHT.get(cache_key)
+            if _inflight is None:
+                _inflight = threading.Event()
+                _LAB_PAYLOAD_INFLIGHT[cache_key] = _inflight
+                _is_builder = True
+            else:
+                _is_builder = False
+        if not _is_builder:
+            _inflight.wait(timeout=_LAB_PAYLOAD_WAIT_TIMEOUT)
+            continue
+        try:
+            return _lab_build_payload_response(
+                cache_key, ctx, league_id, viewer_roster_id, season,
+                week, platform, guest_pids)
+        finally:
+            with _LAB_PAYLOAD_LOCK:
+                _LAB_PAYLOAD_INFLIGHT.pop(cache_key, None)
+            _inflight.set()
+    # Last resort: build directly rather than wait on a peer a third time.
+    return _lab_build_payload_response(
+        cache_key, ctx, league_id, viewer_roster_id, season, week,
+        platform, guest_pids)
 
 
 @app.route("/<platform>/<int:season>/<league_id>/weekly")
