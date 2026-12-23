@@ -625,10 +625,22 @@ def _build_board(draft_id: str):
         rid = str(p.get("roster_id") or "")
         if rid and rid not in columns:
             columns.append(rid)
+    # Batch 5B: per-team grades from the summary ride the board so the
+    # column headers can show the headline letter plus the Compete /
+    # Outlook sub-score bars. Only the composite basis carries them;
+    # letter-average summaries leave the fields None and the board
+    # renders no grade block for that team.
+    _team_grades = {}
+    for _tg in ((summary.get("at_draft") or {}).get("team_grades") or []):
+        if isinstance(_tg, dict) and _tg.get("roster_id") is not None:
+            _team_grades[str(_tg["roster_id"])] = _tg
     teams = [{
         "slot": i + 1,
         "roster_id": rid,
         "name": (roster_names.get(rid) or f"Team {i + 1}"),
+        "grade": (_team_grades.get(rid) or {}).get("grade"),
+        "compete": (_team_grades.get(rid) or {}).get("compete"),
+        "outlook": (_team_grades.get(rid) or {}).get("outlook"),
         "is_you": False,
     } for i, rid in enumerate(columns)]
 
@@ -923,6 +935,12 @@ _PAGE_CSS = """
       .ddb-sum-v { font-size: 14px; font-weight: 800; line-height: 1.25; overflow-wrap: anywhere; }
       .ddb-sum-sub { display: flex; align-items: center; gap: 6px; margin-top: 4px; min-height: 19px; font-size: 11.5px; color: var(--text-muted); font-weight: 600; line-height: 1; }
       .ddb-grade { display: inline-block; font-weight: 800; color: var(--gc, #64748b); background: color-mix(in srgb, var(--gc, #64748b) 10%, transparent); border: 1px solid color-mix(in srgb, var(--gc, #64748b) 35%, transparent); border-radius: var(--radius-pill); padding: 0 7px; font-size: 12.5px; line-height: 19px; white-space: nowrap; }
+      .ddb-hbars { display: flex; flex-direction: column; gap: 3px; margin-top: 6px; }
+      .ddb-hbar { display: flex; align-items: center; gap: 5px; font-size: 10px; line-height: 1; }
+      .ddb-hbar-l { width: 52px; flex-shrink: 0; color: var(--text-muted); font-weight: 600; }
+      .ddb-hbar-t { flex: 1; height: 5px; border-radius: 99px; background: rgba(127,127,127,.18); overflow: hidden; }
+      .ddb-hbar-f { display: block; height: 100%; border-radius: 99px; background: var(--accent); }
+      .ddb-hbar-v { width: 20px; flex-shrink: 0; text-align: right; font-weight: 800; color: var(--text); }
       .ddb-card-note { margin: 0 14px 10px; font-size: 11.5px; color: var(--text-muted); background: var(--bg-alt); border-radius: 8px; padding: 7px 10px; }
       .ddb-card-foot { margin-top: auto; border-top: 1px solid var(--border); padding: 10px 14px; display: flex; align-items: center; justify-content: flex-end; }
       .ddb-board-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 14px; font: inherit; font-size: 13px; font-weight: 700; line-height: 1; white-space: nowrap; color: var(--text); background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-pill); cursor: pointer; }
@@ -1167,6 +1185,19 @@ _PAGE_JS = """
           '<div class="ddb-sum-sub"><span>' + sub.join(' · ') + '</span></div></div>';
       }
 
+      // Batch 5B horizon split: two thin sub-score bars (Compete =
+      // standard composite, Outlook = value + construction only).
+      // Shared by the list card's best-draft cell and the board's
+      // team column headers; renders nothing without both scores.
+      function horizonBars(x) {
+        if (!x || x.compete == null || x.outlook == null) return '';
+        function bar(lbl, v) {
+          const w = Math.max(0, Math.min(100, v));
+          return '<div class="ddb-hbar"><span class="ddb-hbar-l">' + lbl + '</span><span class="ddb-hbar-t"><span class="ddb-hbar-f" style="width:' + w + '%"></span></span><span class="ddb-hbar-v">' + Math.round(v) + '</span></div>';
+        }
+        return '<div class="ddb-hbars">' + bar('Compete', x.compete) + bar('Outlook', x.outlook) + '</div>';
+      }
+
       function renderCards(drafts) {
         listEl.innerHTML = '';
         drafts.forEach(d => {
@@ -1184,7 +1215,7 @@ _PAGE_JS = """
           ].filter(Boolean).join(' · ');
           const bd = d.best_draft;
           const bestCell = bd
-            ? '<div class="ddb-sum-item"><div class="ddb-sum-k">Best draft</div><div class="ddb-sum-v" title="' + esc(bd.team || '') + '">' + esc(bd.team || '-') + '</div><div class="ddb-sum-sub">' + (bd.grade ? '<span class="ddb-grade" style="--gc:' + gradeColor(bd.grade) + '">' + esc(bd.grade) + '</span>' : '') + '</div></div>'
+            ? '<div class="ddb-sum-item"><div class="ddb-sum-k">Best draft</div><div class="ddb-sum-v" title="' + esc(bd.team || '') + '">' + esc(bd.team || '-') + '</div><div class="ddb-sum-sub">' + (bd.grade ? '<span class="ddb-grade" style="--gc:' + gradeColor(bd.grade) + '">' + esc(bd.grade) + '</span>' : '') + '</div>' + horizonBars(bd) + '</div>'
             : '<div class="ddb-sum-item"><div class="ddb-sum-k">Best draft</div><div class="ddb-sum-v">-</div><div class="ddb-sum-sub"></div></div>';
           const card = document.createElement('article');
           card.className = 'ddb-card';
@@ -1290,7 +1321,7 @@ _PAGE_JS = """
         });
         html += '</div>';
         data.teams.forEach((t, ti) => {
-          html += '<div class="ddb-col"><div class="ddb-colh"><span class="ddb-colh-name">' + esc(t.name) + '</span>' + (t.is_you ? '<span class="ddb-youpill">You</span>' : '') + '</div>';
+          html += '<div class="ddb-col"><div class="ddb-colh"><span class="ddb-colh-name">' + esc(t.name) + '</span>' + (t.is_you ? '<span class="ddb-youpill">You</span>' : '') + (t.grade ? '<span class="ddb-grade" style="--gc:' + gradeColor(t.grade) + '">' + esc(t.grade) + '</span>' : '') + '</div>' + horizonBars(t);
           data.rounds.forEach(row => {
             const c = row.cells[ti];
             if (!c) { html += '<div class="ddb-bcell ddb-bcell-empty"></div>'; return; }

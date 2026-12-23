@@ -5692,8 +5692,21 @@ if (typeof window !== 'undefined') {
     );
     // Missing composite is ungradeable -- do not invent score 0 (letter F).
     if (!_comp) return null;
+    // Batch 5B horizon split (startup only): Outlook re-scores the
+    // same picks on Value + Construction only, Starters excluded, so
+    // a young roster is not graded down for a light first-year lineup.
+    var _outlook = null;
+    if (state.type === 'startup' && typeof _tg.teamGradeOutlook === 'function') {
+      var _oc = _tg.teamGradeOutlook(
+        picks, _slots, posTargets(), state.teams || 12, state.type,
+        _leaguePpg, _leagueVal, _leaguePlayers,
+        { sf: !!state.sf, tep: scoringCfg().tep, leagueTeams: _leagueTeams }
+      );
+      if (_oc) _outlook = _oc.total;
+    }
     var _starterArr = picks.filter(function(x){ return _comp.starterIds[String(x.id)]; });
-    return { score: _comp.total, value: _comp.value, balance: _comp.balance, tier: _comp.starter,
+    return { score: _comp.total, compete: _comp.total, outlook: _outlook,
+      value: _comp.value, balance: _comp.balance, tier: _comp.starter,
       count: mine.length, avgPs: avgPs != null ? Math.round(avgPs) : null,
       strength: Math.round(_comp.strengthRatio * 100),
       starterIds: _comp.starterIds, functionalDepth: _comp.functionalDepth,
@@ -5911,9 +5924,14 @@ if (typeof window !== 'undefined') {
     var consTip = state.type === 'redraft'
       ? 'Mostly whether you’ve filled starting slots. Extra bench depth is not a penalty; empty starters are.'
       : 'How well you’ve filled your starting slots and balanced positions.';
-    return gradeBar('Value', g.value, m.value, 'How strong your picks are by pick score versus this league’s average, weighted toward the earlier rounds.')
+    var bars = gradeBar('Value', g.value, m.value, 'How strong your picks are by pick score versus this league’s average, weighted toward the earlier rounds.')
       + gradeBar('Starters', g.tier, m.tier, starterTip)
       + gradeBar('Construction', g.balance, m.balance, consTip);
+    if (state.type === 'startup' && g.outlook != null) {
+      bars += gradeBar('Compete', g.compete != null ? g.compete : g.score, 100, 'Your full startup composite on a 0-100 scale: value, starters and construction combined. This is the score behind the headline letter.')
+        + gradeBar('Outlook', g.outlook, 100, 'The same picks re-scored on value and construction only, so a young roster is not graded down for a light first-year lineup.');
+    }
+    return bars;
   }
 
   function renderNeeds(){

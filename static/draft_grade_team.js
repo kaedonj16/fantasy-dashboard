@@ -192,8 +192,9 @@
 
   function teamGradeComposite(picks, slots, targets, numTeams, draftType, leaguePpg, leagueVal, leaguePlayers, options) {
     if (!picks || !picks.length) return null;
+    options = options || {};
     var redraft = draftType === 'redraft';
-    var split = redraft ? SPLIT_REDRAFT : SPLIT_STARTUP;
+    var split = options.splitOverride || (redraft ? SPLIT_REDRAFT : SPLIT_STARTUP);
     var valueWeight = split[0], starterWeight = split[1], balanceWeight = split[2];
     var starterIds = optimalLineupIds(picks, slots);
     var nStartFilled = 0;
@@ -367,8 +368,22 @@
     };
   }
 
+  // Batch 5B horizon split: Outlook re-scores the same picks with
+  // Value + Construction renormalized (35/40 -> 47/53), Starters
+  // excluded. Startup only. Mirrors OUTLOOK_SPLIT in
+  // utils/draft_db_grades.py (pinned by tests/test_team_grade_parity.py).
+  var SPLIT_OUTLOOK = [47, 0, 53];
+  function teamGradeOutlook(picks, slots, targets, numTeams, draftType, leaguePpg, leagueVal, leaguePlayers, options) {
+    var o = {};
+    options = options || {};
+    for (var k in options) if (Object.prototype.hasOwnProperty.call(options, k)) o[k] = options[k];
+    o.splitOverride = SPLIT_OUTLOOK;
+    return teamGradeComposite(picks, slots, targets, numTeams, draftType, leaguePpg, leagueVal, leaguePlayers, o);
+  }
+
   return {
     teamGradeComposite: teamGradeComposite,
+    teamGradeOutlook: teamGradeOutlook,
     optimalLineupIds: optimalLineupIds,
     leagueLineupAvg: leagueLineupAvg,
     starterMetricAvg: starterMetricAvg,
@@ -377,5 +392,6 @@
     peerValuePs: peerValuePs,
     SPLIT_STARTUP: SPLIT_STARTUP,
     SPLIT_REDRAFT: SPLIT_REDRAFT,
+    SPLIT_OUTLOOK: SPLIT_OUTLOOK,
   };
 });
