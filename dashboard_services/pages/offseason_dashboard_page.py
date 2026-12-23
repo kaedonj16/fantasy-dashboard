@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Dict
 
-def build_offseason_dashboard_body(ctx: dict) -> str:
+def build_offseason_dashboard_body(ctx: dict, generic: bool = False) -> str:
     from app import (  # noqa: E402  (lazy: avoids a circular import at module load)
         EASTERN,
         _render_do_next_waiver_card,
@@ -33,6 +33,17 @@ def build_offseason_dashboard_body(ctx: dict) -> str:
         te_premium_from_settings,
         url_for,
     )
+
+    if generic:
+        # The generic body is cached per league in page_html (see
+        # build_dashboard_body): build from a viewer-less shallow copy
+        # so no viewer data can enter it. The offseason body's viewer
+        # pieces (season review, Front Office prompt, projected playoff
+        # tile) are cache-served tiles or prompts that degrade to their
+        # no-viewer render; the projected-odds tile fills client-side
+        # from its own data attributes when a viewer is linked.
+        ctx = dict(ctx)
+        ctx["viewer"] = {}
 
     league = ctx["league"]
     platform = ctx["platform"]

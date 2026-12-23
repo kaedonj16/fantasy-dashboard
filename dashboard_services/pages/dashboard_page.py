@@ -328,78 +328,17 @@ def hero_record_and_standing(team_rows, viewer_owner, owner_to_rid=None,
     return _details["record"], _standing
 
 
-def build_dashboard_body(ctx: dict, defer_injury: bool = False) -> str:
-    from app import (  # noqa: E402  (lazy: avoids a circular import at module load)
-        _scorezone_cta_state,
-        _render_next_steps_queue,
-        _compute_fpts_against,
-        _scoring_format_from_settings,
-        _owner_to_rid_map,
-        _playoff_sim_cached,
-        _playoff_tile_from_cache,
-        _fmt_playoff_pct_display,
-        _title_tile_from_cache,
-        _championship_flags,
-        _championship_sim_cached,
-        _render_season_review_card,
-        _render_usage_movers,
-        _nfl_offseason_mode,
-        _losing_streak_trade_html,
-        _nav_icon,
-        _section_title_link,
-        _standings_movement,
-        _league_is_redraft,
-        compute_awards_alltime,
-        compute_awards_season,
-        compute_win_prob,
-        get_model_value_table_cached,
-        html,
-        logger,
-        render_awards_section,
-        render_matchup_slide,
-        render_standings_compact,
-        url_for,
-    )
+def _dashboard_prep(ctx: dict) -> dict:
+    """Finalized frame + last finalized week for a league ctx.
+
+    Shared by build_dashboard_body and the per-viewer dashboard section
+    helpers so every dashboard surface derives them identically. Tour /
+    empty leagues can hand over a columnless or empty frame: missing
+    ``finalized`` means "no completed weeks".
+    """
     import pandas as pd
-    from utils.league_payload import show_matchup_preview as _show_matchup_preview_for
 
-    league_id = ctx["league_id"]
-    season = ctx["current_season"]
-    platform = ctx.get("platform", "sleeper")
-    rosters = ctx["rosters"]
-    users = ctx["users"]
-    current_week = ctx["current_week"]
-    players_map = ctx["players_map"]
-    df_weekly = ctx["df_weekly"]
-    team_stats = ctx["team_stats"]
-    players_index = ctx["players_index"]
-    teams_index = ctx["teams_index"]
-    statuses = ctx["statuses"]
-    proj_by_week = ctx["proj_by_week"]
-    matchups_by_week = ctx["matchups_by_week"]
-    picks_by_roster = ctx["picks_by_roster"]
-    team_game_lookup = ctx["team_game_lookup"]
-
-    viewer = ctx.get("viewer") or {}
-    viewer_roster_id = viewer.get("viewer_roster_id")
-
-    from utils.standings_divisions import resolve_divisions, division_records
-    _div_info = resolve_divisions(ctx)
-    _owner_to_rid = _owner_to_rid_map(roster_map=ctx.get("roster_map"), df_weekly=df_weekly)
-    _div_records = division_records(df_weekly, (_div_info or {}).get("by_rid") or {})
-    standings_html = render_standings_compact(
-        team_stats, movement=_standings_movement(df_weekly),
-        owner_to_rid=_owner_to_rid,
-        divisions=_div_info,
-        div_records=_div_records,
-    )
-    usage_movers_html = _render_usage_movers(ctx, viewer_roster_id)
-    losing_trade_html = _losing_streak_trade_html(ctx, viewer_roster_id)
-    season_review_html = _render_season_review_card(ctx, viewer_roster_id, df_weekly, team_stats)
-
-    # Tour / empty leagues can hand over a columnless or empty frame. Bind
-    # finalized_df on every path -- awards still consume it below. Match
-    # weekly_hub_page / app.py: missing `finalized` means "no completed weeks".
+    df_weekly = ctx.get("df_weekly")
     if (
         df_weekly is not None
         and not getattr(df_weekly, "empty", True)
@@ -412,22 +351,47 @@ def build_dashboard_body(ctx: dict, defer_injury: bool = False) -> str:
         last_final_week = int(finalized_df["week"].max())
     else:
         last_final_week = 0
+    return {"finalized_df": finalized_df, "last_final_week": last_final_week}
 
-    # Unified Next steps queue: one ranked action list across lineup,
-    # waivers, and trades. Replaces the old waiver-only card.
-    do_next_waiver_html = ""
-    try:
-        _wv_table = list(get_model_value_table_cached() or []) or (ctx.get("model_value_table") or [])
-        do_next_waiver_html = _render_next_steps_queue(
-            ctx,
-            viewer_roster_id,
-            _wv_table,
-            season=season,
-            current_week=current_week,
-            last_final_week=last_final_week,
-        )
-    except Exception:
-        logger.debug("dashboard next-steps queue failed", exc_info=True)
+
+def _dashboard_matchup_state(ctx: dict, *, last_final_week: int) -> dict:
+    """Matchup preview computation for the dashboard.
+
+    Extracted verbatim from build_dashboard_body so the shell-first
+    section API renders the identical section without rebuilding the
+    whole body. Returns the assembled preview section plus the hero
+    inputs the body reads from the same computation (the win probability
+    the slide reports back, the sorted matchup list, the resolved
+    matchup week, and the preview gate), so the hero tile and the
+    matchup card can never quote two different numbers for one game.
+    """
+    from app import (  # noqa: E402  (lazy: avoids a circular import at module load)
+        _compute_fpts_against,
+        _league_is_redraft,
+        _nfl_offseason_mode,
+        _scoring_format_from_settings,
+        html,
+        logger,
+        render_matchup_slide,
+        url_for,
+    )
+    from utils.league_payload import (
+        show_matchup_preview as _show_matchup_preview_for,
+    )
+
+    league_id = ctx["league_id"]
+    season = ctx["current_season"]
+    platform = ctx.get("platform", "sleeper")
+    rosters = ctx["rosters"]
+    current_week = ctx["current_week"]
+    players_index = ctx["players_index"]
+    teams_index = ctx["teams_index"]
+    statuses = ctx["statuses"]
+    proj_by_week = ctx["proj_by_week"]
+    matchups_by_week = ctx["matchups_by_week"]
+    team_game_lookup = ctx["team_game_lookup"]
+    viewer = ctx.get("viewer") or {}
+    viewer_roster_id = viewer.get("viewer_roster_id")
 
     _fpts_against_dash = _compute_fpts_against(
         season,
@@ -989,455 +953,6 @@ def build_dashboard_body(ctx: dict, defer_injury: bool = False) -> str:
             _nomatch_pre = ""
             _nomatch_extra = ""
 
-    # League Awards: all-time history across seasons; fall back to the
-    # single-season card if the all-time computation has nothing (or fails).
-    _awards_alltime = compute_awards_alltime(
-        platform, league_id, season, players_map, users, rosters, finalized_df,
-    )
-    if _awards_alltime:
-        awards = _awards_alltime
-        _awards_is_alltime = True
-    else:
-        awards = compute_awards_season(finalized_df, players_map, league_id, platform, season, users, rosters)
-        _awards_is_alltime = False
-    awards_html = render_awards_section(
-        awards, alltime=_awards_is_alltime,
-        team_rid_by_name=_owner_to_rid_map(
-            roster_map=ctx.get("roster_map"), df_weekly=df_weekly),
-    )
-
-    ctx["model_value_table"] = list(get_model_value_table_cached() or []) or (ctx.get("model_value_table") or [])
-
-    gm_card_html = ""
-    if viewer_roster_id:
-        # Prompt-only until Generate Report. Serving a cached memo on first
-        # paint (or generating one) made the report appear without a click.
-        gm_card_html = f"""
-        <section class="os-side-plain cc-fo-card" id="os-jump-report-card">
-          <div class="cc-fo-head">
-            <div class="cc-fo-head-icon"><i class="fa-solid fa-chart-line" aria-hidden="true"></i></div>
-            <div>
-              <h2 class="cc-fo-title">Front Office Report</h2>
-              <div class="cc-fo-sub">Roster, trade targets, and standings analysis</div>
-            </div>
-            <button type="button" class="card-collapse-toggle cc-head-toggle" aria-label="Toggle section" aria-expanded="true" data-target="dash-fo-body">&#9660;</button>
-          </div>
-          <div class="card-collapsible-body" id="dash-fo-body">
-          <div class="os-ai-copy">
-            <div class="otc-ai-empty" id="gm-memo-empty">
-              <div class="otc-ai-empty-sub">
-                Get personalized analysis on your roster, trade targets, and standings.
-              </div>
-            </div>
-            <button type="button" id="generateGmMemoBtn" class="cc-fo-btn"
-                    data-league-id="{html.escape(str(league_id))}"
-                    data-season="{html.escape(str(season))}"
-                    data-platform="{html.escape(str(platform))}"
-                    data-viewer-roster-id="{html.escape(str(viewer_roster_id))}">
-              Generate Report
-            </button>
-            <div class="otc-ai-empty" id="gm-memo-loading" style="display:none;">
-              <div class="otc-ai-empty-title">Analyzing Your Roster...</div>
-              <div class="otc-ai-empty-sub">
-                <div class="loading-spinner" style="margin: 10px auto; width: 30px; height: 30px; border: 3px solid var(--border); border-radius: 50%; border-top-color: var(--accent); animation: spin 1s linear infinite; border-right-color: transparent;"></div>
-              </div>
-            </div>
-            <div id="gm-memo-result" style="display:none;"></div>
-          </div>
-          </div>
-        </section>
-        """
-
-    # ---- Hero stat cards -- mirror the offseason hub's hero card ----
-    from utils.format import ordinal as _dash_ord
-
-    _hero_cards: list = []
-    _vname = ""
-    try:
-        _hs = team_stats.copy()
-        _hs = _hs.sort_values(by=["Wins", "PF", "PA"], ascending=[False, False, True]).reset_index(drop=True)
-        _hs["Rank"] = _hs.index + 1
-        _n_teams = len(_hs)
-        _vname = str(viewer.get("viewer_team_name") or "")
-        _vmask = (_hs["owner"].astype(str) == _vname) if _vname else None
-        if _vname and _vmask is not None and bool(_vmask.any()):
-            _vrow = _hs[_vmask].iloc[0]
-            # Record + standing respect divisions, matching the standings
-            # rail: "8-2 (5-0)", and the line under it shows both his place
-            # in his own division and his playoff seed ("2nd in East •
-            # 3rd seed"). Fall back to the plain record / overall rank if
-            # the mapping needed for the division math is unavailable.
-            _hero_rs = hero_record_and_standing(
-                _hs.to_dict("records"), _vname,
-                owner_to_rid=_owner_to_rid,
-                by_rid=(_div_info or {}).get("by_rid") or {},
-                div_records=_div_records,
-                div_names=(_div_info or {}).get("names") or {},
-            )
-            if _hero_rs:
-                _rec, _standing = _hero_rs
-            else:
-                _rec = f"{int(_vrow['Wins'])}-{int(_vrow['Losses'])}"
-                if int(_vrow.get("Ties", 0) or 0):
-                    _rec += f"-{int(_vrow['Ties'])}"
-                _standing = _dash_ord(int(_vrow['Rank']))
-            # Freshness stamp (iteration 5): the hero's team_stats
-            # snapshot can lag the league's current week when this
-            # surface's ctx was built from an older cache than the
-            # league page's. A lagging record is stamped with its
-            # as-of week instead of presenting as current (the live
-            # case showed 5-6 / PF 1,366 next to a 7-6 Front Office).
-            try:
-                _games_played = (
-                    int(_vrow.get("Wins", 0) or 0)
-                    + int(_vrow.get("Losses", 0) or 0)
-                    + int(_vrow.get("Ties", 0) or 0)
-                )
-            except (TypeError, ValueError):
-                _games_played = 0
-            _rec_stamp = ""
-            if _games_played and int(current_week or 0) >= 2 \
-                    and _games_played < int(current_week) - 1:
-                _rec_stamp = f" · through Week {_games_played}"
-            # Playoff mode: the record and PF are final regular-season
-            # numbers (PF decides nothing in a bracket), so both subs
-            # carry the Final tag instead of reading as live standings.
-            _final_tag = " · Final" if _dash_playoff_week else ""
-            _hero_cards.append(("Your record", _rec, _standing + _rec_stamp + _final_tag))
-            _pf = _hs.sort_values("PF", ascending=False).reset_index(drop=True)
-            _pf_rank = int(_pf.index[_pf["owner"].astype(str) == _vname][0]) + 1
-            _hero_cards.append(("Points for", f"{float(_vrow['PF']):.0f}", _dash_ord(_pf_rank) + _rec_stamp + _final_tag))
-            _streak = str(_vrow.get("Streak") or "").strip()
-            # Win probability for the viewer's matchup. The matchup slide
-            # above already computed the number its win bar renders and
-            # reported it back through _dash_win_prob — the hero reads
-            # THAT number, so the two surfaces agree by construction.
-            # (Recomputing here kept drifting: the hero's own sim call
-            # used raw statuses and differently-built frac/margin
-            # lookups, so it quoted 32% against the card's 37% for the
-            # same game.) The recompute below survives only as a
-            # fallback for when the slide produced no probability.
-            # Only for a live/upcoming week.
-            _win_sub = ""
-            try:
-                if _dash_matchups and matchup_week > last_final_week:
-                    _m0 = _dash_matchups[0]
-                    _l0 = _m0.get("left") or {}
-                    _r0 = _m0.get("right") or {}
-                    if _dash_vid and _dash_vid in (str(_l0.get("roster_id", "")), str(_r0.get("roster_id", ""))):
-                        _wp = _dash_win_prob.get("left_win_prob")
-                        if _wp is None:
-                            _wp_proj = (proj_by_week.get(matchup_week) or {}).get("projections") or {}
-                            _wp_status = (statuses.get(matchup_week) or {}).get("statuses", {})
-                            from dashboard_services.matchups import (
-                                _live_injury_map,
-                                make_frac_lookup, make_margin_lookup,
-                                simulate_matchup_line,
-                            )
-                            _wp_frac = make_frac_lookup(team_game_lookup)
-                            _wp_margin = make_margin_lookup(team_game_lookup)
-                            _wp_injury = _live_injury_map()
-                            _line = simulate_matchup_line(
-                                _l0, _r0, _wp_status, _wp_proj,
-                                season=season, week=matchup_week,
-                                league_id=str(league_id),
-                                frac_lookup=_wp_frac, margin_lookup=_wp_margin,
-                                injury_by_pid=_wp_injury,
-                            )
-                            if _line is not None:
-                                _wp = float(_line["win_prob"])
-                            else:
-                                _wp = compute_win_prob(
-                                    _l0, _r0, _wp_status, _wp_proj,
-                                    frac_lookup=_wp_frac, margin_lookup=_wp_margin,
-                                    injury_by_pid=_wp_injury,
-                                )
-                        if _wp is not None:
-                            if str(_r0.get("roster_id", "")) == _dash_vid:
-                                _wp = 1.0 - _wp
-                            _win_sub = f"{round(_wp * 100)}% to win"
-            except Exception:
-                logger.debug("hero win prob failed", exc_info=True)
-            if _win_sub and _streak:
-                _tw_sub = f"{_streak} streak, {_win_sub}"
-            elif _win_sub:
-                _tw_sub = _win_sub
-            elif _streak:
-                _tw_sub = f"{_streak} streak"
-            else:
-                _tw_sub = (
-                    f"{len(_dash_matchups)} matchups"
-                    if _show_matchup_preview else "Waiting on the draft"
-                )
-            _hero_cards.append(("This week", f"Week {matchup_week}", _tw_sub))
-        else:
-            _top = _hs.iloc[0]
-            _hero_cards.append(("League leader", str(_top["owner"]),
-                                f"{int(_top['Wins'])}-{int(_top['Losses'])} record"))
-            _hi = _hs.sort_values("PF", ascending=False).iloc[0]
-            _hero_cards.append(("Most points", f"{float(_hi['PF']):.0f}", str(_hi["owner"])))
-            _hero_cards.append((
-                "This week", f"Week {current_week}",
-                f"{len(_dash_matchups)} matchups" if _show_matchup_preview else "Waiting on the draft",
-            ))
-    except Exception:
-        logger.debug("dashboard hero stats failed", exc_info=True)
-        _hero_cards = [("This week", f"Week {current_week}", "Live scoring & standings")]
-
-    _hero_tiles = [
-        f"""<div class="os-stat-card">
-              <div class="os-stat-label">{html.escape(str(_lbl))}</div>
-              <div class="os-stat-value">{html.escape(str(_val))}</div>
-              <div class="os-stat-sub">{html.escape(str(_sub))}</div>
-            </div>"""
-        for _lbl, _val, _sub in _hero_cards
-    ]
-
-    # Playoff-odds tile -- serve a warm cache on first paint; if the sim is
-    # cold, kick it off in the background and let the client fill the tile.
-    _po_val, _po_sub, _po_loaded = "-", "Simulating&hellip;", ""
-    _po_label = "Playoff odds"
-    if viewer_roster_id:
-        try:
-            _warm = _playoff_sim_cached(ctx, platform, block=False) or []
-            _title_pct = None
-            _champ_rows = []
-            if _warm:
-                try:
-                    from data_building.simulate_playoff_odds import (
-                        remaining_regular_season_weeks as _rrw_hub,
-                    )
-                    _wr_hub = _rrw_hub(
-                        _warm,
-                        int((ctx.get("league_settings") or {}).get(
-                            "playoff_week_start") or 15),
-                        current_week=int(ctx.get("current_week") or 0),
-                    )
-                    if _championship_flags(
-                            ctx, platform, _warm,
-                            _wr_hub)["championship_hub_visible"]:
-                        _champ_rows = _championship_sim_cached(
-                            ctx, platform, _warm) or []
-                        for _crow in _champ_rows:
-                            if str((_crow or {}).get("roster_id")) == str(viewer_roster_id):
-                                _title_pct = (_crow or {}).get("title_pct")
-                                break
-                except Exception:
-                    logger.debug("dashboard championship prefill failed",
-                                 exc_info=True)
-            # Playoffs under way: the headline stat switches to Title
-            # Odds when the championship sim has this team; otherwise the
-            # tile keeps Playoff Odds exactly as before.
-            _title_filled = _title_tile_from_cache(
-                _warm, viewer_roster_id, _champ_rows,
-                current_week=int(ctx.get("current_week") or 0),
-                playoff_week_start=(ctx.get("league_settings") or {}).get(
-                    "playoff_week_start"),
-            )
-            # Championship week: when the bracket confirms the
-            # viewer's current matchup IS the final, the tile
-            # collapses onto that game (its own win probability,
-            # opponent as the sub) instead of the sim's Title %.
-            _champ_game = None
-            if _dash_playoff_week and _dash_matchups and not _dash_bye_feeding:
-                try:
-                    from dashboard_services.platform_api import (
-                        get_bracket as _get_bracket_tile,
-                    )
-                    from utils.standings import (
-                        bracket_final_rids as _bfr_tile,
-                    )
-                    _wb_tile = _get_bracket_tile(
-                        platform, str(league_id), "winners",
-                        int(season)) or []
-                    _finals_tile = _bfr_tile(_wb_tile)
-                    if _finals_tile:
-                        _m0t = _dash_matchups[0]
-                        _lt = _m0t.get("left") or {}
-                        _rt = _m0t.get("right") or {}
-                        _names_tile = ctx.get("roster_map") or {}
-                        _champ_game = championship_hero_tile(
-                            viewer_roster_id, _finals_tile,
-                            _lt.get("roster_id"), _rt.get("roster_id"),
-                            str(_names_tile.get(str(_lt.get("roster_id")))
-                                or _lt.get("name") or ""),
-                            str(_names_tile.get(str(_rt.get("roster_id")))
-                                or _rt.get("name") or ""),
-                            _dash_win_prob.get("left_win_prob"),
-                        )
-                except Exception:
-                    logger.debug("dashboard championship tile failed",
-                                 exc_info=True)
-                    _champ_game = None
-            if _champ_game:
-                _po_label = _champ_game[0]
-                _po_val = _champ_game[1]
-                _po_sub = html.escape(_champ_game[2])
-                _po_loaded = " is-loaded"
-            elif _title_filled:
-                _po_label = _title_filled[0]
-                _po_val = f"{_title_filled[1]}%"
-                _po_sub = html.escape(_title_filled[2])
-                # Playoff funnel: the championship sim row carries the
-                # semis / final steps behind the Title %, so an alive
-                # team's sub reads as the funnel instead of a generic
-                # alive line. Eliminated teams keep "Eliminated".
-                try:
-                    _crow_viewer = next(
-                        (c for c in _champ_rows
-                         if str((c or {}).get("roster_id")) == str(viewer_roster_id)),
-                        None,
-                    )
-                    if (_crow_viewer
-                            and float(_crow_viewer.get("title_pct") or 0) > 0
-                            and _crow_viewer.get("semis_pct") is not None
-                            and _crow_viewer.get("final_pct") is not None):
-                        _po_sub = (
-                            f"Semis {_fmt_playoff_pct_display(_crow_viewer['semis_pct'])}%"
-                            f" · Final {_fmt_playoff_pct_display(_crow_viewer['final_pct'])}%"
-                        )
-                except Exception:
-                    logger.debug("dashboard title funnel failed",
-                                 exc_info=True)
-                _po_loaded = " is-loaded"
-            else:
-                _filled = _playoff_tile_from_cache(
-                    _warm, viewer_roster_id, title_pct=_title_pct)
-                if _filled:
-                    _po_val = f"{_filled[0]}%"
-                    _po_sub = html.escape(_filled[1])
-                    _po_loaded = " is-loaded"
-        except Exception:
-            logger.debug("dashboard playoff prefetch failed", exc_info=True)
-        _playoff_tile_html = f"""<div class="os-stat-card os-stat-playoff{_po_loaded}" id="dash-playoff-tile"
-              data-platform="{html.escape(str(platform))}"
-              data-league="{html.escape(str(league_id))}"
-              data-season="{html.escape(str(season))}"
-              data-roster="{html.escape(str(viewer_roster_id))}">
-              <div class="os-stat-label" id="dash-playoff-label">{_po_label}</div>
-              <div class="os-stat-value" id="dash-playoff-val">{_po_val}</div>
-              <div class="os-stat-sub" id="dash-playoff-sub">{_po_sub}</div>
-            </div>"""
-        # Slot right after the first (record) tile so it reads prominently.
-        _hero_tiles.insert(1, _playoff_tile_html)
-
-    _hero_stats_html = "".join(_hero_tiles)
-
-    # Best-ball badge (hoisted: rendered in the hero strip next to the team name).
-    _bb_badge = ""
-    try:
-        from utils.league_format import is_best_ball as _dash_is_bb
-        if _dash_is_bb(
-            ctx.get("league") or {},
-            settings=(ctx.get("league_settings")
-                      or (ctx.get("league") or {}).get("settings")
-                      or ctx.get("settings") or {}),
-        ):
-            _bb_badge = (
-                '<span class="os-hero-tag" style="display:inline-flex;align-items:center;'
-                'margin-left:8px;padding:3px 9px;border-radius:8px;font-size:11px;font-weight:800;'
-                'letter-spacing:.03em;vertical-align:middle;color:var(--accent);'
-                'background:var(--accent-soft);" title="Best Ball: no weekly lineup locks">'
-                'Best Ball</span>'
-            )
-    except Exception:
-        _bb_badge = ""
-
-    # Autopilot status chip: usable ESPN leagues under autopilot_access;
-    # names the league's stored mode and links to the Autopilot page. The
-    # gate fails closed, so every other viewer and league renders as before.
-    _ap_chip = ""
-    try:
-        from dashboard_services.autopilot_preview import autopilot_surface_mode as _ap_mode_d
-        _apm_d = _ap_mode_d(platform, league_id, season)
-        if _apm_d:
-            _ap_href_d = url_for(
-                "league_pages.page_autopilot", platform=platform,
-                season=season, league_id=str(league_id))
-            # On the navy hero banner, follow the banner's own pill
-            # treatment (.os-archetype-tag: white on translucent white)
-            # on .pf-status-pill geometry, so the chip sits on navy.
-            _ap_chip = (
-                '<a class="pf-status-pill" href="'
-                + html.escape(_ap_href_d, quote=True) + '" '
-                'style="margin-left:8px;vertical-align:middle;text-decoration:none;'
-                'background:rgba(255,255,255,.15);color:#fff;" '
-                'title="Autopilot status: controls live on the Autopilot page">'
-                f"Autopilot &middot; {html.escape(_apm_d.capitalize())}</a>"
-            )
-    except Exception:
-        _ap_chip = ""
-
-    # ---- Compact hero strip (dashboard redesign): team identity + 4 stats ----
-    _hero_grade_badge = ""
-    _hero_archetype_tag = ""
-    if viewer_roster_id:
-        try:
-            # League-context grade (same source as the Teams page) so the
-            # hero strip never disagrees with Teams on grade/window.
-            from dashboard_services.ai.league_grades import viewer_league_context_grade
-            _gd = viewer_league_context_grade(ctx, viewer_roster_id) or {}
-            _g = str(_gd.get("grade") or "").strip()
-            _w = str(_gd.get("win_window") or "").strip()
-            if _g and _g.upper() != "N/A":
-                _hero_grade_badge = (
-                    f'<span class="os-grade-badge">{html.escape(_g)}</span>'
-                )
-            if _w and _w.lower() not in ("", "unknown"):
-                _hero_archetype_tag = (
-                    f'<span class="os-archetype-tag">{html.escape(_w)}</span>'
-                )
-        except Exception:
-            logger.debug("dashboard hero grade failed", exc_info=True)
-    _strip_stats = []
-    for _sl, _sv, _ss in _hero_cards:
-        _strip_stats.append(
-            (html.escape(str(_sl)), html.escape(str(_sv)), html.escape(str(_ss)))
-        )
-    _po_strip_idx = None
-    if viewer_roster_id and len(_strip_stats) >= 1:
-        _strip_stats.insert(1, (_po_label, html.escape(str(_po_val)), _po_sub))
-        _po_strip_idx = 1
-    def _strip_stat_html(_l, _v, _s, _ids=False):
-        _sub = f'<div class="ss">{_s}</div>' if _s else ""
-        if _ids:
-            # The odds stat carries the same ids as the playoff tile so
-            # the client fill updates the strip the user actually sees.
-            _sub_id = _sub.replace(
-                'class="ss"', 'class="ss" id="dash-playoff-sub"', 1) if _s else (
-                '<div class="ss" id="dash-playoff-sub"></div>')
-            return (
-                f'<div class="os-hero-strip-stat{_po_loaded}" id="dash-playoff-tile"'
-                f' data-platform="{html.escape(str(platform), quote=True)}"'
-                f' data-league="{html.escape(str(league_id), quote=True)}"'
-                f' data-season="{html.escape(str(season), quote=True)}"'
-                f' data-roster="{html.escape(str(viewer_roster_id), quote=True)}">'
-                f'<div class="sl" id="dash-playoff-label">{_l}</div>'
-                f'<div class="sv" id="dash-playoff-val">{_v}</div>'
-                f"{_sub_id}"
-                "</div>"
-            )
-        return (
-            f'<div class="os-hero-strip-stat"><div class="sl">{_l}</div>'
-            f'<div class="sv">{_v}</div>'
-            f"{_sub}</div>"
-        )
-
-    _strip_stats_html = "".join(
-        _strip_stat_html(_l, _v, _s, _ids=(_i == _po_strip_idx))
-        for _i, (_l, _v, _s) in enumerate(_strip_stats[:4])
-    )
-    _hero_strip_html = f"""
-    <section class="os-hero-strip">
-      <div class="os-hero-strip-team">
-        <div class="os-hero-strip-name">{html.escape(str(_vname or "Season Hub"))}{_bb_badge}{_ap_chip}</div>
-        <div class="os-hero-strip-badges">{_hero_grade_badge}{_hero_archetype_tag}</div>
-      </div>
-      <div class="os-hero-strip-div"></div>
-      <div class="os-hero-strip-stats">{_strip_stats_html}</div>
-    </section>
-    """
-
     # ---- Matchup preview card (dashboard redesign) ----
     _matchup_preview_html = ""
     if _nomatch_plan is not None:
@@ -1488,64 +1003,39 @@ def build_dashboard_body(ctx: dict, defer_injury: bool = False) -> str:
       {_mp_next_html}
     </section>
     """
+    return {
+        "preview_html": _matchup_preview_html,
+        "win_prob": _dash_win_prob,
+        "matchups": _dash_matchups,
+        "matchup_week": matchup_week,
+        "show_preview": _show_matchup_preview,
+        "viewer_rid_str": _dash_vid,
+        "playoff_week": _dash_playoff_week,
+        "bye_feeding": _dash_bye_feeding,
+    }
 
-    _viewer_team = viewer.get("viewer_team_name")
-    _hero_copy = (
-        f"Welcome back, {html.escape(str(_viewer_team))}. Here is what changed and what needs your attention."
-        if _viewer_team else
-        "What changed, what needs attention, and your next moves."
-    )
-    _bb_outlook_html = ""
-    try:
-        from utils.league_format import is_best_ball
-        if is_best_ball(
-            ctx.get("league") or {},
-            settings=(ctx.get("league_settings")
-                      or (ctx.get("league") or {}).get("settings")
-                      or ctx.get("settings") or {}),
-        ):
-            if _viewer_team:
-                _hero_copy = (
-                    f"Welcome back, {html.escape(str(_viewer_team))}. Best Ball mode: "
-                    "weekly Start/Sit and lineup locks are hidden. Focus on waivers and the draft."
-                )
-            else:
-                _hero_copy = (
-                    "Best Ball mode: weekly Start/Sit and lineup locks are hidden. "
-                    "Focus on waivers and the draft."
-                )
-            # R10.3 thin season outlook -- playoff odds when available; honest v1 copy.
-            _outlook_odds = ""
-            if viewer_roster_id:
-                if _po_val and _po_val != "-":
-                    _outlook_odds = (
-                        f'<div class="os-section-subtitle" style="margin-top:6px">'
-                        f'{html.escape(str(_po_label))}: <strong>{html.escape(str(_po_val))}</strong>'
-                        f'{(" · " + _po_sub) if _po_sub else ""}'
-                        f'</div>'
-                    )
-                else:
-                    _outlook_odds = (
-                        '<div class="os-section-subtitle" style="margin-top:6px">'
-                        "Odds load when the sim is ready."
-                        "</div>"
-                    )
-            _bb_outlook_html = f"""
-        <section class="os-card" id="dashBestBallOutlook">
-          <div class="os-section-head">
-            <div class="os-section-head-content">
-              <h2 class="os-section-title">Season outlook</h2>
-              <div class="os-section-subtitle">Best Ball uses automatic optimal lineups each week.</div>
-            </div>
-          </div>
-          <p style="margin:0;font-size:13px;line-height:1.45;color:var(--text-muted)">
-            Lineup locks and Start/Sit do not apply. Use playoff odds and standings for season-long outlook;
-            weekly optimal lineups are automatic.
-          </p>
-          {_outlook_odds}
-        </section>"""
-    except Exception:
-        _bb_outlook_html = ""
+
+def dashboard_matchup_preview_html(ctx: dict) -> str:
+    """The viewer's matchup preview section for /api/dashboard-section.
+
+    Renders only this section from the (cache-only) ctx the endpoint
+    fetched, for that ctx's per-request viewer stamp -- the same markup
+    build_dashboard_body inlines on the direct path.
+    """
+    prep = _dashboard_prep(ctx)
+    return _dashboard_matchup_state(
+        ctx, last_final_week=prep["last_final_week"])["preview_html"]
+
+
+def _dashboard_action_queue_html(*, do_next_waiver_html, losing_trade_html,
+                                 viewer_roster_id, season, current_week,
+                                 platform, league_id) -> str:
+    """Action queue assembly (Next Steps + losing-streak trade card,
+    urgency ordering, dismissal + coachmark scripts, and the
+    link-your-team / all-set fallbacks), extracted verbatim from
+    build_dashboard_body so the section API renders identical markup.
+    """
+    from app import html, logger  # noqa: E402  (lazy: circular import)
 
     # The Actions queue is the default-active tab, so it must never render blank.
     # Every card above returns "" with no viewer roster (nothing is personalized)
@@ -2062,6 +1552,728 @@ def build_dashboard_body(ctx: dict, defer_injury: bool = False) -> str:
     _action_queue_html = f"""
         <div class="os-action-queue" id="os-jump-actions">{_action_inner}
         </div>"""
+    return _action_queue_html
+
+
+
+
+def _dashboard_gm_card_html(viewer_roster_id, league_id, season, platform) -> str:
+    """Front Office Report prompt card (prompt-only until Generate
+    Report), extracted verbatim from build_dashboard_body so the
+    section API renders identical markup for the generic body's
+    lazy mount. "" when the viewer has no roster in this league.
+    """
+    from app import html  # noqa: E402  (lazy: circular import at module load)
+
+    gm_card_html = ""
+    if viewer_roster_id:
+        # Prompt-only until Generate Report. Serving a cached memo on first
+        # paint (or generating one) made the report appear without a click.
+        gm_card_html = f"""
+        <section class="os-side-plain cc-fo-card" id="os-jump-report-card">
+          <div class="cc-fo-head">
+            <div class="cc-fo-head-icon"><i class="fa-solid fa-chart-line" aria-hidden="true"></i></div>
+            <div>
+              <h2 class="cc-fo-title">Front Office Report</h2>
+              <div class="cc-fo-sub">Roster, trade targets, and standings analysis</div>
+            </div>
+            <button type="button" class="card-collapse-toggle cc-head-toggle" aria-label="Toggle section" aria-expanded="true" data-target="dash-fo-body">&#9660;</button>
+          </div>
+          <div class="card-collapsible-body" id="dash-fo-body">
+          <div class="os-ai-copy">
+            <div class="otc-ai-empty" id="gm-memo-empty">
+              <div class="otc-ai-empty-sub">
+                Get personalized analysis on your roster, trade targets, and standings.
+              </div>
+            </div>
+            <button type="button" id="generateGmMemoBtn" class="cc-fo-btn"
+                    data-league-id="{html.escape(str(league_id))}"
+                    data-season="{html.escape(str(season))}"
+                    data-platform="{html.escape(str(platform))}"
+                    data-viewer-roster-id="{html.escape(str(viewer_roster_id))}">
+              Generate Report
+            </button>
+            <div class="otc-ai-empty" id="gm-memo-loading" style="display:none;">
+              <div class="otc-ai-empty-title">Analyzing Your Roster...</div>
+              <div class="otc-ai-empty-sub">
+                <div class="loading-spinner" style="margin: 10px auto; width: 30px; height: 30px; border: 3px solid var(--border); border-radius: 50%; border-top-color: var(--accent); animation: spin 1s linear infinite; border-right-color: transparent;"></div>
+              </div>
+            </div>
+            <div id="gm-memo-result" style="display:none;"></div>
+          </div>
+          </div>
+        </section>
+        """
+    return gm_card_html
+def dashboard_action_queue_html(ctx: dict) -> str:
+    """The viewer's action queue for /api/dashboard-section.
+
+    Computes the Next Steps queue and the losing-streak trade card for
+    the ctx's per-request viewer and assembles them exactly as
+    build_dashboard_body does inline on the direct path.
+    """
+    from app import (  # noqa: E402  (lazy: circular import at module load)
+        _losing_streak_trade_html,
+        _render_next_steps_queue,
+        get_model_value_table_cached,
+        logger,
+    )
+
+    prep = _dashboard_prep(ctx)
+    viewer = ctx.get("viewer") or {}
+    viewer_roster_id = viewer.get("viewer_roster_id")
+    do_next_waiver_html = ""
+    try:
+        _wv_table = list(get_model_value_table_cached() or []) or (
+            ctx.get("model_value_table") or [])
+        do_next_waiver_html = _render_next_steps_queue(
+            ctx,
+            viewer_roster_id,
+            _wv_table,
+            season=ctx["current_season"],
+            current_week=ctx["current_week"],
+            last_final_week=prep["last_final_week"],
+        )
+    except Exception:
+        logger.debug("dashboard next-steps queue failed", exc_info=True)
+    losing_trade_html = _losing_streak_trade_html(ctx, viewer_roster_id)
+    return _dashboard_action_queue_html(
+        do_next_waiver_html=do_next_waiver_html,
+        losing_trade_html=losing_trade_html,
+        viewer_roster_id=viewer_roster_id,
+        season=ctx["current_season"], current_week=ctx["current_week"],
+        platform=ctx.get("platform", "sleeper"), league_id=ctx["league_id"],
+    )
+
+
+def dashboard_season_review_html(ctx: dict) -> str:
+    """The viewer's season-review card for /api/dashboard-section."""
+    from app import _render_season_review_card  # noqa: E402  (lazy)
+
+    viewer = ctx.get("viewer") or {}
+    return _render_season_review_card(
+        ctx, viewer.get("viewer_roster_id"),
+        ctx.get("df_weekly"), ctx.get("team_stats")) or ""
+
+
+def dashboard_gm_card_html(ctx: dict) -> str:
+    """The viewer's Front Office prompt card for /api/dashboard-section."""
+    viewer = ctx.get("viewer") or {}
+    return _dashboard_gm_card_html(
+        viewer.get("viewer_roster_id"), ctx["league_id"],
+        ctx["current_season"], ctx.get("platform", "sleeper"))
+
+
+def build_dashboard_body(ctx: dict, defer_injury: bool = False,
+                         generic: bool = False) -> str:
+    from app import (  # noqa: E402  (lazy: avoids a circular import at module load)
+        _scorezone_cta_state,
+        _render_next_steps_queue,
+        _compute_fpts_against,
+        _scoring_format_from_settings,
+        _owner_to_rid_map,
+        _playoff_sim_cached,
+        _playoff_tile_from_cache,
+        _fmt_playoff_pct_display,
+        _title_tile_from_cache,
+        _championship_flags,
+        _championship_sim_cached,
+        _render_season_review_card,
+        _render_usage_movers,
+        _nfl_offseason_mode,
+        _losing_streak_trade_html,
+        _nav_icon,
+        _section_title_link,
+        _standings_movement,
+        _league_is_redraft,
+        compute_awards_alltime,
+        compute_awards_season,
+        compute_win_prob,
+        get_model_value_table_cached,
+        html,
+        logger,
+        render_awards_section,
+        render_matchup_slide,
+        render_standings_compact,
+        url_for,
+    )
+    import pandas as pd
+    from utils.league_payload import show_matchup_preview as _show_matchup_preview_for
+
+    if generic:
+        # The generic body is cached per league in page_html, so it must
+        # carry no viewer data: build from a viewer-less shallow copy of
+        # the ctx, whatever per-request stamp the shared ctx carries.
+        # The copy also keeps this build's ctx mutations (the model
+        # value table pin below) off the shared ctx. The viewer-specific
+        # pieces -- matchup preview, action queue, awards -- render as
+        # lazy mounts the client fills from /api/dashboard-section.
+        ctx = dict(ctx)
+        ctx["viewer"] = {}
+
+    league_id = ctx["league_id"]
+    season = ctx["current_season"]
+    platform = ctx.get("platform", "sleeper")
+    rosters = ctx["rosters"]
+    users = ctx["users"]
+    current_week = ctx["current_week"]
+    players_map = ctx["players_map"]
+    df_weekly = ctx["df_weekly"]
+    team_stats = ctx["team_stats"]
+    players_index = ctx["players_index"]
+    teams_index = ctx["teams_index"]
+    statuses = ctx["statuses"]
+    proj_by_week = ctx["proj_by_week"]
+    matchups_by_week = ctx["matchups_by_week"]
+    picks_by_roster = ctx["picks_by_roster"]
+    team_game_lookup = ctx["team_game_lookup"]
+
+    viewer = ctx.get("viewer") or {}
+    viewer_roster_id = viewer.get("viewer_roster_id")
+
+    from utils.standings_divisions import resolve_divisions, division_records
+    _div_info = resolve_divisions(ctx)
+    _owner_to_rid = _owner_to_rid_map(roster_map=ctx.get("roster_map"), df_weekly=df_weekly)
+    _div_records = division_records(df_weekly, (_div_info or {}).get("by_rid") or {})
+    standings_html = render_standings_compact(
+        team_stats, movement=_standings_movement(df_weekly),
+        owner_to_rid=_owner_to_rid,
+        divisions=_div_info,
+        div_records=_div_records,
+    )
+    usage_movers_html = _render_usage_movers(ctx, viewer_roster_id)
+    losing_trade_html = _losing_streak_trade_html(ctx, viewer_roster_id)
+    season_review_html = _render_season_review_card(ctx, viewer_roster_id, df_weekly, team_stats)
+    if generic:
+        # The season review is the viewer's own card; the generic body
+        # carries an invisible mount the section API fills per viewer.
+        season_review_html = _DASH_REVIEW_MOUNT_HTML
+
+    # Tour / empty leagues can hand over a columnless or empty frame. Bind
+    # finalized_df on every path -- awards still consume it below. Match
+    # weekly_hub_page / app.py: missing `finalized` means "no completed weeks".
+    _prep = _dashboard_prep(ctx)
+    finalized_df = _prep["finalized_df"]
+    last_final_week = _prep["last_final_week"]
+
+    # Unified Next steps queue: one ranked action list across lineup,
+    # waivers, and trades. Replaces the old waiver-only card.
+    do_next_waiver_html = ""
+    try:
+        _wv_table = list(get_model_value_table_cached() or []) or (ctx.get("model_value_table") or [])
+        do_next_waiver_html = _render_next_steps_queue(
+            ctx,
+            viewer_roster_id,
+            _wv_table,
+            season=season,
+            current_week=current_week,
+            last_final_week=last_final_week,
+        )
+    except Exception:
+        logger.debug("dashboard next-steps queue failed", exc_info=True)
+
+    _mp_state = _dashboard_matchup_state(ctx, last_final_week=last_final_week)
+    _dash_win_prob = _mp_state["win_prob"]
+    _dash_matchups = _mp_state["matchups"]
+    matchup_week = _mp_state["matchup_week"]
+    _show_matchup_preview = _mp_state["show_preview"]
+    _dash_vid = _mp_state["viewer_rid_str"]
+    _dash_playoff_week = _mp_state["playoff_week"]
+    _dash_bye_feeding = _mp_state["bye_feeding"]
+    _matchup_preview_html = (
+        _DASH_MATCHUP_PENDING_HTML if generic else _mp_state["preview_html"]
+    )
+    # League Awards: all-time history across seasons; fall back to the
+    # single-season card if the all-time computation has nothing (or fails).
+    # Generic builds skip the computation entirely: the awards section is
+    # a lazy mount the client fills from /api/dashboard-section, which
+    # serves it cache-only with a background kick (the playoff-tile
+    # pattern), so the multi-season sweep never runs on a page build.
+    if generic:
+        awards_html = _DASH_AWARDS_PENDING_HTML
+    else:
+        _awards_alltime = compute_awards_alltime(
+            platform, league_id, season, players_map, users, rosters, finalized_df,
+        )
+        if _awards_alltime:
+            awards = _awards_alltime
+            _awards_is_alltime = True
+        else:
+            awards = compute_awards_season(finalized_df, players_map, league_id, platform, season, users, rosters)
+            _awards_is_alltime = False
+        awards_html = render_awards_section(
+            awards, alltime=_awards_is_alltime,
+            team_rid_by_name=_owner_to_rid_map(
+                roster_map=ctx.get("roster_map"), df_weekly=df_weekly),
+        )
+
+    ctx["model_value_table"] = list(get_model_value_table_cached() or []) or (ctx.get("model_value_table") or [])
+
+    if generic:
+        gm_card_html = _DASH_GM_MOUNT_HTML
+    else:
+        gm_card_html = _dashboard_gm_card_html(
+            viewer_roster_id, league_id, season, platform)
+
+    # ---- Hero stat cards -- mirror the offseason hub's hero card ----
+    from utils.format import ordinal as _dash_ord
+
+    _hero_cards: list = []
+    _vname = ""
+    try:
+        _hs = team_stats.copy()
+        _hs = _hs.sort_values(by=["Wins", "PF", "PA"], ascending=[False, False, True]).reset_index(drop=True)
+        _hs["Rank"] = _hs.index + 1
+        _n_teams = len(_hs)
+        _vname = str(viewer.get("viewer_team_name") or "")
+        _vmask = (_hs["owner"].astype(str) == _vname) if _vname else None
+        if _vname and _vmask is not None and bool(_vmask.any()):
+            _vrow = _hs[_vmask].iloc[0]
+            # Record + standing respect divisions, matching the standings
+            # rail: "8-2 (5-0)", and the line under it shows both his place
+            # in his own division and his playoff seed ("2nd in East •
+            # 3rd seed"). Fall back to the plain record / overall rank if
+            # the mapping needed for the division math is unavailable.
+            _hero_rs = hero_record_and_standing(
+                _hs.to_dict("records"), _vname,
+                owner_to_rid=_owner_to_rid,
+                by_rid=(_div_info or {}).get("by_rid") or {},
+                div_records=_div_records,
+                div_names=(_div_info or {}).get("names") or {},
+            )
+            if _hero_rs:
+                _rec, _standing = _hero_rs
+            else:
+                _rec = f"{int(_vrow['Wins'])}-{int(_vrow['Losses'])}"
+                if int(_vrow.get("Ties", 0) or 0):
+                    _rec += f"-{int(_vrow['Ties'])}"
+                _standing = _dash_ord(int(_vrow['Rank']))
+            # Freshness stamp (iteration 5): the hero's team_stats
+            # snapshot can lag the league's current week when this
+            # surface's ctx was built from an older cache than the
+            # league page's. A lagging record is stamped with its
+            # as-of week instead of presenting as current (the live
+            # case showed 5-6 / PF 1,366 next to a 7-6 Front Office).
+            try:
+                _games_played = (
+                    int(_vrow.get("Wins", 0) or 0)
+                    + int(_vrow.get("Losses", 0) or 0)
+                    + int(_vrow.get("Ties", 0) or 0)
+                )
+            except (TypeError, ValueError):
+                _games_played = 0
+            _rec_stamp = ""
+            if _games_played and int(current_week or 0) >= 2 \
+                    and _games_played < int(current_week) - 1:
+                _rec_stamp = f" · through Week {_games_played}"
+            # Playoff mode: the record and PF are final regular-season
+            # numbers (PF decides nothing in a bracket), so both subs
+            # carry the Final tag instead of reading as live standings.
+            _final_tag = " · Final" if _dash_playoff_week else ""
+            _hero_cards.append(("Your record", _rec, _standing + _rec_stamp + _final_tag))
+            _pf = _hs.sort_values("PF", ascending=False).reset_index(drop=True)
+            _pf_rank = int(_pf.index[_pf["owner"].astype(str) == _vname][0]) + 1
+            _hero_cards.append(("Points for", f"{float(_vrow['PF']):.0f}", _dash_ord(_pf_rank) + _rec_stamp + _final_tag))
+            _streak = str(_vrow.get("Streak") or "").strip()
+            # Win probability for the viewer's matchup. The matchup slide
+            # above already computed the number its win bar renders and
+            # reported it back through _dash_win_prob — the hero reads
+            # THAT number, so the two surfaces agree by construction.
+            # (Recomputing here kept drifting: the hero's own sim call
+            # used raw statuses and differently-built frac/margin
+            # lookups, so it quoted 32% against the card's 37% for the
+            # same game.) The recompute below survives only as a
+            # fallback for when the slide produced no probability.
+            # Only for a live/upcoming week.
+            _win_sub = ""
+            try:
+                if _dash_matchups and matchup_week > last_final_week:
+                    _m0 = _dash_matchups[0]
+                    _l0 = _m0.get("left") or {}
+                    _r0 = _m0.get("right") or {}
+                    if _dash_vid and _dash_vid in (str(_l0.get("roster_id", "")), str(_r0.get("roster_id", ""))):
+                        _wp = _dash_win_prob.get("left_win_prob")
+                        if _wp is None:
+                            _wp_proj = (proj_by_week.get(matchup_week) or {}).get("projections") or {}
+                            _wp_status = (statuses.get(matchup_week) or {}).get("statuses", {})
+                            from dashboard_services.matchups import (
+                                _live_injury_map,
+                                make_frac_lookup, make_margin_lookup,
+                                simulate_matchup_line,
+                            )
+                            _wp_frac = make_frac_lookup(team_game_lookup)
+                            _wp_margin = make_margin_lookup(team_game_lookup)
+                            _wp_injury = _live_injury_map()
+                            _line = simulate_matchup_line(
+                                _l0, _r0, _wp_status, _wp_proj,
+                                season=season, week=matchup_week,
+                                league_id=str(league_id),
+                                frac_lookup=_wp_frac, margin_lookup=_wp_margin,
+                                injury_by_pid=_wp_injury,
+                            )
+                            if _line is not None:
+                                _wp = float(_line["win_prob"])
+                            else:
+                                _wp = compute_win_prob(
+                                    _l0, _r0, _wp_status, _wp_proj,
+                                    frac_lookup=_wp_frac, margin_lookup=_wp_margin,
+                                    injury_by_pid=_wp_injury,
+                                )
+                        if _wp is not None:
+                            if str(_r0.get("roster_id", "")) == _dash_vid:
+                                _wp = 1.0 - _wp
+                            _win_sub = f"{round(_wp * 100)}% to win"
+            except Exception:
+                logger.debug("hero win prob failed", exc_info=True)
+            if _win_sub and _streak:
+                _tw_sub = f"{_streak} streak, {_win_sub}"
+            elif _win_sub:
+                _tw_sub = _win_sub
+            elif _streak:
+                _tw_sub = f"{_streak} streak"
+            else:
+                _tw_sub = (
+                    f"{len(_dash_matchups)} matchups"
+                    if _show_matchup_preview else "Waiting on the draft"
+                )
+            _hero_cards.append(("This week", f"Week {matchup_week}", _tw_sub))
+        else:
+            _top = _hs.iloc[0]
+            _hero_cards.append(("League leader", str(_top["owner"]),
+                                f"{int(_top['Wins'])}-{int(_top['Losses'])} record"))
+            _hi = _hs.sort_values("PF", ascending=False).iloc[0]
+            _hero_cards.append(("Most points", f"{float(_hi['PF']):.0f}", str(_hi["owner"])))
+            _hero_cards.append((
+                "This week", f"Week {current_week}",
+                f"{len(_dash_matchups)} matchups" if _show_matchup_preview else "Waiting on the draft",
+            ))
+    except Exception:
+        logger.debug("dashboard hero stats failed", exc_info=True)
+        _hero_cards = [("This week", f"Week {current_week}", "Live scoring & standings")]
+
+    _hero_tiles = [
+        f"""<div class="os-stat-card">
+              <div class="os-stat-label">{html.escape(str(_lbl))}</div>
+              <div class="os-stat-value">{html.escape(str(_val))}</div>
+              <div class="os-stat-sub">{html.escape(str(_sub))}</div>
+            </div>"""
+        for _lbl, _val, _sub in _hero_cards
+    ]
+
+    # Playoff-odds tile -- serve a warm cache on first paint; if the sim is
+    # cold, kick it off in the background and let the client fill the tile.
+    _po_val, _po_sub, _po_loaded = "-", "Simulating&hellip;", ""
+    _po_label = "Playoff odds"
+    if viewer_roster_id:
+        try:
+            _warm = _playoff_sim_cached(ctx, platform, block=False) or []
+            _title_pct = None
+            _champ_rows = []
+            if _warm:
+                try:
+                    from data_building.simulate_playoff_odds import (
+                        remaining_regular_season_weeks as _rrw_hub,
+                    )
+                    _wr_hub = _rrw_hub(
+                        _warm,
+                        int((ctx.get("league_settings") or {}).get(
+                            "playoff_week_start") or 15),
+                        current_week=int(ctx.get("current_week") or 0),
+                    )
+                    if _championship_flags(
+                            ctx, platform, _warm,
+                            _wr_hub)["championship_hub_visible"]:
+                        _champ_rows = _championship_sim_cached(
+                            ctx, platform, _warm) or []
+                        for _crow in _champ_rows:
+                            if str((_crow or {}).get("roster_id")) == str(viewer_roster_id):
+                                _title_pct = (_crow or {}).get("title_pct")
+                                break
+                except Exception:
+                    logger.debug("dashboard championship prefill failed",
+                                 exc_info=True)
+            # Playoffs under way: the headline stat switches to Title
+            # Odds when the championship sim has this team; otherwise the
+            # tile keeps Playoff Odds exactly as before.
+            _title_filled = _title_tile_from_cache(
+                _warm, viewer_roster_id, _champ_rows,
+                current_week=int(ctx.get("current_week") or 0),
+                playoff_week_start=(ctx.get("league_settings") or {}).get(
+                    "playoff_week_start"),
+            )
+            # Championship week: when the bracket confirms the
+            # viewer's current matchup IS the final, the tile
+            # collapses onto that game (its own win probability,
+            # opponent as the sub) instead of the sim's Title %.
+            _champ_game = None
+            if _dash_playoff_week and _dash_matchups and not _dash_bye_feeding:
+                try:
+                    from dashboard_services.platform_api import (
+                        get_bracket as _get_bracket_tile,
+                    )
+                    from utils.standings import (
+                        bracket_final_rids as _bfr_tile,
+                    )
+                    _wb_tile = _get_bracket_tile(
+                        platform, str(league_id), "winners",
+                        int(season)) or []
+                    _finals_tile = _bfr_tile(_wb_tile)
+                    if _finals_tile:
+                        _m0t = _dash_matchups[0]
+                        _lt = _m0t.get("left") or {}
+                        _rt = _m0t.get("right") or {}
+                        _names_tile = ctx.get("roster_map") or {}
+                        _champ_game = championship_hero_tile(
+                            viewer_roster_id, _finals_tile,
+                            _lt.get("roster_id"), _rt.get("roster_id"),
+                            str(_names_tile.get(str(_lt.get("roster_id")))
+                                or _lt.get("name") or ""),
+                            str(_names_tile.get(str(_rt.get("roster_id")))
+                                or _rt.get("name") or ""),
+                            _dash_win_prob.get("left_win_prob"),
+                        )
+                except Exception:
+                    logger.debug("dashboard championship tile failed",
+                                 exc_info=True)
+                    _champ_game = None
+            if _champ_game:
+                _po_label = _champ_game[0]
+                _po_val = _champ_game[1]
+                _po_sub = html.escape(_champ_game[2])
+                _po_loaded = " is-loaded"
+            elif _title_filled:
+                _po_label = _title_filled[0]
+                _po_val = f"{_title_filled[1]}%"
+                _po_sub = html.escape(_title_filled[2])
+                # Playoff funnel: the championship sim row carries the
+                # semis / final steps behind the Title %, so an alive
+                # team's sub reads as the funnel instead of a generic
+                # alive line. Eliminated teams keep "Eliminated".
+                try:
+                    _crow_viewer = next(
+                        (c for c in _champ_rows
+                         if str((c or {}).get("roster_id")) == str(viewer_roster_id)),
+                        None,
+                    )
+                    if (_crow_viewer
+                            and float(_crow_viewer.get("title_pct") or 0) > 0
+                            and _crow_viewer.get("semis_pct") is not None
+                            and _crow_viewer.get("final_pct") is not None):
+                        _po_sub = (
+                            f"Semis {_fmt_playoff_pct_display(_crow_viewer['semis_pct'])}%"
+                            f" · Final {_fmt_playoff_pct_display(_crow_viewer['final_pct'])}%"
+                        )
+                except Exception:
+                    logger.debug("dashboard title funnel failed",
+                                 exc_info=True)
+                _po_loaded = " is-loaded"
+            else:
+                _filled = _playoff_tile_from_cache(
+                    _warm, viewer_roster_id, title_pct=_title_pct)
+                if _filled:
+                    _po_val = f"{_filled[0]}%"
+                    _po_sub = html.escape(_filled[1])
+                    _po_loaded = " is-loaded"
+        except Exception:
+            logger.debug("dashboard playoff prefetch failed", exc_info=True)
+        _playoff_tile_html = f"""<div class="os-stat-card os-stat-playoff{_po_loaded}" id="dash-playoff-tile"
+              data-platform="{html.escape(str(platform))}"
+              data-league="{html.escape(str(league_id))}"
+              data-season="{html.escape(str(season))}"
+              data-roster="{html.escape(str(viewer_roster_id))}">
+              <div class="os-stat-label" id="dash-playoff-label">{_po_label}</div>
+              <div class="os-stat-value" id="dash-playoff-val">{_po_val}</div>
+              <div class="os-stat-sub" id="dash-playoff-sub">{_po_sub}</div>
+            </div>"""
+        # Slot right after the first (record) tile so it reads prominently.
+        _hero_tiles.insert(1, _playoff_tile_html)
+
+    _hero_stats_html = "".join(_hero_tiles)
+
+    # Best-ball badge (hoisted: rendered in the hero strip next to the team name).
+    _bb_badge = ""
+    try:
+        from utils.league_format import is_best_ball as _dash_is_bb
+        if _dash_is_bb(
+            ctx.get("league") or {},
+            settings=(ctx.get("league_settings")
+                      or (ctx.get("league") or {}).get("settings")
+                      or ctx.get("settings") or {}),
+        ):
+            _bb_badge = (
+                '<span class="os-hero-tag" style="display:inline-flex;align-items:center;'
+                'margin-left:8px;padding:3px 9px;border-radius:8px;font-size:11px;font-weight:800;'
+                'letter-spacing:.03em;vertical-align:middle;color:var(--accent);'
+                'background:var(--accent-soft);" title="Best Ball: no weekly lineup locks">'
+                'Best Ball</span>'
+            )
+    except Exception:
+        _bb_badge = ""
+
+    # Autopilot status chip: usable ESPN leagues under autopilot_access;
+    # names the league's stored mode and links to the Autopilot page. The
+    # gate fails closed, so every other viewer and league renders as before.
+    _ap_chip = ""
+    try:
+        from dashboard_services.autopilot_preview import autopilot_surface_mode as _ap_mode_d
+        _apm_d = _ap_mode_d(platform, league_id, season)
+        if _apm_d:
+            _ap_href_d = url_for(
+                "league_pages.page_autopilot", platform=platform,
+                season=season, league_id=str(league_id))
+            # On the navy hero banner, follow the banner's own pill
+            # treatment (.os-archetype-tag: white on translucent white)
+            # on .pf-status-pill geometry, so the chip sits on navy.
+            _ap_chip = (
+                '<a class="pf-status-pill" href="'
+                + html.escape(_ap_href_d, quote=True) + '" '
+                'style="margin-left:8px;vertical-align:middle;text-decoration:none;'
+                'background:rgba(255,255,255,.15);color:#fff;" '
+                'title="Autopilot status: controls live on the Autopilot page">'
+                f"Autopilot &middot; {html.escape(_apm_d.capitalize())}</a>"
+            )
+    except Exception:
+        _ap_chip = ""
+
+    # ---- Compact hero strip (dashboard redesign): team identity + 4 stats ----
+    _hero_grade_badge = ""
+    _hero_archetype_tag = ""
+    if viewer_roster_id:
+        try:
+            # League-context grade (same source as the Teams page) so the
+            # hero strip never disagrees with Teams on grade/window.
+            from dashboard_services.ai.league_grades import viewer_league_context_grade
+            _gd = viewer_league_context_grade(ctx, viewer_roster_id) or {}
+            _g = str(_gd.get("grade") or "").strip()
+            _w = str(_gd.get("win_window") or "").strip()
+            if _g and _g.upper() != "N/A":
+                _hero_grade_badge = (
+                    f'<span class="os-grade-badge">{html.escape(_g)}</span>'
+                )
+            if _w and _w.lower() not in ("", "unknown"):
+                _hero_archetype_tag = (
+                    f'<span class="os-archetype-tag">{html.escape(_w)}</span>'
+                )
+        except Exception:
+            logger.debug("dashboard hero grade failed", exc_info=True)
+    _strip_stats = []
+    for _sl, _sv, _ss in _hero_cards:
+        _strip_stats.append(
+            (html.escape(str(_sl)), html.escape(str(_sv)), html.escape(str(_ss)))
+        )
+    _po_strip_idx = None
+    if viewer_roster_id and len(_strip_stats) >= 1:
+        _strip_stats.insert(1, (_po_label, html.escape(str(_po_val)), _po_sub))
+        _po_strip_idx = 1
+    def _strip_stat_html(_l, _v, _s, _ids=False):
+        _sub = f'<div class="ss">{_s}</div>' if _s else ""
+        if _ids:
+            # The odds stat carries the same ids as the playoff tile so
+            # the client fill updates the strip the user actually sees.
+            _sub_id = _sub.replace(
+                'class="ss"', 'class="ss" id="dash-playoff-sub"', 1) if _s else (
+                '<div class="ss" id="dash-playoff-sub"></div>')
+            return (
+                f'<div class="os-hero-strip-stat{_po_loaded}" id="dash-playoff-tile"'
+                f' data-platform="{html.escape(str(platform), quote=True)}"'
+                f' data-league="{html.escape(str(league_id), quote=True)}"'
+                f' data-season="{html.escape(str(season), quote=True)}"'
+                f' data-roster="{html.escape(str(viewer_roster_id), quote=True)}">'
+                f'<div class="sl" id="dash-playoff-label">{_l}</div>'
+                f'<div class="sv" id="dash-playoff-val">{_v}</div>'
+                f"{_sub_id}"
+                "</div>"
+            )
+        return (
+            f'<div class="os-hero-strip-stat"><div class="sl">{_l}</div>'
+            f'<div class="sv">{_v}</div>'
+            f"{_sub}</div>"
+        )
+
+    _strip_stats_html = "".join(
+        _strip_stat_html(_l, _v, _s, _ids=(_i == _po_strip_idx))
+        for _i, (_l, _v, _s) in enumerate(_strip_stats[:4])
+    )
+    _hero_strip_html = f"""
+    <section class="os-hero-strip">
+      <div class="os-hero-strip-team">
+        <div class="os-hero-strip-name">{html.escape(str(_vname or "Season Hub"))}{_bb_badge}{_ap_chip}</div>
+        <div class="os-hero-strip-badges">{_hero_grade_badge}{_hero_archetype_tag}</div>
+      </div>
+      <div class="os-hero-strip-div"></div>
+      <div class="os-hero-strip-stats">{_strip_stats_html}</div>
+    </section>
+    """
+
+
+    _viewer_team = viewer.get("viewer_team_name")
+    _hero_copy = (
+        f"Welcome back, {html.escape(str(_viewer_team))}. Here is what changed and what needs your attention."
+        if _viewer_team else
+        "What changed, what needs attention, and your next moves."
+    )
+    _bb_outlook_html = ""
+    try:
+        from utils.league_format import is_best_ball
+        if is_best_ball(
+            ctx.get("league") or {},
+            settings=(ctx.get("league_settings")
+                      or (ctx.get("league") or {}).get("settings")
+                      or ctx.get("settings") or {}),
+        ):
+            if _viewer_team:
+                _hero_copy = (
+                    f"Welcome back, {html.escape(str(_viewer_team))}. Best Ball mode: "
+                    "weekly Start/Sit and lineup locks are hidden. Focus on waivers and the draft."
+                )
+            else:
+                _hero_copy = (
+                    "Best Ball mode: weekly Start/Sit and lineup locks are hidden. "
+                    "Focus on waivers and the draft."
+                )
+            # R10.3 thin season outlook -- playoff odds when available; honest v1 copy.
+            _outlook_odds = ""
+            if viewer_roster_id:
+                if _po_val and _po_val != "-":
+                    _outlook_odds = (
+                        f'<div class="os-section-subtitle" style="margin-top:6px">'
+                        f'{html.escape(str(_po_label))}: <strong>{html.escape(str(_po_val))}</strong>'
+                        f'{(" · " + _po_sub) if _po_sub else ""}'
+                        f'</div>'
+                    )
+                else:
+                    _outlook_odds = (
+                        '<div class="os-section-subtitle" style="margin-top:6px">'
+                        "Odds load when the sim is ready."
+                        "</div>"
+                    )
+            _bb_outlook_html = f"""
+        <section class="os-card" id="dashBestBallOutlook">
+          <div class="os-section-head">
+            <div class="os-section-head-content">
+              <h2 class="os-section-title">Season outlook</h2>
+              <div class="os-section-subtitle">Best Ball uses automatic optimal lineups each week.</div>
+            </div>
+          </div>
+          <p style="margin:0;font-size:13px;line-height:1.45;color:var(--text-muted)">
+            Lineup locks and Start/Sit do not apply. Use playoff odds and standings for season-long outlook;
+            weekly optimal lineups are automatic.
+          </p>
+          {_outlook_odds}
+        </section>"""
+    except Exception:
+        _bb_outlook_html = ""
+
+    if generic:
+        _action_queue_html = _DASH_ACTIONS_PENDING_HTML
+    else:
+        _action_queue_html = _dashboard_action_queue_html(
+            do_next_waiver_html=do_next_waiver_html,
+            losing_trade_html=losing_trade_html,
+            viewer_roster_id=viewer_roster_id,
+            season=season, current_week=current_week,
+            platform=platform, league_id=league_id,
+        )
 
     # ScoreZone CTA: a calm pregame banner within the hour before kickoff, then a
     # pulsing live banner once a game is in progress. Shown only in that window
@@ -2734,9 +2946,100 @@ def build_dashboard_body(ctx: dict, defer_injury: bool = False) -> str:
     </script>
     """
 
+    if generic:
+        body += _dash_generic_fill_script(platform, season, league_id)
     if defer_injury:
         body += _dash_injury_fill_script(platform, season, league_id)
     return body
+
+
+# ── Generic-body lazy mounts (shell-first sections) ─────────────────────
+# In a generic (per-league cached) dashboard body, the viewer-specific
+# sections render as these pending mounts; the client fills each from the
+# cache-only /api/dashboard-section API (see _dash_generic_fill_script)
+# and removes the mount when the section renders empty for the viewer.
+_DASH_MATCHUP_PENDING_HTML = (
+    '<section class="os-card os-matchup-preview" id="dash-sec-matchup" '
+    'data-dash-section="matchup">'
+    '<div class="os-section-head"><div class="os-section-head-content">'
+    '<h2 class="os-section-title">This Week&apos;s Matchup</h2>'
+    '<div class="os-section-subtitle">Loading your matchup...</div>'
+    '</div></div></section>'
+)
+
+_DASH_ACTIONS_PENDING_HTML = (
+    '<div class="os-action-queue" id="os-jump-actions" '
+    'data-dash-section="actions">'
+    '<section class="os-card os-actions-empty">'
+    '<div class="os-section-head"><div class="os-section-head-content">'
+    '<h2 class="os-section-title">Next Steps</h2>'
+    '<div class="os-section-subtitle">Loading your actions...</div>'
+    '</div></div></section></div>'
+)
+
+_DASH_AWARDS_PENDING_HTML = (
+    '<section class="os-side-plain" id="dash-sec-awards" '
+    'data-dash-section="awards">'
+    '<div style="padding:10px 2px;color:var(--text-muted);font-size:13px;">'
+    'Loading awards...</div></section>'
+)
+
+# Invisible mounts: the filled section replaces the mount wholesale (or
+# removes it when it renders empty for the viewer), so the mount itself
+# needs no chrome of its own.
+_DASH_GM_MOUNT_HTML = '<div data-dash-section="gm"></div>'
+_DASH_REVIEW_MOUNT_HTML = '<div data-dash-section="review"></div>'
+
+
+def _dash_generic_fill_script(platform, season, league_id) -> str:
+    """Client fill for the generic body's lazy mounts (playoff-tile
+    pattern): poll the cache-only section API per section while it
+    reports pending, then swap the mount for the rendered section, or
+    remove the mount when the section renders empty for this viewer.
+    Scripts inside a swapped fragment are re-activated after the swap
+    (innerHTML-inserted scripts never run; the action queue's dismissal
+    and coachmark scripts must)."""
+    import json as _json
+
+    qs = (
+        "platform=" + str(platform)
+        + "&season=" + str(season) + "&league_id=" + str(league_id)
+    )
+    return f"""
+<script>
+(function() {{
+  var qs = {_json.dumps(qs)};
+  function swapIn(mount, htmlText) {{
+    if (!mount) return;
+    if (!htmlText) {{ mount.remove(); return; }}
+    var t = document.createElement('div');
+    t.innerHTML = htmlText;
+    var frag = t.firstElementChild || mount;
+    mount.replaceWith(frag);
+    frag.querySelectorAll('script').forEach(function(old) {{
+      var s = document.createElement('script');
+      s.textContent = old.textContent;
+      old.replaceWith(s);
+    }});
+  }}
+  function fill(section, tries) {{
+    var mount = document.querySelector('[data-dash-section="' + section + '"]');
+    if (!mount) return;
+    fetch('/api/dashboard-section?section=' + section + '&' + qs)
+      .then(function(r) {{ return r.json(); }})
+      .then(function(d) {{
+        if (d && d.ready) {{ swapIn(mount, d.html || ''); return; }}
+        if (tries < 10) setTimeout(function() {{ fill(section, tries + 1); }}, 2000);
+      }})
+      .catch(function() {{
+        if (tries < 10) setTimeout(function() {{ fill(section, tries + 1); }}, 3000);
+      }});
+  }}
+  ['matchup', 'actions', 'awards', 'gm', 'review'].forEach(function(section) {{
+    fill(section, 0);
+  }});
+}})();
+</script>"""
 
 
 _DASH_INJURY_PENDING_HTML = (

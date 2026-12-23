@@ -130,6 +130,10 @@ def build_standings_as_of_week(*args, **kwargs):
     from app import build_standings_as_of_week as _fn
     return _fn(*args, **kwargs)
 
+def _standings_week_panels_cached(*args, **kwargs):
+    from app import _standings_week_panels_cached as _fn
+    return _fn(*args, **kwargs)
+
 def _standings_available_weeks(*args, **kwargs):
     from app import _standings_available_weeks as _fn
     return _fn(*args, **kwargs)
@@ -160,6 +164,17 @@ def page_standings(platform: str, season: int, league_id: str):
         if _use_offseason_standings(ctx):
             return _build_offseason_standings_body(ctx)
         return build_standings_body(ctx)
+
+    # Cache first: a warm page body serves as-is (30-min TTL) instead of
+    # re-rendering on every load. The viewer probe still runs on the hit
+    # path so the shell stamps this league's viewer id (see
+    # _resolve_page_viewer); the probe is cache-only and never builds.
+    _cached = get_page_html_from_cache(platform, season, league_id, "standings")
+    if _cached:
+        _hit_ctx = get_league_ctx_from_cache(platform, league_id, season,
+                                             allow_build=False)
+        _resolve_page_viewer(_hit_ctx, platform, league_id, season)
+        return render_page("BR Fantasy Standings", league_id, "standings", _cached, platform, season)
 
     # Warm tier (the Teams pattern the cached-or-background helper lacks):
     # when a ctx is already available without a build (local cache, Redis,
@@ -194,36 +209,17 @@ def api_standings_week():
     if not league_id or week <= 0:
         return jsonify({"ok": False, "error": "missing params"}), 400
     try:
-        ctx = get_league_ctx_from_cache(platform, league_id, season)
-        capped = build_standings_as_of_week(ctx, week)
-        # Same split the weekly recap follows, so the same week reads the
-        # same everywhere: the latest finalized week is the standings
-        # page's default load (live blended list, with last week's blended
-        # list as the movement baseline); older weeks rank by the
-        # performance PowerScore in the capped team_stats.
-        _weeks = _standings_available_weeks(ctx)
-        _power_rankings = None
-        _prev_power_ranks = None
-        if _weeks and week >= _weeks[-1]:
-            from dashboard_services.ai.context_builders import (
-                build_power_rankings_context,
-            )
-            _power_rankings = (
-                build_power_rankings_context(capped) or {}
-            ).get("teams") or []
-            if len(_weeks) >= 2:
-                _prev_capped = build_standings_as_of_week(ctx, _weeks[-2])
-                _prev_teams = (
-                    build_power_rankings_context(_prev_capped) or {}
-                ).get("teams") or []
-                _prev_power_ranks = {
-                    str(t.get("roster_id")): int(t.get("rank") or (i + 1))
-                    for i, t in enumerate(_prev_teams)
-                    if t.get("roster_id") is not None
-                }
-        panels = _standings_panels(
-            capped, power_rankings=_power_rankings,
-            prev_power_ranks=_prev_power_ranks)
+        # Cache-only ctx: a week-selector click must never trigger a full
+        # league build on this thread. A cold ctx answers pending (the
+        # getter kicks a background warm; the client keeps the current
+        # panels on a non-ok response), and the panels themselves are
+        # memoized per ctx build, so a repeat click is a cache hit.
+        ctx = get_league_ctx_from_cache(platform, league_id, season,
+                                        allow_build=False)
+        if not ctx:
+            return jsonify({"ok": False, "pending": True})
+        panels = _standings_week_panels_cached(
+            ctx, platform, season, league_id, week)
         return jsonify({
             "ok": True,
             "week": week,
