@@ -241,6 +241,24 @@ def _load_model_value_table() -> None:
     get_model_value_table_cached()
 
 
+def _kick_player_modal_warm() -> None:
+    # The player modal's league-independent sub-caches (weekly points and
+    # season rank rows under the default scoring signature, the Sleeper
+    # players feed, week conditions/projections) are per-worker and
+    # process-local: too large and too league-signature-keyed for the
+    # shared Redis store (512KB JSON envelopes), so they cannot be shared
+    # across workers -- they must be FILLED in each worker. They used to
+    # be kicked lazily from the first player-details request of the
+    # process, so early opens on a fresh/recycled worker raced the warm
+    # thread and paid the builds inline. Kicking the same once-per-
+    # process pass from post_fork (via app's guarded entry point, which
+    # also suppresses the later lazy kick) moves the race off user
+    # requests entirely. Deferred import: app.py is fully loaded by the
+    # time post_fork fires.
+    from app import _kick_player_modal_warm as _kick
+    _kick()
+
+
 def _recent_league_visits(limit: int = 20, days: int = 7) -> list[tuple[str, str, int]]:
     """Distinct (platform, league_id, season) visited in the last `days` days.
 
@@ -337,6 +355,7 @@ def warm_shared_caches() -> None:
         ("season_projections", _season_projections),
         ("usage_trends", _usage_trends),
         ("model_value_table", _load_model_value_table),
+        ("player_modal", _kick_player_modal_warm),
     ]
     if _WARM_LEAGUE_CONTEXTS:
         steps.append(("recent_leagues", _warm_recent_leagues))

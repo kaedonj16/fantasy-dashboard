@@ -144,6 +144,7 @@ def test_pass_skips_wrong_season_memberships():
 
 # ── player precompute combos ─────────────────────────────────────────
 
-def test_default_combos_cover_sizes_10_and_12_both_types():
+def test_default_combos_cover_sizes_8_10_12_14_both_types():
     sizes = {(lt, ls) for lt, ls in pc.DEFAULT_COMBOS}
-    assert sizes == {("1qb", 10), ("sf", 10), ("1qb", 12), ("sf", 12)}
+    assert sizes == {("1qb", 8), ("sf", 8), ("1qb", 10), ("sf", 10),
+                     ("1qb", 12), ("sf", 12), ("1qb", 14), ("sf", 14)}
