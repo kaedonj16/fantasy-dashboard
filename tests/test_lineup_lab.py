@@ -198,7 +198,13 @@ def test_route_wired_in_app():
     assert '@app.route("/api/lineup-lab")' in src
     fn = src[src.index("def api_lineup_lab"):]
     fn = fn[:fn.index("\n@app.route", 1)]
-    assert "build_lineup_lab_payload" in fn
+    # The build itself lives in _lab_build_payload_response (extracted so
+    # the route's single-flight loop can share it); the route must call
+    # it, and it must call the payload builder.
+    assert "_lab_build_payload_response" in fn
+    helper = src[src.index("def _lab_build_payload_response"):]
+    helper = helper[:helper.index("\n@app.route", 1)]
+    assert "build_lineup_lab_payload" in helper
     assert "_session_signed_in" in fn
     assert "get_league_ctx_from_cache" in fn
     # Auth failure shapes mirror /api/start-sit-options.
