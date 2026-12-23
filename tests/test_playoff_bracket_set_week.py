@@ -309,9 +309,13 @@ def test_recap_bracket_set_week_sections(monkeypatch):
     assert "<h2>Playoff Picture</h2>" not in body
     assert "recap-playoff-bracket" in body
     assert "<h2>Playoff Bracket</h2>" in body
-    order = [body.index("Weekly Story"), body.index("Playoff Bracket"),
-             body.index("Standings &amp; Power Rankings"),
-             body.index("data-recap-upnext-slot")]
+    # Mock board order (2026-12-23): standings live in the main column,
+    # the story in the rail, and a set week's bracket below the board;
+    # Up Next's slot sits in the main column ahead of both.
+    order = [body.index("Standings &middot; After Week 13"),
+             body.index("data-recap-upnext-slot"),
+             body.index("Weekly Story"),
+             body.index("Playoff Bracket")]
     assert order == sorted(order)
 
     # The bracket on the recap is production's render, sub-lines intact.
@@ -321,7 +325,7 @@ def test_recap_bracket_set_week_sections(monkeypatch):
 
     # Power Rankings: the production Playoff line after the last field
     # team, the two non-field teams in the eliminated treatment.
-    power_seg = body.split("<h3>Power Rankings</h3>")[1]
+    power_seg = body.split("Power Rankings &middot;")[1]
     assert power_seg.count("rc-power-out") == 2
     assert 'rc-power-out" data-rid="7"' in power_seg
     assert 'rc-power-out" data-rid="8"' in power_seg
@@ -333,7 +337,7 @@ def test_recap_bracket_set_week_sections(monkeypatch):
 def test_recap_non_final_week_has_no_bracket_or_cut(monkeypatch):
     body = _recap_body(_recap_ctx(), 12, monkeypatch)
     assert "recap-playoff-bracket" not in body
-    power_seg = body.split("<h3>Power Rankings</h3>")[1]
+    power_seg = body.split("Power Rankings &middot;")[1]
     assert "pp-cut" not in power_seg
     assert "rc-power-out" not in power_seg
 

@@ -45,12 +45,16 @@ def test_recap_sections_follow_editorial_order_and_end_with_up_next():
     # The assembly is assigned to `body` (a client script is appended
     # before returning) since the generic-body recap rework.
     returned = source.split("    body = ('<main class=\"weekly-recap\">'", 1)[1]
-    expected = ["week_selector", "scoreboard_html", "cards_html",
-                "efficiency_html", "lineup_html", "story_html",
-                "standings_html", "up_next_html"]
+    # Mock board order (2026-12-23): full-width scoreboard and glance,
+    # then the main column (Top 3, standings, bench/misses, form, up
+    # next) and the rail (efficiency, activity, injuries, story, odds).
+    expected = ["week_selector", "scoreboard_html", "glance_html",
+                "top3_html", "standings_html", "benchmiss_html",
+                "form_html", "up_next_html", "efficiency_html",
+                "activity_html", "injuries_html", "story_html",
+                "odds_html"]
     positions = [returned.index(item) for item in expected]
     assert positions == sorted(positions)
-    assert returned.index("up_next_html") < returned.index(")\n", returned.index("up_next_html"))
 
 
 def test_historical_movement_is_week_capped_and_week_one_safe():
@@ -58,15 +62,16 @@ def test_historical_movement_is_week_capped_and_week_one_safe():
     assert "if selected_week > 1:" in source
     assert "build_standings_as_of_week(\n            recap_ctx, selected_week - 1, include_team_stats=not _power_is_live)" in source
     assert "prior_power_teams = _power_teams_for(prior_ctx)" in source
-    assert "prior_standings else ''" in source
+    # Movement renders only when a prior week exists (power card).
+    assert 'if prior_power_teams else ""' in source
 
 
 def test_recap_keeps_preview_entitlements_divisions_and_new_section_names():
     source = (ROOT / "dashboard_services/pages/recap_page.py").read_text()
     for text in ("get_weekly_ai_recap_preview", "get_weekly_ai_recap_teaser",
                  "resolve_divisions", "Week at a Glance", "Weekly Story",
-                 "Scoreboard", "Lineup Review", "Standings &amp; Power Rankings",
-                 "Up Next — Week"):
+                 "Scoreboard", "Bench Gems", "Missed Opportunities",
+                 "Last 3 Form", "Up Next &middot; League"):
         assert text in source
 
 
@@ -122,8 +127,8 @@ def test_lineup_efficiency_section_and_share_contract():
     js = (ROOT / "static/app.js").read_text()
     returned = page.split("    body = ('<main class=\"weekly-recap\">'", 1)[1]
 
-    assert returned.index("scoreboard_html") < returned.index("cards_html")
-    assert returned.index("cards_html") < returned.index("efficiency_html")
+    assert returned.index("scoreboard_html") < returned.index("glance_html")
+    assert returned.index("glance_html") < returned.index("efficiency_html")
     assert '"best_lineup"' in page and '"most_left"' in page
     assert "compute_league_season_efficiency(" in page
     assert page.count("compute_league_season_efficiency(") == 1
@@ -174,7 +179,9 @@ def test_weekly_story_and_lineup_review_layout_contract():
     assert "@media (max-width: 1024px)" in css
     assert ".weekly-recap .recap-lineup-cols { display:block; }" in css
     assert ".rlc-section + .rlc-section { border-top:1px solid var(--border); }" in css
-    assert "grid-template-columns:repeat(3,minmax(0,1fr))" not in css
+    # The lineup-review columns never ran three-up (the scoreboard's
+    # own 3-up game grid is a different component).
+    assert ".recap-lineup-cols { display:grid; grid-template-columns:repeat(3" not in css
 
     # Each missed opportunity is emitted as one expandable unit with both
     # players and its own gain, rather than as independently counted rows.

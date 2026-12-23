@@ -39,13 +39,16 @@ def _assert_wraps(rule):
 
 
 def test_top_scorer_names_and_teams_wrap():
-    src = _recap_py()
+    # The rc-pos rules moved from the page's inline styles into
+    # dashboard.css with the mock board rebuild (2026-12-23); the wrap
+    # contract is unchanged.
+    src = _css()
     _assert_wraps(_rule(src, ".rc-pos-name"))
     _assert_wraps(_rule(src, ".rc-pos-team"))
 
 
 def test_injury_names_and_teams_wrap():
-    src = _recap_py()
+    src = _css()
     _assert_wraps(_rule(src, ".rc-inj-name"))
     _assert_wraps(_rule(src, ".rc-inj-team"))
 

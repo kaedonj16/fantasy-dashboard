@@ -39695,6 +39695,506 @@ button:disabled {
 @media (max-width: 1024px) {
     .weekly-recap .recap-layout { grid-template-columns:minmax(0,1fr); }
 }
+/* ── Weekly recap — mock board layout (2026-12-23) ─────────────────────
+   The approved mock is a 1:1 spec: every card self-heads with a small
+   sky label over an h3, sections lead with the same label + h2 pair,
+   and the board runs hero -> scoreboard -> glance -> two columns
+   (main + sticky rail). rcx- prefixed rules are the board's own;
+   scoped overrides below flatten the shared builders' inner cards
+   (story, lineup banner) into the same grammar. Site tokens only. */
+.weekly-recap .recap-hero { margin-inline:-20px; border-radius:0 0 24px 24px; border-left:none; border-right:none; border-top:none; }
+@media (max-width: 768px) { .weekly-recap .recap-hero { margin-inline:-12px; } }
+.weekly-recap .rcx-label { font-size:10px; font-weight:800; letter-spacing:.12em; text-transform:uppercase; color:var(--accent); margin-bottom:5px; }
+.weekly-recap .rcx-label--miss { color:var(--loss); margin-top:20px; }
+.weekly-recap .rcx-card { padding:16px; }
+.weekly-recap .rcx-card-head { margin-bottom:12px; }
+.weekly-recap .rcx-card-head h3 { margin:0; font-size:16px; font-weight:800; letter-spacing:-.01em; color:var(--text); }
+.weekly-recap .rcx-card-note { font-size:11.5px; color:var(--muted); margin-top:12px; }
+.weekly-recap .rcx-sec-head { display:flex; align-items:flex-end; justify-content:space-between; gap:16px; margin:26px 0 12px; }
+.weekly-recap .rcx-sec-head h2 { margin:0; font-size:20px; font-weight:800; letter-spacing:-.01em; color:var(--text); }
+.weekly-recap .rcx-sec-note { font-size:12px; color:var(--muted); text-align:right; }
+.weekly-recap .rcx-stack { display:flex; flex-direction:column; gap:16px; }
+.weekly-recap .rcx-stack > .recap-section { margin-bottom:0; }
+/* Hero score strip */
+.weekly-recap .rcx-hstrip { margin-top:14px; border-top:1px solid rgba(255,255,255,.14); padding-top:12px; display:grid; grid-template-columns:1fr 1fr; column-gap:32px; }
+.weekly-recap .rcx-hs-title { grid-column:1 / -1; }
+@media (max-width: 768px) { .weekly-recap .rcx-hstrip { grid-template-columns:minmax(0,1fr); } }
+.weekly-recap .rcx-hs-title { font-size:10.5px; font-weight:800; letter-spacing:.1em; text-transform:uppercase; color:rgba(255,255,255,.55); margin-bottom:6px; }
+.weekly-recap .rcx-hs-row { display:grid; grid-template-columns:22px minmax(110px,230px) minmax(0,1fr) 64px; align-items:center; gap:10px; padding:5px 0; }
+.weekly-recap .rcx-hs-rank { font-size:11px; font-weight:800; color:rgba(255,255,255,.5); text-align:right; font-variant-numeric:tabular-nums; }
+.weekly-recap .rcx-hs-name { font-size:13px; font-weight:700; color:#fff; min-width:0; }
+.weekly-recap .rcx-hs-name .recap-team-manager { color:rgba(255,255,255,.5); }
+.weekly-recap .rcx-hs-name a { color:#fff; text-decoration:none; }
+.weekly-recap .rcx-hs-bar { height:5px; border-radius:3px; background:rgba(255,255,255,.14); overflow:hidden; }
+.weekly-recap .rcx-hs-bar i { display:block; height:100%; background:#38bdf8; border-radius:3px; }
+.weekly-recap .rcx-hs-pts { font-size:13px; font-weight:800; text-align:right; color:#fff; font-variant-numeric:tabular-nums; }
+.weekly-recap .rcx-hs-dim .rcx-hs-name, .weekly-recap .rcx-hs-dim .rcx-hs-name a, .weekly-recap .rcx-hs-dim .rcx-hs-pts { color:rgba(255,255,255,.55); }
+.weekly-recap .rcx-hs-dim .rcx-hs-bar i { background:rgba(255,255,255,.35); }
+.weekly-recap .rcx-hstrip .recap-viewer-team .rcx-hs-name, .weekly-recap .rcx-hstrip .recap-viewer-team .rcx-hs-name a { color:#38bdf8; }
+/* Scoreboard game cards */
+.weekly-recap .rcx-scores { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; }
+.weekly-recap .rcx-score { background:var(--card); border:1px solid var(--border); border-radius:var(--radius); padding:14px 16px; }
+.weekly-recap .rcx-score--mine { border-color:var(--accent); }
+.weekly-recap .rcx-badge { display:inline-block; font-size:10px; font-weight:800; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); background:var(--surface-2, var(--card-bg)); border:1px solid var(--border); padding:3px 8px; border-radius:var(--radius-sm); margin:0 6px 8px 0; }
+.weekly-recap .rcx-badge--sky { color:#38bdf8; border-color:rgba(56,189,248,.45); }
+.weekly-recap .rcx-score-row { display:flex; align-items:baseline; justify-content:space-between; gap:10px; }
+.weekly-recap .rcx-score-name { font-size:13.5px; min-width:0; }
+.weekly-recap .rcx-score-name a { color:inherit; text-decoration:none; }
+.weekly-recap .rcx-score-row--w .rcx-score-name { font-weight:800; color:var(--text); }
+.weekly-recap .rcx-score-row--l .rcx-score-name { font-weight:600; color:var(--muted); }
+.weekly-recap .rcx-score-pts { font-size:17px; font-weight:800; font-variant-numeric:tabular-nums; color:var(--text); flex-shrink:0; }
+.weekly-recap .rcx-score-row--l .rcx-score-pts { font-size:14px; font-weight:700; color:var(--muted); }
+.weekly-recap .rcx-score-bars { display:flex; flex-direction:column; gap:4px; margin:9px 0; }
+.weekly-recap .rcx-score-bars i { display:block; height:5px; border-radius:3px; background:var(--accent); }
+.weekly-recap .rcx-score-bars i.rcx-bar-b { background:var(--muted); opacity:.45; }
+.weekly-recap .rcx-score-foot { display:flex; align-items:center; gap:8px; }
+.weekly-recap .rcx-score-foot small { font-size:11.5px; color:var(--muted); }
+.weekly-recap .rcx-mpill { font-size:11px; font-weight:800; padding:2px 8px; border-radius:var(--radius-sm); background:var(--surface-2, var(--card-bg)); color:var(--muted); font-variant-numeric:tabular-nums; flex-shrink:0; }
+.weekly-recap .rcx-mpill--hot { background:rgba(248,113,113,.16); color:var(--loss); }
+.weekly-recap .rcx-mpill--close { background:rgba(74,222,128,.14); color:var(--win); }
+.weekly-recap .rcx-totals { background:var(--hero-surface); color:#fff; border-radius:var(--radius); padding:14px 16px; }
+.weekly-recap .rcx-totals--1 { grid-column:span 1; }
+.weekly-recap .rcx-totals--2 { grid-column:span 2; }
+.weekly-recap .rcx-totals--3 { grid-column:1 / -1; }
+.weekly-recap .rcx-totals-label { font-size:10px; font-weight:800; letter-spacing:.12em; text-transform:uppercase; color:#38bdf8; margin-bottom:8px; }
+.weekly-recap .rcx-totals-row { display:flex; justify-content:space-between; gap:10px; font-size:12.5px; padding:3px 0; color:rgba(255,255,255,.75); }
+.weekly-recap .rcx-totals-row b { color:#fff; font-variant-numeric:tabular-nums; }
+.weekly-recap .rcx-totals-row a { color:#fff; text-decoration:none; }
+.weekly-recap .rcx-totals-note { font-size:11.5px; color:rgba(255,255,255,.6); margin-top:8px; }
+/* Week at a Glance */
+.weekly-recap .rcx-glance { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; }
+.weekly-recap .rcx-gcard { background:var(--card); border:1px solid var(--border); border-radius:var(--radius); padding:14px 16px; }
+.weekly-recap .rcx-glabel { font-size:10.5px; font-weight:800; letter-spacing:.1em; text-transform:uppercase; color:var(--muted); }
+.weekly-recap .rcx-gbig { font-size:34px; font-weight:800; letter-spacing:-.02em; color:var(--text); margin:4px 0 8px; font-variant-numeric:tabular-nums; }
+.weekly-recap .rcx-gbar { height:6px; border-radius:3px; background:var(--surface-2, var(--card-bg)); overflow:hidden; }
+.weekly-recap .rcx-gbar i { display:block; height:100%; border-radius:3px; }
+.weekly-recap .rcx-gbar--sky i { background:var(--accent); }
+.weekly-recap .rcx-gbar--red i { background:var(--loss); }
+.weekly-recap .rcx-gbar--gold i { background:var(--gold); }
+.weekly-recap .rcx-gbar--green i { background:var(--win); }
+.weekly-recap .rcx-gwho { margin-top:10px; font-size:13px; }
+.weekly-recap .rcx-gwho a { color:var(--text); text-decoration:none; font-weight:700; }
+.weekly-recap .rcx-gnote { font-size:12px; color:var(--muted); margin-top:2px; }
+.weekly-recap .rcx-tstats { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; margin-top:14px; }
+.weekly-recap .rcx-tstat { background:var(--card); border:1px solid var(--border); border-radius:var(--radius); padding:12px 16px; display:flex; flex-direction:column; gap:2px; }
+.weekly-recap .rcx-tstat span { font-size:10.5px; font-weight:800; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); }
+.weekly-recap .rcx-tstat b { font-size:20px; font-weight:800; color:var(--text); font-variant-numeric:tabular-nums; }
+.weekly-recap .rcx-tstat small { font-size:12px; color:var(--muted); }
+.weekly-recap .rcx-tstat small a { color:var(--muted); text-decoration:none; font-weight:700; }
+.weekly-recap .rc-luck { display:flex; align-items:baseline; gap:10px; margin-top:14px; padding:10px 12px; background:var(--card); border:1px solid var(--border); border-radius:var(--radius); font-size:13px; min-width:0; }
+.weekly-recap .rc-luck-lbl { font-size:11px; font-weight:800; letter-spacing:.07em; text-transform:uppercase; color:var(--muted); flex-shrink:0; }
+.weekly-recap .rc-luck a { color:var(--text); font-weight:700; text-decoration:none; }
+/* Board column cards */
+.weekly-recap .rcx-top3 .rc-pos-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px 28px; }
+.weekly-recap .rcx-top3 .rc-pos-col { padding:14px; border:1px solid var(--border); border-radius:var(--radius); }
+.weekly-recap .rcx-rank-grid { display:grid; grid-template-columns:1fr 1fr; gap:16px; align-items:stretch; }
+.weekly-recap .recap-rank-grid.rcx-rank-stacked { grid-template-columns:minmax(0,1fr); }
+.weekly-recap .rcx-rank-card { padding:16px; height:100%; box-sizing:border-box; }
+.weekly-recap .rcx-thead { font-size:10px; font-weight:800; letter-spacing:.1em; text-transform:uppercase; color:var(--muted); padding:0 0 8px; border-bottom:1px solid var(--border); margin-bottom:4px; }
+.weekly-recap .rcx-th-r { text-align:right; }
+.weekly-recap .rcx-srow { display:grid; grid-template-columns:26px minmax(0,1fr) 52px 74px 52px auto; align-items:center; gap:8px; }
+.weekly-recap .rcx-srow .st-pa-num { text-align:right; font-size:12.5px; color:var(--muted); font-variant-numeric:tabular-nums; }
+.weekly-recap .rcx-srow .st-wl { text-align:right; font-variant-numeric:tabular-nums; }
+.weekly-recap .rcx-srow .st-pf { display:flex; flex-direction:column; gap:3px; text-align:right; }
+.weekly-recap .rcx-srow .st-pf-num { font-weight:800; font-variant-numeric:tabular-nums; }
+.weekly-recap .rcx-srow .st-pfbar { display:block; height:4px; border-radius:2px; background:var(--surface-2, var(--card-bg)); overflow:hidden; }
+.weekly-recap .rcx-srow .st-pfbar i { display:block; height:100%; background:var(--accent); border-radius:2px; }
+.weekly-recap .rcx-streak { font-size:10px; font-weight:800; padding:1px 6px; border-radius:var(--radius-sm); margin-left:6px; vertical-align:1px; }
+.weekly-recap .rcx-streak--w { background:rgba(74,222,128,.15); color:var(--win); }
+.weekly-recap .rcx-streak--l { background:rgba(248,113,113,.14); color:var(--loss); }
+.weekly-recap .rcx-streak--t { background:var(--surface-2, var(--card-bg)); color:var(--muted); }
+.weekly-recap .rcx-prow { display:grid; grid-template-columns:26px minmax(0,1fr) 90px 44px; align-items:center; gap:8px; }
+.weekly-recap .rcx-prow .st-pfbar { display:block; height:4px; border-radius:2px; background:var(--surface-2, var(--card-bg)); overflow:hidden; }
+.weekly-recap .rcx-prow .st-pfbar i { display:block; height:100%; background:var(--accent); border-radius:2px; }
+.weekly-recap .rcx-prow .rcx-psub { font-size:11.5px; color:var(--muted); margin-top:1px; }
+.weekly-recap .rcx-prow .st-movement { text-align:right; }
+/* Bench gems + missed opportunities */
+.weekly-recap .rcx-vgem-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px 28px; }
+.weekly-recap .rcx-vgem { display:grid; grid-template-columns:20px minmax(0,1fr) auto; gap:10px; align-items:center; padding:8px 0; border-bottom:1px solid var(--border); }
+.weekly-recap .rcx-vgem-rk { font-size:12px; font-weight:800; color:var(--muted); text-align:right; font-variant-numeric:tabular-nums; }
+.weekly-recap .rcx-vgem-top { display:flex; align-items:baseline; gap:8px; flex-wrap:wrap; }
+.weekly-recap .rcx-vgem-name { font-size:13.5px; font-weight:750; color:var(--text); }
+.weekly-recap .rcx-vgem-meta { font-size:11px; font-weight:700; letter-spacing:.06em; color:var(--muted); text-transform:uppercase; }
+.weekly-recap .rcx-vgem-bar { height:5px; border-radius:3px; background:var(--surface-2, var(--card-bg)); margin:5px 0 4px; overflow:hidden; }
+.weekly-recap .rcx-vgem-bar i { display:block; height:100%; background:var(--accent); border-radius:3px; }
+.weekly-recap .rcx-vgem-mgr { font-size:11.5px; color:var(--muted); }
+.weekly-recap .rcx-vgem-mgr a { color:var(--muted); text-decoration:none; font-weight:650; }
+.weekly-recap .rcx-vgem-pts { font-size:19px; font-weight:800; color:var(--text); font-variant-numeric:tabular-nums; }
+.weekly-recap .rcx-vmiss { padding:12px 0; border-bottom:1px solid var(--border); }
+.weekly-recap .rcx-vmiss-head { display:flex; align-items:center; gap:8px; margin-bottom:8px; }
+.weekly-recap .rcx-vmiss-mgr { font-size:13.5px; font-weight:800; }
+.weekly-recap .rcx-vmiss-mgr a { color:var(--text); text-decoration:none; }
+.weekly-recap .rcx-costpill { font-size:10px; font-weight:800; letter-spacing:.07em; text-transform:uppercase; color:#fff; background:var(--loss); padding:2px 8px; border-radius:var(--radius-sm); }
+.weekly-recap .rcx-vmiss-swap { display:grid; grid-template-columns:minmax(0,1fr) 22px minmax(0,1fr) 64px; align-items:center; gap:8px; }
+.weekly-recap .rcx-chip { display:flex; align-items:center; justify-content:space-between; gap:8px; border:1px solid var(--border); border-radius:var(--radius); padding:8px 12px; min-width:0; }
+.weekly-recap .rcx-chip--started { background:rgba(248,113,113,.07); }
+.weekly-recap .rcx-chip--benched { background:rgba(74,222,128,.07); }
+.weekly-recap .rcx-chip-main { display:flex; flex-direction:column; min-width:0; }
+.weekly-recap .rcx-chip-name { font-size:13px; font-weight:750; color:var(--text); }
+.weekly-recap .rcx-chip-sub { font-size:10.5px; font-weight:700; letter-spacing:.05em; text-transform:uppercase; color:var(--muted); }
+.weekly-recap .rcx-chip-pts { font-size:15px; font-weight:800; font-variant-numeric:tabular-nums; color:var(--text); }
+.weekly-recap .rcx-swap-arrow { text-align:center; color:var(--muted); font-size:15px; }
+.weekly-recap .rcx-vmiss-gain { font-size:20px; font-weight:800; color:var(--win); text-align:right; font-variant-numeric:tabular-nums; }
+.weekly-recap .rcx-vmiss-note { font-size:12.5px; color:var(--muted); }
+/* Last 3 Form */
+.weekly-recap .rcx-form-row { display:grid; grid-template-columns:minmax(0,1fr) 44px auto; align-items:center; gap:12px; padding:9px 0; border-bottom:1px solid var(--border); }
+.weekly-recap .rcx-form-row:last-child { border-bottom:none; }
+.weekly-recap .rcx-form-name { font-size:13.5px; font-weight:700; min-width:0; }
+.weekly-recap .rcx-form-name a { color:var(--text); text-decoration:none; }
+.weekly-recap .rcx-form-bars { display:flex; align-items:flex-end; gap:3px; height:26px; }
+.weekly-recap .rcx-form-bars i { flex:1; background:var(--accent); border-radius:2px 2px 0 0; min-height:4px; }
+.weekly-recap .rcx-form-bars i.rcx-cold { background:var(--muted); opacity:.5; }
+.weekly-recap .rcx-form-avg-wrap { display:flex; flex-direction:column; align-items:flex-end; gap:1px; }
+.weekly-recap .rcx-form-top { display:flex; align-items:baseline; gap:8px; }
+.weekly-recap .rcx-form-avg { font-size:17px; font-weight:800; color:var(--text); font-variant-numeric:tabular-nums; }
+.weekly-recap .rcx-form-sub { font-size:11px; color:var(--muted); white-space:nowrap; }
+.weekly-recap .rcx-form-cap { font-size:9.5px; font-weight:800; letter-spacing:.09em; text-transform:uppercase; color:var(--muted); text-align:right; }
+/* Rail: efficiency */
+.weekly-recap .rcx-eff-row { display:grid; grid-template-columns:22px minmax(0,1fr) 70px 40px; align-items:center; gap:9px; padding:7px 0; border-bottom:1px solid var(--border); }
+.weekly-recap .rcx-eff-rank { font-size:12px; font-weight:800; color:var(--muted); text-align:right; font-variant-numeric:tabular-nums; }
+.weekly-recap .rcx-eff-name { font-size:13px; font-weight:700; min-width:0; }
+.weekly-recap .rcx-eff-name a { color:var(--text); text-decoration:none; }
+.weekly-recap .rcx-eff-bar { height:5px; border-radius:3px; background:var(--surface-2, var(--card-bg)); overflow:hidden; }
+.weekly-recap .rcx-eff-bar i { display:block; height:100%; background:var(--accent); border-radius:3px; }
+.weekly-recap .rcx-eff-pct { font-size:13px; font-weight:800; text-align:right; color:var(--text); font-variant-numeric:tabular-nums; }
+.weekly-recap .recap-efficiency .recap-viewer-team { background:rgba(96,165,250,.08); border-radius:var(--radius-sm); }
+/* Rail: activity */
+.weekly-recap .rcx-trade { padding:12px 0; border-bottom:1px solid var(--border); }
+.weekly-recap .rcx-trade-head { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:10px; }
+.weekly-recap .rcx-trade-teams { font-size:13px; font-weight:750; color:var(--text); }
+.weekly-recap .rcx-trade-cols { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+.weekly-recap .rcx-trade-col h5 { margin:0 0 6px; font-size:11px; font-weight:800; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); }
+.weekly-recap .rcx-trade-col h5 a { color:var(--muted); text-decoration:none; }
+.weekly-recap .rcx-asset { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:5px 0; }
+.weekly-recap .rcx-asset-main { display:flex; flex-direction:column; min-width:0; }
+.weekly-recap .rcx-asset-name { font-size:13px; font-weight:700; color:var(--text); }
+.weekly-recap .rcx-asset-meta { font-size:11px; color:var(--muted); }
+.weekly-recap .rcx-waiver { display:flex; gap:10px; padding:12px 0; border-bottom:1px solid var(--border); }
+.weekly-recap .rcx-waiver-main { min-width:0; }
+.weekly-recap .rcx-waiver-line { font-size:13px; color:var(--text); }
+.weekly-recap .rcx-waiver-line a { color:var(--text); font-weight:700; text-decoration:none; }
+.weekly-recap .rcx-waiver-meta { font-size:11.5px; color:var(--muted); margin-top:2px; }
+.weekly-recap .rcx-waiver-impact { font-size:12px; color:var(--muted); margin-top:3px; }
+/* Rail: injuries */
+.weekly-recap .rcx-inj-ava { width:30px; height:30px; border-radius:50%; background:var(--hero-surface); color:#fff; font-size:11px; font-weight:800; display:flex; align-items:center; justify-content:center; flex-shrink:0; }
+.weekly-recap .rc-inj-row { align-items:center; }
+/* Top 3 rows (shared rc-pos template, flat tiles inside the one card) */
+.weekly-recap .rcx-top3 .rc-pos-head { display:flex; align-items:center; gap:7px; margin-bottom:4px; }
+.weekly-recap .rcx-top3 .rc-pos-title { font-size:11px; font-weight:700; color:var(--muted); }
+.weekly-recap .rcx-top3 .rc-pos-row { display:flex; align-items:center; gap:8px; min-width:0; padding:3px 0; }
+.weekly-recap .rcx-top3 .rc-pos-rank { font-size:11px; font-weight:800; color:var(--muted); width:12px; flex-shrink:0; }
+.weekly-recap .rcx-top3 .rc-pos-main { flex:1; min-width:0; }
+.weekly-recap .rc-pos-name { font-size:13px; font-weight:600; white-space:normal; overflow:visible; text-overflow:clip; overflow-wrap:anywhere; }
+.weekly-recap .rc-pos-team { font-size:11px; color:var(--muted); white-space:normal; overflow:visible; text-overflow:clip; overflow-wrap:anywhere; }
+.weekly-recap .rcx-top3 .rc-pos-pts { font-size:15px; font-weight:800; font-variant-numeric:tabular-nums; flex-shrink:0; }
+.weekly-recap .rcx-top3 .rc-pos-bar { height:4px; margin-top:4px; border-radius:2px; background:var(--border); overflow:hidden; }
+.weekly-recap .rcx-top3 .rc-pos-bar span { display:block; height:100%; background:var(--accent); }
+.weekly-recap .rc-act-item { padding:12px 0; border-bottom:1px solid var(--border); }
+.weekly-recap .rc-act-item:last-child { border-bottom:none; }
+/* Activity kinds (badges and lines shared with the injury activity rows) */
+.weekly-recap .rc-act-head { display:flex; align-items:center; gap:8px; margin-bottom:5px; }
+.weekly-recap .rc-act-kind { font-size:11px; font-weight:800; letter-spacing:.06em; text-transform:uppercase; padding:3px 7px; border-radius:var(--radius-sm); flex-shrink:0; }
+.weekly-recap .rc-act-kind--trade { color:var(--accent); background:color-mix(in srgb, var(--accent) 14%, transparent); }
+.weekly-recap .rc-act-kind--waiver { color:var(--win); background:color-mix(in srgb, var(--win) 14%, transparent); }
+.weekly-recap .rc-act-kind--injury { color:var(--loss); background:color-mix(in srgb, var(--loss) 14%, transparent); }
+.weekly-recap .rc-act-ts { font-size:11px; color:var(--muted); font-weight:600; }
+.weekly-recap .rc-act-line { font-size:13px; }
+.weekly-recap .rc-act-team-inline { font-weight:700; }
+.weekly-recap .rc-act-meta { color:var(--muted); font-weight:500; font-size:11px; margin-left:4px; }
+/* Injuries (rail card rows) */
+.weekly-recap .rc-inj-card { display:block; }
+.weekly-recap .rc-inj-row { display:flex; gap:10px; padding:10px 0; min-width:0; border-top:1px solid var(--border); }
+.weekly-recap .rc-inj-row:first-child { border-top:none; padding-top:2px; }
+.weekly-recap .rc-inj-top { display:flex; align-items:center; gap:10px; min-width:0; }
+.weekly-recap .rc-inj-status { font-size:11px; font-weight:800; letter-spacing:.05em; padding:3px 7px; border-radius:var(--radius-sm); color:var(--rc-inj); flex-shrink:0; background:color-mix(in srgb, var(--rc-inj) 14%, transparent); }
+.weekly-recap .rc-inj-main { min-width:0; flex:1; }
+.weekly-recap .rc-inj-name { flex:1; min-width:0; font-size:15px; font-weight:600; white-space:normal; overflow:visible; text-overflow:clip; overflow-wrap:anywhere; }
+.weekly-recap .rc-inj-sub { display:flex; align-items:baseline; gap:6px; min-width:0; margin-top:2px; font-size:11px; color:var(--muted); white-space:normal; overflow:visible; flex-wrap:wrap; }
+.weekly-recap .rc-inj-detail { flex-shrink:0; }
+.weekly-recap .rc-inj-team { min-width:0; font-weight:600; white-space:normal; overflow:visible; text-overflow:clip; overflow-wrap:anywhere; }
+/* Odds rows (shared with the My Team odds line) */
+.weekly-recap .rc-odds-row { display:flex; align-items:center; gap:9px; padding:6px 0; border-bottom:1px solid var(--border); min-width:0; }
+.weekly-recap .rc-odds-row:last-child { border-bottom:none; }
+.weekly-recap .rc-odds-name { flex:1; min-width:0; font-size:13px; font-weight:650; white-space:normal; overflow-wrap:anywhere; }
+.weekly-recap .rc-odds-bar { width:64px; flex-shrink:0; height:5px; border-radius:3px; background:var(--border); overflow:hidden; }
+.weekly-recap .rc-odds-bar span { display:block; height:100%; background:var(--accent); }
+.weekly-recap .rc-odds-pct { font-size:13px; font-weight:800; font-variant-numeric:tabular-nums; white-space:nowrap; min-width:52px; text-align:right; }
+.weekly-recap .rc-odds-meta { color:var(--muted); font-weight:500; font-size:11px; margin-left:4px; }
+/* Rail: story — the AI column's own card flattens into the board card */
+.weekly-recap .rcx-story-card .card { border:none; box-shadow:none; background:transparent; padding:0; margin:0; }
+.weekly-recap .rcx-story-card .card-header { padding:0; margin-bottom:8px; }
+/* Rail: odds */
+.weekly-recap .rcx-odds-row { gap:8px; }
+.weekly-recap .rcx-odds-rank { font-size:12px; font-weight:800; color:var(--muted); width:20px; text-align:right; font-variant-numeric:tabular-nums; flex-shrink:0; }
+.weekly-recap .rcx-odds-status { font-size:10px; font-weight:800; letter-spacing:.06em; text-transform:uppercase; color:var(--loss); border:1px solid var(--loss); padding:1px 6px; border-radius:var(--radius-sm); margin-left:6px; vertical-align:1px; }
+.weekly-recap .rcx-odds-status--locked { color:var(--win); border-color:var(--win); }
+/* Board responsive */
+@media (max-width: 1100px) {
+    .weekly-recap .rcx-scores { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .weekly-recap .rcx-totals--2, .weekly-recap .rcx-totals--3 { grid-column:1 / -1; }
+    .weekly-recap .rcx-glance, .weekly-recap .rcx-tstats { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .weekly-recap .rcx-top3 .rc-pos-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+@media (max-width: 1024px) {
+    .weekly-recap .rcx-vgem-grid { grid-template-columns:minmax(0,1fr); }
+}
+@media (max-width: 640px) {
+    .weekly-recap .rcx-scores { grid-template-columns:minmax(0,1fr); }
+    .weekly-recap .rcx-glance, .weekly-recap .rcx-tstats { grid-template-columns:minmax(0,1fr); }
+    .weekly-recap .rcx-top3 .rc-pos-grid { grid-template-columns:minmax(0,1fr); }
+    /* Phone standings: PA drops out so team names keep a readable
+       column (PF and Status stay); names wrap at word boundaries. */
+    .weekly-recap .rcx-srow { grid-template-columns:22px minmax(0,1fr) 46px 66px auto; gap:6px; }
+    .weekly-recap .rcx-srow .st-pa-num, .weekly-recap .rcx-thead .rcx-th-pa { display:none; }
+    .weekly-recap .rcx-srow .st-name, .weekly-recap .rcx-srow .recap-team-name { overflow-wrap:break-word; word-break:normal; }
+    .weekly-recap .rcx-vmiss-swap { grid-template-columns:minmax(0,1fr) 18px minmax(0,1fr) 52px; gap:6px; }
+    .weekly-recap .rcx-form-row { grid-template-columns:minmax(0,1fr) 38px auto; }
+    .weekly-recap .rcx-hs-row { grid-template-columns:20px minmax(0,1fr) minmax(60px,1fr) 56px; }
+    .weekly-recap .rcx-sec-note { display:none; }
+}
+/* ── Weekly recap — mock parity pass 2 (2026-12-23) ───────────────────
+   Fine-grained values measured off the approved mock's stylesheet
+   (its v16 spacing pass, v13–v17 row templates, v23–v24 hero) against
+   renders of the first-pass board: card padding 18, section heads
+   24/900 over 11px labels, the scoreboard type scale, glance bars at
+   8px, Top 3 tile frames, the rank pair's flex-stretched rows, the
+   swap/gem/form/odds row geometry, phone templates that keep PA and
+   Status, and the bracket's v16 spacing scoped to this page. These
+   rules sit after the first-pass board block and win on order. */
+/* Layout + shared card grammar */
+.weekly-recap .recap-layout { gap:16px; }
+.weekly-recap .rcx-label { font-size:11px; letter-spacing:.13em; }
+.weekly-recap .rcx-sec-head h2 { font-size:24px; font-weight:900; }
+.weekly-recap .rcx-card { padding:18px; }
+.weekly-recap .rcx-card-head h3 { font-size:17px; font-weight:900; }
+.weekly-recap .rcx-rank-card { padding:18px; }
+/* Scoreboard */
+.weekly-recap .rcx-scores { gap:12px; }
+.weekly-recap .rcx-score { padding:16px; }
+.weekly-recap .rcx-score--mine { border-width:2px; border-style:solid; border-color:var(--accent); }
+.weekly-recap .rcx-badge { background:var(--hero-surface); color:#fff; border:none; padding:4px 7px; border-radius:99px; }
+.weekly-recap .rcx-badge--sky { background:#38bdf8; color:#122d4b; border:none; }
+.weekly-recap .rcx-score-name { font-size:15px; }
+.weekly-recap .rcx-score-row--w .rcx-score-name { font-weight:900; }
+.weekly-recap .rcx-score-pts { font-size:21px; font-weight:900; }
+.weekly-recap .rcx-score-row--l .rcx-score-pts { font-size:17px; }
+.weekly-recap .rcx-score-bars { gap:5px; margin:10px 0 8px; }
+.weekly-recap .rcx-score-bars i { height:6px; border-radius:99px; }
+.weekly-recap .rcx-score-bars i.rcx-bar-b { background:var(--surface-2, var(--card-bg)); opacity:1; }
+.weekly-recap .rcx-score-foot small { font-size:12px; }
+.weekly-recap .rcx-mpill { padding:4px 9px; border-radius:99px; }
+.weekly-recap .rcx-mpill--hot { background:color-mix(in srgb, var(--gold) 16%, transparent); color:var(--gold); }
+.weekly-recap .rcx-totals { padding:16px; }
+.weekly-recap .rcx-totals-label { font-size:11px; letter-spacing:.13em; }
+.weekly-recap .rcx-totals-row { font-size:13.5px; padding:6px 0; border-bottom:1px solid rgba(255,255,255,.14); }
+.weekly-recap .rcx-totals-row:last-of-type { border-bottom:none; }
+/* Week at a Glance */
+.weekly-recap .rcx-glance { gap:12px; }
+.weekly-recap .rcx-gcard { padding:18px; display:flex; flex-direction:column; }
+.weekly-recap .rcx-glabel { font-size:11px; letter-spacing:.13em; }
+.weekly-recap .rcx-gbig { font-weight:900; margin:6px 0 4px; line-height:1; }
+.weekly-recap .rcx-gbar { height:8px; border-radius:99px; margin:10px 0 8px; }
+.weekly-recap .rcx-gbar i { border-radius:99px; }
+.weekly-recap .rcx-gwho { margin-top:auto; }
+.weekly-recap .rcx-tstats { gap:12px; margin-top:12px; }
+.weekly-recap .rcx-tstat { padding:10px 12px; }
+.weekly-recap .rcx-tstat span { font-size:12.5px; font-weight:700; letter-spacing:0; text-transform:none; }
+.weekly-recap .rcx-tstat b { font-size:17px; font-weight:900; }
+.weekly-recap .rc-luck { margin-top:12px; }
+/* Top 3 by Position: tile heads + row template */
+.weekly-recap .rcx-top3 .rc-pos-grid { gap:12px; }
+.weekly-recap .rcx-top3 .rc-pos-head { margin-bottom:10px; }
+.weekly-recap .rcx-top3 .pos-badge { height:auto; width:auto; font-size:10px; font-weight:900; padding:3px 7px; border-radius:6px; line-height:1.35; }
+.weekly-recap .rcx-top3 .pos-badge.QB { background:#6d28d9; }
+.weekly-recap .rcx-top3 .pos-badge.RB { background:#15803d; }
+.weekly-recap .rcx-top3 .pos-badge.WR { background:#0284c7; }
+.weekly-recap .rcx-top3 .pos-badge.TE { background:#b45309; }
+.weekly-recap .rcx-top3 .pos-badge.K { background:#475569; }
+.weekly-recap .rcx-top3 .pos-badge.DEF, .weekly-recap .rcx-top3 .pos-badge.DST, .weekly-recap .rcx-top3 .pos-badge.IDP { background:#334155; }
+.weekly-recap .rcx-top3 .pos-badge.FLEX { background:#0f766e; }
+.weekly-recap .rcx-top3 .rc-pos-title { font-size:13px; font-weight:900; color:var(--text); }
+.weekly-recap .rcx-top3 .rc-pos-row { padding:9px 8px; gap:10px; }
+.weekly-recap .rcx-top3 .rc-pos-row:not(.rc-pos-row--first) { border-top:1px solid var(--border); }
+.weekly-recap .rcx-top3 .rc-pos-row--first { background:var(--surface-2, var(--card-bg)); border-radius:8px; margin-bottom:2px; }
+.weekly-recap .rcx-top3 .rc-pos-rank { font-size:12px; text-align:center; }
+.weekly-recap .rcx-top3 .rc-pos-name { font-size:13.5px; font-weight:800; }
+.weekly-recap .rcx-top3 .rc-pos-team { font-size:11.5px; }
+.weekly-recap .rcx-top3 .rc-pos-pts { font-size:17px; font-weight:900; }
+.weekly-recap .rcx-top3 .rc-pos-bar { height:6px; border-radius:99px; margin-top:3px; }
+/* Standings & Power: shared table template, pair rows stretch to fill */
+.weekly-recap .rcx-thead { font-size:11px; letter-spacing:.08em; }
+.weekly-recap .rcx-srow .st-pfbar { height:5px; border-radius:99px; }
+.weekly-recap .rcx-srow .st-pfbar i { border-radius:99px; }
+.weekly-recap .rcx-prow .st-pfbar { height:7px; border-radius:99px; }
+.weekly-recap .rcx-prow .st-pfbar i { border-radius:99px; }
+.weekly-recap .rcx-streak { font-size:9.5px; padding:2px 5px; border-radius:99px; margin-left:3px; }
+.weekly-recap .rc-status { font-size:10px; padding:3px 6px; border-radius:99px; min-width:0; }
+.weekly-recap .rcx-prow .st-movement { display:inline-block; min-width:46px; text-align:center; padding:4px 0; border-radius:99px; background:var(--surface-2, var(--card-bg)); color:var(--muted); font-size:11px; font-weight:900; }
+.weekly-recap .rcx-prow .st-movement.up { background:color-mix(in srgb, var(--win) 15%, transparent); color:var(--win); }
+.weekly-recap .rcx-prow .st-movement.down { background:color-mix(in srgb, var(--loss) 14%, transparent); color:var(--loss); }
+@media (min-width: 641px) {
+    /* Side-by-side pair (and the stacked frozen pair): cards are flex
+       columns and the rows stretch, so both cards end together with
+       no dead space (mock v9/QA1). */
+    .weekly-recap .rcx-rank-card { display:flex; flex-direction:column; }
+    .weekly-recap .recap-rank-grid .rcx-srow,
+    .weekly-recap .recap-rank-grid .rcx-prow { flex:1 1 auto; }
+    .weekly-recap .recap-rank-grid .rcx-thead,
+    .weekly-recap .recap-rank-grid .rcx-card-head,
+    .weekly-recap .recap-rank-grid .pp-cut { flex:none; }
+}
+@media (min-width: 1101px) {
+    .weekly-recap .recap-rank-grid:not(.rcx-rank-stacked) .rcx-srow { grid-template-columns:22px minmax(0,1fr) 38px 56px 48px 68px; gap:7px; padding:8px 2px; font-size:12.5px; }
+    .weekly-recap .recap-rank-grid:not(.rcx-rank-stacked) .rcx-prow { grid-template-columns:22px minmax(0,1fr) 64px 48px; gap:8px; padding:8px 2px; font-size:12.5px; }
+}
+@media (min-width: 641px) and (max-width: 1100px) {
+    /* The mock's intermediate pair template for narrower mains: PA
+       and the Power bar drop out (mock v13 band rule) so the name
+       column never crushes. */
+    .weekly-recap .recap-rank-grid:not(.rcx-rank-stacked) .rcx-srow { grid-template-columns:20px minmax(0,1fr) 34px 56px 54px; gap:6px; padding:8px 2px; font-size:12px; }
+    .weekly-recap .recap-rank-grid:not(.rcx-rank-stacked) .rcx-srow .st-pf-num { font-size:11px; }
+    .weekly-recap .recap-rank-grid:not(.rcx-rank-stacked) .rcx-srow .st-pa-num,
+    .weekly-recap .recap-rank-grid:not(.rcx-rank-stacked) .rcx-thead .rcx-th-pa { display:none; }
+    .weekly-recap .recap-rank-grid:not(.rcx-rank-stacked) .rcx-prow { grid-template-columns:20px minmax(0,1fr) 46px; gap:7px; padding:8px 2px; font-size:12px; }
+    .weekly-recap .recap-rank-grid:not(.rcx-rank-stacked) .rcx-prow .st-pfbar-cell { display:none; }
+    .weekly-recap .recap-rank-grid:not(.rcx-rank-stacked) .rcx-thead.rcx-prow span:nth-child(3) { display:none; }
+    .weekly-recap .recap-rank-grid:not(.rcx-rank-stacked) .rcx-prow .st-movement { min-width:44px; }
+}
+.weekly-recap .rcx-rank-stacked .rcx-srow { grid-template-columns:26px minmax(0,1fr) 44px 64px 56px 78px; padding:9px 4px; font-size:13.5px; }
+.weekly-recap .rcx-rank-stacked .rcx-prow { grid-template-columns:26px minmax(0,1fr) 90px 52px; padding:9px 4px; font-size:13.5px; }
+/* The header rows share the row templates (so columns align) but keep
+   the small caps head type, not the row type. */
+.weekly-recap .recap-rank-grid .rcx-thead.rcx-srow,
+.weekly-recap .recap-rank-grid .rcx-thead.rcx-prow { font-size:11px; }
+/* Bench Gems + Missed Opportunities */
+.weekly-recap .rcx-vgem-grid { gap:2px 20px; }
+.weekly-recap .rcx-vgem { padding:10px 0; }
+.weekly-recap .rcx-vgem-rk { text-align:center; }
+.weekly-recap .rcx-vgem-name { font-size:14px; font-weight:800; }
+.weekly-recap .rcx-vgem-bar { height:7px; border-radius:99px; }
+.weekly-recap .rcx-vgem-bar i { border-radius:99px; }
+.weekly-recap .rcx-vgem-pts { font-size:22px; font-weight:900; }
+.weekly-recap .rcx-vgem-grid .rcx-vgem:first-child .rcx-vgem-pts { color:#0284c7; }
+:root[data-theme="dark"] .weekly-recap .rcx-vgem-grid .rcx-vgem:first-child .rcx-vgem-pts { color:#38bdf8; }
+:root[data-theme="dark"] .weekly-recap .rcx-vgem-grid .rcx-vgem:first-child .rcx-vgem-bar i { background:#38bdf8; }
+.weekly-recap .rcx-vmiss-mgr { font-size:11px; font-weight:900; letter-spacing:.09em; text-transform:uppercase; color:var(--muted); }
+.weekly-recap .rcx-costpill { background:color-mix(in srgb, var(--loss) 16%, transparent); color:var(--loss); padding:3px 7px; border-radius:99px; font-size:9.5px; }
+.weekly-recap .rcx-vmiss-swap { grid-template-columns:minmax(0,1fr) 28px minmax(0,1fr) 74px; gap:12px; }
+.weekly-recap .rcx-chip { padding:9px 11px; }
+.weekly-recap .rcx-chip--started { background:var(--surface-2, var(--card-bg)); }
+.weekly-recap .rcx-chip--benched { background:color-mix(in srgb, var(--accent) 9%, transparent); border-color:color-mix(in srgb, var(--accent) 55%, var(--border)); }
+.weekly-recap .rcx-chip-name { font-weight:800; }
+.weekly-recap .rcx-chip-pts { font-size:19px; font-weight:900; }
+.weekly-recap .rcx-chip--started .rcx-chip-pts { color:var(--loss); }
+.weekly-recap .rcx-chip--benched .rcx-chip-pts { color:var(--accent); }
+.weekly-recap .rcx-swap-arrow { color:var(--accent); font-size:17px; font-weight:900; }
+.weekly-recap .rcx-vmiss-gain { font-size:22px; font-weight:900; }
+/* Last 3 Form: sub-line under the team name, thin 7px bars */
+.weekly-recap .rcx-form-row { grid-template-columns:minmax(0,1fr) auto auto; }
+.weekly-recap .rcx-form-name { font-weight:800; display:flex; flex-direction:column; gap:1px; }
+.weekly-recap .rcx-form-sub { font-size:11.5px; font-weight:400; white-space:normal; }
+.weekly-recap .rcx-form-bars { height:24px; }
+.weekly-recap .rcx-form-bars i { flex:0 0 7px; width:7px; border-radius:3px 3px 0 0; }
+.weekly-recap .rcx-form-bars i.rcx-cold { background:var(--surface-2, var(--card-bg)); opacity:1; }
+.weekly-recap .rcx-form-avg { font-size:16px; font-weight:900; }
+/* Rail: efficiency, activity, injuries, odds, story */
+.weekly-recap .rcx-eff-row { grid-template-columns:22px minmax(0,1.1fr) minmax(56px,1fr) 40px; }
+.weekly-recap .rcx-eff-bar { height:8px; border-radius:99px; }
+.weekly-recap .rcx-eff-bar i { border-radius:99px; }
+.weekly-recap .recap-efficiency .recap-viewer-team { background:var(--surface-2, var(--card-bg)); border-radius:8px; }
+.weekly-recap .rc-act-item { padding:11px 0; }
+.weekly-recap .rcx-trade { border:1px solid var(--border); border-radius:var(--radius); overflow:hidden; padding:0; margin:10px 0; }
+.weekly-recap .rcx-trade-head { background:color-mix(in srgb, var(--gold) 14%, transparent); padding:10px 12px; margin-bottom:0; }
+.weekly-recap .rcx-trade-cols { gap:0; }
+.weekly-recap .rcx-trade-col { padding:12px; }
+.weekly-recap .rcx-trade-col + .rcx-trade-col { border-left:1px solid var(--border); }
+.weekly-recap .rcx-asset { padding:6px 0; border-bottom:1px dashed var(--border); }
+.weekly-recap .rcx-asset:last-child { border-bottom:none; }
+.weekly-recap .rcx-waiver { padding:11px 0; }
+.weekly-recap .rcx-waiver-line { font-size:13.5px; }
+.weekly-recap .rcx-inj-ava { width:38px; height:38px; font-size:12px; }
+.weekly-recap .rc-inj-name { font-weight:700; }
+.weekly-recap .rc-inj-status { font-size:10px; font-weight:900; padding:4px 7px; border-radius:99px; }
+.weekly-recap .rc-odds-bar { width:40px; height:7px; border-radius:99px; }
+.weekly-recap .rc-odds-bar span { border-radius:99px; }
+.weekly-recap .rc-odds-name { font-size:12.5px; font-weight:800; }
+.weekly-recap .rc-odds-pct { font-weight:900; }
+.weekly-recap .rcx-odds-status { border:none; background:color-mix(in srgb, var(--loss) 14%, transparent); padding:3px 8px; border-radius:99px; margin-left:8px; }
+.weekly-recap .rcx-odds-status--locked { border:none; background:color-mix(in srgb, var(--win) 14%, transparent); color:var(--win); }
+.weekly-recap .recap-story > .card.rcx-card { border-left:1px solid var(--border); }
+/* Bracket: the mock's v16 spacing, scoped to the recap page */
+.weekly-recap .pb-wrap { padding:16px 18px 18px; }
+.weekly-recap .pb-match { padding:10px; }
+.weekly-recap .pb-trow { padding:6px 4px; gap:8px; }
+.weekly-recap .pb-col { gap:22px; }
+.weekly-recap .pb-conn { flex:0 0 34px; }
+.weekly-recap .pb-head-sp { flex:0 0 34px; }
+.weekly-recap .pb-places { gap:14px; margin-top:18px; }
+.weekly-recap .pb-place { padding:10px 12px; }
+.weekly-recap .pb-tb { margin-top:24px; padding-top:16px; }
+/* Parity responsive: mock breakpoints for the board grids */
+@media (max-width: 640px) {
+    .weekly-recap .rcx-glance, .weekly-recap .rcx-tstats { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .weekly-recap .rcx-scores { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    /* Phone standings keep PF, PA and Status (mock v15 template):
+       narrower columns, smaller type, no column drops. */
+    /* Mock QA6 phone template: PA and compact Status both stay,
+       the streak pill drops, PF wraps at 10.5px. */
+    .weekly-recap .recap-rank-grid .rcx-srow { grid-template-columns:22px minmax(0,1fr) 38px 62px 54px auto; gap:5px; font-size:12px; padding:8px 0; }
+    .weekly-recap .rcx-srow .st-pa-num { display:block; }
+    .weekly-recap .rcx-thead .rcx-th-pa { display:inline; }
+    .weekly-recap .recap-rank-grid .rcx-streak { display:none; }
+    .weekly-recap .rcx-srow .st-pf-num { font-size:10.5px; white-space:normal; line-height:1.3; }
+    .weekly-recap .rc-status { font-size:9px; padding:3px 5px; min-width:0; }
+    .weekly-recap .recap-rank-grid .rcx-prow { grid-template-columns:22px minmax(0,1fr) 48px; padding:8px 0; font-size:13.5px; }
+    /* Hide the whole bar CELL (and its header span), not just the bar:
+       an empty cell still takes a grid track and pushes Move onto a
+       second row. */
+    .weekly-recap .rcx-prow .st-pfbar-cell { display:none; }
+    .weekly-recap .rcx-thead.rcx-prow span:nth-child(3) { display:none; }
+    .weekly-recap .rcx-hs-row { grid-template-columns:88px minmax(0,1fr) 44px; gap:10px; }
+    .weekly-recap .rcx-form-row { grid-template-columns:minmax(0,1fr) auto auto; }
+}
+@media (max-width: 560px) {
+    /* Missed Opportunities stack like the mock: chips full width,
+       arrow turns down, gain keeps its own padded column. */
+    .weekly-recap .rcx-vmiss-swap { grid-template-columns:minmax(0,1fr) 66px; grid-template-areas:"started gain" "arrow gain" "benched gain"; gap:8px 12px; }
+    .weekly-recap .rcx-chip--started { grid-area:started; }
+    .weekly-recap .rcx-chip--benched { grid-area:benched; }
+    .weekly-recap .rcx-swap-arrow { grid-area:arrow; transform:rotate(90deg); justify-self:center; }
+    .weekly-recap .rcx-vmiss-gain { grid-area:gain; width:66px; padding-left:12px; font-size:19px; justify-self:end; align-self:center; }
+    .weekly-recap .rcx-chip-name { font-size:12.5px; }
+    .weekly-recap .rcx-vgem-pts { font-size:20px; }
+}
+@media (max-width: 560px) {
+    .weekly-recap .rcx-scores { grid-template-columns:minmax(0,1fr); }
+}
+@media (max-width: 380px) {
+    .weekly-recap .rcx-tstats { grid-template-columns:minmax(0,1fr); }
+    .weekly-recap .rcx-top3 .rc-pos-grid { grid-template-columns:minmax(0,1fr); }
+}
+/* Mock grid bands the first pass collapsed at 1100/1024: the glance
+   and team-stat grids stay four-across until 800, the scoreboard
+   stays three-across until 900, Top 3 tiles stay three-across until
+   900 then two until 420, and Bench Gems stay two-across until 700. */
+@media (min-width: 769px) and (max-width: 1100px) {
+    .weekly-recap .rcx-glance, .weekly-recap .rcx-tstats { grid-template-columns:repeat(4,minmax(0,1fr)); }
+}
+@media (min-width: 901px) and (max-width: 1100px) {
+    .weekly-recap .rcx-scores { grid-template-columns:repeat(3,minmax(0,1fr)); }
+    .weekly-recap .rcx-totals--2 { grid-column:span 2; }
+    .weekly-recap .rcx-totals--3 { grid-column:1 / -1; }
+    .weekly-recap .rcx-top3 .rc-pos-grid { grid-template-columns:repeat(3,minmax(0,1fr)); }
+}
+@media (max-width: 1100px) {
+    .weekly-recap .rcx-totals--2 { grid-column:span 1; }
+}
+@media (min-width: 701px) and (max-width: 1024px) {
+    .weekly-recap .rcx-vgem-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+@media (max-width: 700px) {
+    .weekly-recap .rcx-vgem-grid { grid-template-columns:minmax(0,1fr); }
+}
 .weekly-recap .recap-section-heading { display:flex; align-items:baseline; justify-content:space-between; flex-wrap:wrap; gap:8px 16px; margin:0 0 10px; }
 .weekly-recap .recap-section-heading h2 { margin:0; color:var(--text); font-size:18px; font-weight:800; letter-spacing:-.01em; }
 .weekly-recap .recap-section-heading small { color:var(--muted); font-size:11px; font-weight:600; }
@@ -39727,6 +40227,40 @@ button:disabled {
     .weekly-recap .recap-hero-stats { display:grid; grid-template-columns:1fr 1fr; gap:10px 0; }
     .weekly-recap .rc-hstat { padding:0 12px; }
     .weekly-recap .rc-hstat:nth-child(odd) { padding-left:0; border-left:none; }
+}
+/* ── Weekly recap hero — mock parity pass 2 (2026-12-23) ──────────────
+   The mock's hero is a flat bleed band (no border, no glow, square
+   top, 18px bottom corners, no gap below), a hairline under the
+   control row, 32px controls, and the all-teams strip as a tinted
+   panel of 18px rows. Values from the mock's v13/v23/v24 hero rules. */
+.weekly-recap .recap-hero { background:var(--hero-surface); border:none; border-radius:0 0 18px 18px; margin-bottom:0; padding:14px 20px; }
+.weekly-recap .recap-hero-top { border-bottom:1px solid rgba(255,255,255,.16); padding-bottom:10px; margin-bottom:12px; }
+.weekly-recap .recap-hero-title { font-size:16px; font-weight:900; }
+.weekly-recap .recap-hero-select { height:32px; min-height:32px; font-size:12.5px; padding:0 10px; }
+.weekly-recap .recap-hero-share { height:32px; font-size:12.5px; padding:0 12px; }
+.weekly-recap .recap-hero .wrapped-launch { height:32px; min-height:32px; font-size:12.5px; padding:0 11px; border-radius:99px; }
+.weekly-recap .recap-view-toggle { height:32px; box-sizing:border-box; align-items:center; }
+.weekly-recap .recap-hero-eyebrow { margin-top:0; font-size:10.5px; letter-spacing:.11em; }
+.weekly-recap .recap-hero-headline { font-size:clamp(26px,3.4vw,32px); font-weight:900; line-height:1.08; }
+.weekly-recap .recap-hero-copy { line-height:1.4; max-width:820px; }
+.weekly-recap .recap-hero-stats { border-top:1px solid rgba(255,255,255,.14); padding-top:11px; }
+.weekly-recap .rc-hstat-label { font-size:10px; font-weight:800; letter-spacing:.11em; color:#94a3b8; line-height:1.2; }
+.weekly-recap .rc-hstat-value { font-weight:900; line-height:1.25; }
+.weekly-recap .rc-hstat--mine { border-left-color:rgba(56,189,248,.55); }
+.weekly-recap .rcx-hstrip { background:rgba(255,255,255,.07); border:1px solid rgba(255,255,255,.14); border-radius:12px; padding:9px 12px 7px; margin-top:10px; }
+.weekly-recap .rcx-hs-title { color:#38bdf8; }
+.weekly-recap .rcx-hs-row { grid-template-columns:96px minmax(0,1fr) 44px; gap:10px; padding:1.5px 0; font-size:11.5px; }
+.weekly-recap .rcx-hs-name { font-size:11.5px; font-weight:800; }
+.weekly-recap .rcx-hs-bar { height:6px; }
+.weekly-recap .rcx-hs-pts { font-size:11.5px; }
+.weekly-recap .rcx-hs-dim .rcx-hs-name, .weekly-recap .rcx-hs-dim .rcx-hs-name a, .weekly-recap .rcx-hs-dim .rcx-hs-pts { color:#94a3b8; }
+.weekly-recap .rcx-hs-dim .rcx-hs-bar i { background:#475569; }
+.weekly-recap .rcx-hstrip .recap-viewer-team .rcx-hs-name, .weekly-recap .rcx-hstrip .recap-viewer-team .rcx-hs-name a { color:#fff; }
+.weekly-recap .rcx-hstrip .recap-viewer-team .rcx-hs-bar i { background:#fff; }
+@media (max-width: 640px) {
+    .weekly-recap .recap-hero { padding:12px 14px; }
+    .weekly-recap .recap-hero-title { font-size:15px; }
+    .weekly-recap .rcx-hs-row { grid-template-columns:88px minmax(0,1fr) 44px; gap:10px; }
 }
 /* League / My Team toggle (viewer builds only): a segmented control on
    the navy hero, in the control row with the week selector, Weekly
@@ -39833,6 +40367,14 @@ button:disabled {
 .weekly-recap .rc-status--bye { color:var(--pp-bye); background:color-mix(in srgb, var(--pp-bye) 14%, transparent); }
 .weekly-recap .rc-status--in { color:var(--win); background:color-mix(in srgb, var(--win) 14%, transparent); }
 .weekly-recap .rc-status--out { color:var(--text-subtle); background:color-mix(in srgb, var(--text-subtle) 14%, transparent); }
+/* Mock parity pass 2, late overrides: these sit after the Status and
+   rank-grid base rules above so the mock's pill shape and pair gap
+   win the cascade tie. */
+.weekly-recap .rc-status { font-size:10px; padding:3px 6px; border-radius:99px; min-width:0; }
+.weekly-recap .recap-rank-grid { gap:16px; }
+@media (max-width: 640px) {
+    .weekly-recap .rc-status { font-size:9px; padding:3px 5px; }
+}
 .weekly-recap .recap-lineup-card { overflow:hidden; }
 .weekly-recap .recap-lineup-cols { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; }
 .weekly-recap .rlc-section { min-width:0; }
@@ -39873,8 +40415,12 @@ button:disabled {
 .weekly-recap .recap-viewer-decision { display:flex; justify-content:space-between; gap:12px; margin-bottom:10px; padding:12px 15px; border-left:3px solid var(--accent); border-radius:var(--radius-pill); background:var(--surface2); font-size: 13px; }
 .weekly-recap .recap-up-next { margin-bottom:0; }
 
-@media (max-width: 1024px) {
+@media (max-width: 640px) {
+    /* The rank pair stacks at the mock's 640px breakpoint (parity
+       pass 2), not at the board's stack width. */
     .weekly-recap .recap-rank-grid { grid-template-columns:1fr; }
+}
+@media (max-width: 1024px) {
     .weekly-recap .recap-lineup-cols { display:block; }
     .weekly-recap .rlc-section:nth-child(2) { border-top:1px solid var(--border); }
 }

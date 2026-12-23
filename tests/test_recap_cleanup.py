@@ -77,7 +77,9 @@ def test_rank_grid_stretches_and_rows_fill():
 
 def test_award_opponent_and_activity_names_clickable():
     src = _recap_py()
-    assert 'team_link(opp["owner"], opp["rid"])' in src
+    # Glance matchup cards link both sides through team_link.
+    assert 'team_link(blowout["winner"], blowout["w_rid"])' in src
+    assert 'team_link(blowout["loser"], blowout["l_rid"])' in src
     assert 'team_link(str(tm.get("name") or ""), rid)' in src
     assert 'team_link(str(data.get("name") or ""), data.get("rid"))' in src
     assert 'player_span(pname, pl.get("pid"))' in src
