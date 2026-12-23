@@ -7492,6 +7492,17 @@ function showLoginGate(target, opts) {
       var revalidateRes = await revalidateLeague(controller ? controller.signal : undefined);
       if (runId !== doRefresh._run) return;
       if (location.href !== startHref) return;
+      // The server-confirmed freshness ts this pass settles against:
+      // the revalidate response carries the league's cross-worker
+      // cache ts (the same snapshot /api/league-freshness serves).
+      // Settle paths that swap nothing (nothing due, the hook path,
+      // a failed document fetch after the sections landed) credit it
+      // onto the page root via stampFreshTs below, so the next
+      // navigation's gate reads the confirmed ts instead of the
+      // stale stamp the page was served with -- one modal per
+      // staleness episode, not one per page.
+      var revalidateTs = revalidateRes ? parseInt(revalidateRes.cache_ts != null ? revalidateRes.cache_ts : revalidateRes.cacheTs, 10) : NaN;
+      if (!isFinite(revalidateTs)) revalidateTs = 0;
       // Cheap tier first, like doRefresh: a page that registers its own
       // targeted loader (brPageRefresh) already owns a verified
       // in-place load for exactly its data, and the revalidate above
@@ -7513,6 +7524,7 @@ function showLoginGate(target, opts) {
           if (runId !== doRefresh._run) return;
           if (location.href !== startHref) return;
           if (autoHookFreshTs) stampFreshTs(autoHookFreshTs);
+          else if (revalidateTs) stampFreshTs(revalidateTs);
           updateLabels();
           tapOutcome = 'success';
           return;
@@ -7563,12 +7575,16 @@ function showLoginGate(target, opts) {
           } catch (docErr) {
             // The section refresh landed but the document fetch did
             // not prove fresh (stale race / transport): settle with
-            // the cached paint instead of a failure card.
+            // the cached paint instead of a failure card. The probe
+            // ts is still server-confirmed, so credit it -- nothing
+            // swapped, so nothing else advances the page stamp.
             if (runId !== doRefresh._run) return;
             if (location.href !== startHref) return;
+            if (sectionFreshTs) stampFreshTs(sectionFreshTs);
           }
         }
       }
+      if (revalidateTs) stampFreshTs(revalidateTs);
       tapOutcome = 'success';
     } catch (e) {
       // Keep the cached paint; the modal's failure card (settled below)

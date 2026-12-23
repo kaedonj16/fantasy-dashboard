@@ -15,7 +15,13 @@ the generic hero.
 LEG 2 (actions): the Next Steps compute is a full uncached pass
 (5-35s in prod) and the fill loop re-asked per poll, re-paying it.
 _dashboard_actions_html_cached memoizes the rendered section per
-(league, viewer, ctx build) for a short TTL.
+(league, viewer, ctx build) for a short TTL. The Dec 23 follow-up
+(the per-worker 120s memo almost never hit for a real visit) moved
+it to the player-indicators SWR shape: a shared cross-worker
+last-good, stale-while-revalidate on stamp churn, a bust gate so a
+league Refresh is never answered with the pre-refresh queue, and a
+single-flight synchronous compute only for a true first miss; the
+SWR-specific pins live in test_dashboard_actions_cache_swr.py.
 
 LEG 3 (fill loop): the client fill gave up after ~10 tries and froze
 the loading placeholder forever. It now retries on a capped backoff
@@ -131,11 +137,34 @@ def _actions_ctx(viewer, synced="2026-12-22T00:00:00"):
     }
 
 
+def _clear_actions_state(appmod, monkeypatch):
+    """Reset every actions-cache layer and keep the shared store
+    inert (these tests pin the in-process semantics; the cross-worker
+    layer has its own pins in test_dashboard_actions_cache_swr.py)."""
+    from dashboard_services import player_details_store as pds
+
+    appmod._DASH_ACTIONS_CACHE.clear()
+    appmod._DASH_ACTIONS_LAST_GOOD.clear()
+    appmod._DASH_ACTIONS_REBUILD_STATE.clear()
+    monkeypatch.setattr(pds, "get_json", lambda *a, **k: None)
+    monkeypatch.setattr(pds, "set_json", lambda *a, **k: False)
+    # No league Refresh outstanding unless a test says otherwise.
+    monkeypatch.setattr(appmod, "_league_bust_mtime", lambda *a: 0.0)
+
+
+def _sync_kick(appmod, monkeypatch):
+    """Run background recomputes synchronously so SWR sequences are
+    deterministic."""
+    monkeypatch.setattr(
+        appmod, "_actions_kick_background_recompute",
+        lambda bk, c: appmod._actions_background_recompute(bk, c) or True)
+
+
 def test_actions_section_second_fill_is_cache_hit(monkeypatch):
     import app as appmod
     from dashboard_services.pages import dashboard_page as dp
 
-    appmod._DASH_ACTIONS_CACHE.clear()
+    _clear_actions_state(appmod, monkeypatch)
     calls = []
 
     def counting(ctx):
@@ -149,14 +178,15 @@ def test_actions_section_second_fill_is_cache_hit(monkeypatch):
     assert first == "ACTIONS-1"
     assert second is first
     assert calls == [1]
-    appmod._DASH_ACTIONS_CACHE.clear()
+    _clear_actions_state(appmod, monkeypatch)
 
 
 def test_actions_cache_is_per_viewer_and_per_ctx_build(monkeypatch):
     import app as appmod
     from dashboard_services.pages import dashboard_page as dp
 
-    appmod._DASH_ACTIONS_CACHE.clear()
+    _clear_actions_state(appmod, monkeypatch)
+    _sync_kick(appmod, monkeypatch)
     calls = []
 
     def counting(ctx):
@@ -171,10 +201,17 @@ def test_actions_cache_is_per_viewer_and_per_ctx_build(monkeypatch):
     assert appmod._dashboard_actions_html_cached(mine) == "ACTIONS-1"
     # A different viewer never sees my cached queue.
     assert appmod._dashboard_actions_html_cached(other) == "ACTIONS-2"
-    # A league refresh (new ctx build) invalidates immediately.
+    # A routine ctx rebuild (new stamp, no Refresh requested) does
+    # NOT make the fill wait on a fresh compute: the last-good queue
+    # serves stale-while-revalidate and the kicked recompute lands
+    # the new build's queue for the next fill. (A real league
+    # Refresh -- the bust marker -- still forces a synchronous
+    # recompute; see the bust-gate pin in
+    # test_dashboard_actions_cache_swr.py.)
+    assert appmod._dashboard_actions_html_cached(refreshed) == "ACTIONS-1"
     assert appmod._dashboard_actions_html_cached(refreshed) == "ACTIONS-3"
     assert calls == [1, 1, 1]
-    appmod._DASH_ACTIONS_CACHE.clear()
+    _clear_actions_state(appmod, monkeypatch)
 
 
 def test_actions_cache_expires_after_ttl(monkeypatch):
@@ -183,7 +220,8 @@ def test_actions_cache_expires_after_ttl(monkeypatch):
     import app as appmod
     from dashboard_services.pages import dashboard_page as dp
 
-    appmod._DASH_ACTIONS_CACHE.clear()
+    _clear_actions_state(appmod, monkeypatch)
+    _sync_kick(appmod, monkeypatch)
     calls = []
 
     def counting(ctx):
@@ -193,14 +231,18 @@ def test_actions_cache_expires_after_ttl(monkeypatch):
     monkeypatch.setattr(dp, "dashboard_action_queue_html", counting)
     ctx = _actions_ctx({"viewer_roster_id": 2})
     assert appmod._dashboard_actions_html_cached(ctx) == "ACTIONS-1"
-    # Age the stored entry past the TTL: the next fill recomputes.
+    # Age the stored entry past the TTL: the next fill serves the
+    # last-good stale and kicks the recompute (run synchronously
+    # here) instead of paying the compute on the fill thread; the
+    # fill after that serves the recomputed queue.
     key = next(iter(appmod._DASH_ACTIONS_CACHE))
     _ts, payload = appmod._DASH_ACTIONS_CACHE[key]
     appmod._DASH_ACTIONS_CACHE[key] = (
         time.time() - appmod._DASH_ACTIONS_CACHE_TTL - 1, payload)
+    assert appmod._dashboard_actions_html_cached(ctx) == "ACTIONS-1"
     assert appmod._dashboard_actions_html_cached(ctx) == "ACTIONS-2"
     assert calls == [1, 1]
-    appmod._DASH_ACTIONS_CACHE.clear()
+    _clear_actions_state(appmod, monkeypatch)
 
 
 def test_actions_endpoint_serves_through_cache():

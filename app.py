@@ -3909,6 +3909,30 @@ def _league_cache_ts_ms(platform, season, league_id) -> int:
     return 0
 
 
+def _league_page_stamp_ms(platform, season, league_id) -> int:
+    """The ``data-cache-ts`` stamped onto rendered pages.
+
+    The cross-worker freshness truth -- the same snapshot
+    /api/league-freshness serves -- NOT the serving worker's local
+    entry ts. A page stamped from a worker whose entry lagged the
+    last build on a sibling read as stale to the client's
+    auto-revalidate gate no matter how fresh the league actually
+    was, and the stamp never advanced when a pass settled, so the
+    refresh modal re-fired on ordinary page-to-page navigation.
+    Fail-soft to the local ts, the pre-existing behaviour.
+    """
+    if not (platform and season and league_id):
+        return 0
+    try:
+        ts = int((_league_freshness_snapshot(
+            platform, season, league_id) or {}).get("ts_ms") or 0)
+        if ts > 0:
+            return ts
+    except Exception:
+        pass
+    return _league_cache_ts_ms(platform, season, league_id)
+
+
 def _league_freshness_snapshot(platform, season, league_id) -> dict:
     """Cross-worker freshness truth for the /api/league-freshness probe.
 
@@ -4011,6 +4035,17 @@ def _revalidate_league_sections(platform, league_id, season) -> dict:
         ctx = entry.get("ctx")
         result["has_ctx"] = bool(ctx)
         result["cache_ts"] = _league_cache_ts_ms(platform, season, league_id)
+        try:
+            # Cross-worker truth, like the freshness probe: a build
+            # that landed on a sibling worker is still the league's
+            # confirmed freshness, and the client's settled-pass
+            # credit stamps its page from this value.
+            _snap_ts = int((_league_freshness_snapshot(
+                platform, season, league_id) or {}).get("ts_ms") or 0)
+            if _snap_ts > result["cache_ts"]:
+                result["cache_ts"] = _snap_ts
+        except Exception:
+            pass
         try:
             result["sections"] = {
                 str(name): int(float(ts or 0) * 1000)
@@ -9236,7 +9271,7 @@ def render_page(
         recap_banner="" if _soft_nav else banner_html,
         body=wrapped_body,
         bottom_nav=_bottom,
-        cache_ts=_league_cache_ts_ms(platform, season, league_id),
+        cache_ts=_league_page_stamp_ms(platform, season, league_id),
         platform_attr=_html_module.escape(str(platform or ""), quote=True),
         season_attr=_html_module.escape(str(season or ""), quote=True),
         league_id_attr=_html_module.escape(str(league_id or ""), quote=True),
@@ -17403,6 +17438,99 @@ def _next_steps_attention_actions(ctx: dict, viewer_roster_id, *, now_ts=None) -
     return actions[:4]
 
 
+def _next_steps_fragment_moves(ctx: dict, viewer_roster_id) -> list:
+    """Front Office open items for the Next Steps all-set gate, read
+    from the per-league fragment the portfolio actions scan leaves
+    behind (#3926: ``_scan_actions_league`` / ``_get_action_fragment``
+    in routes/user_pages_bp) instead of running a full
+    ``build_front_office_data`` pass inline in a dashboard fill --
+    that build was a large share of the multi-second actions fills
+    (30.8s measured 2026-12-23). The fragment holds the same league's
+    already-computed Front Office board items (lineup issues, the
+    waiver add, injury stash/drop, roster-slot and calendar nudges),
+    mapped into the queue's action shape. No fresh fragment -> no
+    items: the gate falls through to the all-set render exactly as a
+    quiet Front Office did. Fail-soft: any failure reads as no
+    fragment."""
+    try:
+        from routes.user_pages_bp import _get_action_fragment
+    except Exception:
+        return []
+    platform = str(ctx.get("platform") or "sleeper")
+    league_id = str(ctx.get("league_id") or "")
+    season = ctx.get("current_season")
+    if not league_id or not season:
+        return []
+    # The fragment key mirrors _scan_actions_key in user_pages_bp:
+    # ((user_key, NFL season, NFL week), platform, league, season).
+    try:
+        _st = get_nfl_state() or {}
+        season_key = int(_st.get("season") or season)
+        week_key = int(_st.get("week") or ctx.get("current_week") or 0)
+    except Exception:
+        season_key, week_key = season, int(ctx.get("current_week") or 0)
+    user_keys: list = []
+    try:
+        if has_request_context():
+            _acct = session.get("account_id")
+            if _acct not in (None, ""):
+                user_keys.append("acct:" + str(_acct).strip())
+            _uid = session.get("viewer_user_id")
+            if _uid not in (None, ""):
+                user_keys.append("viewer:" + str(_uid))
+    except Exception:
+        pass
+    _viewer_uid = (ctx.get("viewer") or {}).get("viewer_user_id")
+    if _viewer_uid not in (None, ""):
+        _vk = "viewer:" + str(_viewer_uid)
+        if _vk not in user_keys:
+            user_keys.append(_vk)
+    frag = None
+    for _uk in user_keys:
+        try:
+            frag = _get_action_fragment(
+                ((_uk, season_key, week_key), platform, league_id, season))
+        except Exception:
+            frag = None
+        if frag is not None:
+            break
+    if not frag:
+        return []
+    moves = []
+    _seen = set()
+    for _a in frag.get("actions") or []:
+        if not isinstance(_a, dict):
+            continue
+        _title = str(_a.get("title") or "").strip()
+        if not _title or _title in _seen:
+            continue
+        _seen.add(_title)
+        _kind = str(_a.get("kind") or "move")
+        try:
+            _score = float(_a.get("priority") or 50.0)
+        except (TypeError, ValueError):
+            _score = 50.0
+        _move = {
+            "source": "front_office",
+            "kind": _kind,
+            "tag": _kind.replace("_", " ").title(),
+            "action": _title,
+            "why": str(_a.get("detail") or ""),
+            "after": "",
+            "score": _score,
+            "due_now": False,
+            "dismissible": True,
+        }
+        if _a.get("href"):
+            _move["cta_url"] = str(_a["href"])
+            _move["cta_label"] = "View"
+        if _a.get("dismiss_key"):
+            _move["dismiss_key"] = str(_a["dismiss_key"])
+        moves.append(_move)
+    moves.sort(key=lambda m: -(m.get("score") or 0))
+    return moves[:3]
+
+
 def _render_next_steps_queue(
     ctx: dict,
     viewer_roster_id,
@@ -17466,42 +17594,21 @@ def _render_next_steps_queue(
     # the dashboard card rendered "all set for Week 14" while the
     # same league's Front Office brief carried two open items,
     # because this queue's collectors never saw them. When nothing
-    # else collected, consult the Front Office report's moves before
+    # else collected, consult the Front Office's open items before
     # declaring all-set: open items become queue actions, and the
     # all-set card can only render when the Front Office is quiet
-    # too. Fail-soft: any failure leaves the queue exactly as before.
+    # too. The items now come from the per-league fragment the
+    # portfolio actions scan already computed (#3926 machinery, via
+    # _next_steps_fragment_moves) -- the full build_front_office_data
+    # pass this block used to run inline was a large share of the
+    # multi-second actions-section fills, and a dashboard fill must
+    # never pay it. No fragment -> no items. Fail-soft: any failure
+    # leaves the queue exactly as before.
     if not actions:
         try:
-            from dashboard_services.ai.front_office_report import (
-                build_front_office_data as _ns_fo_data)
-            _fo = _ns_fo_data(ctx, viewer_roster_id) or {}
-            _fo_moves = list(_fo.get("top_moves") or [])
-            _fo_board = _fo.get("decision_board") or {}
-            if isinstance(_fo_board, dict):
-                _fo_moves += list(_fo_board.get("moves") or [])
-            _seen_fo = set()
-            for _m in _fo_moves:
-                if not isinstance(_m, dict):
-                    continue
-                _line = str(_m.get("line") or "").strip()
-                if not _line or _line in _seen_fo:
-                    continue
-                _seen_fo.add(_line)
-                actions.append({
-                    "source": "front_office",
-                    "kind": str(_m.get("kind") or "move"),
-                    "tag": str(_m.get("type") or "Front Office"),
-                    "action": _line,
-                    "why": str(_m.get("why") or ""),
-                    "after": str(_m.get("after") or ""),
-                    "score": 50.0,
-                    "due_now": False,
-                    "dismissible": True,
-                })
-                if len(actions) >= 3:
-                    break
+            actions.extend(_next_steps_fragment_moves(ctx, viewer_roster_id))
         except Exception:
-            logger.debug("next-steps FO fallback failed", exc_info=True)
+            logger.debug("next-steps FO fragment read failed", exc_info=True)
     if not actions:
         # Discovery row (2026-12-16): the all-set state used to teach
         # nothing. It now carries ONE discovery row in the queue's own
@@ -20223,39 +20330,260 @@ def _get_league_ctx_from_cache_impl(
 
 _DASH_ACTIONS_CACHE: dict = {}
 _DASH_ACTIONS_CACHE_MAX = 96
-_DASH_ACTIONS_CACHE_TTL = 120.0
+_DASH_ACTIONS_CACHE_TTL = 300.0
+
+# Last-good (stale-while-revalidate) layer for the actions section.
+# The per-process memo above only ever absorbed duplicate fills within
+# one page load: it is per-worker (four workers, four copies), its
+# 120s TTL lapsed before any real revisit, and its key carried the
+# ctx's cache-sync stamp, which changes on every ctx rebuild -- so
+# real dashboard visits almost always paid the full Next Steps compute
+# synchronously on the fill thread (30.8s on a measured prod load,
+# 2026-12-23). The layer below mirrors the player-indicators SWR
+# (#3931): an in-process last-good per (league, viewer), adopted from
+# the shared Redis store (dashboard_services.player_details_store) so
+# a sibling worker's or pre-recycle compute serves this worker too,
+# one background recompute per key, and a single-flight synchronous
+# compute only for a true first-ever miss.
+_DASH_ACTIONS_LAST_GOOD: dict = {}  # base key -> (stamp, ts, html)
+_DASH_ACTIONS_STALE_TTL = 3600.0  # stale-serve bound AND shared-store lifetime
+_DASH_ACTIONS_SHARED_NS = "dact"
+_DASH_ACTIONS_COMPUTE_LOCK = threading.Lock()  # single-flight sync computes
+_DASH_ACTIONS_REBUILD_STATE: dict = {}  # base key -> {"inflight", "last_fail"}
+_DASH_ACTIONS_REBUILD_STATE_LOCK = threading.Lock()
+_DASH_ACTIONS_REBUILD_FAIL_BACKOFF_S = 30.0
 
 
-def _dashboard_actions_html_cached(ctx: dict) -> str:
-    """Rendered dashboard action queue, cached per (league, viewer).
+def _actions_base_key(ctx: dict):
+    """(platform, season, league_id, viewer roster) for the actions
+    section: the identity a rendered queue belongs to. The ctx build
+    stamp is carried separately (exact entries key on it; the
+    last-good layer keys on this alone)."""
+    viewer = ctx.get("viewer") or {}
+    return (
+        ctx.get("platform", "sleeper"), ctx.get("current_season"),
+        str(ctx.get("league_id") or ""),
+        str(viewer.get("viewer_roster_id") or ""),
+    )
 
-    The Next Steps compute behind the actions section is a full
-    uncached pass (measured 5-35s in prod), and the generic body's
-    fill loop re-asks for the section until it lands, so repeat fills
-    and polls re-paid the whole compute every time. The rendered
-    section is memoized per league + viewer roster for a short TTL
-    (the standings-week panel pattern); the key also carries the
-    ctx's cache-sync stamp, so a league refresh (a new ctx build)
-    invalidates it immediately instead of waiting out the TTL.
+
+def _actions_stamp_epoch(stamp):
+    """Epoch seconds for a ctx ``_cache_synced_at`` ISO stamp, or None
+    when the stamp is missing/unparseable."""
+    if not stamp:
+        return None
+    try:
+        return datetime.fromisoformat(str(stamp)).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+def _actions_stale_blocked(ctx: dict, stamp, entry_ts: float) -> bool:
+    """True when a league Refresh was requested after the data vintage
+    a stale entry was computed from, so serving it would resurrect the
+    pre-refresh queue the user just asked to replace.
+
+    The shared bust file is the cross-worker refresh marker (every
+    Refresh path touches it). The entry's vintage is its ctx stamp;
+    when that cannot be parsed, the entry's own compute time is the
+    conservative stand-in (a compute always post-dates its ctx build,
+    so a bust newer than the compute is unambiguously post-vintage,
+    and a bust between the build and the compute still blocks because
+    the compute read the pre-refresh ctx). Fail-soft: an unreadable
+    bust reads as no refresh, the pre-existing behaviour.
     """
+    try:
+        bust = _league_bust_mtime(
+            str(ctx.get("platform") or "sleeper"),
+            int(ctx.get("current_season") or 0),
+            str(ctx.get("league_id") or ""),
+        )
+    except Exception:
+        return False
+    if bust <= 0:
+        return False
+    vintage = _actions_stamp_epoch(stamp)
+    ref = vintage if vintage is not None else float(entry_ts or 0)
+    return bust > ref
+
+
+def _actions_shared_store(base_key, stamp, html, now) -> None:
+    """Publish a fresh actions section to the shared last-good store.
+    Never raises; an oversized payload or a down store just skips the
+    publish (the in-process layers are unaffected)."""
+    try:
+        from dashboard_services import player_details_store as _pds
+        _pds.set_json(_DASH_ACTIONS_SHARED_NS, base_key,
+                      {"stamp": stamp, "html": html},
+                      now, int(_DASH_ACTIONS_STALE_TTL))
+    except Exception:
+        logger.debug("[dashboard-actions] shared store failed",
+                     exc_info=True)
+
+
+def _actions_shared_last_good(base_key):
+    """(stamp, ts, html) from the shared store, or None on any
+    miss/failure. Never raises."""
+    try:
+        from dashboard_services import player_details_store as _pds
+        hit = _pds.get_json(_DASH_ACTIONS_SHARED_NS, base_key,
+                            _DASH_ACTIONS_STALE_TTL)
+        if not hit:
+            return None
+        wrapper = hit.get("payload") or {}
+        html = wrapper.get("html")
+        if not isinstance(html, str):
+            return None
+        return (wrapper.get("stamp"), float(hit.get("ts") or 0), html)
+    except Exception:
+        logger.debug("[dashboard-actions] shared get failed", exc_info=True)
+        return None
+
+
+def _actions_store(base_key, stamp, html) -> None:
+    """Store a fresh actions section in every layer: the exact
+    (stamp-keyed) memo, the last-good store the SWR path serves from,
+    and the shared cross-worker store."""
+    now = time.time()
+    _DASH_ACTIONS_CACHE[base_key + (stamp,)] = (now, html)
+    _prune_ttl_cache(_DASH_ACTIONS_CACHE, _DASH_ACTIONS_CACHE_MAX)
+    _lru_cache_put(_DASH_ACTIONS_LAST_GOOD, base_key,
+                   (stamp, now, html), _DASH_ACTIONS_CACHE_MAX)
+    _actions_shared_store(base_key, stamp, html, now)
+
+
+def _actions_compute(ctx: dict) -> str:
     from dashboard_services.pages.dashboard_page import (
         dashboard_action_queue_html,
     )
 
-    viewer = ctx.get("viewer") or {}
-    key = (
-        ctx.get("platform", "sleeper"), ctx.get("current_season"),
-        str(ctx.get("league_id") or ""),
-        str(viewer.get("viewer_roster_id") or ""),
-        ctx.get("_cache_synced_at"),
-    )
-    hit = _DASH_ACTIONS_CACHE.get(key)
-    if hit is not None and time.time() - hit[0] <= _DASH_ACTIONS_CACHE_TTL:
+    return dashboard_action_queue_html(ctx) or ""
+
+
+def _actions_background_recompute(base_key, ctx: dict) -> None:
+    """Recompute one league+viewer's actions section and swap the
+    fresh HTML in. ``ctx`` is the kick-time snapshot taken by
+    _actions_kick_background_recompute, so the compute renders the
+    kicking request's viewer even if the shared league ctx is
+    re-stamped for another viewer meanwhile. Serialized with
+    synchronous cold computes via the same compute lock, re-checking
+    after acquiring it: if the exact entry for the snapshot's stamp
+    is already fresh, another compute landed while this one waited."""
+    stamp = ctx.get("_cache_synced_at")
+    with _DASH_ACTIONS_COMPUTE_LOCK:
+        hit = _DASH_ACTIONS_CACHE.get(base_key + (stamp,))
+        if hit is not None and time.time() - hit[0] <= _DASH_ACTIONS_CACHE_TTL:
+            return
+        rendered = _actions_compute(ctx)
+        _actions_store(base_key, stamp, rendered)
+
+
+def _actions_kick_background_recompute(base_key, ctx: dict) -> bool:
+    """Start the single background recompute for ``base_key`` if none
+    is running and the last attempt did not just fail. Returns True
+    when kicked. Never raises: a failed kick just means the next fill
+    in the stale window retries."""
+    now = time.time()
+    with _DASH_ACTIONS_REBUILD_STATE_LOCK:
+        if len(_DASH_ACTIONS_REBUILD_STATE) > 512:
+            for _k in [k for k, s in _DASH_ACTIONS_REBUILD_STATE.items()
+                       if not s.get("inflight")]:
+                _DASH_ACTIONS_REBUILD_STATE.pop(_k, None)
+        state = _DASH_ACTIONS_REBUILD_STATE.setdefault(
+            base_key, {"inflight": False, "last_fail": 0.0})
+        if state["inflight"]:
+            return False
+        if now - state["last_fail"] < _DASH_ACTIONS_REBUILD_FAIL_BACKOFF_S:
+            return False
+        state["inflight"] = True
+
+    # Snapshot the ctx (with its viewer stamp) for the background
+    # thread: the cached league ctx is shared and re-stamped per
+    # request, so computing from the live dict could render another
+    # viewer's queue under this key.
+    bg_ctx = dict(ctx)
+    bg_ctx["viewer"] = dict(ctx.get("viewer") or {})
+
+    def _run() -> None:
+        try:
+            _actions_background_recompute(base_key, bg_ctx)
+        except Exception:
+            with _DASH_ACTIONS_REBUILD_STATE_LOCK:
+                _DASH_ACTIONS_REBUILD_STATE[base_key]["last_fail"] = time.time()
+            logger.warning("[dashboard-actions] background recompute failed",
+                           exc_info=True)
+        finally:
+            with _DASH_ACTIONS_REBUILD_STATE_LOCK:
+                _DASH_ACTIONS_REBUILD_STATE[base_key]["inflight"] = False
+
+    try:
+        threading.Thread(
+            target=_run, daemon=True,
+            name=f"actions-recompute-{base_key[0]}-{base_key[2]}",
+        ).start()
+    except Exception:
+        with _DASH_ACTIONS_REBUILD_STATE_LOCK:
+            _DASH_ACTIONS_REBUILD_STATE[base_key]["inflight"] = False
+        logger.debug("[dashboard-actions] background recompute kick failed",
+                     exc_info=True)
+        return False
+    return True
+
+
+def _dashboard_actions_html_cached(ctx: dict) -> str:
+    """Rendered dashboard action queue for (league, viewer), SWR-cached.
+
+    Fresh path: an exact entry for the ctx's current build stamp
+    inside the TTL, in-process or computed by any worker (the shared
+    store adoption below covers the cross-worker case). Stale path:
+    the stamp moved (a routine ctx rebuild) or the TTL lapsed and a
+    last-good exists inside the stale bound -- serve it immediately
+    and kick ONE background recompute, unless a league Refresh was
+    requested after the last-good's vintage (the bust gate: a refresh
+    must never be answered with the pre-refresh queue). Cold path: no
+    last-good anywhere -- compute synchronously, single-flight, with
+    a post-lock re-check so concurrent fills collapse to one compute.
+    """
+    base_key = _actions_base_key(ctx)
+    stamp = ctx.get("_cache_synced_at")
+    now = time.time()
+    hit = _DASH_ACTIONS_CACHE.get(base_key + (stamp,))
+    if hit is not None and now - hit[0] <= _DASH_ACTIONS_CACHE_TTL:
         return hit[1]
-    rendered = dashboard_action_queue_html(ctx) or ""
-    _DASH_ACTIONS_CACHE[key] = (time.time(), rendered)
-    _prune_ttl_cache(_DASH_ACTIONS_CACHE, _DASH_ACTIONS_CACHE_MAX)
-    return rendered
+    last_good = _DASH_ACTIONS_LAST_GOOD.get(base_key)
+    if last_good is None:
+        # Cross-worker last-good: a sibling worker (or this worker
+        # before a recycle) may already hold a queue for this league +
+        # viewer in the shared store. Adopt it and take the same stale
+        # path instead of paying the synchronous compute here.
+        last_good = _actions_shared_last_good(base_key)
+        if last_good is not None:
+            _lru_cache_put(_DASH_ACTIONS_LAST_GOOD, base_key, last_good,
+                           _DASH_ACTIONS_CACHE_MAX)
+    if last_good is not None:
+        lg_stamp, lg_ts, lg_html = last_good
+        if (now - lg_ts <= _DASH_ACTIONS_STALE_TTL
+                and not _actions_stale_blocked(ctx, lg_stamp, lg_ts)):
+            _actions_kick_background_recompute(base_key, ctx)
+            return lg_html
+    # Cold start (or a refresh-blocked stale): compute synchronously,
+    # single-flight.
+    with _DASH_ACTIONS_COMPUTE_LOCK:
+        # Re-check after acquiring the lock -- a sync compute or a
+        # background recompute may have landed while this call waited.
+        now = time.time()
+        hit = _DASH_ACTIONS_CACHE.get(base_key + (stamp,))
+        if hit is not None and now - hit[0] <= _DASH_ACTIONS_CACHE_TTL:
+            return hit[1]
+        last_good = _DASH_ACTIONS_LAST_GOOD.get(base_key)
+        if last_good is not None:
+            lg_stamp, lg_ts, lg_html = last_good
+            if (now - lg_ts <= _DASH_ACTIONS_STALE_TTL
+                    and not _actions_stale_blocked(ctx, lg_stamp, lg_ts)):
+                return lg_html
+        rendered = _actions_compute(ctx)
+        _actions_store(base_key, ctx.get("_cache_synced_at"), rendered)
+        return rendered
 
 
 @app.route("/api/dashboard-section")

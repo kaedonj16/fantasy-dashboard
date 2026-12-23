@@ -456,7 +456,13 @@ def test_hard_reload_records_expected_authoritative_timestamp():
 
 
 def test_render_uses_league_cache_timestamp():
-    assert "cache_ts=_league_cache_ts_ms(platform, season, league_id)" in APP_PY
+    # Pages stamp from the cross-worker freshness snapshot (the same
+    # source /api/league-freshness serves), not the serving worker's
+    # local entry ts -- a lagging worker's stamp read as stale to the
+    # auto-revalidate gate forever and re-fired the refresh modal on
+    # ordinary navigation.
+    assert "cache_ts=_league_page_stamp_ms(platform, season, league_id)" in APP_PY
+    assert "def _league_page_stamp_ms" in APP_PY
     assert "def _league_cache_ts_ms" in APP_PY
     assert "def _league_ctx_cache_valid" in APP_PY
     assert "def _touch_league_bust" in APP_PY

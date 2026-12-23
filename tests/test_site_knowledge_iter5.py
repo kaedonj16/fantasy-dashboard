@@ -571,10 +571,20 @@ def _import_app():
     return importlib.import_module("app")
 
 
-def test_next_steps_all_set_blocked_by_front_office_items(monkeypatch):
-    appmod = _import_app()
+def _all_set_ctx():
+    return {
+        "platform": "sleeper", "season": 2026, "current_season": 2026,
+        "league_id": "Lsk5", "current_week": 14,
+        "viewer": {"viewer_roster_id": "1", "viewer_user_id": "u5"},
+        "matchups_by_week": {}, "roster_map": {}, "rosters": [],
+        "players_index": {}, "players_map": {},
+    }
+
+
+def _silence_queue_collectors(appmod, monkeypatch):
     for name in ("_next_steps_lineup_actions", "_next_steps_waiver_actions",
                  "_next_steps_trade_actions", "_next_steps_roster_actions",
+                 "_next_steps_playoff_checklist_actions",
                  "_next_steps_bench_check_actions",
                  "_next_steps_attention_actions"):
         monkeypatch.setattr(appmod, name, lambda *a, **k: [])
@@ -582,40 +592,55 @@ def test_next_steps_all_set_blocked_by_front_office_items(monkeypatch):
                         lambda *a, **k: "")
     import dashboard_services.gm_brief as gb
     monkeypatch.setattr(gb, "build_gm_brief", lambda *a, **k: None)
-    import dashboard_services.ai.front_office_report as fo
-    monkeypatch.setattr(fo, "build_front_office_data", lambda *a, **k: {
-        "top_moves": [{
-            "kind": "waiver", "type": "Waiver",
-            "line": "Add Spencer Rattler, drop Drew Lock",
-            "why": "Insurance at QB.", "after": "",
+    monkeypatch.setattr(appmod, "get_nfl_state",
+                        lambda: {"season": 2026, "week": 14})
+
+
+def test_next_steps_all_set_blocked_by_front_office_items(monkeypatch):
+    # The gate's Front Office items now come from the per-league
+    # fragment the portfolio actions scan leaves behind (#3926
+    # machinery), NOT from a build_front_office_data pass inline in
+    # the queue -- that build was a large share of the multi-second
+    # actions-section fills (Dec 23 fix). Seed the fragment the scan
+    # would have left for this viewer + league.
+    import time
+
+    import routes.user_pages_bp as bp
+
+    appmod = _import_app()
+    _silence_queue_collectors(appmod, monkeypatch)
+    key = (("viewer:u5", 2026, 14), "sleeper", "Lsk5", 2026)
+    bp._ACTIONS_FRAGMENTS[key] = (time.time(), {
+        "actions": [{
+            "kind": "waiver",
+            "title": "Add Spencer Rattler, drop Drew Lock",
+            "detail": "Insurance at QB.",
+            "href": "/sleeper/2026/Lsk5/waivers",
+            "priority": 39.0,
         }],
-        "decision_board": {},
+        "board_meta": None,
     })
-    with appmod.app.test_request_context("/"):
-        html_out = appmod._render_next_steps_queue(
-            {}, 1, [], season=2026, current_week=14, last_final_week=13)
+    try:
+        with appmod.app.test_request_context("/sleeper/2026/Lsk5/dashboard"):
+            html_out = appmod._render_next_steps_queue(
+                _all_set_ctx(), 1, [], season=2026, current_week=14,
+                last_final_week=13)
+    finally:
+        bp._ACTIONS_FRAGMENTS.pop(key, None)
     assert "You are all set" not in html_out
     assert "Add Spencer Rattler, drop Drew Lock" in html_out
 
 
 def test_next_steps_all_set_when_front_office_is_quiet(monkeypatch):
+    # No fragment for this league: the Front Office is quiet as far
+    # as the gate can know without building it, and the all-set card
+    # renders (the queue never builds the FO report inline).
     appmod = _import_app()
-    for name in ("_next_steps_lineup_actions", "_next_steps_waiver_actions",
-                 "_next_steps_trade_actions", "_next_steps_roster_actions",
-                 "_next_steps_bench_check_actions",
-                 "_next_steps_attention_actions"):
-        monkeypatch.setattr(appmod, name, lambda *a, **k: [])
-    monkeypatch.setattr(appmod, "_next_steps_bench_check_note",
-                        lambda *a, **k: "")
-    import dashboard_services.gm_brief as gb
-    monkeypatch.setattr(gb, "build_gm_brief", lambda *a, **k: None)
-    import dashboard_services.ai.front_office_report as fo
-    monkeypatch.setattr(fo, "build_front_office_data",
-                        lambda *a, **k: {"top_moves": [],
-                                         "decision_board": {}})
-    with appmod.app.test_request_context("/"):
+    _silence_queue_collectors(appmod, monkeypatch)
+    with appmod.app.test_request_context("/sleeper/2026/Lsk5/dashboard"):
         html_out = appmod._render_next_steps_queue(
-            {}, 1, [], season=2026, current_week=14, last_final_week=13)
+            _all_set_ctx(), 1, [], season=2026, current_week=14,
+            last_final_week=13)
     assert "You are all set for Week 14." in html_out
 
 
