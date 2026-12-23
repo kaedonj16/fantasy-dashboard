@@ -332,6 +332,52 @@ def viewer_roster_ids(draft_row: dict, sess=None) -> set:
     return {str(rid) for rid, owner in owners.items() if str(owner) in mine}
 
 
+def _list_summaries(conn, rows, players_map) -> dict:
+    """draft_id -> the summary the list card must serve for that row:
+    the persisted summary when it is current, else the board's
+    rebuild-on-read result (``_refreshed_summary``, with its
+    fallback-if-rebuild-loses-verdicts guard).
+
+    Before this, the list served persisted summaries verbatim, so a
+    card could show grades the board one click away had already
+    disowned (stale pre-v3 model, or a startup graded on the season in
+    progress). The refresh is bounded per page: at most one batched
+    picks query for the page's stale rows, plus the per-draft PPG
+    query ``_refreshed_summary`` already makes on the board path, and
+    only for rows whose summary predates GRADE_SUMMARY_VERSION."""
+    from utils.draft_db_grades import GRADE_SUMMARY_VERSION
+    summaries: dict = {}
+    stale: list = []
+    for r in rows:
+        summary = _as_json(r.get("grade_summary"))
+        summaries[r["draft_id"]] = summary
+        if summary and summary.get("version") != GRADE_SUMMARY_VERSION:
+            stale.append(r)
+    if not stale:
+        return summaries
+    stale_ids = [r["draft_id"] for r in stale]
+    picks_by_draft: dict = {}
+    try:
+        pick_rows = conn.execute(
+            "SELECT draft_id, player_id, pick_no, round, roster_id "
+            "FROM draft_adp_picks WHERE draft_id = ANY(%s) "
+            "ORDER BY pick_no",
+            (stale_ids,),
+        ).fetchall()
+    except Exception:
+        logger.debug("[draft-db] list picks fetch failed", exc_info=True)
+        pick_rows = []
+    for p in pick_rows or []:
+        picks_by_draft.setdefault(str(p.get("draft_id")), []).append(p)
+    for r in stale:
+        refreshed = _refreshed_summary(
+            dict(r), picks_by_draft.get(str(r["draft_id"]), []),
+            summaries[r["draft_id"]], players_map)
+        if refreshed is not None:
+            summaries[r["draft_id"]] = refreshed
+    return summaries
+
+
 # ── List API ────────────────────────────────────────────────────────────────
 
 _SORT_SQL = {
@@ -373,7 +419,7 @@ def api_draft_database():
                 SELECT d.draft_id, d.league_id, d.league_name, d.season,
                        d.draft_type, d.league_format, d.scoring_type,
                        d.is_superflex, d.num_teams, d.rounds, d.total_picks,
-                       d.draft_started_at, d.grade_summary
+                       d.draft_started_at, d.grade_summary, d.roster_names
                 FROM draft_adp_drafts d
                 WHERE {where}
                 ORDER BY {_SORT_SQL[f['sort']]}
@@ -381,13 +427,14 @@ def api_draft_database():
                 """,
                 params + [f["limit"] + 1, f["page"] * f["limit"]],
             ).fetchall()
-        has_more = len(rows) > f["limit"]
-        rows = rows[: f["limit"]]
+            has_more = len(rows) > f["limit"]
+            rows = rows[: f["limit"]]
+            summaries = _list_summaries(conn, rows, players_map)
 
         from utils.draft_db_grades import headline_superlatives
         out = []
         for r in rows:
-            summary = _as_json(r.get("grade_summary"))
+            summary = summaries.get(r["draft_id"])
             head = headline_superlatives(summary)
             started = r.get("draft_started_at")
             out.append({

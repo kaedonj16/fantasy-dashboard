@@ -1097,3 +1097,155 @@ def test_page_board_cells_use_hybrid_template():
     assert "background-attachment: local, local, scroll, scroll" in src
     assert ".ddb-board-hint" in src
     assert "Scroll sideways for all" in ddb._PAGE_JS
+
+
+# ── List cards serve the same grades as the board (Batch 1A) ─────────────
+
+class _ListPpgConn(_PpgConn):
+    """_PpgConn plus draft_id stamping on the list's batched picks
+    query (prod rows carry draft_id; the shared fake picks do not)."""
+
+    def execute(self, query, params=()):
+        q = " ".join(query.split())
+        if "FROM draft_adp_picks" in q and "ANY(%s)" in q:
+            self.queries.append((query, list(params or ())))
+            ids = [str(x) for x in (params[0] or [])]
+            return _Cursor([{**p, "draft_id": ids[0]} for p in self.picks
+                            if ids])
+        return super().execute(query, params)
+
+
+def _wr_players_map(monkeypatch):
+    monkeypatch.setattr(ddb, "_players_map", lambda: {
+        "w%d" % i: {"name": "Wide %d" % i, "pos": "WR", "team": "KC"}
+        for i in range(1, 9)})
+
+
+def _board_cells(client, draft_id="d1"):
+    data = client.get(f"/api/draft-database/{draft_id}/board").get_json()
+    return {c["player_id"]: c for row in data["rounds"]
+            for c in row["cells"] if c}
+
+
+def test_list_card_matches_board_for_stale_redraft_summary(monkeypatch):
+    # Gate: card grade == board grade for a pre-v3 summary. The stale
+    # v1 summary has no performance superlatives at all, so a card
+    # serving it verbatim could never name the performance steal the
+    # board shows; after the list refresh both surfaces agree.
+    picks, pos, ppg = _eight_wr_fixture()
+    stale = _stale_summary(picks, ppg)
+    board_picks = [
+        {"player_id": p["player_id"], "pick_no": p["pick_no"],
+         "round": p["round"], "pick_in_round": 1,
+         "roster_id": p["roster_id"]}
+        for p in picks
+    ]
+    conn = _ListPpgConn(
+        [_draft(grade_summary=stale, draft_type="redraft",
+                league_format="redraft", is_superflex=False)],
+        picks=board_picks,
+        ppg_rows=[{"player_id": pid, "ppg": v} for pid, v in ppg.items()])
+    client = _app(monkeypatch, conn)
+    _wr_players_map(monkeypatch)
+    card = client.get("/api/draft-database").get_json()["drafts"][0]
+    assert card["superlative_family"] == "performance"
+    assert card["biggest_steal"]["player_id"] == "w6"
+    cells = _board_cells(client)
+    assert card["biggest_steal"]["grade"] == cells["w6"]["grade"]
+    assert card["biggest_steal"]["verdict"] == cells["w6"]["verdict"] == "Steal"
+    assert card["biggest_bust"]["grade"] == \
+        cells[card["biggest_bust"]["player_id"]]["grade"]
+
+
+def test_list_card_matches_board_for_december_startup_stale(monkeypatch):
+    # A December startup persisted at v2, when the performance family
+    # was (wrongly) applied to startups: per-pick letters are the
+    # performance letters and the headline family is performance.
+    # The list refresh runs the same _refreshed_summary path as the
+    # board, fallback guard included, so card and board cannot
+    # diverge on this draft either.
+    from datetime import datetime
+    picks, pos, ppg = _eight_wr_fixture()
+    diffs = {"w1": -20.0, "w2": -5.0, "w3": 0.0, "w4": 3.0,
+             "w5": 6.0, "w6": 30.0, "w7": 10.0, "w8": 12.0}
+    adp_map = {p["player_id"]: p["pick_no"] - diffs[p["player_id"]]
+               for p in picks}
+    perf = build_grade_summary(picks, adp_map, pos, is_superflex=False,
+                               num_teams=10, draft_type="redraft",
+                               ppg_by_player=ppg)
+    v2 = build_grade_summary(picks, adp_map, pos, is_superflex=False,
+                             num_teams=10, draft_type="startup")
+    v2["version"] = 2
+    v2["performance"] = perf["performance"]
+    v2["per_pick"] = perf["per_pick"]
+    board_picks = [
+        {"player_id": p["player_id"], "pick_no": p["pick_no"],
+         "round": p["round"], "pick_in_round": 1,
+         "roster_id": p["roster_id"]}
+        for p in picks
+    ]
+    conn = _ListPpgConn(
+        [_draft(grade_summary=v2, draft_type="startup",
+                league_format="dynasty", is_superflex=False,
+                season=2025, draft_started_at=datetime(2025, 12, 8))],
+        picks=board_picks,
+        ppg_rows=[{"player_id": pid, "ppg": v} for pid, v in ppg.items()])
+    client = _app(monkeypatch, conn)
+    _wr_players_map(monkeypatch)
+    card = client.get("/api/draft-database").get_json()["drafts"][0]
+    cells = _board_cells(client)
+    for key in ("biggest_steal", "biggest_bust"):
+        entry = card[key]
+        assert entry is not None
+        assert entry["grade"] == cells[entry["player_id"]]["grade"]
+    assert card["best_draft"]["grade"] is not None
+
+
+def test_list_current_summary_served_verbatim_no_refresh_queries(monkeypatch):
+    # A current (v3) summary must not trigger any refresh work: no
+    # batched picks query, no PPG query -- list latency stays flat.
+    picks, pos, ppg = _eight_wr_fixture()
+    current = build_grade_summary(
+        picks, {p["player_id"]: float(p["pick_no"]) for p in picks}, pos,
+        is_superflex=False, num_teams=10, draft_type="redraft",
+        ppg_by_player=ppg)
+    assert current["version"] == GRADE_SUMMARY_VERSION
+    conn = _ListPpgConn([_draft(grade_summary=current, draft_type="redraft",
+                                league_format="redraft", is_superflex=False)],
+                        picks=[], ppg_rows=[])
+    client = _app(monkeypatch, conn)
+    _wr_players_map(monkeypatch)
+    card = client.get("/api/draft-database").get_json()["drafts"][0]
+    assert card["superlative_family"] == "performance"
+    assert not any("ANY(%s)" in " ".join(q.split()) and "draft_adp_picks" in q
+                   for q, _ in conn.queries)
+    assert not any("player_weekly_metrics" in q for q, _ in conn.queries)
+
+
+def test_list_refresh_is_one_batched_picks_query_per_page(monkeypatch):
+    # Bounded per page: two stale drafts on one page cost ONE batched
+    # picks query, not one per card.
+    picks, pos, ppg = _eight_wr_fixture()
+    stale = _stale_summary(picks, ppg)
+    board_picks = [
+        {"player_id": p["player_id"], "pick_no": p["pick_no"],
+         "round": p["round"], "pick_in_round": 1,
+         "roster_id": p["roster_id"]}
+        for p in picks
+    ]
+    drafts = [
+        _draft(draft_id="d1", grade_summary=stale, draft_type="redraft",
+               league_format="redraft", is_superflex=False),
+        _draft(draft_id="d2", league_id="L2", grade_summary=dict(stale),
+               draft_type="redraft", league_format="redraft",
+               is_superflex=False),
+    ]
+    conn = _ListPpgConn(
+        drafts, picks=board_picks,
+        ppg_rows=[{"player_id": pid, "ppg": v} for pid, v in ppg.items()])
+    client = _app(monkeypatch, conn)
+    _wr_players_map(monkeypatch)
+    client.get("/api/draft-database")
+    batched = [q for q, _ in conn.queries
+               if "draft_adp_picks" in q and "ANY(%s)" in " ".join(q.split())]
+    assert len(batched) == 1
