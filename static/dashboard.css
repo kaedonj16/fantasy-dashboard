@@ -3846,34 +3846,38 @@ svg.settings-opening-icon {
 }
 
 .os-do-next-draft-links {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
 }
 
+/* Draft prep actions are primary buttons (the recap-generate-btn
+   pattern), two equal side-by-side columns at every width -- the
+   prep pair is chosen by league type server-side, never stacked. */
 .os-do-next-draft-link {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    padding: 8px 12px;
-    border: 1px solid var(--border);
+    justify-content: center;
+    gap: 8px;
+    padding: 10px 20px;
+    border: none;
     border-radius: var(--radius);
-    background: var(--surface2);
-    color: var(--text);
+    background: var(--accent);
+    color: var(--on-accent);
     font-size: 13px;
-    font-weight: 700;
+    font-weight: 600;
     text-decoration: none;
-    transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s var(--ease-out);
+    box-shadow: 0 2px 8px rgba(59, 130, 246, 0.25);
+    transition: transform 0.2s var(--ease-out), box-shadow 0.2s ease;
 }
 
 .os-do-next-draft-link:hover {
-    background: var(--card);
-    border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+    box-shadow: 0 4px 12px rgba(59, 130, 246, 0.35);
     transform: translateY(-1px);
 }
 
 .os-do-next-draft-arrow {
-    color: var(--accent);
+    color: inherit;
     font-size: 13px;
     line-height: 1;
 }
@@ -12160,6 +12164,199 @@ select:focus {
     justify-content: center;
     align-items: flex-start;
     gap: 16px;
+}
+
+/* Viewer-first offseason hero: the team identity block sits on top,
+   left-aligned, with the four stat columns in a row below it (the
+   .os-hero-stats grid). Badges reuse the in-season hero strip's
+   .os-grade-badge / .os-archetype-tag treatments. */
+.os-hero-id {
+    justify-content: flex-start;
+}
+
+/* The global h1::after sky bar belongs to standalone page titles;
+   inside the viewer hero identity row it would stretch the name
+   block and push the grade/window badges away from the name. */
+.os-hero-id .os-hero-title::after {
+    display: none;
+}
+
+.os-hero-id-main {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    min-width: 0;
+}
+
+.os-hero-id-badges {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+
+/* Offseason Calendar timeline: a proportional track from Jan 1 to
+   Week 1 kickoff, capped at 680px in the main column. Nodes are
+   positioned by true date; labels share one format under each node. */
+.os-tl-card {
+    max-width: 680px;
+}
+
+.os-tl {
+    padding: 26px 8px 44px;
+}
+
+.os-tl-track {
+    position: relative;
+    height: 2px;
+    background: var(--border);
+    border-radius: 2px;
+}
+
+.os-tl-fill {
+    position: absolute;
+    left: 0;
+    top: 0;
+    height: 2px;
+    background: var(--accent);
+    border-radius: 2px;
+}
+
+.os-tl-today {
+    position: absolute;
+    top: 50%;
+    transform: translate(-50%, -50%);
+}
+
+.os-tl-today-dot {
+    display: block;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--accent);
+}
+
+.os-tl-today-label {
+    position: absolute;
+    top: -24px;
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    white-space: nowrap;
+}
+
+.os-tl-today-label.is-first {
+    left: 0;
+    transform: none;
+}
+
+.os-tl-node {
+    position: absolute;
+    top: 50%;
+    transform: translate(-50%, -50%);
+}
+
+.os-tl-dot {
+    display: block;
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    background: var(--card);
+    border: 2px solid var(--accent);
+    box-sizing: border-box;
+}
+
+.os-tl-node.is-final .os-tl-dot {
+    background: var(--accent);
+}
+
+.os-tl-node.is-unset .os-tl-dot {
+    border-style: dashed;
+    border-color: var(--text-muted);
+}
+
+.os-tl-node.is-past .os-tl-dot {
+    background: var(--accent);
+}
+
+.os-tl-label {
+    position: absolute;
+    top: 16px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 118px;
+    text-align: center;
+}
+
+.os-tl-label.is-first {
+    left: 0;
+    transform: none;
+    text-align: left;
+}
+
+.os-tl-label.is-last {
+    left: auto;
+    right: 0;
+    transform: none;
+    text-align: right;
+}
+
+/* Two dated events can sit days apart (a rookie draft right after
+   the NFL Draft): the later label drops to a second row instead of
+   colliding with its neighbour. */
+.os-tl-label.is-low {
+    top: 48px;
+}
+
+.os-tl-card.has-low .os-tl {
+    padding-bottom: 78px;
+}
+
+.os-tl-name {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--text);
+    white-space: nowrap;
+}
+
+.os-tl-sub {
+    margin-top: 2px;
+    font-size: 11px;
+    color: var(--text-muted);
+    white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+    .os-tl {
+        padding-bottom: 48px;
+    }
+
+    .os-tl-label {
+        width: 84px;
+    }
+
+    .os-tl-name {
+        font-size: 11px;
+        white-space: normal;
+    }
+
+    .os-tl-sub {
+        font-size: 10px;
+        white-space: normal;
+    }
+
+    /* Phone labels wrap to two lines, so the low row sits lower. */
+    .os-tl-label.is-low {
+        top: 64px;
+    }
+
+    .os-tl-card.has-low .os-tl {
+        padding-bottom: 96px;
+    }
 }
 
 .os-section-head {
@@ -63171,6 +63368,197 @@ body.td-lock .br-asst-bubble {
   color: var(--text-muted, #64748b);
   font-size: 13px;
   flex-shrink: 0;
+}
+/* Offseason rail cards (Roster Shape / Draft Capital / Value Trend):
+   the cc-st navy band family with osr- body rows. */
+.osr-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.osr-shape-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.osr-shape-top {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.osr-pos {
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: var(--text);
+  width: 26px;
+  flex-shrink: 0;
+}
+.osr-shape-val {
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+.osr-shape-rank {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted, #64748b);
+  flex-shrink: 0;
+}
+.osr-bar {
+  position: relative;
+  height: 8px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-alt, #f1f5f9);
+}
+.osr-bar-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: 8px;
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+}
+.osr-bar-median {
+  position: absolute;
+  top: -2px;
+  width: 2px;
+  height: 12px;
+  background: #38bdf8;
+  border-radius: 1px;
+  transform: translateX(-1px);
+}
+.osr-shape-read {
+  font-size: 12px;
+  font-weight: 600;
+  color: #dc2626;
+}
+.osr-legend {
+  font-size: 11px;
+  color: var(--text-muted, #64748b);
+}
+.osr-pick-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+.osr-pick-label {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+}
+.osr-pick-val {
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+.osr-pick-note {
+  font-size: 12px;
+  color: var(--text-muted, #64748b);
+  margin-top: -8px;
+}
+.osr-pick-total {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  border-top: 1px solid var(--border, #e8eef4);
+  padding-top: 10px;
+  font-size: 13px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+.osr-trend-top {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.osr-trend-val {
+  font-size: 20px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+.osr-delta {
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.osr-delta.up {
+  color: #16a34a;
+}
+.osr-delta.dn {
+  color: #dc2626;
+}
+.osr-trend-span {
+  font-size: 12px;
+  color: var(--text-muted, #64748b);
+}
+.osr-spark {
+  width: 100%;
+  height: 56px;
+  display: block;
+}
+.osr-movers-head {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-muted, #64748b);
+}
+.osr-mover-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 6px;
+}
+.osr-mover-team {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Trade Matches (main column): one shared row template. */
+.osm-row {
+  padding: 10px 0;
+  border-top: 1px solid var(--border, #e8eef4);
+}
+.osm-row:first-of-type {
+  border-top: none;
+  padding-top: 0;
+}
+.osm-team {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.osm-window-pill {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  padding: 3px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft, rgba(18, 45, 75, 0.08));
+  color: var(--accent);
+}
+.osm-line {
+  margin-top: 3px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-muted, #64748b);
 }
 /* Awards character card: dark gradient header, large 24px values. */
 .cc-aw-card {
