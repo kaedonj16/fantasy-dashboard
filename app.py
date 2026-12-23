@@ -20221,6 +20221,43 @@ def _get_league_ctx_from_cache_impl(
 # /api/trade-count extracted to routes/misc_api_bp.py
 
 
+_DASH_ACTIONS_CACHE: dict = {}
+_DASH_ACTIONS_CACHE_MAX = 96
+_DASH_ACTIONS_CACHE_TTL = 120.0
+
+
+def _dashboard_actions_html_cached(ctx: dict) -> str:
+    """Rendered dashboard action queue, cached per (league, viewer).
+
+    The Next Steps compute behind the actions section is a full
+    uncached pass (measured 5-35s in prod), and the generic body's
+    fill loop re-asks for the section until it lands, so repeat fills
+    and polls re-paid the whole compute every time. The rendered
+    section is memoized per league + viewer roster for a short TTL
+    (the standings-week panel pattern); the key also carries the
+    ctx's cache-sync stamp, so a league refresh (a new ctx build)
+    invalidates it immediately instead of waiting out the TTL.
+    """
+    from dashboard_services.pages.dashboard_page import (
+        dashboard_action_queue_html,
+    )
+
+    viewer = ctx.get("viewer") or {}
+    key = (
+        ctx.get("platform", "sleeper"), ctx.get("current_season"),
+        str(ctx.get("league_id") or ""),
+        str(viewer.get("viewer_roster_id") or ""),
+        ctx.get("_cache_synced_at"),
+    )
+    hit = _DASH_ACTIONS_CACHE.get(key)
+    if hit is not None and time.time() - hit[0] <= _DASH_ACTIONS_CACHE_TTL:
+        return hit[1]
+    rendered = dashboard_action_queue_html(ctx) or ""
+    _DASH_ACTIONS_CACHE[key] = (time.time(), rendered)
+    _prune_ttl_cache(_DASH_ACTIONS_CACHE, _DASH_ACTIONS_CACHE_MAX)
+    return rendered
+
+
 @app.route("/api/dashboard-section")
 def api_dashboard_section():
     """Shell-first dashboard sections, filled client-side.
@@ -20229,6 +20266,10 @@ def api_dashboard_section():
     gm / review: the viewer-specific sections the generic (per-league
     cached) dashboard body carries as lazy mounts. section=awards: the
     all-time awards card, cache-only with a background fill kick.
+    section=hero: the hero strip re-rendered for the resolved viewer
+    (the generic body's hero is league-generic by construction).
+    section=actions serves through _dashboard_actions_html_cached:
+    its compute is a full pass, so repeat fills are cache hits.
 
     Every section is cache-only: a cold league ctx answers pending (the
     best-effort getter kicks a background warm); a warm ctx renders the
@@ -20243,7 +20284,8 @@ def api_dashboard_section():
     except (TypeError, ValueError):
         season = 0
     resp = None
-    _sections = ("injury", "matchup", "actions", "awards", "gm", "review")
+    _sections = ("injury", "matchup", "actions", "awards", "gm", "review",
+                 "hero")
     if section not in _sections or not league_id or not season:
         resp = jsonify({"ready": False, "error": "bad params"})
         resp.status_code = 400
@@ -20272,22 +20314,28 @@ def api_dashboard_section():
                 resp = jsonify({"ready": True, "html": awards_html})
         else:
             from dashboard_services.pages.dashboard_page import (
-                dashboard_action_queue_html,
                 dashboard_gm_card_html,
+                dashboard_hero_section_html,
                 dashboard_matchup_preview_html,
                 dashboard_season_review_html,
             )
             _renderers = {
                 "matchup": dashboard_matchup_preview_html,
-                "actions": dashboard_action_queue_html,
                 "gm": dashboard_gm_card_html,
                 "review": dashboard_season_review_html,
+                "hero": dashboard_hero_section_html,
             }
             if section in ("matchup", "actions"):
                 ensure_weekly_bits(ctx)
-            resp = jsonify({
-                "ready": True, "html": _renderers[section](ctx) or "",
-            })
+            if section == "actions":
+                resp = jsonify({
+                    "ready": True,
+                    "html": _dashboard_actions_html_cached(ctx),
+                })
+            else:
+                resp = jsonify({
+                    "ready": True, "html": _renderers[section](ctx) or "",
+                })
     resp.headers["Cache-Control"] = "private, no-store"
     return resp
 
