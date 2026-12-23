@@ -295,6 +295,21 @@ def _insert_trade(
                 a.get("pick_slot"), provider,
             )],
         )
+    # Precompute the Trade Database value-sort totals for the new trade,
+    # inside a savepoint so a precompute failure can never poison the
+    # caller's transaction (the nightly trade-market-values job fills
+    # any row left NULL, and the endpoint falls back to the live
+    # aggregate for NULL rows meanwhile).
+    try:
+        with conn.transaction():
+            from data_building.trade_intel.market_value_precompute import (
+                recompute_trade_values,
+            )
+            recompute_trade_values(conn, [trade_db_id])
+    except Exception:
+        logger.debug(
+            "[contrib] market value precompute failed for trade %s; "
+            "nightly job will fill", trade_db_id, exc_info=True)
     return True
 
 

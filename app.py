@@ -22884,14 +22884,11 @@ def page_weekly(platform: str, season: int, league_id: str):
         """
         return render_page("BR Fantasy Weekly Hub", league_id, "weekly", body, platform, season)
 
-    if _is_nfl_live_window():
-        # Live windows bypass the body cache (scope decision 1): live
-        # scores and win probability must never freeze into a 30-min body.
-        ctx = get_league_ctx_from_cache(platform, league_id, season)
-        ensure_weekly_bits(ctx)
-        body = build_weekly_hub_body(ctx)
-        return render_page("BR Fantasy Weekly Hub", league_id, "weekly", body, platform, season)
-
+    # Live windows take the same cached generic path as every other load.
+    # The generic body is viewer-free and the hub's 20s /api/weekly-week
+    # poll re-renders the slides with the live overlay, so first-paint
+    # scores are at most one poll cycle behind and a live load no longer
+    # pays a synchronous non-generic build on the request thread.
     def _build() -> str:
         ctx = get_league_ctx_from_cache(platform, league_id, season)
         ensure_weekly_bits(ctx)
@@ -30771,6 +30768,34 @@ def index():
     )
 
 
+# Short server-side render cache for /api/weekly-week. The endpoint's full
+# build (top scorers + highlights + every slide + league scores) is the
+# expensive part, and during games the same viewer polls it every 20s --
+# previously each poll paid a full rebuild just so the ETag could prove
+# nothing changed. A build is now reused for _WEEKLY_WEEK_RENDER_TTL
+# seconds per (platform, league, season, week, viewer roster, ls variant)
+# and the ETag is stored alongside the payload, so a repeat poll inside
+# the window compares against the cached build. Freshness bound: no
+# viewer sees data older than the TTL plus one poll cycle from this cache.
+_WEEKLY_WEEK_RENDER_CACHE: dict = {}
+_WEEKLY_WEEK_RENDER_TTL = 12.0
+_WEEKLY_WEEK_RENDER_CACHE_MAX = 64
+
+
+def _weekly_week_response(payload, etag):
+    """ETag/304 tail shared by fresh /api/weekly-week builds and cache hits."""
+    if etag and request.headers.get("If-None-Match") == etag:
+        resp = app.response_class(status=304)
+        resp.headers["ETag"] = etag
+        resp.headers["Cache-Control"] = "private, no-cache"
+        return resp
+    resp = jsonify(payload)
+    if etag:
+        resp.headers["ETag"] = etag
+    resp.headers["Cache-Control"] = "private, no-cache"
+    return resp
+
+
 @app.route("/api/weekly-week")
 def api_weekly_week():
     platform = (request.args.get("platform") or "").strip().lower()
@@ -30824,6 +30849,15 @@ def api_weekly_week():
         last_final_week = 0  # no finalized weeks → all weeks show projections
 
     resolved_league_id = ctx.get("resolved_league_id", league_id)
+    _api_vid = str((ctx.get("viewer") or {}).get("viewer_roster_id") or "")
+
+    # Render-cache hit: serve the stored build (its ETag still gates a 304)
+    # instead of re-rendering every slide for a repeat poll.
+    _ww_key = (platform, resolved_league_id, season, week, _api_vid,
+               request.args.get("ls") != "0")
+    _ww_hit = _WEEKLY_WEEK_RENDER_CACHE.get(_ww_key)
+    if _ww_hit and (time.time() - _ww_hit[0]) < _WEEKLY_WEEK_RENDER_TTL:
+        return _weekly_week_response(_ww_hit[1], _ww_hit[2])
 
     top_html = render_weekly_top_scorers_for_week(
         resolved_league_id,
@@ -30854,7 +30888,6 @@ def api_weekly_week():
         playoff_week_start=int((ctx.get("league_settings") or {}).get("playoff_week_start") or 0) or None,
     )
 
-    _api_vid = str((ctx.get("viewer") or {}).get("viewer_roster_id") or "")
     # ScoreZone Moments launcher for the viewer's matchup slide. The week-change
     # fetch replaces #weeklyMatchupsContainer, so the launcher must be included
     # here too (not just on the initial page render), or it vanishes when she
@@ -31064,16 +31097,11 @@ def api_weekly_week():
         _ww_etag = '"ww-%s"' % hashlib.sha1(_ww_fp.encode()).hexdigest()[:32]
     except Exception:
         logger.debug("[api_weekly_week] etag failed", exc_info=True)
-    if _ww_etag and request.headers.get("If-None-Match") == _ww_etag:
-        _ww_resp = app.response_class(status=304)
-        _ww_resp.headers["ETag"] = _ww_etag
-        _ww_resp.headers["Cache-Control"] = "private, no-cache"
-        return _ww_resp
-    _ww_resp = jsonify(payload)
-    if _ww_etag:
-        _ww_resp.headers["ETag"] = _ww_etag
-    _ww_resp.headers["Cache-Control"] = "private, no-cache"
-    return _ww_resp
+    # Store the build for repeat polls inside the render-cache window; the
+    # stored ETag lets those polls 304 without a rebuild.
+    _WEEKLY_WEEK_RENDER_CACHE[_ww_key] = (time.time(), payload, _ww_etag)
+    _prune_ttl_cache(_WEEKLY_WEEK_RENDER_CACHE, _WEEKLY_WEEK_RENDER_CACHE_MAX)
+    return _weekly_week_response(payload, _ww_etag)
 
 
 @app.route("/api/refresh-page", methods=["POST"])
@@ -33300,6 +33328,18 @@ def api_trade_eval():
         _user_id, session.get("viewer_user_id"), league_id, platform, season
     ) if league_id else False
 
+    # The analyst block and the roster-fit block below both need the
+    # league ctx under the same premium gate; fetch it once per request
+    # instead of twice. Only successful fetches are cached -- a failure
+    # leaves the second block free to retry, exactly as before.
+    _eval_ctx_box: dict = {}
+
+    def _eval_ctx():
+        if "ctx" not in _eval_ctx_box:
+            _eval_ctx_box["ctx"] = get_league_ctx_from_cache(
+                platform=platform, league_id=league_id, season=season)
+        return _eval_ctx_box["ctx"]
+
     # skip_ai: the live recompute path sends roster ids too (its Fit and
     # counter math needs them) but must never trigger the LLM analysis on
     # every edit - only the Analyze button's POST runs the analyst.
@@ -33308,7 +33348,7 @@ def api_trade_eval():
         try:
             from dashboard_services.ai.context_builders import calculate_roster_depth_warning, build_model_value_lookup, \
                 _ctx_is_sf
-            ctx = get_league_ctx_from_cache(platform=platform, league_id=league_id, season=season)
+            ctx = _eval_ctx()
             analysis_html = get_trade_ai_analysis(
                 ctx=ctx,
                 viewer_roster_id=str(viewer_roster_id),
@@ -33482,8 +33522,7 @@ def api_trade_eval():
                     build_model_value_lookup as _bmvl,
                     _ctx_is_sf as _is_sf_ctx,
                 )
-                _fit_ctx = get_league_ctx_from_cache(
-                    platform=platform, league_id=league_id, season=season)
+                _fit_ctx = _eval_ctx()
                 _rosters = _fit_ctx.get("rosters") or []
                 _viewer_roster = next(
                     (r for r in _rosters
@@ -38054,13 +38093,7 @@ def _slv_roster_snapshot(ctx: dict, roster_id: str, is_sf: bool) -> list:
             "name": name or spid,
             "pos": meta.get("position") or meta.get("pos") or "",
             "team": meta.get("team") or "",
-            # The digest renders these in 36px avatar discs, so ship the
-            # ESPN combiner crop at 110 (the small-avatar standard, over
-            # 2x) instead of the raw 600px full PNG (~258 KB -> ~10 KB,
-            # same cquality=100).
-            "headshot": _hires_headshot_url(
-                _rz_espn_headshot(spid, pidx) or meta.get("espnHeadshot") or "", 110
-            ),
+            "headshot": _rz_espn_headshot(spid, pidx) or meta.get("espnHeadshot") or "",
             "value": value,
             "injury": injury if inj_active else "",
         })
@@ -48204,6 +48237,15 @@ def api_trade_intel_players():
 _TRADE_DB_COUNT_CACHE: dict = {}
 _TRADE_DB_COUNT_TTL = 3600  # seconds
 
+# Page-result cache for api_trade_database, same pattern as
+# _TI_TRADES_CACHE below: the response for a normalized param set is
+# reused for 300s. Trade data only changes when the cron ingests, and
+# the key carries every param that shapes the payload (sort included),
+# so a hit is byte-identical to a fresh build. Bounded like the COUNT
+# cache.
+_TRADE_DB_PAGE_CACHE: dict = {}
+_TRADE_DB_PAGE_TTL = 300  # seconds
+
 
 @app.route("/api/trade-database")
 def api_trade_database():
@@ -48331,6 +48373,19 @@ def api_trade_database():
         sf_p = [sf_param] if sf_param is not None else []
         lf_p = [lf_param] if lf_param is not None else []
 
+        # Page-result cache: every param that shapes the payload is in
+        # the key (q reaches the payload only through match_ids, which
+        # are keyed sorted). A hit skips the DB entirely.
+        import time as _tdb_time
+        _tdb_page_key = (
+            season, sf_param, lf_param, range_days, sort, page, limit,
+            tuple(sorted(player_a_ids)), tuple(sorted(player_b_ids)),
+            tuple(sorted(match_ids)),
+        )
+        _tdb_page_hit = _TRADE_DB_PAGE_CACHE.get(_tdb_page_key)
+        if _tdb_page_hit and (_tdb_time.time() - _tdb_page_hit[0]) < _TRADE_DB_PAGE_TTL:
+            return jsonify(_tdb_page_hit[1])
+
         with get_conn() as conn:
             # JOIN placeholders come textually before WHERE placeholders, so
             # join_params leads.
@@ -48382,20 +48437,35 @@ def api_trade_database():
             # Sort control. Value sorts rank trades by the total market value of
             # the player assets involved (SF-aware weighted market value for
             # the trade's season; draft picks carry no market value here).
-            # The aggregate is a season-restricted hash join, not a per-row
-            # correlated probe, so unfiltered value sorts stay interactive.
+            # The totals are precomputed on the trade row (migration 089:
+            # market_value_1qb / market_value_sf, maintained at crawl ingest
+            # and by the nightly trade-market-values job), so the steady-state
+            # sort reads the indexed column directly. Rows still NULL (the
+            # backfill has not reached them) fall back to the original live
+            # aggregate -- restricted to just those rows -- so ordering and
+            # totals are identical before, during, and after the backfill.
             _value_sort = sort in ("value_desc", "value_asc")
             _mv_col = "weighted_market_value_sf" if league_type == "sf" else "weighted_market_value_1qb"
+            _pre_col = "market_value_sf" if league_type == "sf" else "market_value_1qb"
             _value_select = ""
             _value_join = ""
             _value_params: list = []
+            _value_pending = False
             if _value_sort:
-                _value_select = ",\n                       COALESCE(tv.trade_value, 0) AS trade_value"
+                # Partial index idx_tit_value_*_pending keeps this probe
+                # near-empty in steady state.
+                _value_pending = conn.execute(
+                    f"SELECT 1 FROM trade_intel_trades "
+                    f"WHERE season = %s AND {_pre_col} IS NULL LIMIT 1",
+                    (season,),
+                ).fetchone() is not None
+            if _value_sort and _value_pending:
+                _value_select = f",\n                       COALESCE(t.{_pre_col}, tv.trade_value, 0) AS trade_value"
                 _value_join = (
                     "LEFT JOIN ("
                     f"SELECT _va.trade_id AS tid, SUM(COALESCE(s.{_mv_col}, 0)) AS trade_value "
                     "FROM trade_intel_assets _va "
-                    "JOIN trade_intel_trades _vt ON _vt.id = _va.trade_id AND _vt.season = %s "
+                    f"JOIN trade_intel_trades _vt ON _vt.id = _va.trade_id AND _vt.season = %s AND _vt.{_pre_col} IS NULL "
                     "LEFT JOIN trade_intel_player_stats s ON s.player_id = _va.player_id AND s.season = _vt.season "
                     "WHERE _va.asset_type = 'player' "
                     "GROUP BY _va.trade_id"
@@ -48405,9 +48475,11 @@ def api_trade_database():
             if sort == "date_asc":
                 _order_by = "ORDER BY t.created_at ASC NULLS LAST, t.id ASC"
             elif sort == "value_desc":
-                _order_by = "ORDER BY trade_value DESC, t.id DESC"
+                _order_by = ("ORDER BY trade_value DESC, t.id DESC" if _value_pending
+                             else f"ORDER BY t.{_pre_col} DESC, t.id DESC")
             elif sort == "value_asc":
-                _order_by = "ORDER BY trade_value ASC, t.id ASC"
+                _order_by = ("ORDER BY trade_value ASC, t.id ASC" if _value_pending
+                             else f"ORDER BY t.{_pre_col} ASC, t.id ASC")
             else:
                 _order_by = "ORDER BY t.created_at DESC NULLS LAST, t.id DESC"
 
@@ -48438,7 +48510,12 @@ def api_trade_database():
             trade_rows = trade_rows[:limit]
 
             if not trade_rows:
-                return jsonify({"trades": [], "total": total, "has_more": False})
+                _empty_payload = {"trades": [], "total": total, "has_more": False}
+                _TRADE_DB_PAGE_CACHE[_tdb_page_key] = (_tdb_time.time(), _empty_payload)
+                if len(_TRADE_DB_PAGE_CACHE) > 256:
+                    for _k in list(_TRADE_DB_PAGE_CACHE)[:64]:
+                        del _TRADE_DB_PAGE_CACHE[_k]
+                return jsonify(_empty_payload)
 
             trade_ids = [r["id"] for r in trade_rows]
             asset_rows = conn.execute(
@@ -48535,7 +48612,7 @@ def api_trade_database():
         per_page = limit
         total_pages = (total + per_page - 1) // per_page
 
-        return jsonify({
+        _tdb_payload = {
             "trades": result,
             "total": total,
             "has_more": has_more,
@@ -48547,7 +48624,12 @@ def api_trade_database():
                 "has_next": has_more,
                 "has_prev": current_page > 1
             }
-        })
+        }
+        _TRADE_DB_PAGE_CACHE[_tdb_page_key] = (_tdb_time.time(), _tdb_payload)
+        if len(_TRADE_DB_PAGE_CACHE) > 256:
+            for _k in list(_TRADE_DB_PAGE_CACHE)[:64]:
+                del _TRADE_DB_PAGE_CACHE[_k]
+        return jsonify(_tdb_payload)
 
     except Exception:
         logger.exception("[trade-database] error")

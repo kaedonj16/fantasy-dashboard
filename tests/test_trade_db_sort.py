@@ -27,12 +27,18 @@ class _FakeRequest:
 
 
 class _FakeCursor:
-    def __init__(self, recorder, count_n=5, rows=()):
+    def __init__(self, recorder, count_n=5, rows=(), probe_pending=True):
         self._rec = recorder
         self._count_n = count_n
         self._rows = rows
+        self._probe_pending = probe_pending
 
     def fetchone(self):
+        # The value-sort NULL probe is the only fetchone besides COUNT;
+        # answer it from the conn's probe_pending flag.
+        last_q = self._rec[-1][0] if self._rec else ""
+        if "IS NULL" in last_q:
+            return {"x": 1} if self._probe_pending else None
         return {"n": self._count_n}
 
     def fetchall(self):
@@ -40,6 +46,10 @@ class _FakeCursor:
 
 
 class _FakeConn:
+    # True = some season rows still have NULL precomputed values, so the
+    # endpoint must take the aggregate-fallback path.
+    probe_pending = True
+
     def __init__(self, recorder, count_n=5, rows=()):
         self._rec = recorder
         self._count_n = count_n
@@ -53,7 +63,8 @@ class _FakeConn:
 
     def execute(self, query, params):
         self._rec.append((query, list(params)))
-        return _FakeCursor(self._rec, self._count_n, self._rows)
+        return _FakeCursor(self._rec, self._count_n, self._rows,
+                            probe_pending=self.probe_pending)
 
 
 def _load_endpoint(monkeypatch):
@@ -106,6 +117,8 @@ def _load_endpoint(monkeypatch):
         "jsonify": lambda obj, *a: obj,
         "_TRADE_DB_COUNT_CACHE": {},
         "_TRADE_DB_COUNT_TTL": 300,
+        "_TRADE_DB_PAGE_CACHE": {},
+        "_TRADE_DB_PAGE_TTL": 300,
     }
     exec(compile(seg, "api_trade_database", "exec"), ns)  # noqa: S102 - test harness
     return ns["api_trade_database"], calls, ns
@@ -121,14 +134,16 @@ def _run(endpoint, args):
     fn, calls, ns = endpoint
     ns["request"] = _FakeRequest(args)
     ns["_TRADE_DB_COUNT_CACHE"] = {}
+    ns["_TRADE_DB_PAGE_CACHE"] = {}
     calls.clear()
     return fn(), calls
 
 
 def _row_query(calls):
-    # Second execute call is the row query (first is the COUNT).
-    assert len(calls) == 2, f"expected 2 queries, got {len(calls)}"
-    return calls[1]
+    # The row query is the last execute call (COUNT first; value sorts
+    # add a NULL probe in between).
+    assert calls, "expected at least one query"
+    return calls[-1]
 
 
 def test_default_sort_is_newest_first(endpoint):
@@ -146,12 +161,66 @@ def test_date_asc(endpoint):
 
 
 def test_value_desc_adds_market_value_join(endpoint):
+    # Default fake state has NULL rows pending, so the fallback path
+    # runs: precomputed column first, live aggregate for NULL rows only.
     _, calls = _run(endpoint, {"season": "2026", "sort": "value_desc"})
     query, params = _row_query(calls)
     assert "ORDER BY trade_value DESC" in query
-    assert "COALESCE(tv.trade_value, 0) AS trade_value" in query
+    assert "COALESCE(t.market_value_1qb, tv.trade_value, 0) AS trade_value" in query
     assert "trade_intel_player_stats" in query
     assert "weighted_market_value_1qb" in query
+    # The fallback aggregate is restricted to not-yet-backfilled rows.
+    assert "_vt.market_value_1qb IS NULL" in query
+
+
+def test_value_desc_steady_state_uses_precomputed_column(endpoint, monkeypatch):
+    # No NULL rows pending: the sort reads the indexed column directly
+    # and the per-click aggregate disappears entirely.
+    monkeypatch.setattr(_FakeConn, "probe_pending", False)
+    _, calls = _run(endpoint, {"season": "2026", "sort": "value_desc"})
+    query, params = _row_query(calls)
+    assert "ORDER BY t.market_value_1qb DESC, t.id DESC" in query
+    assert "trade_intel_player_stats" not in query
+    assert "tv.trade_value" not in query
+    # No value-subquery season param: season binds the WHERE directly.
+    assert params[0] == 2026
+
+
+def test_value_asc_sf_steady_state_uses_sf_column(endpoint, monkeypatch):
+    monkeypatch.setattr(_FakeConn, "probe_pending", False)
+    _, calls = _run(endpoint, {
+        "season": "2026", "sort": "value_asc", "league_type": "sf"})
+    query, params = _row_query(calls)
+    assert "ORDER BY t.market_value_sf ASC, t.id ASC" in query
+    assert "trade_intel_player_stats" not in query
+
+
+def test_page_result_cache_hit_skips_db(endpoint):
+    fn, calls, ns = endpoint
+    ns["request"] = _FakeRequest({"season": "2026", "sort": "value_desc"})
+    ns["_TRADE_DB_COUNT_CACHE"] = {}
+    ns["_TRADE_DB_PAGE_CACHE"] = {}
+    calls.clear()
+    first = fn()
+    n_first = len(calls)
+    assert n_first > 0
+    calls.clear()
+    second = fn()
+    assert calls == [], "second identical request must be served from cache"
+    assert second == first
+
+
+def test_page_result_cache_keyed_on_params(endpoint):
+    fn, calls, ns = endpoint
+    ns["_TRADE_DB_COUNT_CACHE"] = {}
+    ns["_TRADE_DB_PAGE_CACHE"] = {}
+    ns["request"] = _FakeRequest({"season": "2026", "page": "0"})
+    calls.clear()
+    fn()
+    calls.clear()
+    ns["request"] = _FakeRequest({"season": "2026", "page": "1"})
+    fn()
+    assert calls, "a different page must miss the page cache"
 
 
 def test_value_desc_sf_uses_sf_column(endpoint):

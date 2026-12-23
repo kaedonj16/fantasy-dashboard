@@ -169,6 +169,8 @@ def _load_endpoint(monkeypatch, asset_rows):
         "jsonify": lambda obj, *a: obj,
         "_TRADE_DB_COUNT_CACHE": {},
         "_TRADE_DB_COUNT_TTL": 300,
+        "_TRADE_DB_PAGE_CACHE": {},
+        "_TRADE_DB_PAGE_TTL": 300,
         "canon_team": canon_team,
         "get_team_full_name": get_team_full_name,
     }

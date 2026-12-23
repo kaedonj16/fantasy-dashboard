@@ -98,6 +98,8 @@ def _load_endpoint(monkeypatch):
         "jsonify": lambda obj, *a: obj,
         "_TRADE_DB_COUNT_CACHE": {},
         "_TRADE_DB_COUNT_TTL": 3600,
+        "_TRADE_DB_PAGE_CACHE": {},
+        "_TRADE_DB_PAGE_TTL": 300,
     }
     exec(compile(seg, "api_trade_database", "exec"), ns)  # noqa: S102 - test harness
     return ns["api_trade_database"], calls, ns
@@ -113,6 +115,7 @@ def _run(endpoint, args):
     fn, calls, ns = endpoint
     ns["request"] = _FakeRequest(args)
     ns["_TRADE_DB_COUNT_CACHE"] = {}
+    ns["_TRADE_DB_PAGE_CACHE"] = {}
     calls.clear()
     fn()
     assert len(calls) == 2, f"expected count+row queries, got {len(calls)}"
