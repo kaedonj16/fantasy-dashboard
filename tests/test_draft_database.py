@@ -1249,3 +1249,57 @@ def test_list_refresh_is_one_batched_picks_query_per_page(monkeypatch):
     batched = [q for q, _ in conn.queries
                if "draft_adp_picks" in q and "ANY(%s)" in " ".join(q.split())]
     assert len(batched) == 1
+# ── Batch 4: rookie team score is slot-adjusted efficiency ──────────────
+
+def _rookie_picks_and_maps():
+    picks = [
+        {"player_id": "a1", "pick_no": 1, "round": 1, "roster_id": "1", "team": "Team One"},
+        {"player_id": "a2", "pick_no": 24, "round": 2, "roster_id": "1", "team": "Team One"},
+        {"player_id": "b1", "pick_no": 2, "round": 1, "roster_id": "2", "team": "Team Two"},
+        {"player_id": "b2", "pick_no": 23, "round": 2, "roster_id": "2", "team": "Team Two"},
+    ]
+    adp = {"a1": 1.0, "a2": 24.0, "b1": 2.0, "b2": 23.0}
+    pos = {"a1": "RB", "a2": "RB", "b1": "RB", "b2": "RB"}
+    return picks, adp, pos
+
+
+def test_rookie_best_draft_uses_slot_adjusted_efficiency():
+    picks, adp, pos = _rookie_picks_and_maps()
+    # Team Two's picks massively out-produce Team One's at the same slots.
+    ppg = {"a1": 8.0, "a2": 6.0, "b1": 22.0, "b2": 18.0}
+    s = build_grade_summary(picks, adp, pos, num_teams=12,
+                            draft_type="rookie", ppg_by_player=ppg)
+    bd = s["at_draft"]["best_draft"]
+    assert bd["team"] == "Team Two"
+    assert bd["basis"] == "slot_adjusted_efficiency_position_curve"
+    assert bd["efficiency"] > 1.0
+    assert bd["grade"] in ("A+", "A", "B", "C")
+
+
+def test_rookie_efficiency_volume_neutral():
+    # A team with MORE total production spread over MORE premium slots
+    # must not win the rookie team score on volume: efficiency divides
+    # by the slot expectation of every pick owned (the old
+    # total-production label rewarded owning more/earlier picks).
+    from utils.draft_db_grades import rookie_team_efficiency
+    rows = [
+        {"roster_id": "1", "team": "Hoarder", "pos": "RB", "round": 1, "ppg": 15.0},
+        {"roster_id": "1", "team": "Hoarder", "pos": "RB", "round": 1, "ppg": 15.0},
+        {"roster_id": "1", "team": "Hoarder", "pos": "RB", "round": 1, "ppg": 15.0},
+        {"roster_id": "2", "team": "Sniper", "pos": "RB", "round": 1, "ppg": 20.0},
+    ]
+    out = rookie_team_efficiency(rows, is_superflex=False)
+    # Hoarder produced 45 total PPG to Sniper's 20, yet Sniper wins:
+    # per-slot efficiency, not volume.
+    assert out[0]["team"] == "Sniper"
+    assert out[0]["efficiency"] > out[1]["efficiency"]
+
+
+def test_startup_best_draft_still_letter_mean_no_efficiency_basis():
+    picks, adp, pos = _rookie_picks_and_maps()
+    ppg = {"a1": 8.0, "a2": 6.0, "b1": 22.0, "b2": 18.0}
+    s = build_grade_summary(picks, adp, pos, num_teams=12,
+                            draft_type="startup", ppg_by_player=ppg)
+    bd = s["at_draft"]["best_draft"]
+    assert "basis" not in bd
+    assert s["performance"] is None

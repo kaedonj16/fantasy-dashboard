@@ -76,6 +76,58 @@ def rank_success(final_rank: int, num_teams: int) -> float:
     return (n - r) / (n - 1)
 
 
+# Per-draft-type forward decay for multi-year outcomes (Batch 4).
+# Startup 0.75: the payoff is heaviest early (43/32/24% over 3 seasons).
+# Rookie 0.9: near-flat (37/33/30%) -- a rookie class matures in years
+# 2-3. These numbers were previously encoded ONLY as CLI flags in
+# run_draft_backtest.py while load_multiyear_samples silently applied
+# 0.75 to every type; the loader now resolves the default from the
+# draft type (an explicit decay argument still wins).
+MULTIYEAR_DECAY_BY_DRAFT_TYPE: Dict[str, float] = {
+    "startup": 0.75,
+    "rookie": 0.9,
+    "redraft": 0.75,
+}
+DEFAULT_MULTIYEAR_DECAY = 0.75
+
+
+def multiyear_decay_for(draft_type: Optional[str],
+                        override: Optional[float] = None) -> float:
+    """Resolve the multi-year decay for a draft type: an explicit
+    override wins, else the per-type default, else the global default."""
+    if override is not None:
+        return float(override)
+    return MULTIYEAR_DECAY_BY_DRAFT_TYPE.get(
+        str(draft_type or "").strip().lower(), DEFAULT_MULTIYEAR_DECAY)
+
+
+def pf_success(pf_by_roster: Dict[str, float]) -> Dict[str, float]:
+    """Points-for percentile success per roster: the roster with the
+    most points-for scores 1.0, the fewest 0.0, ties share the average
+    rank. This is the PRIMARY multi-year label (Kaedon's ruling:
+    points-for is the measuring stick); ``rank_success`` (final
+    standings) is the secondary label. Returns {} when PF is unusable
+    (fewer than 2 rosters, or every roster at 0 -- Sleeper reports 0
+    for a season that never ran, which is missing data, not a tie)."""
+    items = [(str(rid), float(pf)) for rid, pf in (pf_by_roster or {}).items()]
+    if len(items) < 2 or max(v for _r, v in items) <= 0:
+        return {}
+    n = len(items)
+    order = sorted(range(n), key=lambda i: items[i][1])  # ascending PF
+    out: Dict[str, float] = {}
+    i = 0
+    while i < n:
+        j = i
+        while j + 1 < n and items[order[j + 1]][1] == items[order[i]][1]:
+            j += 1
+        # ascending positions i..j -> success (avg position)/(n-1)
+        succ = ((i + j) / 2.0) / (n - 1)
+        for k in range(i, j + 1):
+            out[items[order[k]][0]] = succ
+        i = j + 1
+    return out
+
+
 def multiyear_outcome(successes: Sequence[float], decay: float = 0.75) -> Optional[float]:
     """Combine per-season successes into one outcome, weighting the draft season
     most and decaying forward (a startup draft's payoff is heaviest early but
@@ -784,7 +836,7 @@ def load_multiyear_samples(
     draft_types: Sequence[str] = ("startup",),
     num_teams: int = 12,
     min_seasons: int = 2,
-    decay: float = 0.75,
+    decay: Optional[float] = None,
 ) -> List[TeamSample]:
     """Grade drafts of the given ``draft_types`` against a MULTI-YEAR outcome
     instead of same-season points-for.
@@ -794,11 +846,24 @@ def load_multiyear_samples(
     startup's long-term value and doubly so for a rookie class (a rookie barely
     plays year 1, breaks out year 2-3). This walks the league's full history
     (``build_league_history_map``), and for each qualifying draft season it scores
-    the draft against how each manager's team finished across that season and
-    every later one (``rank_success`` per season, combined by ``multiyear_outcome``
-    with a forward ``decay`` - use a higher decay for rookies so later seasons,
-    where the class matures, count more). Managers are matched across seasons by
-    owner_id (roster_id can change; the owner does not).
+    the draft against how each manager's team did across that season and every
+    later one.
+
+    PRIMARY label (gating): the points-for percentile (``pf_success`` per
+    season, combined by ``multiyear_outcome``) -- points-for is the measuring
+    stick. SECONDARY label: ``rank_success`` (final standings) per season,
+    combined the same way, carried on each sample as
+    ``meta["rank_outcome"]`` for reporting only; it never gates. A season
+    whose points-for is unusable contributes to the secondary label only;
+    if no season has usable points-for, the primary falls back to the
+    rank outcome and ``meta["outcome_label"]`` says so.
+
+    ``decay``: forward decay for ``multiyear_outcome``. None (default)
+    resolves PER DRAFT TYPE via ``multiyear_decay_for`` (rookie 0.9,
+    startup 0.75); an explicit value overrides for every type.
+
+    Managers are matched across seasons by owner_id (roster_id can
+    change; the owner does not).
 
     Real-data only (needs Sleeper + DB-backed valuations); returns ``[]`` offline.
     """
@@ -827,8 +892,15 @@ def load_multiyear_samples(
                 bracket = get_bracket(str(lid), "winners") or []
             except Exception:
                 bracket = []
+            _pf = {}
+            for r in rosters:
+                st = r.get("settings") or {}
+                _pf[str(r.get("roster_id"))] = (
+                    float(st.get("fpts") or 0)
+                    + float(st.get("fpts_decimal") or 0) / 100.0)
             season_data[yr] = {
                 "ranks": final_ranks(rosters, bracket),
+                "pf_success": pf_success(_pf),
                 "owner": {str(r.get("roster_id")): (str(r.get("owner_id")) if r.get("owner_id") is not None else None)
                           for r in rosters},
                 "teams": len(rosters) or num_teams,
@@ -886,20 +958,34 @@ def load_multiyear_samples(
             row.setdefault("need_raw", 0.5)
             by_owner.setdefault(owner, []).append(row)
 
+        eff_decay = multiyear_decay_for(dtype, decay)
         for owner, team_picks in by_owner.items():
-            successes = []
+            rank_successes = []
+            pf_successes = []
             for s in forward:
                 sds = season_data[s]
                 rid_s = next((rid for rid, ow in sds["owner"].items() if ow == owner), None)
-                if rid_s is not None and rid_s in sds["ranks"]:
-                    successes.append(rank_success(sds["ranks"][rid_s], sds["teams"]))
-            outcome = multiyear_outcome(successes, decay=decay)
+                if rid_s is None:
+                    continue
+                if rid_s in sds["ranks"]:
+                    rank_successes.append(rank_success(sds["ranks"][rid_s], sds["teams"]))
+                if rid_s in (sds.get("pf_success") or {}):
+                    pf_successes.append(sds["pf_success"][rid_s])
+            rank_outcome = multiyear_outcome(rank_successes, decay=eff_decay)
+            # Primary label: points-for percentile. Rank is secondary.
+            outcome = multiyear_outcome(pf_successes, decay=eff_decay)
+            outcome_label = "points_for_percentile"
+            if outcome is None:
+                outcome = rank_outcome
+                outcome_label = "rank_success_fallback_no_pf"
             if outcome is None:
                 continue
             samples.append(TeamSample(
                 picks=team_picks, outcome=outcome, label=f"{lid}:{owner}",
                 meta={"league_id": str(lid), "is_sf": is_sf, "draft_type": dtype,
-                      "seasons": len(successes)},
+                      "seasons": len(rank_successes),
+                      "outcome_label": outcome_label,
+                      "rank_outcome": rank_outcome},
             ))
     return samples
 

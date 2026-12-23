@@ -433,8 +433,13 @@ def _print_inputs_header(factory, season) -> None:
           "'true' = draft-era snapshot; 'proxy' = live pool.\n")
 
 
-def _run_multiyear(args, dtype: str, decay: float) -> int:
-    """Backtest one draft type against a multi-year outcome (sustained finish)."""
+def _run_multiyear(args, dtype: str, decay=None) -> int:
+    """Backtest one draft type against a multi-year outcome.
+
+    ``decay=None`` (the default) lets the loader resolve the per-type
+    default (rookie 0.9, startup 0.75); --multiyear-decay overrides it.
+    The PRIMARY (gating) label is the points-for percentile; the
+    standings-based rank_success outcome is reported as SECONDARY."""
     factory = make_value_fn_factory(args.num_teams, season=args.season)
     samples = []
     for anchor in args.league:
@@ -451,10 +456,30 @@ def _run_multiyear(args, dtype: str, decay: float) -> int:
     print(f"Loaded {len(samples)} {dtype} teams "
           f"(avg {avg_seasons:.1f} seasons of forward outcome each) "
           f"across {len(set(s.meta.get('league_id') for s in samples))} {dtype} drafts.\n")
-    _report_group(f"{dtype} vs multi-year finish", samples, args.method, seed_type=dtype)
-    print("Outcome = decayed mean of each manager's per-season finish from the draft "
-          "year forward (champion 1.0, last 0.0). A nudge that beats 'base' here is a "
-          f"{dtype}-weight signal that same-season points-for couldn't see.")
+    _report_group(f"{dtype} vs multi-year points-for (PRIMARY label)",
+                  samples, args.method, seed_type=dtype)
+    # Secondary label: same grades vs the rank_success outcome.
+    from data_building.draft_grade_backtest import spearman as _spearman, team_avg_ps as _avg_ps
+    _gs, _rs = [], []
+    for s in samples:
+        ro = s.meta.get("rank_outcome")
+        if ro is None:
+            continue
+        g = _avg_ps(s)
+        if g is None:
+            continue
+        _gs.append(g)
+        _rs.append(float(ro))
+    if _gs:
+        print(f"     SECONDARY label (rank_success, standings): shipped {args.method} "
+              f"r = {_fmt(_spearman(_gs, _rs))} over {len(_gs)} teams "
+              f"(reported only — the points-for label above gates).\n")
+    print("Primary outcome = decayed mean of each manager's per-season POINTS-FOR "
+          "percentile from the draft year forward (top PF 1.0, last 0.0); decay "
+          "resolves per draft type (rookie 0.9, startup 0.75) unless "
+          "--multiyear-decay overrides it. rank_success (final standings) is the "
+          "secondary label above. A nudge that beats 'base' on the primary label "
+          f"is a {dtype}-weight signal that same-season points-for couldn't see.")
     return 0
 
 
@@ -488,12 +513,15 @@ def main(argv=None) -> int:
                     help="Same multi-year outcome, for ROOKIE drafts - a rookie class "
                          "pays off in years 2-3, so year-1 points is the wrong yardstick "
                          "(uses a higher forward decay so later seasons count more).")
+    ap.add_argument("--multiyear-decay", type=float, default=None,
+                    help="Override the multi-year forward decay. Default: resolved "
+                         "per draft type in the loader (rookie 0.9, startup 0.75).")
     args = ap.parse_args(argv)
 
     if args.startup_multiyear:
-        return _run_multiyear(args, "startup", decay=0.75)
+        return _run_multiyear(args, "startup", decay=args.multiyear_decay)
     if args.rookie_multiyear:
-        return _run_multiyear(args, "rookie", decay=0.9)
+        return _run_multiyear(args, "rookie", decay=args.multiyear_decay)
 
     league_ids = list(args.league)
     if args.history:
