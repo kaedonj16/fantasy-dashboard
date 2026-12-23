@@ -11,6 +11,13 @@ It needs what the app needs: importable ``app`` (Flask), a reachable
 ``DATABASE_URL``, and Sleeper network access. Offline it will simply find no
 valuations / no drafts and report an empty sample — it never fabricates data.
 
+Input provenance: when a draft-era snapshot exists for a segment
+(migration 090, ``draft_era_snapshots`` — values/ADP frozen when the
+crawler graded drafts in that segment), the run grades from the frozen
+inputs and the report header labels the segment ``true``. Otherwise it
+falls back to the live pool above and labels the segment ``proxy`` —
+the historical behavior, whose inputs postdate the drafts being graded.
+
 Usage:
     # Mixed portfolio of current leagues: --history reaches prior completed
     # seasons, --auto-type grades each on its own 1QB/SF + startup/redraft/rookie
@@ -150,6 +157,117 @@ def _report_group(title: str, samples, method: str, seed_type=None, top: int = 8
     print()
 
 
+def load_segment_snapshot(season, draft_type: str, is_sf: bool,
+                          num_teams: int) -> dict:
+    """Draft-era snapshot rows for one segment (migration 090).
+
+    Returns {} when no snapshot exists for the segment (or the DB is
+    unreachable / the table predates this deployment) -- the caller then
+    falls back to the live pool and the run is labeled ``proxy``. A
+    non-empty snapshot labels the run ``true``: its grades are built
+    from inputs frozen at draft/crawl time instead of today's pool.
+    """
+    try:
+        from dashboard_services.db import get_conn
+        from utils.draft_snapshot import load_snapshot
+        with get_conn() as conn:
+            return load_snapshot(
+                conn, season=season, draft_type=draft_type,
+                is_superflex=is_sf, num_teams=num_teams)
+    except Exception:
+        return {}
+
+
+def build_snapshot_value_fn(snapshot: dict, draft_type: str, is_sf: bool,
+                            num_teams: int):
+    """A ``value_fn`` backed only by frozen snapshot rows.
+
+    Mirrors build_value_fn's derivations (positional replacement, PPG
+    scale, tier thresholds, pool max) but computes them from the
+    snapshot instead of today's live pool, so nothing in the returned
+    inputs postdates the draft era. Players absent from the snapshot
+    return None (ungraded), exactly like players absent from the live
+    pool. Snapshot rows carry no age / rank_change_7d, so those terms
+    stay unset (None) rather than being filled from current data --
+    that absence is the honest cost of a true run.
+    """
+    pool = {str(pid): row for pid, row in (snapshot or {}).items()}
+
+    def _val(row) -> float:
+        return float(row.get("model_value") or 0)
+
+    def _ppg(row):
+        v = row.get("projected_ppg")
+        try:
+            return float(v) if v is not None else None
+        except (TypeError, ValueError):
+            return None
+
+    starters = ({"QB": 1.5, "RB": 2.5, "WR": 3.0, "TE": 1.0} if is_sf
+                else {"QB": 1.0, "RB": 2.5, "WR": 3.0, "TE": 1.0})
+    by_pos_val: dict[str, list] = {"QB": [], "RB": [], "WR": [], "TE": []}
+    by_pos_ppg: dict[str, list] = {"QB": [], "RB": [], "WR": [], "TE": []}
+    for row in pool.values():
+        pos = str(row.get("position") or "").upper()
+        if pos in by_pos_val:
+            by_pos_val[pos].append(_val(row))
+            pv = _ppg(row)
+            if pv is not None and pv > 0:
+                by_pos_ppg[pos].append(pv)
+
+    repl_val: dict[str, float] = {}
+    ppg_scale: dict[str, dict] = {}
+    for pos in by_pos_val:
+        arr = sorted(by_pos_val[pos], reverse=True)
+        if arr:
+            idx = max(0, min(int(round(num_teams * starters.get(pos, 1))) - 1,
+                             len(arr) - 1))
+            repl_val[pos] = arr[idx]
+        parr = sorted(by_pos_ppg[pos], reverse=True)
+        if parr:
+            idx = max(0, min(int(round(num_teams * starters.get(pos, 1))) - 1,
+                             len(parr) - 1))
+            topn = max(1, min(3, len(parr)))
+            ppg_scale[pos] = {"repl": parr[idx],
+                              "elite": sum(parr[:topn]) / topn}
+
+    max_val = max((_val(r) for r in pool.values()), default=0.0) or 1.0
+    lt = "sf" if is_sf else "1qb"
+    thresholds = compute_tier_thresholds(
+        [{"position": row.get("position"), "value": _val(row),
+          "sf_value": _val(row)} for row in pool.values()],
+        league_type=lt, league_size=num_teams,
+    )
+
+    def value_fn(pick) -> Optional[dict]:
+        pid = str(pick.get("player_id") or "")
+        row = pool.get(pid)
+        if not row:
+            return None
+        pos = (pick.get("position")
+               or str(row.get("position") or "")).upper()
+        if pos not in by_pos_val:
+            return None
+        value = _val(row)
+        vor = max(0.0, value - repl_val.get(pos, 0.0))
+        ppg_norm = None
+        pv = _ppg(row)
+        sc = ppg_scale.get(pos)
+        if pv is not None and sc and sc["elite"] > sc["repl"]:
+            ppg_norm = _clamp01((pv - sc["repl"]) / (sc["elite"] - sc["repl"]))
+        tier = row.get("tier")
+        return {
+            "value": value, "vor": vor,
+            "tier": tier if tier is not None else ps_tier_of(value, thresholds),
+            "age": None,
+            "rank_change_7d": None,
+            "avg_pick": row.get("adp_mean"), "max_val": max_val,
+            "ppg_norm": ppg_norm,
+        }
+
+    return value_fn
+
+
 def build_value_fn(draft_type: str, is_sf: bool, num_teams: int):
     """Build a ``value_fn(pick) -> pick-score inputs`` from the live player pool.
 
@@ -257,28 +375,67 @@ def build_value_fn(draft_type: str, is_sf: bool, num_teams: int):
     return value_fn
 
 
-def make_value_fn_factory(num_teams: int):
+def make_value_fn_factory(num_teams: int, season=None):
     """A cached ``factory(is_sf, draft_type) -> value_fn`` for mixed portfolios.
 
     Each (is_sf, draft_type) combo builds its own valuation basis (value column,
     positional replacement, ADP field, tier thresholds) once, reusing the app's
     memoized player pool underneath. Lets one backtest run correctly grade a mix
     of 1QB/SF and startup/redraft/rookie leagues.
+
+    When ``season`` is given and a draft-era snapshot exists for the
+    combo's segment (migration 090), the combo's value_fn is backed by
+    the frozen snapshot and the factory records the label ``true`` for
+    it in ``factory.labels``; combos without a snapshot keep the live
+    pool and the label ``proxy``.
     """
     cache: dict = {}
+    labels: dict = {}
 
     def factory(is_sf: bool, draft_type: str):
         key = (bool(is_sf), str(draft_type))
         if key not in cache:
-            cache[key] = build_value_fn(draft_type, is_sf, num_teams)
+            snapshot = {}
+            if season is not None:
+                snapshot = load_segment_snapshot(
+                    season, draft_type, bool(is_sf), num_teams)
+            if snapshot:
+                labels[key] = "true"
+                cache[key] = build_snapshot_value_fn(
+                    snapshot, draft_type, bool(is_sf), num_teams)
+            else:
+                labels[key] = "proxy"
+                cache[key] = build_value_fn(draft_type, bool(is_sf), num_teams)
         return cache[key]
 
+    factory.labels = labels
     return factory
+
+
+def _print_inputs_header(factory, season) -> None:
+    """Report header naming each segment's input provenance.
+
+    ``true`` = the segment's grades were built from a draft-era
+    snapshot (migration 090, frozen at crawl time). ``proxy`` = no
+    snapshot exists, so the live pool stood in -- the historical
+    behavior, with its known look-ahead limitation. A run is only as
+    honest as this header, so it prints before any results.
+    """
+    labels = getattr(factory, "labels", {}) or {}
+    if not labels:
+        print("Inputs: proxy (live pool — no draft-era snapshots consulted)\n")
+        return
+    parts = []
+    for (is_sf, dtype) in sorted(labels, key=lambda k: (k[1], k[0])):
+        parts.append(f"{dtype} {'SF' if is_sf else '1QB'}: {labels[(is_sf, dtype)]}")
+    overall = "true" if all(v == "true" for v in labels.values()) else "proxy"
+    print(f"Inputs: {overall} (season {season} segments — {'; '.join(parts)}). "
+          "'true' = draft-era snapshot; 'proxy' = live pool.\n")
 
 
 def _run_multiyear(args, dtype: str, decay: float) -> int:
     """Backtest one draft type against a multi-year outcome (sustained finish)."""
-    factory = make_value_fn_factory(args.num_teams)
+    factory = make_value_fn_factory(args.num_teams, season=args.season)
     samples = []
     for anchor in args.league:
         samples.extend(load_multiyear_samples(
@@ -289,6 +446,7 @@ def _run_multiyear(args, dtype: str, decay: float) -> int:
               f"league ID(s) whose previous_league_id chain includes a {dtype} season "
               "with >=2 later completed seasons — and a reachable app/network/DB.")
         return 1
+    _print_inputs_header(factory, args.season)
     avg_seasons = sum(s.meta.get("seasons", 0) for s in samples) / len(samples)
     print(f"Loaded {len(samples)} {dtype} teams "
           f"(avg {avg_seasons:.1f} seasons of forward outcome each) "
@@ -360,14 +518,24 @@ def main(argv=None) -> int:
         print(f"--history expanded {len(args.league)} current league(s) -> "
               f"{len(league_ids)} prior completed season(s).\n")
 
+    factory = None
     if args.auto_type:
+        factory = make_value_fn_factory(args.num_teams, season=args.season)
         samples = load_sleeper_samples(
-            league_ids, args.season, value_fn_factory=make_value_fn_factory(args.num_teams),
+            league_ids, args.season, value_fn_factory=factory,
             draft_type=args.draft_type, is_sf=args.sf, num_teams=args.num_teams,
             auto_detect=True,
         )
     else:
-        value_fn = build_value_fn(args.draft_type, args.sf, args.num_teams)
+        snapshot = load_segment_snapshot(
+            args.season, args.draft_type, bool(args.sf), args.num_teams)
+        if snapshot:
+            inputs_label = "true"
+            value_fn = build_snapshot_value_fn(
+                snapshot, args.draft_type, bool(args.sf), args.num_teams)
+        else:
+            inputs_label = "proxy"
+            value_fn = build_value_fn(args.draft_type, args.sf, args.num_teams)
         samples = load_sleeper_samples(
             league_ids, args.season, value_fn=value_fn,
             draft_type=args.draft_type, is_sf=args.sf, num_teams=args.num_teams,
@@ -375,6 +543,12 @@ def main(argv=None) -> int:
     if not samples:
         print("No gradeable teams found — check league IDs, network, and DATABASE_URL.")
         return 1
+
+    if factory is not None:
+        _print_inputs_header(factory, args.season)
+    else:
+        print(f"Inputs: {inputs_label} "
+              f"({'draft-era snapshot (migration 090)' if inputs_label == 'true' else 'live pool proxy — no draft-era snapshot for this segment'})\n")
 
     n_picks = sum(len(s.picks) for s in samples)
     print(f"Loaded {len(samples)} teams ({n_picks} graded picks) "
