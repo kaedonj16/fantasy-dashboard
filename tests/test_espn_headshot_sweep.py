@@ -91,12 +91,18 @@ def test_weekly_recap_face_derives_headshot():
 
 def test_since_last_visit_snapshot_derives_headshot():
     source = (ROOT / "app.py").read_text(encoding="utf-8")
-    assert '"headshot": _rz_espn_headshot(spid, pidx)' in source
+    # Derivation unchanged; the derived URL is now right-sized through the
+    # combiner (w=110 for the 36px digest discs, 2026-12-22 image pass).
+    assert '"headshot": _hires_headshot_url(' in source
+    assert '_rz_espn_headshot(spid, pidx) or meta.get("espnHeadshot")' in source
 
 
 def test_seo_player_page_uses_derived_headshot():
     source = (ROOT / "routes" / "seo_pages_bp.py").read_text(encoding="utf-8")
-    assert "headshot=_espn_headshot_from_meta(meta) or None" in source
+    # The body hero right-sizes the derived URL via the combiner (w=320
+    # for the 160px hero, 2026-12-22 image pass); og:image keeps the raw
+    # derived URL.
+    assert "headshot=_hires_headshot_url(_espn_headshot_from_meta(meta), 320) or None" in source
     assert "_img = _espn_headshot_from_meta(meta)" in source
     assert 'headshot=meta.get("espnHeadshot")' not in source
 

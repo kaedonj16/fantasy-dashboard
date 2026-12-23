@@ -95,6 +95,11 @@ def age_from_bday(*args, **kwargs):
     return _fn(*args, **kwargs)
 
 
+def _hires_headshot_url(*args, **kwargs):
+    from app import _hires_headshot_url as _fn
+    return _fn(*args, **kwargs)
+
+
 def _public_player_ppg(player_id: str, season: int):
     """Completed-game PPG using the app's canonical weekly scoring path.
 
@@ -896,7 +901,11 @@ def page_player_trade_value(slug: str):
         ppg = _public_player_ppg(pid, season)
         body = build_player_page_body(
             player_id=pid, name=name, position=pos, team=team, age=age,
-            headshot=_espn_headshot_from_meta(meta) or None,
+            # The hero renders at 160 CSS px (.player-modal-headshot), so
+            # serve the ESPN combiner crop at 2x (320) instead of the raw
+            # 600px full PNG (~258 KB -> ~84 KB, same cquality=100). The
+            # og:image below keeps the raw full-size URL on purpose.
+            headshot=_hires_headshot_url(_espn_headshot_from_meta(meta), 320) or None,
             value_1qb=pv.get("value"), sf_value=pv.get("sf_value"),
             pos_rank_label=pv.get("pos_rank_label"), ovr_rank=ovr_rank,
             sf_pos_rank_label=pv.get("sf_pos_rank_label"), sf_ovr_rank=sf_ovr_rank,

@@ -119,6 +119,10 @@ def _games_scheduled_today(*args, **kwargs):
     from app import _games_scheduled_today as _fn
     return _fn(*args, **kwargs)
 
+def _hires_headshot_url(*args, **kwargs):
+    from app import _hires_headshot_url as _fn
+    return _fn(*args, **kwargs)
+
 def _team_bye_map(*args, **kwargs):
     from app import _team_bye_map as _fn
     return _fn(*args, **kwargs)
@@ -7065,12 +7069,14 @@ def api_matchup_win_graph():
         if not isinstance(meta, dict):
             return ""
         url = str(meta.get("espnHeadshot") or "").strip()
-        if url:
-            return url
-        espn_id = str(meta.get("espnID") or meta.get("espn_id") or "").strip()
-        if espn_id:
-            return f"https://a.espncdn.com/i/headshots/nfl/players/full/{espn_id}.png"
-        return ""
+        if not url:
+            espn_id = str(meta.get("espnID") or meta.get("espn_id") or "").strip()
+            if espn_id:
+                url = f"https://a.espncdn.com/i/headshots/nfl/players/full/{espn_id}.png"
+        # The key-play popover bust renders at 84 CSS px wide, so serve
+        # the ESPN combiner crop at 180 (over 2x) instead of the raw 600px
+        # full PNG (~258 KB -> ~25 KB, same cquality=100).
+        return _hires_headshot_url(url, 180) if url else ""
 
     points = []
     for p in series["points"]:

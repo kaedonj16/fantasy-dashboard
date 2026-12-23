@@ -36640,7 +36640,16 @@ function renderTeamDetails(data) {
     }
     const espn = player.espn_id ? String(player.espn_id).replace(/\D/g, '') : '';
     const srcs = [];
-    if (espn) srcs.push(`https://a.espncdn.com/i/headshots/nfl/players/full/${espn}.png`);
+    if (espn) {
+      // Roster rows render at 32px (.tm2-hs): lead with the combiner crop
+      // at 110 (the small-avatar standard, over 2x) instead of the raw
+      // 600px full PNG (~258 KB -> ~10 KB, same cquality=100); the raw
+      // URL stays next in the fallback chain.
+      const _raw = `https://a.espncdn.com/i/headshots/nfl/players/full/${espn}.png`;
+      const _hi = (typeof _hiResHeadshot === 'function') ? _hiResHeadshot(_raw, 110) : _raw;
+      if (_hi && _hi !== _raw) srcs.push(_hi);
+      srcs.push(_raw);
+    }
     if (player.player_id) srcs.push(`https://sleepercdn.com/content/nfl/players/thumb/${encodeURIComponent(player.player_id)}.jpg`);
     const img = srcs.length
       ? `<img src="${srcs[0]}" alt="" loading="lazy" onerror="tm2ImgFallback(this)" data-fb="${srcs.slice(1).join('|')}">`

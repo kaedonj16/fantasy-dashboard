@@ -54,6 +54,17 @@ def download_team_logos() -> None:
             r = session.get(url, timeout=10)
             r.raise_for_status()
             dest.write_bytes(r.content)
+            # Logos render at <=46 CSS px everywhere on the site, so the
+            # stored file is downscaled to 128px (over 2x the largest
+            # slot) right after download: same PNG, ~75% fewer bytes.
+            try:
+                from PIL import Image
+
+                with Image.open(dest) as im:
+                    if im.size[0] > 128:
+                        im.resize((128, 128), Image.LANCZOS).save(dest, optimize=True)
+            except Exception as exc:
+                print(f"  warn  {team} downscale skipped: {exc}")
             print(f"  ok    {team} ({len(r.content):,} bytes)")
             ok += 1
         except Exception as exc:
