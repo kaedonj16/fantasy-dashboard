@@ -14,7 +14,10 @@ when a request is served. Everything else comes from dashboard_services.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -30,6 +33,35 @@ from dashboard_services.platform_api import (
 logger = logging.getLogger(__name__)
 
 draft_api_bp = Blueprint("draft_api", __name__)
+
+
+# ── Draft detect default-path cache ──────────────────────────────────────────
+# The history cache below covers history=1 only. The DEFAULT detect path
+# (dashboard countdown card) had no cache at all: every tick re-hit the
+# provider for the same league/season. The default response is assembled
+# purely from provider draft lists (no viewer data), so cache it briefly
+# per worker -- 45s is short enough that a draft's status/start_time can
+# never go meaningfully stale for a countdown, long enough to absorb the
+# tick rate. Keyed on platform + league + season.
+_DETECT_DEFAULT_TTL = 45.0
+_detect_default_cache: dict = {}
+
+
+def _detect_default_get(key):
+    entry = _detect_default_cache.get(key)
+    if not entry:
+        return None
+    stored_at, payload = entry
+    if time.monotonic() - stored_at >= _DETECT_DEFAULT_TTL:
+        _detect_default_cache.pop(key, None)
+        return None
+    return payload
+
+
+def _detect_default_put(key, payload):
+    if len(_detect_default_cache) > 64:
+        _detect_default_cache.clear()
+    _detect_default_cache[key] = (time.monotonic(), payload)
 
 
 # ── Draft History detect cache ───────────────────────────────────────────────
@@ -280,61 +312,89 @@ def api_draft_detect():
         want_history = (request.args.get("history") or "").strip().lower() in ("1", "true", "yes")
         if want_sync or want_history:
             return _espn_detect_sync(league_id, season)
+        _key = ("espn", league_id, season)
+        _cached = _detect_default_get(_key)
+        if _cached is not None:
+            return jsonify({"drafts": _cached})
+        _fetch_ok = True
         try:
             _drafts = get_drafts("espn", league_id, season) or []
         except Exception as exc:
             logger.warning("[draft-detect] espn error_type=%s", type(exc).__name__)
             _drafts = []
-        return jsonify({"drafts": [{
+            _fetch_ok = False
+        _out = [{
             "draft_id": d.get("draft_id"),
             "status": d.get("status"),
             "type": d.get("type"),
             "season": d.get("season"),
             "start_time": d.get("start_time"),
-        } for d in _drafts]})
+        } for d in _drafts]
+        if _fetch_ok:
+            _detect_default_put(_key, list(_out))
+        return jsonify({"drafts": _out})
     if platform == "yahoo":
         want_sync = (request.args.get("sync") or "").strip().lower() in ("1", "true", "yes")
         want_history = (request.args.get("history") or "").strip().lower() in ("1", "true", "yes")
         if want_sync or want_history:
             return _yahoo_detect_sync(league_id, season)
+        _key = ("yahoo", league_id, season)
+        _cached = _detect_default_get(_key)
+        if _cached is not None:
+            return jsonify({"drafts": _cached})
+        _fetch_ok = True
         try:
             _drafts = get_drafts("yahoo", league_id, season) or []
         except Exception as exc:
             logger.warning("[draft-detect] yahoo error_type=%s", type(exc).__name__)
             _drafts = []
-        return jsonify({"drafts": [{
+            _fetch_ok = False
+        _out = [{
             "draft_id": d.get("draft_id"),
             "status": d.get("status"),
             "type": d.get("type"),
             "season": d.get("season"),
             "start_time": d.get("start_time"),
             "teams": d.get("teams"),
-        } for d in _drafts]})
+        } for d in _drafts]
+        if _fetch_ok:
+            _detect_default_put(_key, list(_out))
+        return jsonify({"drafts": _out})
     if platform == "fleaflicker":
+        _key = ("fleaflicker", league_id, season)
+        _cached = _detect_default_get(_key)
+        if _cached is not None:
+            return jsonify({"drafts": _cached})
+        _fetch_ok = True
         try:
             _drafts = get_drafts("fleaflicker", league_id, season) or []
         except Exception as exc:
             logger.warning("[draft-detect] fleaflicker error_type=%s", type(exc).__name__)
             _drafts = []
-        return jsonify({"drafts": [{
+            _fetch_ok = False
+        _out = [{
             "draft_id": d.get("draft_id"),
             "status": d.get("status"),
             "type": d.get("type"),
             "season": d.get("season"),
             "start_time": d.get("start_time"),
-        } for d in _drafts]})
+        } for d in _drafts]
+        if _fetch_ok:
+            _detect_default_put(_key, list(_out))
+        return jsonify({"drafts": _out})
     if platform != "sleeper":
         return jsonify({"drafts": [], "unsupported": True})
     # The draft-history page wants every season's draft; the dashboard countdown
     # card only needs this league's, so it stays a single call unless history=1.
     want_history = (request.args.get("history") or "").strip() in ("1", "true", "yes")
-    cache_key = (platform, league_id, season, True) if want_history else None
-    if cache_key is not None:
-        cached = _detect_history_get(cache_key)
-        if cached is not None:
-            return jsonify({"drafts": cached})
+    cache_key = (platform, league_id, season, bool(want_history))
+    cached = (_detect_history_get(cache_key) if want_history
+              else _detect_default_get(cache_key))
+    if cached is not None:
+        return jsonify({"drafts": cached})
     out = []
     seen_ids: set = set()
+    _detect_failed = False
     try:
         # A Sleeper league chains across seasons via previous_league_id, so walk
         # the whole history and collect every season's drafts. Newest league
@@ -388,8 +448,11 @@ def api_draft_detect():
                 })
     except Exception as exc:
         logger.warning("[draft-detect] error: %s", exc)
-    if cache_key is not None:
+        _detect_failed = True
+    if want_history:
         _detect_history_put(cache_key, list(out))
+    elif not _detect_failed:
+        _detect_default_put(cache_key, list(out))
     return jsonify({"drafts": out})
 
 
@@ -951,6 +1014,103 @@ def _run_board_playoff_sim(ctx: dict, platform: str, **kwargs):
     return simulate_playoff_odds(ctx, platform=platform, **kwargs)
 
 
+# ── Board playoff-sim result cache ───────────────────────────────────────────
+# The mock-board branch of /api/draft-playoff-odds always simulates with a
+# FIXED seed (n_sims=5000, seed=1234), so for a given board the Monte Carlo
+# result is deterministic -- yet it used to re-run the full 5,000-sim on the
+# request thread for every completed mock. Cache the exact result, mirroring
+# the live-league path's _playoff_sim_cached contract (3600s TTL): an
+# in-process dict first, then the Redis shared store
+# (dashboard_services.player_details_store) so sibling workers and worker
+# recycles do not each repay the sim.
+#
+# The key is a SHA-256 of the ENTIRE ctx (canonical JSON) plus platform /
+# n_sims / seed. The sim reads only the ctx (rosters, roster_map,
+# scoring_settings + raw_scoring_settings, roster_positions, league_settings,
+# season, team_stats) plus those three arguments, so hashing all of it covers
+# every input; if the ctx ever fails to serialize, the key is None and the
+# request simply runs uncached rather than risk a wrong hit.
+_BOARD_SIM_TTL = 3600.0
+_BOARD_SIM_MAX = 64
+_BOARD_SIM_NAMESPACE = "draft_board_sim"
+_board_sim_cache: dict = {}
+_board_sim_lock = threading.Lock()
+
+
+def _board_sim_key(ctx: dict, platform: str, n_sims: int, seed: int):
+    try:
+        blob = json.dumps(ctx, sort_keys=True, default=str)
+    except (TypeError, ValueError):
+        return None
+    raw = f"{platform}|{int(n_sims)}|{int(seed)}|{blob}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _board_sim_get_local(key):
+    entry = _board_sim_cache.get(key)
+    if not entry:
+        return None
+    stored_at, rows = entry
+    if time.monotonic() - stored_at >= _BOARD_SIM_TTL:
+        _board_sim_cache.pop(key, None)
+        return None
+    return rows
+
+
+def _board_sim_put_local(key, rows):
+    with _board_sim_lock:
+        if len(_board_sim_cache) >= _BOARD_SIM_MAX:
+            oldest = min(_board_sim_cache,
+                         key=lambda k: _board_sim_cache[k][0])
+            _board_sim_cache.pop(oldest, None)
+        _board_sim_cache[key] = (time.monotonic(), rows)
+
+
+def _board_sim_get_shared(key):
+    try:
+        from dashboard_services import player_details_store as _store
+        hit = _store.get_json(_BOARD_SIM_NAMESPACE, (key,), _BOARD_SIM_TTL)
+    except Exception:
+        return None
+    if hit is None:
+        return None
+    rows = hit.get("payload")
+    return rows if isinstance(rows, list) else None
+
+
+def _board_sim_put_shared(key, rows):
+    try:
+        from dashboard_services import player_details_store as _store
+        _store.set_json(_BOARD_SIM_NAMESPACE, (key,), rows, time.time(),
+                        int(_BOARD_SIM_TTL))
+    except Exception:
+        logger.debug("[draft-playoff-odds] shared sim cache write failed",
+                     exc_info=True)
+
+
+def _run_board_playoff_sim_cached(ctx: dict, platform: str, n_sims: int,
+                                  seed: int):
+    """Fixed-seed board sim behind the exact-result cache.
+
+    Only non-empty results are cached: an empty list from the sim is
+    indistinguishable from a soft failure, and pinning it for an hour
+    would hide a recovered board behind a stale empty response."""
+    key = _board_sim_key(ctx, platform, n_sims, seed)
+    if key is not None:
+        hit = _board_sim_get_local(key)
+        if hit is not None:
+            return hit
+        shared = _board_sim_get_shared(key)
+        if shared:
+            _board_sim_put_local(key, shared)
+            return shared
+    res = _run_board_playoff_sim(ctx, platform, n_sims=n_sims, seed=seed)
+    if key is not None and res:
+        _board_sim_put_local(key, res)
+        _board_sim_put_shared(key, res)
+    return res
+
+
 @draft_api_bp.route("/api/draft-playoff-odds", methods=["POST"])
 def api_draft_playoff_odds():
     """Playoff odds for a completed draft recap.
@@ -1018,7 +1178,10 @@ def api_draft_playoff_odds():
             # Live fallback with a real league id → published schedule + seed.
             res = _run_board_playoff_sim(ctx, sim_platform)
         else:
-            res = _run_board_playoff_sim(ctx, sim_platform, n_sims=5000, seed=1234)
+            # Fixed seed → deterministic per board: serve the exact-result
+            # cache instead of re-running 5,000 sims per completed mock.
+            res = _run_board_playoff_sim_cached(
+                ctx, sim_platform, n_sims=5000, seed=1234)
     except Exception as exc:
         logger.warning("[draft-playoff-odds] sim failed: %s", exc)
         return jsonify({"error": "sim_failed"}), 502
