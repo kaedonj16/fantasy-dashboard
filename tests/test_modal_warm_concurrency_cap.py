@@ -6,7 +6,7 @@ cache builds (weekly points x2 seasons, rank rows, weekstat pools,
 trade-history inputs). A cold My Leagues load lands 11 league contexts in
 one worker, so uncapped kicks stacked 11 heavy build threads at once --
 the fan-out behind the 2026-10-26 OOM restarts. The cap
-(_MODAL_WARM_SEM, 2) must bound concurrent warms per worker, DROP kicks
+(_MODAL_WARM_SEM, 3) must bound concurrent warms per worker, DROP kicks
 that cannot get a slot (not queue them), and clear the dropped league's
 dedupe mark so a later context read re-kicks it.
 """
@@ -22,7 +22,7 @@ pytest.importorskip("flask")
 import app as appmod  # noqa: E402
 
 N_LEAGUES = 6
-CAP = 2
+CAP = 3
 
 
 class _Tracker:

@@ -32,7 +32,7 @@ from typing import Callable, Optional
 logger = logging.getLogger(__name__)
 
 FRESH_TTL_SECONDS = 900     # the news source caches' own TTL
-STALE_TTL_SECONDS = 3600    # serve-stale bound; past it, build synchronously
+STALE_TTL_SECONDS = 1800    # serve-stale bound; past it, build synchronously
 STORE_TTL_SECONDS = STALE_TTL_SECONDS
 
 _NS = "pnews"

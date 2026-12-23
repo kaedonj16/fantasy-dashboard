@@ -37,7 +37,7 @@ import time
 logger = logging.getLogger(__name__)
 
 VALUE_HISTORY_TTL = 3600  # values are rebuilt daily; an hour is safely fresh
-VALUE_HISTORY_MAX = 256   # ~45KB/player in-process bound
+VALUE_HISTORY_MAX = 512   # ~45KB/player in-process bound
 SHARED_NAMESPACE = "vh"
 
 

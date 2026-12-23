@@ -628,7 +628,7 @@ var document = {
 window.matchMedia = function(){ return { matches: true }; };
 var setInterval = function(){ return 0; };
 var realSetTimeout = globalThis.setTimeout;
-// Compress ONLY the stale-wait backoff delays (they total ~21.75s of
+// Compress ONLY the stale-wait backoff delays (they total ~3.75s of
 // real time) so the stale phase below runs in milliseconds. Every
 // other app timer keeps its real delay -- in particular the 90s
 // stuck-run watchdog must NOT fire mid-test.
@@ -666,9 +666,9 @@ function wait(ms){ return new Promise(function(resolve){ realSetTimeout(resolve,
   mode = 'stale'; root.dataset.cacheTs = '1000'; postCount = 0; getCount = 0;
   await window.brRefreshLeague();
   // A stale document is waited out on the bounded backoff (the server
-  // rebuild can lag the fetch): 1 initial attempt + 5 retries = 6
+  // rebuild can lag the fetch): 1 initial attempt + 2 retries = 3
   // fetches before the run fails honestly.
-  if (postCount !== 1 || getCount !== 6 || root.dataset.cacheTs !== '1000' || window.brRefreshLeague._busy || sheetTime.textContent.indexOf('Failed') !== 0) process.exit(3);
+  if (postCount !== 1 || getCount !== 3 || root.dataset.cacheTs !== '1000' || window.brRefreshLeague._busy || sheetTime.textContent.indexOf('Failed') !== 0) process.exit(3);
 
   mode = 'failure'; postCount = 0; getCount = 0;
   await window.brRefreshLeague();

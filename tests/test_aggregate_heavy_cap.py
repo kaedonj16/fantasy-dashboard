@@ -1,7 +1,7 @@
 """Aggregate heavy-kick cap: ONE per-worker ceiling across mechanisms.
 
 Every heavy background mechanism has its own per-worker semaphore
-(playoff sims 2, modal league warms 2, impact warms 2, league warms 2,
+(playoff sims 2, modal league warms 3, impact warms 2, league warms 2,
 digests 2, portfolio actions 2, insights 1, page builds 3), but before
 this fix they STACKED: a cold My Leagues load could run ~11 full-context
 builds at once and OOM the 2 GB web worker. _BG_HEAVY_SEM (3) is now the
@@ -11,9 +11,9 @@ re-kicks). Blocking paths (a caller waiting on its own result) are not
 gated.
 
 These tests fire simultaneous kicks across TWO mechanisms (playoff sims
-+ modal league warms) whose own caps sum to 4, and assert the aggregate
++ modal league warms) whose own caps sum to 5, and assert the aggregate
 holds total concurrent heavy executions at 3 -- a bound neither
-per-mechanism test can see. On unfixed main the same fan-out reaches 4.
+per-mechanism test can see. On unfixed main the same fan-out reaches 5.
 """
 from __future__ import annotations
 
@@ -112,7 +112,7 @@ def agg_gate(monkeypatch):
     assert _drain(appmod._PLAYOFF_SIM_SEM, appmod._PLAYOFF_SIM_MAX_CONCURRENT), \
         "sim slots never freed"
     # Modal warm cap is env-sized at import; drain its real size.
-    modal_cap = 2
+    modal_cap = 3
     assert _drain(appmod._MODAL_WARM_SEM, modal_cap), "modal slots never freed"
 
     sim_mod = importlib.import_module("data_building.simulate_playoff_odds")
@@ -167,7 +167,7 @@ def test_aggregate_cap_holds_across_sim_and_modal_kicks(agg_gate):
     sim_ids = [f"agg-sim-{i}" for i in range(4)]
     modal_ids = [f"agg-modal-{i}" for i in range(4)]
 
-    # Fire both fan-outs at once: per-mechanism caps alone allow 2 + 2.
+    # Fire both fan-outs at once: per-mechanism caps alone allow 2 + 3.
     for lid in sim_ids:
         appmod._playoff_sim_cached(_sim_ctx(lid), "sleeper", block=False)
     for lid in modal_ids:

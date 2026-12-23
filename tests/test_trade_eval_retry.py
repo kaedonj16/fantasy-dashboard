@@ -42,7 +42,7 @@ def _function_body(name: str, prefix: str = "") -> str:
 
 def _recompute() -> str:
     body = _function_body("recomputeTrade", prefix="async ")
-    assert 'fetch("/api/trade-eval"' in body, "extraction sanity: eval fetch"
+    assert 'brFetchWithTimeout("/api/trade-eval"' in body, "extraction sanity: eval fetch"
     return body
 
 

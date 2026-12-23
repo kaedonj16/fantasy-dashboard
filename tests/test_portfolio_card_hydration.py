@@ -86,7 +86,7 @@ def test_card_serves_stale_summary_and_kicks_background_refresh(offline_client, 
     # summary on summary_pending instead of holding the whole card
     # pending while the kicked rebuild lands.
     stale = {"state": "ready", "record": "8-2", "league_id": "L1",
-             "generated_at": (datetime.now(timezone.utc) - timedelta(seconds=3610)).isoformat()}
+             "generated_at": (datetime.now(timezone.utc) - timedelta(seconds=1900)).isoformat()}
     pages = _wire_card(monkeypatch, stale)
 
     def _no_build(*a, **k):
