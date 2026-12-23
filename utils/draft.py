@@ -76,6 +76,64 @@ def dr_rookie_team_score(pick_letters: "list[str]") -> Optional[float]:
     return sum(scores) / len(scores)
 
 
+def classify_draft_type(rounds, league_type_code=None) -> str:
+    """THE shared draft-type classifier: "rookie" / "startup" / "redraft".
+
+    Every grading surface (/api/draft-grades, the live-draft sync's
+    _live_draft_type, Draft Recap) classifies through here so the same
+    draft can never be a rookie draft on one surface and a startup on
+    another -- the 6-9 round band did exactly that (the endpoint called
+    it "rookie", the live path called it startup/redraft).
+
+    Rules:
+      - 1-5 rounds is a rookie draft, whatever the league is.
+      - Anything longer is a startup, EXCEPT a redraft/keeper league
+        (Sleeper settings.type 0 = redraft, 1 = keeper), which runs a
+        full draft every year: those are "redraft".
+      - league_type_code is the Sleeper settings.type int when the
+        caller could read it (Sleeper leagues only); pass None when
+        unknown or non-Sleeper, which resolves long drafts to startup.
+      - Unknown round count (0/None) is NOT defaulted to rookie: it
+        follows the league-type rule like any long draft.
+    """
+    try:
+        n = int(rounds or 0)
+    except (TypeError, ValueError):
+        n = 0
+    if 0 < n <= 5:
+        return "rookie"
+    if league_type_code is not None:
+        try:
+            if int(league_type_code) in (0, 1):
+                return "redraft"
+        except (TypeError, ValueError):
+            pass
+    return "startup"
+
+
+def dr_team_letter_from_pick_letters(pick_letters: "list[str]") -> str:
+    """Team letter for a class graded pick-by-pick: the mean of the
+    picks' canonical 0-100 letter scores (dr_letter_to_score), lettered
+    by the ONE shared letter scale (dr_grade_letter).
+
+    This replaces the old per-pick-mean scale, which averaged coarse
+    letter values (A+ = 5 ... F = 0) and lettered on its own .5-step
+    bands. That second A-F vocabulary collided with the composite
+    scale: identical letters meant different things on different
+    surfaces, mixed classes rounded UP to their best letter (an
+    [A, B] class read as a full A), and the band distribution bore no
+    relation to the composite's (research 2026-12-22 report 01 s5.2:
+    72% of teams sat in its D/F band). On the canonical anchors a
+    uniform class keeps its letter (all-B = 70 = B, all-C = 55 = C)
+    and a mixed class lands between its picks ([A, B] = 78.5 = B+),
+    exactly like dr_rookie_team_score, which is the same mean kept as
+    a score. Returns "N/A" when no pick is gradeable."""
+    score = dr_rookie_team_score(pick_letters)
+    if score is None:
+        return "N/A"
+    return dr_grade_letter(score)
+
+
 def dr_slot_eligible(slot: str, pos: str) -> bool:
     pos = (pos or "").upper()
     if pos == "PK":

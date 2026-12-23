@@ -27853,17 +27853,18 @@ def _live_draft_type(rounds_val: int, platform: str, league_id, season, cache_ke
     keeper live drafts use dynasty ADP."""
     if cache_key and cache_key in _LIVE_DRAFT_TYPE_CACHE:
         return _LIVE_DRAFT_TYPE_CACHE[cache_key]
-    if 0 < rounds_val <= 5:
-        dt = "rookie"
-    else:
-        dt = "startup"
+    # Classification itself is the ONE shared classifier
+    # (utils.draft.classify_draft_type); this wrapper only resolves the
+    # Sleeper league-type code it needs and memoizes per draft.
+    from utils.draft import classify_draft_type as _classify_draft_type
+    _lt = None
+    if not (0 < rounds_val <= 5):
         try:
             if platform == "sleeper" and league_id:
                 _lt = ((get_league(platform, league_id, season) or {}).get("settings") or {}).get("type")
-                if _lt is not None and int(_lt) in (0, 1):  # 0 redraft, 1 keeper
-                    dt = "redraft"
         except Exception:
             logger.debug("suppressed exception", exc_info=True)
+    dt = _classify_draft_type(rounds_val, _lt)
     if cache_key:
         if len(_LIVE_DRAFT_TYPE_CACHE) > 2000:
             _LIVE_DRAFT_TYPE_CACHE.clear()
@@ -47181,27 +47182,26 @@ def api_draft_grades():
 
         players_index = load_players_index() or {}
 
-        # ── Draft type: startup (≥10 rounds), rookie (1-5), or redraft ──────
+        # ── Draft type: the ONE shared classifier (utils.draft) ───────────
+        # This endpoint used to run its own rounds heuristic that called
+        # 6-9 round drafts "rookie" while the live-draft path called the
+        # same drafts startup/redraft; both now go through
+        # classify_draft_type. Redraft and keeper leagues (Sleeper
+        # settings.type 0 and 1) run a full draft every year, so a long
+        # draft there is a redraft - NOT a dynasty startup. Grade those
+        # on redraft values + a redraft-value ADP rank.
+        from utils.draft import classify_draft_type as _classify_draft_type
         _draft_rounds = int((latest_draft.get("settings") or {}).get("rounds") or 0)
-        if _draft_rounds >= 10:
-            _draft_type = "startup"
-        elif 1 <= _draft_rounds <= 5:
-            _draft_type = "rookie"
-        else:
-            _draft_type = "rookie"  # safe default
-
-        # Redraft and keeper leagues (Sleeper settings.type 0 and 1) run a full
-        # draft every year, so a long draft there is a redraft - NOT a dynasty
-        # startup. Grade those on redraft values + a redraft-value ADP rank.
-        redraft_val_by_id: dict[str, float] = {}
-        if _draft_type == "startup" and platform == "sleeper":
+        _lt_num = None
+        if platform == "sleeper" and not (1 <= _draft_rounds <= 5):
             try:
                 _lg = get_league(platform, league_id, season) or {}
                 _lt_num = (_lg.get("settings") or {}).get("type")
-                if _lt_num is not None and int(_lt_num) in (0, 1):
-                    _draft_type = "redraft"
             except Exception as _e_lt:
                 logger.info("[draft-grades] league type check skipped: %s", _e_lt)
+        _draft_type = _classify_draft_type(_draft_rounds, _lt_num)
+
+        redraft_val_by_id: dict[str, float] = {}
         if _draft_type == "redraft":
             try:
                 from dashboard_services.db import get_conn as _gc_rd
@@ -47648,16 +47648,13 @@ def api_draft_grades():
             return {5: "A+", 4: "A", 3: "B", 2: "C", 1: "D", 0: "F"}.get(min(score, 5), "F")
 
         def team_grade(pick_scores: list[str]) -> str:
-            if not pick_scores:
-                return "N/A"
-            grade_val = {"A+": 5, "A": 4, "B": 3, "C": 2, "D": 1, "F": 0, "N/A": 2}
-            avg = sum(grade_val.get(g, 2) for g in pick_scores) / len(pick_scores)
-            if avg >= 4.5: return "A+"
-            if avg >= 3.5: return "A"
-            if avg >= 2.5: return "B"
-            if avg >= 1.5: return "C"
-            if avg >= 0.5: return "D"
-            return "F"
+            # The shared rescaled scale (utils.draft): mean of the
+            # picks' canonical 0-100 letter scores, lettered by
+            # dr_grade_letter -- one A-F vocabulary site-wide. The old
+            # local copy averaged coarse letter values (A+ = 5 ... F = 0)
+            # on its own .5-step bands, the second scale Batch 1B removes.
+            from utils.draft import dr_team_letter_from_pick_letters
+            return dr_team_letter_from_pick_letters(pick_scores)
 
         # ── ADP uncertainty stats (Batch 3) ──────────────────────────────────
         # From the league-crawl ADP map (adp_info), which now carries the real
@@ -48199,7 +48196,12 @@ def _draft_recap_payload(platform, league_id, season):
         rounds = max((int(p.get("round") or 0) for p in picks_raw
                       if isinstance(p, dict)), default=0)
     _dtype = _live_draft_type(rounds, platform, league_id, season)
-    mode = "rookie" if _dtype == "rookie" else "redraft"
+    # No flattening (Batch 1B): a dynasty startup recap is a startup
+    # recap, not a "redraft" one. Every mode check below and in the
+    # page builder special-cases only "rookie" (class finish basis);
+    # startup takes the same league-wide finish basis redraft always
+    # did, so grading is unchanged -- only the label is honest now.
+    mode = _dtype
     order_type = str(draft.get("type") or "").strip().lower()
 
     scoring_settings, scoring_label = _draft_recap_scoring(
@@ -48443,7 +48445,7 @@ def _draft_recap_payload(platform, league_id, season):
         "draft_type": _dtype,
         "draft_order": order_type,
         "league_name": str(league.get("name") or league_id),
-        "draft_label": f"{season} {'rookie' if mode == 'rookie' else 'redraft'} draft",
+        "draft_label": f"{season} {mode} draft",
         "through_week": through_week,
         "injury_history_available": _history_available,
         "scoring_label": scoring_label,
