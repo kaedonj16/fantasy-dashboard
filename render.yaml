@@ -711,6 +711,33 @@ services:
         value: production
 
   - type: cron
+    name: trade-market-values
+    runtime: python
+    # Nightly at 6:30am UTC - refreshes the precomputed per-trade market
+    # values (trade_intel_trades.market_value_1qb / market_value_sf,
+    # migration 089) that /api/trade-database value sorts read, so the
+    # endpoint never aggregates ~250k trades' assets per click. Stats
+    # values move as the model updates, so every row is re-derived, not
+    # just filled once. The FIRST run is the backfill for existing
+    # trades; until it lands, the endpoint falls back to the live
+    # aggregate for rows still NULL, so ordering is unchanged at every
+    # stage. Idempotent, batched, resumable (--missing-only walks only
+    # rows still NULL). HTTP-free job: pure Postgres work.
+    schedule: 30 6 * * *
+    plan: standard
+    buildCommand: pip install --no-cache-dir -r requirements.txt
+    startCommand: python scripts/backfill_trade_market_values.py --batch-size 5000
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: DATABASE_URL
+        fromDatabase:
+          name: brfantasy-db
+          property: connectionString
+      - key: PYTHON_ENV
+        value: production
+
+  - type: cron
     name: league-discovery
     runtime: python
     # Daily at 6am — BFS-expands the league pool via Sleeper API (HTTP-only).
