@@ -1280,6 +1280,68 @@ def fetch_crawler_adp_segment(season: int, is_sf: bool, draft_type: str,
     return list(out)
 
 
+def _segment_raw_rows(conn, season: int, is_sf: bool, draft_type: str,
+                      num_teams=None) -> list:
+    """Season ADP rows for one segment computed from raw
+    draft_adp_picks, the same construction the Live segment serves
+    minus its date window. Fallback for segments the draft_adp
+    aggregate cannot serve (see _fetch_crawler_adp_segment_uncached):
+    the aggregate is rebuilt by the daily compute_adp pass and lags
+    or skips young segments -- the 2027 1QB startup segment's stored
+    rows carried sample_size 1-2 per player, so the display floor
+    filtered every player out and the ADP view served an empty list
+    for a segment with dozens of real drafts.
+
+    The per-player floor scales with the segment instead of the
+    flat display floor: a player must appear in at least a quarter
+    of the segment's drafts (at least 2, never more than
+    ADP_DISPLAY_MIN_SAMPLES), so a thin segment still serves its
+    real market while a one-draft fluke cannot set a line. Returns
+    [] when the segment holds no drafts at all. Row shape matches
+    _segment_row, with the segment draft count on each row."""
+    if num_teams:
+        teams_sql = "AND d.num_teams = %s "
+        seg_params = [draft_type, int(season), bool(is_sf), int(num_teams)]
+    else:
+        teams_sql = "AND COALESCE(d.num_teams, 12) BETWEEN 8 AND 18 "
+        seg_params = [draft_type, int(season), bool(is_sf)]
+    row = conn.execute(
+        "SELECT COUNT(*) AS n FROM draft_adp_drafts d "
+        "WHERE d.draft_type = %s AND d.season = %s AND d.is_superflex = %s "
+        f"{teams_sql}",
+        seg_params,
+    ).fetchone()
+    seg_drafts = int(row["n"]) if row and row.get("n") is not None else 0
+    if seg_drafts <= 0:
+        return []
+    floor = max(2, min(ADP_DISPLAY_MIN_SAMPLES, -(-seg_drafts // 4)))
+    rows = conn.execute(
+        f"""
+        SELECT p.player_id,
+               ROUND(AVG(p.pick_no)::numeric, 2) AS avg_pick,
+               ROUND(STDDEV(p.pick_no)::numeric, 2) AS std_pick,
+               ROUND(AVG(p.round)::numeric, 2) AS avg_round,
+               percentile_disc(0.05) WITHIN GROUP
+                   (ORDER BY p.pick_no) AS high_pick,
+               percentile_disc(0.95) WITHIN GROUP
+                   (ORDER BY p.pick_no) AS low_pick,
+               COUNT(DISTINCT p.draft_id) AS drafts,
+               COUNT(*) AS sample_size
+        FROM draft_adp_picks p
+        JOIN draft_adp_drafts d ON d.draft_id = p.draft_id
+        WHERE d.draft_type = %s AND d.season = %s
+          AND d.is_superflex = %s
+          {teams_sql}
+        GROUP BY p.player_id
+        HAVING COUNT(*) >= %s
+        ORDER BY avg_pick ASC
+        LIMIT %s
+        """,
+        [*seg_params, floor, _SEGMENT_LIMIT],
+    ).fetchall()
+    return [_segment_row(r, drafts=seg_drafts) for r in rows or []]
+
+
 def _fetch_crawler_adp_segment_uncached(season: int, is_sf: bool,
                                         draft_type: str, num_teams=None,
                                         min_samples: int = ADP_DISPLAY_MIN_SAMPLES) -> list:
@@ -1289,7 +1351,15 @@ def _fetch_crawler_adp_segment_uncached(season: int, is_sf: bool,
     high_pick, low_pick, drafts}. Only players with at least
     ``min_samples`` drafts in the segment appear (default 20, the
     fetch_crawler_adp floor), ordered by ADP, capped at 300. Empty on
-    any failure."""
+    any failure.
+
+    When the aggregate yields NO rows but the segment itself holds
+    drafts, the rows are computed from raw draft_adp_picks instead
+    (_segment_raw_rows): the aggregate table is a cache of exactly
+    that computation, and a segment it has not caught up with (a new
+    season's early drafts, whose stored rows sit under the display
+    floor) must not render as a segment with no market. A segment
+    with genuinely no drafts still returns []."""
     if draft_type not in _SEGMENT_DRAFT_TYPES:
         return []
     try:
@@ -1351,6 +1421,10 @@ def _fetch_crawler_adp_segment_uncached(season: int, is_sf: bool,
             except (TypeError, ValueError):
                 row["high_pick"] = row["low_pick"] = None
             out.append(row)
+        if not out:
+            with get_conn() as conn:
+                return _segment_raw_rows(
+                    conn, season, is_sf, draft_type, num_teams=num_teams)
         return out
     except Exception:
         logger.debug("adp_service: segment crawler ADP failed", exc_info=True)
@@ -1449,6 +1523,188 @@ def _fetch_crawler_adp_live_segment_uncached(
         logger.debug("adp_service: live segment crawler ADP failed",
                      exc_info=True)
         return []
+
+
+# ── Grading ADP basis: date-windowed segment map ─────────────────────
+# A draft must be graded against the market that existed when it ran,
+# not the full season aggregate: the 2026 startup aggregate is
+# dominated by pre-season startups, so a December startup (drafting
+# for 2027) got graded against a January market -- the best WR in
+# fantasy taken at 1.03 read as a reach because his season-aggregate
+# ADP still sat at 8. The grading window is the 90 days BEFORE the
+# draft's own start (never after it: a draft cannot be priced by a
+# market that did not exist yet), over same-segment drafts (draft
+# type, season, SF/1QB, team count). 90 days is long enough to hold a
+# stable startup market in-season and through the early offseason,
+# short enough that a December draft is not priced by August's board.
+# Below GRADING_ADP_WINDOW_MIN_DRAFTS window drafts the exact-size
+# window is too thin to price a board, so the window widens to the
+# cross-size segment (same type/season/format, any size 8-18); below
+# that too, callers fall back to the season aggregate, recording
+# which basis was used on the summary.
+GRADING_ADP_WINDOW_DAYS = 90
+GRADING_ADP_WINDOW_MIN_DRAFTS = 20
+
+
+def grading_adp_window(conn, *, draft_type: str, season: int,
+                       is_superflex: bool, num_teams: int, as_of=None,
+                       exclude_draft_id=None):
+    """({player_id: avg_pick}, window_draft_count, basis) for one
+    draft's grading basis, computed on the caller's connection.
+
+    The map averages pick_no over drafts in the same segment whose
+    COALESCE(draft_started_at, crawled_at) falls in the
+    GRADING_ADP_WINDOW_DAYS before ``as_of`` (the graded draft's own
+    start; NOW() when unknown), excluding the graded draft itself.
+    Two levels, in order:
+
+    - exact segment (draft type, season, SF/1QB, team count):
+      basis ``"window_90d"``;
+    - when that window holds fewer than
+      GRADING_ADP_WINDOW_MIN_DRAFTS drafts, the cross-size window
+      (same type/season/format, any team size 8-18): basis
+      ``"window_90d_xsize"``. Rare segments (14-team Superflex saw
+      ONE exact-size draft in its 90-day window) would otherwise
+      never grade on a current market at all; the cross-size window
+      is the same construction Live ADP already serves.
+
+    The fourth return value is the window's observed-range map
+    ({player_id: high_pick}): each player's trimmed earliest pick
+    in the window (5th percentile, percentile_disc, so the value is
+    a real observed pick that one fluke draft cannot set -- the
+    same high_pick the ADP items carry). The grader's
+    observed-range exemption reads it (utils/draft_db_grades): a
+    pick at or after a player's high_pick demonstrably goes there
+    and carries no reach. The draft_adp aggregate does not carry a
+    usable range, so the aggregate fallback grades without it.
+
+    Returns ({}, n, None, {}) when both levels are too thin -- the
+    caller then falls back to the season aggregate and records that
+    basis instead. Never raises: any failure returns
+    ({}, 0, None, {})."""
+    try:
+        teams = int(num_teams or 12)
+    except (TypeError, ValueError):
+        teams = 12
+
+    def _window(teams_clause, teams_params):
+        row = conn.execute(
+            "SELECT COUNT(*) AS n FROM draft_adp_drafts "
+            "WHERE draft_type = %s AND season = %s "
+            "  AND COALESCE(is_superflex, FALSE) = %s "
+            f"  AND {teams_clause} "
+            "  AND (%s::text IS NULL OR draft_id <> %s) "
+            "  AND COALESCE(draft_started_at, crawled_at) "
+            "      <= COALESCE(%s::timestamptz, NOW()) "
+            "  AND COALESCE(draft_started_at, crawled_at) "
+            "      > COALESCE(%s::timestamptz, NOW()) "
+            "        - make_interval(days => %s)",
+            (draft_type, int(season), bool(is_superflex),
+             *teams_params,
+             exclude_draft_id, exclude_draft_id,
+             as_of, as_of, GRADING_ADP_WINDOW_DAYS),
+        ).fetchone()
+        n = int(row["n"]) if row and row.get("n") is not None else 0
+        if n < GRADING_ADP_WINDOW_MIN_DRAFTS:
+            return {}, {}, n
+        rows = conn.execute(
+            "SELECT p.player_id, AVG(p.pick_no) AS avg_pick, "
+            "       percentile_disc(0.05) WITHIN GROUP "
+            "           (ORDER BY p.pick_no) AS high_pick "
+            "FROM draft_adp_picks p "
+            "JOIN draft_adp_drafts dd ON dd.draft_id = p.draft_id "
+            "WHERE dd.draft_type = %s AND dd.season = %s "
+            "  AND COALESCE(dd.is_superflex, FALSE) = %s "
+            f"  AND {teams_clause.replace('num_teams', 'dd.num_teams')} "
+            "  AND (%s::text IS NULL OR dd.draft_id <> %s) "
+            "  AND COALESCE(dd.draft_started_at, dd.crawled_at) "
+            "      <= COALESCE(%s::timestamptz, NOW()) "
+            "  AND COALESCE(dd.draft_started_at, dd.crawled_at) "
+            "      > COALESCE(%s::timestamptz, NOW()) "
+            "        - make_interval(days => %s) "
+            "GROUP BY p.player_id",
+            (draft_type, int(season), bool(is_superflex),
+             *teams_params,
+             exclude_draft_id, exclude_draft_id,
+             as_of, as_of, GRADING_ADP_WINDOW_DAYS),
+        ).fetchall()
+        highs = {}
+        for r in rows:
+            hp = r.get("high_pick")
+            if hp is not None:
+                try:
+                    highs[str(r["player_id"])] = int(hp)
+                except (TypeError, ValueError):
+                    continue
+        return ({str(r["player_id"]): float(r["avg_pick"]) for r in rows},
+                highs, n)
+
+    try:
+        adp_map, highs, n = _window("COALESCE(num_teams, 12) = %s", (teams,))
+        if adp_map:
+            return adp_map, n, "window_90d", highs
+        adp_map, highs, n = _window(
+            "COALESCE(num_teams, 12) BETWEEN 8 AND 18", ())
+        if adp_map:
+            return adp_map, n, "window_90d_xsize", highs
+        return {}, n, None, {}
+    except Exception:
+        logger.debug("adp_service: grading ADP window failed",
+                     exc_info=True)
+        return {}, 0, None, {}
+
+
+def grading_adp_for_draft(conn, *, draft_type: str, season: int,
+                          is_superflex: bool, num_teams: int,
+                          as_of=None, exclude_draft_id=None):
+    """(adp_map, window_drafts, basis, segment_season, high_picks):
+    the windowed grading basis for one draft, resolved on the
+    caller's connection. ``high_picks`` is the winning window's
+    observed-range map (see grading_adp_window); it is {} whenever
+    no window priced the draft, so aggregate-basis grades simply
+    run without the observed-range exemption.
+
+    The segment season comes from
+    utils.draft_db_grades.grading_segment_season: an offseason
+    startup (one held in December of its stored season or later, per
+    the calendar_nfl_season span) is drafting FOR the next season, so
+    its window is priced on the NEXT season's startup segment first
+    -- the recent window as of the draft date, the same construction
+    Live ADP serves. When the switched segment's window is too thin
+    this falls through to the stored season's window. When a window
+    hits, the fourth value is that window's season; when no window
+    is thick enough it is the switched segment season, so the
+    caller's aggregate ladder runs in the same order (next-season
+    aggregate, then stored-season aggregate) and records the
+    segment season on the summary whenever it differs from the
+    draft's stored season. Never raises."""
+    try:
+        stored = int(season)
+    except (TypeError, ValueError):
+        stored = 0
+    segment_season = stored
+    try:
+        from utils.draft_db_grades import grading_segment_season
+        resolved = grading_segment_season(draft_type, stored, as_of)
+        if resolved:
+            segment_season = int(resolved)
+    except Exception:
+        segment_season = stored
+    n = 0
+    if segment_season != stored:
+        adp_map, n, basis, highs = grading_adp_window(
+            conn, draft_type=draft_type, season=segment_season,
+            is_superflex=is_superflex, num_teams=num_teams,
+            as_of=as_of, exclude_draft_id=exclude_draft_id)
+        if adp_map:
+            return adp_map, n, basis, segment_season, highs
+    adp_map, n, basis, highs = grading_adp_window(
+        conn, draft_type=draft_type, season=stored,
+        is_superflex=is_superflex, num_teams=num_teams,
+        as_of=as_of, exclude_draft_id=exclude_draft_id)
+    if adp_map:
+        return adp_map, n, basis, stored, highs
+    return {}, n, None, segment_season, {}
 
 
 def count_crawler_adp_segment_drafts(season: int, is_sf: bool,

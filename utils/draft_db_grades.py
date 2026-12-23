@@ -149,11 +149,34 @@ ROOKIE_PERF_NOTE = "Performance grades land after Week 18."
 #: excluded; see ``OUTLOOK_SPLIT``). The headline letter and score do
 #: not change. Letter-average drafts carry neither field: without
 #: values there is no composite to re-read.
+#: Version 8 fixes the at-draft family's inputs and bands. Team count
+#: is derived from the draft itself (``derive_num_teams``) instead of
+#: trusting the league record -- a 14-team draft stored as 10 was
+#: graded against 10-team ADP by raw pick number and produced 94 F's
+#: on one board. ``pick_grade`` now measures reach in ROUNDS
+#: (adp_diff / num_teams) with an elite-asset floor, replacing the
+#: raw-pick cliff at -3, and the BPA penalty no longer double-counts
+#: the Superflex QB premium in round 1. Graders also record which ADP
+#: basis priced the draft (``at_draft["adp_basis"]``): a date-windowed
+#: segment (drafts held near the graded draft's own date) when that
+#: window is thick enough, else the season aggregate. Two refinements
+#: landed inside the same never-merged v8 change, so they carry no
+#: version bump of their own (no v8 summary existed anywhere when
+#: they landed): the elite floor tiers at A within half a round of
+#: ADP, and an offseason startup grades on the NEXT season's segment
+#: (``grading_segment_season``), recorded as
+#: ``at_draft["adp_segment_season"]``. Two more legs landed in the
+#: same v8 change on the same basis: the best-available floor (a
+#: pick that took the best player still on the board floors at A;
+#: see BEST_AVAILABLE_FLOOR_SCORE) and the observed-range exemption
+#: (a pick at or after the player's window high_pick carries no
+#: reach, capped at half a round early; see ``adp_high_picks``
+#: in build_grade_summary and OBSERVED_RANGE_MAX_ROUNDS_EARLY).
 #: Readers that serve grades off the persisted summary (the Draft
 #: Database board) treat any other version as stale and rebuild it
 #: with ``rebuild_summary_from_persisted`` rather than serving the
 #: old model's verdicts.
-GRADE_SUMMARY_VERSION = 7
+GRADE_SUMMARY_VERSION = 8
 
 #: Coverage reason codes (Batch 2B). Every pick in a grade summary
 #: carries exactly one of these in its per-pick ``coverage`` field.
@@ -208,37 +231,256 @@ COVERAGE_REASONS = (
 THIN_SEGMENT_MIN_SAMPLES = 20
 
 
+def derive_num_teams(picks: Optional[List[dict]] = None,
+                     slot_to_roster_id=None,
+                     stored=None) -> Optional[int]:
+    """A draft's TRUE team count, derived from the draft itself.
+
+    The crawler historically stored the LEAGUE record's team count,
+    which can disagree with the draft that actually ran (a 14-team
+    startup stored as 10 teams was graded against 10-team ADP by raw
+    pick number: every pick number runs ~4 spots per round higher in
+    the bigger draft, so ordinary picks read as massive reaches).
+    The draft's own data is the ground truth, in priority order:
+
+    1. picks per round (the max picks in any single round: every
+       roster picks once per round, and the max survives a round a
+       roster sat out via traded picks),
+    2. the slot_to_roster_id map size,
+    3. the distinct roster count across the draft's picks,
+    4. the stored value, when the draft itself says nothing.
+
+    Returns None when no source yields a plausible count (>= 2)."""
+    candidates: List[int] = []
+    if picks:
+        per_round: Dict[object, int] = {}
+        rosters = set()
+        for p in picks:
+            rid = p.get("roster_id")
+            if rid is not None and str(rid) != "":
+                rosters.add(str(rid))
+            rnd = p.get("round")
+            if rnd is not None:
+                per_round[rnd] = per_round.get(rnd, 0) + 1
+        if per_round:
+            candidates.append(max(per_round.values()))
+        if slot_to_roster_id:
+            candidates.append(len(slot_to_roster_id))
+        if rosters:
+            candidates.append(len(rosters))
+    elif slot_to_roster_id:
+        candidates.append(len(slot_to_roster_id))
+    for c in candidates:
+        try:
+            c = int(c)
+        except (TypeError, ValueError):
+            continue
+        if c >= 2:
+            return c
+    try:
+        stored_i = int(stored) if stored is not None else None
+    except (TypeError, ValueError):
+        stored_i = None
+    return stored_i if stored_i and stored_i >= 2 else None
+
+
+def _as_date(value):
+    """Coerce a draft_started_at (datetime, date, or ISO string) to a
+    date, else None."""
+    if value is None:
+        return None
+    try:
+        from datetime import date as _date, datetime as _datetime
+        if isinstance(value, _datetime):
+            return value.date()
+        if isinstance(value, _date):
+            return value
+        text = str(value).strip()
+        if not text:
+            return None
+        return _date.fromisoformat(text[:10])
+    except (TypeError, ValueError):
+        return None
+
+
+def grading_segment_season(draft_type: str, stored_season,
+                           draft_started_at) -> Optional[int]:
+    """The season segment a draft's grading ADP must come from.
+
+    Almost always the stored season. The one switch: a STARTUP draft
+    held in the offseason of its stored season is drafting FOR the
+    next season, so it grades against the next season's startup
+    segment -- a startup held in December 2026 (stored season 2026)
+    is a 2027 startup draft, and pricing it against any 2026 basis
+    prices it against a dead market (the 2027 Superflex startup
+    market already had JSN at ~2.9 while his 2026 aggregate sat at
+    8.3). The boundary follows the codebase's season calendar
+    (utils.nfl.calendar_nfl_season: the stored season spans
+    September of its year through February of the next): a startup
+    dated December of the stored season year or later, while still
+    inside the stored season's calendar span, belongs to the next
+    season; a startup dated after that span grades on the calendar
+    season it actually precedes. In-season startups (September to
+    November) and every non-startup type keep the stored season.
+    Returns the stored season (as an int) when nothing can be
+    resolved."""
+    try:
+        stored = int(stored_season)
+    except (TypeError, ValueError):
+        return None
+    if str(draft_type or "").strip().lower() != "startup":
+        return stored
+    day = _as_date(draft_started_at)
+    if day is None:
+        return stored
+    try:
+        from datetime import date as _date
+
+        from utils.nfl import calendar_nfl_season
+        cal = calendar_nfl_season(day)
+        if cal > stored:
+            return cal
+        if day >= _date(stored, 12, 1):
+            return stored + 1
+    except Exception:
+        return stored
+    return stored
+
+
+#: Elite-asset floor for the at-draft family: a player whose segment
+#: ADP sits in the FIRST ROUND is a top-tier asset, and taking any
+#: first-round asset in round 1 is drafting from the same tier. The
+#: floor is TIERED by distance: within half a round of his ADP (or
+#: on any fall) he cannot grade below A -- in the top range of a
+#: draft, an elite asset taken a few picks ahead of ADP is a super
+#: high quality pickup, not a B; between half a round and one round
+#: early he cannot grade below B. (The floor only binds on reaches,
+#: and a reach on a first-round asset is by construction a round-1
+#: pick, so the one-round span is the tier span.) Mirrors the elite
+#: floors in the performance model: the best WR in the pool taken
+#: at 1.03 against an 11.5 ADP in a 14-team Superflex startup is an
+#: optimal pick, not a bust.
+ELITE_FLOOR_A_MAX_ROUNDS_EARLY = 0.5
+ELITE_FLOOR_A_SCORE = 4  # A
+ELITE_FLOOR_MAX_ROUNDS_EARLY = 1.0
+ELITE_FLOOR_SCORE = 3  # B
+
+#: Observed-range exemption cap (see ``adp_high_picks`` in
+#: build_grade_summary): a pick inside the player's observed range
+#: grades on a zeroed diff only when it is at most this many rounds
+#: ahead of his ADP -- the same half-round distance as the elite
+#: floor's A tier. Beyond it, the range tail is too wide to call the
+#: reach noise and the letter grades on the true diff.
+OBSERVED_RANGE_MAX_ROUNDS_EARLY = 0.5
+
+#: Best-available floor for the at-draft family: a pick that took
+#: the best player still on the board can never be a reach, however
+#: far ahead of that player's own ADP it came. "Best available" is
+#: the is_bpa computation in build_grade_summary: the taken player's
+#: segment ADP is the best among every player drafted after him, so
+#: nobody better was left when the pick was made. ADP is an average
+#: with no exact slots -- in the 2027 Superflex startup market
+#: Gibbs sits at 2.06 and JSN at 2.94, so the 1.01 and 1.02 are
+#: "ahead of ADP" for whoever takes the best player there -- and
+#: grading those picks as reaches grades the market's noise, not
+#: the pick. The floor is A: taking the best available player was
+#: the optimal choice on the board, not merely a fair one. Like the
+#: elite floor it is a market floor, applied before the redundant-QB
+#: construction penalty, which can still pull a pick down.
+BEST_AVAILABLE_FLOOR_SCORE = 4  # A
+
+
 def pick_grade(adp_diff: Optional[float], bpa_gap: Optional[int],
                is_bpa: bool, pos: str, is_sf: bool, qb_count: int,
-               num_teams: int) -> str:
-    """The /api/draft-grades per-pick letter, minus the need modifier
-    (the corpus has no pre-draft rosters; need is always False here)."""
+               num_teams: int, *, avg_pick: Optional[float] = None,
+               pick_no: Optional[int] = None) -> str:
+    """The at-draft per-pick letter, minus the need modifier (the
+    corpus has no pre-draft rosters; need is always False here).
+
+    Version 8 bands: reach is measured in ROUNDS (adp_diff /
+    num_teams), not raw picks. The old bands cliffed at -3 picks --
+    three spots early was a C and three and a half a D at ANY league
+    size -- so in a 14-team draft a quarter-round reach read as a
+    failure. The round-relative bands scale honestly with league
+    size: a pick that fell half a round is an A, half a round
+    early is still "as drafted" (inside ADP's own noise), and F
+    starts past two rounds early. Two modifiers sit on top of the
+    base band:
+
+    - Elite floor: a first-round-ADP asset taken within half a
+      round of his ADP floors at A; between half a round and one
+      round early it floors at B (see ELITE_FLOOR_* above).
+    - Best-available floor: a pick that took the best player still
+      on the board (is_bpa) floors at A on top of its bonus, however
+      negative the diff (see BEST_AVAILABLE_FLOOR_SCORE above).
+    - BPA: being the best player available still earns its bonus,
+      but the penalty for a better-ADP player going later is SKIPPED
+      in round 1 of Superflex drafts: the segment ADP is already
+      SF-specific, so the players who "should" have gone instead are
+      QBs whose premium the ADP already priced -- penalizing a
+      top RB/WR for not taking one double-counts it.
+    """
     if adp_diff is None:
         return "N/A"
-    big_reach = -(num_teams * 1.1)
-    if adp_diff >= 4:
+    teams = max(int(num_teams or 12), 1)
+    rounds_diff = float(adp_diff) / teams
+    # Band edges: ADP is a noisy average (the segment aggregate's
+    # own std_pick runs +/-15 picks, about a round), so the bands
+    # are scaled to that dispersion: half a round early is inside
+    # the noise ("as drafted"), one to two rounds early is a reach
+    # (D), and F is reserved for picks more than two rounds early --
+    # roughly two standard deviations of the market, where no
+    # plausible market reading makes the pick fair. The old raw-pick
+    # bands put the F line at -3 picks in a 10-team draft and -13 in
+    # a 12-team one, which is why ordinary boards flooded with F's.
+    if rounds_diff >= 0.50:
         score = 4
-    elif adp_diff >= 2:
+    elif rounds_diff >= 0.20:
         score = 3
-    elif adp_diff >= -3:
+    elif rounds_diff >= -0.50:
         score = 2
-    elif adp_diff >= big_reach:
+    elif rounds_diff >= -2.00:
         score = 1
     else:
         score = 0
     if is_bpa:
-        score += 1 if adp_diff < -3 else 2
+        score += 1
+        # Best-available floor: the bonus alone left a best-on-the-
+        # board pick a band short when it came far ahead of its own
+        # ADP (Gibbs at 1.01 against a 2.06 ADP graded B). Taking
+        # the best player left cannot be a reach, full stop.
+        score = max(score, BEST_AVAILABLE_FLOOR_SCORE)
     elif bpa_gap is not None and bpa_gap >= 5:
-        score = max(score - 1, 0)
-    # No need modifier (see module docstring); the redundant-QB penalty
-    # from the endpoint still applies because qb_count is known from the
-    # draft's own earlier picks.
+        # Capped BPA penalty: it can only deepen a pick that is
+        # already a real reach on its own diff (past half a round
+        # early), and it can never manufacture an F from a sub-2-round
+        # reach. On a market-fair pick the penalty double-counts --
+        # the faller's own grade already captures his value, and a
+        # top prospect taken a few spots early is not a failure
+        # because a different player happened to slide. Skipped
+        # entirely in Superflex round 1 (QB premium double-count,
+        # see the docstring).
+        in_sf_round_1 = (bool(is_sf) and pick_no is not None
+                         and int(pick_no) <= teams)
+        if not in_sf_round_1 and rounds_diff < -0.50:
+            score = max(score - 1, 1 if rounds_diff >= -2.00 else 0)
+    # Elite-asset floor (before the QB-construction penalty below:
+    # that penalty is a roster signal, not a market one, and can
+    # still pull an elite QB down in 1QB).
+    if avg_pick is not None and float(avg_pick) <= teams:
+        if rounds_diff >= -ELITE_FLOOR_A_MAX_ROUNDS_EARLY:
+            score = max(score, ELITE_FLOOR_A_SCORE)
+        elif rounds_diff >= -ELITE_FLOOR_MAX_ROUNDS_EARLY:
+            score = max(score, ELITE_FLOOR_SCORE)
+    # No need modifier (see docstring); the redundant-QB penalty
+    # from the endpoint still applies because qb_count is known from
+    # the draft's own earlier picks.
     if pos == "QB" and not is_sf:
         if qb_count >= 2:
             score = max(score - 2, 0)
         elif qb_count >= 1:
             score = max(score - 1, 0)
-    if adp_diff >= -3:
+    if rounds_diff >= -0.50:
         score = max(score, 1)
     return {5: "A+", 4: "A", 3: "B", 2: "C", 1: "D", 0: "F"}.get(
         min(score, 5), "F")
@@ -610,7 +852,11 @@ def build_grade_summary(picks: List[dict], adp_map: Dict[str, float],
                         draft_type: str = "",
                         ppg_by_player: Optional[Dict[str, float]] = None,
                         adp_sample_sizes: Optional[Dict[str, int]] = None,
-                        values_by_player: Optional[Dict[str, float]] = None) -> dict:
+                        values_by_player: Optional[Dict[str, float]] = None,
+                        adp_basis: Optional[str] = None,
+                        adp_window_drafts: Optional[int] = None,
+                        adp_segment_season: Optional[int] = None,
+                        adp_high_picks: Optional[Dict[str, int]] = None) -> dict:
     """Build the persisted summary for one draft.
 
     picks: [{player_id, pick_no, round, roster_id, team}] in any order.
@@ -635,6 +881,38 @@ def build_grade_summary(picks: List[dict], adp_map: Dict[str, float],
     values_by_player: {player_id: dynasty value} in the draft's format
     (SF/1QB column chosen by the caller). Only used by the startup
     composite team grade; see the module docstring for the basis rule.
+    adp_basis / adp_window_drafts: which ADP basis the caller's map
+    came from (``"window_90d"`` -- same-segment drafts held within 90
+    days before this draft -- or ``"season_aggregate"``), recorded on
+    the summary so no surface presents one basis as the other. The
+    basis choice itself is the caller's (see
+    adp_service.grading_adp_window); this builder just grades the map
+    it is handed and labels it.
+    adp_segment_season: the season segment the caller's map was priced
+    from, when it differs from the draft's stored season (an offseason
+    startup graded on the next season's segment; see
+    ``grading_segment_season``). Recorded on the summary next to the
+    basis so no surface presents one season's market as the other's.
+    adp_high_picks: {player_id: high_pick} for the grading map's
+    segment -- each player's observed earliest pick in that segment
+    (the trimmed 5th-percentile pick the ADP items carry as
+    high_pick, computed by the windowed map; the stored aggregate
+    does not carry it, so aggregate-basis callers pass None and the
+    leg below simply does not bind). Observed-range exemption: when
+    a player has actually been taken at or before this pick number
+    in real segment drafts (pick_no >= high_pick), the pick is
+    inside his observed range and its reach component is zeroed --
+    the letter is computed as if he had fallen to the pick -- while
+    the recorded ``adp_diff`` stays the true pick-minus-ADP value.
+    The exemption is capped at half a round early
+    (OBSERVED_RANGE_MAX_ROUNDS_EARLY): deep in a draft a
+    player's observed range spans several rounds (an ADP-200 player
+    has gone at 125 in the tail of his drafts), and being inside
+    that tail does not make a three-round reach fair -- the leg
+    exists for the top of the draft, where the average defines no
+    exact slot, not as a blanket amnesty for late reaches. A player
+    who is neither best-available nor inside his observed range
+    grades exactly as before.
     """
     ordered = sorted(
         (p for p in picks if p.get("player_id") and p.get("pick_no")),
@@ -643,13 +921,31 @@ def build_grade_summary(picks: List[dict], adp_map: Dict[str, float],
     per_pick: Dict[str, dict] = {}
     graded: List[dict] = []  # rows with an at-draft grade
 
-    # BPA context: for each pick, the best (lowest) avg_pick among players
-    # drafted AFTER it. Suffix minimum over the ADP-ordered sequence.
+    # BPA context, split by direction because the two uses mean
+    # different things:
+    # - The BONUS (is_bpa) keeps the full-draft definition: no player
+    #   drafted after this pick had a better ADP. That is rare and
+    #   meaningful -- you took the best player left, full stop.
+    # - The PENALTY compares only against the next round of picks
+    #   (the next num_teams). Over the whole remaining draft the
+    #   suffix minimum is always some player who fell a long way --
+    #   and a player the entire room passed on for a full round is
+    #   evidence his ADP is stale for this draft, not evidence
+    #   against every earlier pick. Inside one round the comparison
+    #   is honest: "he was there when you picked, and went right
+    #   after."
     suffix_best: List[Optional[float]] = [None] * (len(ordered) + 1)
     for i in range(len(ordered) - 1, -1, -1):
         ap = adp_map.get(str(ordered[i]["player_id"]))
         nxt = suffix_best[i + 1]
         suffix_best[i] = ap if ap is not None and (nxt is None or ap < nxt) else nxt
+    horizon = max(int(num_teams or 12), 1)
+    horizon_best: List[Optional[float]] = [None] * len(ordered)
+    for i in range(len(ordered)):
+        window = [adp_map.get(str(ordered[j]["player_id"]))
+                  for j in range(i + 1, min(i + 1 + horizon, len(ordered)))]
+        window = [w for w in window if w is not None]
+        horizon_best[i] = min(window) if window else None
 
     qb_counts: Dict[str, int] = {}
     for i, p in enumerate(ordered):
@@ -664,14 +960,39 @@ def build_grade_summary(picks: List[dict], adp_map: Dict[str, float],
                      "verdict": None, "delta_pick": None, "score": None,
                      "coverage": _missing_adp_reason(pid, adp_sample_sizes)}
         else:
-            later_best = suffix_best[i + 1]
-            is_bpa = later_best is None or (avg_pick is not None and later_best >= avg_pick)
+            suffix_later = suffix_best[i + 1]
+            is_bpa = suffix_later is None or (
+                avg_pick is not None and suffix_later >= avg_pick)
+            later_best = horizon_best[i]
             bpa_gap = None
-            if not is_bpa and later_best is not None and avg_pick is not None:
+            if (not is_bpa and later_best is not None
+                    and avg_pick is not None
+                    and float(later_best) < float(avg_pick)):
                 bpa_gap = int(round(float(avg_pick) - float(later_best)))
-            letter = pick_grade(adp_diff, bpa_gap, is_bpa, pos,
+            # Observed-range exemption: a player who has actually
+            # gone at or before this pick in the grading segment's
+            # real drafts (his high_pick) demonstrably goes there,
+            # so a reach of up to half a round is the average's
+            # noise, not the pick's fault: grade the letter on a
+            # zeroed diff. Past half a round the exemption stops --
+            # late in a draft the observed range spans rounds, and
+            # its tail cannot license a bigger reach. The stored
+            # adp_diff below stays true either way.
+            grade_diff = adp_diff
+            high_pick = (adp_high_picks or {}).get(pid)
+            if high_pick is not None and float(adp_diff) < 0:
+                try:
+                    if (int(p["pick_no"]) >= int(high_pick)
+                            and float(adp_diff)
+                            >= -OBSERVED_RANGE_MAX_ROUNDS_EARLY
+                            * max(int(num_teams or 12), 1)):
+                        grade_diff = 0.0
+                except (TypeError, ValueError):
+                    pass
+            letter = pick_grade(grade_diff, bpa_gap, is_bpa, pos,
                                 bool(is_superflex), qb_counts.get(rid, 0),
-                                int(num_teams or 12))
+                                int(num_teams or 12),
+                                avg_pick=avg_pick, pick_no=p.get("pick_no"))
             entry = {"grade": letter, "adp_diff": round(float(adp_diff), 1),
                      "verdict": None, "delta_pick": None, "score": None,
                      "coverage": COVERAGE_GRADED}
@@ -759,6 +1080,11 @@ def build_grade_summary(picks: List[dict], adp_map: Dict[str, float],
     at_draft = {
         "family": "at_draft",
         "adp_source": "draft_adp segment aggregate",
+        **({"adp_basis": adp_basis,
+            "adp_window_drafts": adp_window_drafts}
+           if adp_basis else {}),
+        **({"adp_segment_season": int(adp_segment_season)}
+           if adp_segment_season else {}),
         **at_draft_extra,
         "best_draft": best_draft,
         "biggest_steal": (_pick_out(steal_ad, {"grade": steal_ad["grade"],
@@ -955,7 +1281,12 @@ def rebuild_summary_from_persisted(summary: Optional[dict],
                                    *, is_superflex: bool = False,
                                    num_teams: int = 12,
                                    draft_type: str = "",
-                                   values_by_player: Optional[Dict[str, float]] = None) -> Optional[dict]:
+                                   values_by_player: Optional[Dict[str, float]] = None,
+                                   adp_map: Optional[Dict[str, float]] = None,
+                                   adp_basis: Optional[str] = None,
+                                   adp_window_drafts: Optional[int] = None,
+                                   adp_segment_season: Optional[int] = None,
+                                   adp_high_picks: Optional[Dict[str, int]] = None) -> Optional[dict]:
     """Rebuild a stale (pre-``GRADE_SUMMARY_VERSION``) summary with the
     current shared grader, for readers serving a persisted summary.
 
@@ -964,30 +1295,43 @@ def rebuild_summary_from_persisted(summary: Optional[dict],
     avg_pick``, so ``avg_pick = pick_no - adp_diff``. Picks the old
     summary never graded stay ungraded. Returns the rebuilt summary, or
     None when there is nothing to rebuild from (no summary, or it is
-    already current), so the caller keeps the persisted one."""
+    already current), so the caller keeps the persisted one.
+
+    ``adp_map`` (version 8): a caller that can read the corpus passes
+    the draft's CURRENT segment map (true team count, date-windowed
+    basis) and it replaces the recovered map wholesale -- the
+    recovered map bakes in whatever segment the original build used,
+    which is exactly what's wrong for a draft stored with the wrong
+    team count (its diffs recover the wrong segment's ADP). Players
+    the fresh map does not cover grade as missing_value rather than
+    silently keeping the old segment's number."""
     if not summary or summary.get("version") == GRADE_SUMMARY_VERSION:
         return None
     per_pick = summary.get("per_pick") or {}
     if not per_pick:
         return None
-    adp_map: Dict[str, float] = {}
-    for p in picks:
-        pid = str(p.get("player_id") or "")
-        entry = per_pick.get(pid) or {}
-        diff = entry.get("adp_diff")
-        if diff is None or p.get("pick_no") is None:
-            continue
-        try:
-            adp_map[pid] = float(p["pick_no"]) - float(diff)
-        except (TypeError, ValueError):
-            continue
+    if adp_map is None:
+        adp_map = {}
+        for p in picks:
+            pid = str(p.get("player_id") or "")
+            entry = per_pick.get(pid) or {}
+            diff = entry.get("adp_diff")
+            if diff is None or p.get("pick_no") is None:
+                continue
+            try:
+                adp_map[pid] = float(p["pick_no"]) - float(diff)
+            except (TypeError, ValueError):
+                continue
     if not adp_map:
         return None
     return build_grade_summary(
         picks, adp_map, positions,
         is_superflex=bool(is_superflex), num_teams=int(num_teams or 12),
         draft_type=str(draft_type or ""), ppg_by_player=ppg_by_player,
-        values_by_player=values_by_player)
+        values_by_player=values_by_player,
+        adp_basis=adp_basis, adp_window_drafts=adp_window_drafts,
+        adp_segment_season=adp_segment_season,
+        adp_high_picks=adp_high_picks)
 
 
 # ── Coverage cube (Batch 2B) ──────────────────────────────────────────

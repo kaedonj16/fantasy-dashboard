@@ -457,7 +457,14 @@ def compute_and_store_grade_summary(conn, draft_id: str) -> Optional[dict]:
     ADP map: the draft's segment aggregate from the draft_adp table
     (see _segment_adp_map; it falls back to a recompute from
     draft_adp_picks, so a fresh draft grades even before the batch
-    aggregate runs).
+    aggregate runs). Since GRADE_SUMMARY_VERSION 8 the map is priced
+    on the windowed basis first (adp_service.grading_adp_for_draft:
+    same-segment drafts held in the 90 days before this draft -- on
+    the NEXT season's segment for an offseason startup, which is
+    drafting into that market) when that window is thick enough, and
+    the team count is the draft's
+    own derived count (derive_num_teams), written back to the row
+    when the league record's value was wrong.
     Performance PPG: player_weekly_metrics.ppr_pts for the draft season
     (PPR basis; the per-league recap endpoint re-scores with the
     league's own settings, the corpus stores the site's canonical PPR
@@ -471,11 +478,12 @@ def compute_and_store_grade_summary(conn, draft_id: str) -> Optional[dict]:
     Never raises: grading is an enhancement, not a crawl gate.
     """
     try:
-        from utils.draft_db_grades import build_grade_summary
+        from utils.draft_db_grades import build_grade_summary, derive_num_teams
 
         d = conn.execute(
             "SELECT draft_id, season, draft_type, num_teams, is_superflex, "
-            "roster_names FROM draft_adp_drafts WHERE draft_id = %s",
+            "roster_names, slot_to_roster_id, draft_started_at, crawled_at "
+            "FROM draft_adp_drafts WHERE draft_id = %s",
             (draft_id,),
         ).fetchone()
         if not d:
@@ -502,8 +510,96 @@ def compute_and_store_grade_summary(conn, draft_id: str) -> Optional[dict]:
             "team": (roster_names or {}).get(str(p["roster_id"]) or "") or "",
         } for p in picks]
 
-        adp_map = _segment_adp_map(
-            conn, d, [r["player_id"] for r in pick_rows])
+        # True team count from the draft itself (slot map / picks per
+        # round), overriding the league record's value when they
+        # disagree: the segment, the reach bands and the stored row
+        # all key on it, and a wrong stored count grades the draft
+        # against the wrong segment by raw pick number (a 14-team
+        # draft stored as 10 produced 94 F's on one board). The
+        # corrected count is written back so list filters, segment
+        # aggregates and future regrades all see the true segment.
+        slot_map = d.get("slot_to_roster_id") or {}
+        if isinstance(slot_map, str):
+            import json as _json_slot
+            try:
+                slot_map = _json_slot.loads(slot_map)
+            except Exception:
+                slot_map = {}
+        true_teams = derive_num_teams(
+            pick_rows, slot_map, stored=d.get("num_teams"))
+        d = dict(d)
+        if true_teams:
+            if int(d.get("num_teams") or 0) != int(true_teams):
+                try:
+                    conn.execute(
+                        "UPDATE draft_adp_drafts SET num_teams = %s "
+                        "WHERE draft_id = %s",
+                        (int(true_teams), draft_id),
+                    )
+                except Exception:
+                    logger.debug("[draft_adp] num_teams correction "
+                                 "failed for %s", draft_id, exc_info=True)
+            d["num_teams"] = int(true_teams)
+
+        # ADP basis: the draft is priced against drafts held near its
+        # own date (90-day window, same segment incl. true team count)
+        # when that window is thick enough; otherwise the season
+        # aggregate. The segment season comes from
+        # grading_segment_season (via grading_adp_for_draft): an
+        # offseason startup grades on the NEXT season's segment,
+        # because that is the market it was drafting into. The ladder
+        # runs next-season window, stored-season window, next-season
+        # aggregate, stored-season aggregate, and the basis (plus the
+        # segment season, when switched) is recorded on the summary.
+        adp_map = None
+        adp_basis = "season_aggregate"
+        adp_window_drafts = None
+        adp_high_picks = None
+        basis_season = int(d["season"])
+        segment_season = int(d["season"])
+        try:
+            from dashboard_services.adp_service import (
+                grading_adp_for_draft)
+            win_map, win_n, win_basis, segment_season, win_highs = (
+                grading_adp_for_draft(
+                    conn,
+                    draft_type=str(d["draft_type"] or ""),
+                    season=int(d["season"]),
+                    is_superflex=bool(d["is_superflex"]),
+                    num_teams=int(d["num_teams"] or 12),
+                    as_of=d.get("draft_started_at") or d.get("crawled_at"),
+                    exclude_draft_id=str(draft_id),
+                ))
+            if win_map:
+                adp_map = win_map
+                adp_basis = win_basis
+                adp_window_drafts = win_n
+                # The window's observed-range map rides along for
+                # the grader's observed-range exemption; the season
+                # aggregate does not carry one, so aggregate-basis
+                # grades run without that leg.
+                adp_high_picks = win_highs or None
+                # The resolver returns the season whose window
+                # actually priced the draft (the switched season only
+                # when its own window hit, else the stored season).
+                basis_season = int(segment_season)
+        except Exception:
+            adp_map = None
+            segment_season = int(d["season"])
+        if adp_map is None and segment_season != int(d["season"]):
+            try:
+                next_agg = _segment_adp_map(
+                    conn, dict(d, season=int(segment_season)),
+                    [r["player_id"] for r in pick_rows])
+            except Exception:
+                next_agg = None
+            if next_agg:
+                adp_map = next_agg
+                basis_season = int(segment_season)
+        if adp_map is None:
+            adp_map = _segment_adp_map(
+                conn, d, [r["player_id"] for r in pick_rows])
+            basis_season = int(d["season"])
 
         # Segment ADP sample sizes, for coverage classification only
         # (thin_segment vs missing_value in utils/draft_db_grades).
@@ -517,7 +613,7 @@ def compute_and_store_grade_summary(conn, draft_id: str) -> Optional[dict]:
                 "SELECT player_id, sample_size FROM draft_adp "
                 "WHERE draft_type = %s AND season = %s "
                 "  AND is_superflex = %s AND num_teams = %s",
-                (d["draft_type"], d["season"], bool(d["is_superflex"]),
+                (d["draft_type"], basis_season, bool(d["is_superflex"]),
                  int(d["num_teams"] or 12)),
             ).fetchall()
             if size_rows:
@@ -581,6 +677,12 @@ def compute_and_store_grade_summary(conn, draft_id: str) -> Optional[dict]:
             ppg_by_player=ppg or None,
             adp_sample_sizes=adp_sample_sizes,
             values_by_player=values or None,
+            adp_basis=adp_basis,
+            adp_window_drafts=adp_window_drafts,
+            adp_segment_season=(basis_season
+                                if basis_season != int(d["season"])
+                                else None),
+            adp_high_picks=adp_high_picks,
         )
         import json as _json
         conn.execute(
@@ -672,6 +774,18 @@ def crawl_league_drafts(league_id: str, is_superflex: bool, num_teams: int,
         if not picks:
             continue
 
+        # Team count from the draft itself (slot map / picks per
+        # round), not the league record: the two can disagree (a
+        # league that changed size, a stale tracked-league row), and
+        # the stored count keys the draft's grading segment.
+        from utils.draft_db_grades import derive_num_teams
+        draft_num_teams = derive_num_teams(
+            [{"round": p.get("round"), "roster_id": p.get("roster_id")}
+             for p in picks if isinstance(p, dict)],
+            draft.get("slot_to_roster_id"),
+            stored=num_teams,
+        ) or num_teams
+
         with get_conn() as conn:
             conn.execute(
                 """
@@ -684,7 +798,8 @@ def crawl_league_drafts(league_id: str, is_superflex: bool, num_teams: int,
                 """,
                 (
                     draft_id, league_id, season, draft_type,
-                    num_teams, is_superflex, rounds, status, len(picks),
+                    draft_num_teams, is_superflex, rounds, status,
+                    len(picks),
                     started_at,
                 ),
             )

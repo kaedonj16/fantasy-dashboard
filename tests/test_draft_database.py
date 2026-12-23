@@ -45,13 +45,20 @@ class _FakeConn:
     """Routes execute() by SQL substring to canned rows."""
 
     def __init__(self, drafts, picks=None, adp_rows=None, recent=0,
-                 segment_drafts=None, hi_lo=None):
+                 segment_drafts=None, hi_lo=None, recent_xsize=None,
+                 raw_picks=None):
         self.drafts = drafts
         self.picks = picks or []
         self.adp_rows = adp_rows or []
         self.recent = recent
         self.segment_drafts = segment_drafts
         self.hi_lo = hi_lo or {}
+        # player_id -> [pick_no, ...] for adp_service's raw-picks
+        # season fallback (the aggregate-cannot-serve path).
+        self.raw_picks = raw_picks or {}
+        # Recent-window count when the query carries NO exact size
+        # (the cross-size segment); None means "same as recent".
+        self.recent_xsize = recent_xsize
         self.queries = []
 
     def __enter__(self):
@@ -63,7 +70,11 @@ class _FakeConn:
     def execute(self, query, params=()):
         self.queries.append((query, list(params or ())))
         q = " ".join(query.split())
-        if "COUNT(*) AS n FROM draft_adp_drafts d" in q:
+        if ("COUNT(*) AS n FROM draft_adp_drafts d" in q
+                and "make_interval" in q):
+            # The recent-window count only; other aliased counts
+            # (e.g. the raw fallback's season count) fall through to
+            # the generic count branch below.
             return _Cursor([{"n": len(self.drafts)}])
         if "FROM draft_adp_drafts d" in q and "ORDER BY" in q:
             limit = params[-2]
@@ -83,11 +94,16 @@ class _FakeConn:
                     n = max((int(r.get("drafts") or 0)
                              for r in self.adp_rows), default=len(self.drafts))
                 return _Cursor([{"n": n}])
+            if "num_teams = %s" not in q and self.recent_xsize is not None:
+                # Cross-size window count (no exact size pinned).
+                return _Cursor([{"n": self.recent_xsize}])
             return _Cursor([{"n": self.recent}])
         if "FROM draft_adp " in q or "FROM draft_adp\n" in q:
             rows = self.adp_rows
-            if "sample_size >= %s" in q:
+            if "sample_size >= %s" in q or "SUM(sample_size) >= %s" in q:
                 # Floor param sits just before the trailing LIMIT param.
+                # (The cross-size aggregate floors on SUM(sample_size)
+                # in its HAVING clause; same param position.)
                 floor = params[-2] if "LIMIT %s" in q else params[-1]
                 rows = [r for r in rows
                         if int(r.get("sample_size") or 0) >= floor]
@@ -107,6 +123,34 @@ class _FakeConn:
                 rows = [r for r in rows
                         if int(r.get("sample_size") or 0) >= floor]
             return _Cursor(rows)
+        if ("GROUP BY" in q and "draft_adp_picks" in q
+                and "ANY(%s)" not in q):
+            # adp_service raw-picks season fallback, computed from
+            # per-player pick lists with the scaled floor
+            # (second-to-last param, LIMIT last).
+            import math as _math
+            floor = params[-2]
+
+            def _pdisc(vals, frac):
+                return vals[max(1, _math.ceil(frac * len(vals))) - 1]
+
+            out = []
+            for pid, vals in self.raw_picks.items():
+                if len(vals) < floor:
+                    continue
+                svals = sorted(vals)
+                out.append({
+                    "player_id": pid,
+                    "avg_pick": round(sum(vals) / len(vals), 2),
+                    "std_pick": 1.0,
+                    "avg_round": round(sum(vals) / len(vals) / 12, 2),
+                    "high_pick": _pdisc(svals, 0.05),
+                    "low_pick": _pdisc(svals, 0.95),
+                    "drafts": len(vals),
+                    "sample_size": len(vals),
+                })
+            out.sort(key=lambda r: r["avg_pick"])
+            return _Cursor(out)
         return _Cursor([])
 
 
@@ -347,6 +391,32 @@ def test_adp_api_fallback_labels_season_aggregate(monkeypatch):
     assert data["items"][0]["low_pick"] == 9
 
 
+def test_adp_api_raw_fallback_when_aggregate_under_floor(monkeypatch):
+    # The 2027 1QB startup failure, reproduced: the stored
+    # aggregate's rows sit under the display floor (sample_size 1-2
+    # from a lagging compute_adp), the Live window is thin (2), but
+    # the segment has 28 real drafts. The endpoint must serve ADP
+    # computed from the raw picks, not an empty list, and the basis
+    # line must still say exactly what it is: a season aggregate
+    # over the segment's 28 drafts.
+    junk = [{"player_id": pid, "avg_pick": 99.0, "std_pick": 1.0,
+             "avg_round": 9.0, "sample_size": 1}
+            for pid in ("p1", "p2", "p3")]
+    raw = {"p1": [2] * 25, "p3": [3] * 23, "p2": [4] * 22}
+    conn = _FakeConn([], adp_rows=junk, recent=2, segment_drafts=28,
+                     raw_picks=raw)
+    client = _app(monkeypatch, conn)
+    data = client.get(
+        "/api/draft-database/adp?season=2027&league_type=1qb").get_json()
+    assert data["basis"] == "season_aggregate"
+    assert data["segment_drafts"] == 28
+    assert "based on 28 drafts" in data["basis_line"]
+    assert [it["name"] for it in data["items"]] == [
+        "Player One", "Player Three", "Player Two"]
+    assert [it["adp"] for it in data["items"]] == [2.0, 3.0, 4.0]
+    assert data["items"][0]["drafts"] == 28
+
+
 def test_adp_api_excludes_one_draft_flukes(monkeypatch):
     # A player drafted once at pick 1 must not top the list ahead of a
     # player drafted in nearly every draft in the segment.
@@ -404,6 +474,46 @@ def test_adp_api_live_window_also_floored(monkeypatch):
     assert [it["name"] for it in data["items"]] == ["Player Two"]
     assert data["items"][0]["high_pick"] == 2
     assert data["items"][0]["low_pick"] == 7
+
+
+def test_adp_api_live_window_counts_recent_drafts_without_size_filter(
+        monkeypatch):
+    # The Dec 23 bug: with no size chosen, the route pinned the Live
+    # window's segment to exactly 12 teams, so a segment whose recent
+    # drafts ran at other sizes reported "0 drafts in the last 14
+    # days" and silently served the stale season aggregate. Here the
+    # exact-12 window is EMPTY (recent=0) but the cross-size window
+    # holds 20 drafts: the view must go Live on them.
+    adp_rows = [
+        {"player_id": "p2", "avg_pick": 4.0, "std_pick": 1.0,
+         "avg_round": 1.0, "sample_size": 18, "drafts": 18,
+         "high_pick": 2, "low_pick": 7},
+    ]
+    conn = _FakeConn([], adp_rows=adp_rows, recent=0, recent_xsize=20,
+                     segment_drafts=1516)
+    client = _app(monkeypatch, conn)
+    data = client.get(
+        "/api/draft-database/adp?season=2026&draft_type=startup"
+        "&league_type=sf").get_json()
+    assert data["basis"] == "live"
+    assert data["segment_drafts"] == 20
+    assert [it["name"] for it in data["items"]] == ["Player Two"]
+
+
+def test_adp_api_explicit_size_does_not_widen_the_window(monkeypatch):
+    # A size the user DID choose stays exact: recent 12-team drafts
+    # are 0, so the honest fallback is that segment's aggregate even
+    # though other sizes drafted recently.
+    adp_rows = [{"player_id": "p1", "avg_pick": 3.5, "std_pick": 1.2,
+                 "avg_round": 1.0, "sample_size": 40, "drafts": 25}]
+    conn = _FakeConn([], adp_rows=adp_rows, recent=0, recent_xsize=20,
+                     segment_drafts=1516)
+    client = _app(monkeypatch, conn)
+    data = client.get(
+        "/api/draft-database/adp?season=2026&draft_type=startup"
+        "&league_type=sf&num_teams=12").get_json()
+    assert data["basis"] == "season_aggregate"
+    assert data["segment_drafts"] == 1516
 
 
 def test_adp_api_matches_adp_service_rows(monkeypatch):

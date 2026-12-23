@@ -198,6 +198,10 @@ class LooConn:
         if sql.startswith("UPDATE"):
             self.updates.append(tuple(params or ()))
             return _Result([])
+        if "make_interval" in sql:
+            # Grading-ADP window probe: report an empty window so
+            # these tests keep exercising the aggregate/LOO sources.
+            return _Result([{"n": 0}])
         if "COUNT(*)" in sql and "FROM draft_adp_drafts" in sql:
             return _Result([{"n": self.n_drafts}])
         if "FROM draft_adp_drafts WHERE draft_id" in sql:
@@ -222,7 +226,8 @@ def test_thin_segment_grades_leave_one_out():
     summary = compute_and_store_grade_summary(conn, "d1")
     assert summary is not None
     assert summary["per_pick"]["p1"]["adp_diff"] == -20.0
-    loo_sql = [q for q in conn.queries if "draft_id <>" in q]
+    loo_sql = [q for q in conn.queries
+               if "AVG(p.pick_no)" in q and "draft_id <>" in q]
     assert loo_sql, "LOO query never ran"
     loo_params = conn.params[conn.queries.index(loo_sql[0])]
     assert loo_params[-1] == "d1"  # excludes THIS draft
@@ -233,4 +238,5 @@ def test_fat_segment_keeps_aggregate_fast_path():
     summary = compute_and_store_grade_summary(conn, "d1")
     assert summary is not None
     assert summary["per_pick"]["p1"]["adp_diff"] == -2.0  # 1 - 3.0 aggregate
-    assert not any("draft_id <>" in q for q in conn.queries)
+    assert not any("AVG(p.pick_no)" in q and "draft_id <>" in q
+                   for q in conn.queries)

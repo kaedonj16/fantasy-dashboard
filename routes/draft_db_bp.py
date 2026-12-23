@@ -520,7 +520,8 @@ def _refreshed_summary(d, picks, summary, players_map):
     query runs once per board build, not per view."""
     try:
         from utils.draft_db_grades import (
-            GRADE_SUMMARY_VERSION, rebuild_summary_from_persisted)
+            GRADE_SUMMARY_VERSION, derive_num_teams,
+            rebuild_summary_from_persisted)
         if not summary or summary.get("version") == GRADE_SUMMARY_VERSION:
             return summary
         roster_names = _as_json(d.get("roster_names")) or {}
@@ -537,6 +538,16 @@ def _refreshed_summary(d, picks, summary, players_map):
             })
         if not pick_rows:
             return summary
+        # True team count from the draft itself: a draft stored with
+        # the league record's wrong count was graded against the wrong
+        # segment, and its persisted diffs recover that wrong segment's
+        # ADP -- so the rebuild below re-derives the count and, when
+        # the corpus is reachable, prices the draft on the current
+        # windowed segment map instead of the recovered one.
+        slot_map = _as_json(d.get("slot_to_roster_id")) or {}
+        true_teams = derive_num_teams(
+            pick_rows, slot_map if isinstance(slot_map, dict) else None,
+            stored=d.get("num_teams")) or int(d.get("num_teams") or 12)
         positions = {}
         for r in pick_rows:
             info = players_map.get(r["player_id"]) or {}
@@ -544,6 +555,11 @@ def _refreshed_summary(d, picks, summary, players_map):
             if pos:
                 positions[r["player_id"]] = str(pos)
         ppg = {}
+        win_map = None
+        win_n = None
+        win_basis = None
+        win_segment_season = None
+        win_highs = None
         try:
             from dashboard_services.db import get_conn
             with get_conn() as conn:
@@ -555,16 +571,41 @@ def _refreshed_summary(d, picks, summary, players_map):
                     (d.get("season"),
                      [r["player_id"] for r in pick_rows]),
                 ).fetchall()
+                try:
+                    from dashboard_services.adp_service import (
+                        grading_adp_for_draft)
+                    _win, _n, _basis, _seg, _highs = grading_adp_for_draft(
+                        conn,
+                        draft_type=str(d.get("draft_type") or ""),
+                        season=int(d.get("season") or 0),
+                        is_superflex=bool(d.get("is_superflex")),
+                        num_teams=int(true_teams),
+                        as_of=(d.get("draft_started_at")
+                               or d.get("crawled_at")),
+                        exclude_draft_id=str(d.get("draft_id") or ""))
+                    if _win:
+                        win_map, win_n, win_basis = _win, _n, _basis
+                        win_highs = _highs or None
+                        if _seg and int(_seg) != int(d.get("season") or 0):
+                            win_segment_season = int(_seg)
+                except Exception:
+                    win_map = None
             for row in rows or []:
                 if row.get("ppg") is not None:
                     ppg[str(row["player_id"])] = float(row["ppg"])
         except Exception:
             ppg = {}
+            win_map = None
         rebuilt = rebuild_summary_from_persisted(
             summary, pick_rows, positions, ppg or None,
             is_superflex=bool(d.get("is_superflex")),
-            num_teams=int(d.get("num_teams") or 12),
-            draft_type=str(d.get("draft_type") or ""))
+            num_teams=int(true_teams),
+            draft_type=str(d.get("draft_type") or ""),
+            adp_map=win_map,
+            adp_basis=win_basis if win_map else None,
+            adp_window_drafts=win_n if win_map else None,
+            adp_segment_season=win_segment_season if win_map else None,
+            adp_high_picks=win_highs if win_map else None)
         if rebuilt is None:
             return summary
         old_perf = any((e or {}).get("verdict")
@@ -608,6 +649,17 @@ def _build_board(draft_id: str):
     players_map = _players_map()
     summary = _as_json(d.get("grade_summary")) or {}
     summary = _refreshed_summary(d, picks, summary, players_map)
+    # Displayed team count is the draft's own derived count, not the
+    # stored league-record value (they can disagree; the board's
+    # columns are the truth on screen, so the meta line must match
+    # them).
+    from utils.draft_db_grades import derive_num_teams as _derive_teams
+    _slot_map_pre = _as_json(d.get("slot_to_roster_id")) or {}
+    _true_teams = _derive_teams(
+        picks, _slot_map_pre if isinstance(_slot_map_pre, dict) else None,
+        stored=d.get("num_teams"))
+    if _true_teams and int(_true_teams) != int(d.get("num_teams") or 0):
+        d = {**d, "num_teams": int(_true_teams)}
     per_pick = summary.get("per_pick") or {}
     roster_names = _as_json(d.get("roster_names")) or {}
     slot_map = _as_json(d.get("slot_to_roster_id")) or {}
@@ -778,7 +830,16 @@ def api_draft_database_adp():
         if draft_type == "all":
             draft_type = "startup"
         is_sf = True if f["league_type"] == "sf" else False
-        num_teams = f.get("num_teams") or 12
+        # No team size chosen -> the segment spans sizes (adp_service's
+        # cross-size aggregate). The old default pinned the segment to
+        # exactly 12 teams, which zeroed the Live window in December:
+        # the window keys on draft_started_at, and the segment's
+        # recent drafts were overwhelmingly 10- and 8-team (7 drafts
+        # in the 14 days before Dec 19, none of them 12-team), so the
+        # basis line reported "only 0 drafts" while same-segment
+        # drafts existed. An explicitly chosen size still matches
+        # exactly.
+        num_teams = f.get("num_teams") or None
         from dashboard_services import adp_service
         live_days = adp_service.BRFANTASY_LIVE_DAYS
         recent_n = adp_service.count_crawler_adp_segment_drafts(
