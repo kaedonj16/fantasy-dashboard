@@ -6,13 +6,16 @@ New code should import from utils.draft directly.
 from utils.draft import (  # noqa: F401,F403
     PS_WEIGHTS,
     PS_AGE_PEAKS,
+    PS_ADP_UNCERTAINTY_ENABLED,
+    PS_ADP_SHRINK_CAP,
+    ps_shrunk_adp,
     ps_tier_of,
     starter_counts,
     empirical_slot_allocation,
     compute_pick_score,
 )
 
-__all__ = ['PS_WEIGHTS', 'PS_AGE_PEAKS', 'ps_tier_of', 'starter_counts', 'empirical_slot_allocation', 'compute_pick_score']
+__all__ = ['PS_WEIGHTS', 'PS_AGE_PEAKS', 'PS_ADP_UNCERTAINTY_ENABLED', 'PS_ADP_SHRINK_CAP', 'ps_shrunk_adp', 'ps_tier_of', 'starter_counts', 'empirical_slot_allocation', 'compute_pick_score']
 
 
 # --- monkeypatch propagation (see utils/_shim.py) ---

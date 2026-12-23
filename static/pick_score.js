@@ -39,6 +39,28 @@
   var AGE_PEAKS = { RB: 24, WR: 27, TE: 27, QB: 29 };
   var CORE = { QB: 1, RB: 1, WR: 1, TE: 1 };
 
+  // ADP uncertainty shrinkage (Batch 3, 2026-12-23) -- mirrors
+  // PS_ADP_UNCERTAINTY_ENABLED / PS_ADP_SHRINK_CAP / ps_shrunk_adp in
+  // utils/draft.py. When the caller supplies adpStd + adpMedianStd +
+  // adpPosMean, the graded ADP shrinks toward the position-group mean:
+  //   w = min(CAP, std / (std + medianStd)); eff = avg + w * (posMean - avg)
+  // Missing/non-positive inputs leave the ADP untouched. The named constant
+  // is the master toggle (per-call override: o.adpUncertaintyEnabled).
+  var ADP_UNCERTAINTY_ENABLED = true;
+  var ADP_SHRINK_CAP = 0.5;
+
+  function shrunkAdp(avgPick, adpStd, adpPosMean, adpMedianStd, enabled) {
+    if (avgPick == null) return avgPick;
+    var on = enabled == null ? ADP_UNCERTAINTY_ENABLED : !!enabled;
+    if (!on) return avgPick;
+    var std = adpStd != null ? +adpStd : null;
+    var med = adpMedianStd != null ? +adpMedianStd : null;
+    var mean = adpPosMean != null ? +adpPosMean : null;
+    if (std == null || med == null || mean == null || !(std > 0) || !(med > 0)) return avgPick;
+    var w = Math.min(ADP_SHRINK_CAP, std / (std + med));
+    return +avgPick + w * (mean - +avgPick);
+  }
+
   // o: { pos, value, vor, tier, age, rankChange7d, avgPick, pickNo, maxVal,
   //      draftType, isSf, needRaw, qbCount, totalPicks, numTeams, ppgNorm,
   //      ppr, tep, passTd, isTierCliff }
@@ -50,6 +72,10 @@
     var age = o.age != null ? +o.age : null;
     var rankChange7d = o.rankChange7d != null ? +o.rankChange7d : null;
     var avgPick = o.avgPick != null ? +o.avgPick : null;
+    // ADP uncertainty shrinkage (Batch 3): no-op unless the caller supplied
+    // adpStd / adpMedianStd / adpPosMean. Mirrors utils/draft.py.
+    avgPick = shrunkAdp(avgPick, o.adpStd, o.adpPosMean, o.adpMedianStd,
+                        o.adpUncertaintyEnabled);
     var maxVal = o.maxVal != null ? +o.maxVal : 0;
     var needRaw = o.needRaw != null ? +o.needRaw : 0;
     var totalPicks = o.totalPicks != null ? +o.totalPicks : 0;
@@ -214,5 +240,7 @@
     };
   }
 
-  return { computePickScore: computePickScore, starterCounts: starterCounts };
+  return { computePickScore: computePickScore, starterCounts: starterCounts,
+           shrunkAdp: shrunkAdp, ADP_UNCERTAINTY_ENABLED: ADP_UNCERTAINTY_ENABLED,
+           ADP_SHRINK_CAP: ADP_SHRINK_CAP };
 });

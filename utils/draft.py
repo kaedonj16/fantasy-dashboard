@@ -76,64 +76,6 @@ def dr_rookie_team_score(pick_letters: "list[str]") -> Optional[float]:
     return sum(scores) / len(scores)
 
 
-def classify_draft_type(rounds, league_type_code=None) -> str:
-    """THE shared draft-type classifier: "rookie" / "startup" / "redraft".
-
-    Every grading surface (/api/draft-grades, the live-draft sync's
-    _live_draft_type, Draft Recap) classifies through here so the same
-    draft can never be a rookie draft on one surface and a startup on
-    another -- the 6-9 round band did exactly that (the endpoint called
-    it "rookie", the live path called it startup/redraft).
-
-    Rules:
-      - 1-5 rounds is a rookie draft, whatever the league is.
-      - Anything longer is a startup, EXCEPT a redraft/keeper league
-        (Sleeper settings.type 0 = redraft, 1 = keeper), which runs a
-        full draft every year: those are "redraft".
-      - league_type_code is the Sleeper settings.type int when the
-        caller could read it (Sleeper leagues only); pass None when
-        unknown or non-Sleeper, which resolves long drafts to startup.
-      - Unknown round count (0/None) is NOT defaulted to rookie: it
-        follows the league-type rule like any long draft.
-    """
-    try:
-        n = int(rounds or 0)
-    except (TypeError, ValueError):
-        n = 0
-    if 0 < n <= 5:
-        return "rookie"
-    if league_type_code is not None:
-        try:
-            if int(league_type_code) in (0, 1):
-                return "redraft"
-        except (TypeError, ValueError):
-            pass
-    return "startup"
-
-
-def dr_team_letter_from_pick_letters(pick_letters: "list[str]") -> str:
-    """Team letter for a class graded pick-by-pick: the mean of the
-    picks' canonical 0-100 letter scores (dr_letter_to_score), lettered
-    by the ONE shared letter scale (dr_grade_letter).
-
-    This replaces the old per-pick-mean scale, which averaged coarse
-    letter values (A+ = 5 ... F = 0) and lettered on its own .5-step
-    bands. That second A-F vocabulary collided with the composite
-    scale: identical letters meant different things on different
-    surfaces, mixed classes rounded UP to their best letter (an
-    [A, B] class read as a full A), and the band distribution bore no
-    relation to the composite's (research 2026-12-22 report 01 s5.2:
-    72% of teams sat in its D/F band). On the canonical anchors a
-    uniform class keeps its letter (all-B = 70 = B, all-C = 55 = C)
-    and a mixed class lands between its picks ([A, B] = 78.5 = B+),
-    exactly like dr_rookie_team_score, which is the same mean kept as
-    a score. Returns "N/A" when no pick is gradeable."""
-    score = dr_rookie_team_score(pick_letters)
-    if score is None:
-        return "N/A"
-    return dr_grade_letter(score)
-
-
 def dr_slot_eligible(slot: str, pos: str) -> bool:
     pos = (pos or "").upper()
     if pos == "PK":
@@ -712,6 +654,47 @@ PS_WEIGHTS = {
 }
 PS_AGE_PEAKS = {"RB": 24, "WR": 27, "TE": 27, "QB": 29}
 
+# ADP uncertainty shrinkage (Batch 3, 2026-12-23). draft_adp has always stored
+# std_pick (the dispersion of a player's pick in his segment); grading used to
+# throw it away, so a player at ADP 48 +/- 3 and one at 48 +/- 30 graded
+# identically. When the caller supplies adp_std + the segment's median std +
+# the player's position-group mean ADP, the ADP the score grades against is
+# shrunk toward that position mean:
+#     w = min(PS_ADP_SHRINK_CAP, std / (std + segment_median_std))
+#     effective_adp = avg_pick + w * (pos_mean_adp - avg_pick)
+# A player whose dispersion equals the segment median shrinks halfway toward
+# his position mean (w = 0.5, the cap); one at half the median shrinks a
+# third of the way; a very noisy player still shrinks at most the cap.
+# Missing inputs (std/median/pos-mean absent or <= 0) leave the ADP untouched,
+# so every pre-Batch-3 caller grades exactly as before. The named constant is
+# the master toggle the backtest sweep flips (per-call override:
+# adp_uncertainty_enabled); static/pick_score.js mirrors both.
+PS_ADP_UNCERTAINTY_ENABLED = True
+PS_ADP_SHRINK_CAP = 0.5
+
+
+def ps_shrunk_adp(avg_pick, adp_std, adp_pos_mean, adp_median_std,
+                  enabled=None):
+    """ADP shrunk toward the position-group mean by dispersion (see above).
+
+    Returns avg_pick unchanged when the term is disabled or any input is
+    missing/non-positive. Pure; mirrored by static/pick_score.js."""
+    if avg_pick is None:
+        return avg_pick
+    on = PS_ADP_UNCERTAINTY_ENABLED if enabled is None else bool(enabled)
+    if not on:
+        return avg_pick
+    try:
+        std = float(adp_std) if adp_std is not None else None
+        med = float(adp_median_std) if adp_median_std is not None else None
+        mean = float(adp_pos_mean) if adp_pos_mean is not None else None
+    except (TypeError, ValueError):
+        return avg_pick
+    if std is None or med is None or mean is None or not (std > 0) or not (med > 0):
+        return avg_pick
+    w = min(PS_ADP_SHRINK_CAP, std / (std + med))
+    return float(avg_pick) + w * (mean - float(avg_pick))
+
 
 def ps_tier_of(value: float, thresholds: list):
     """Tier number for a dynasty value given gap-significance thresholds (1 = elite)."""
@@ -802,7 +785,9 @@ def compute_pick_score(*, pos, value, vor, tier, age, rank_change_7d,
                        ppg_norm=None, ppr=1.0, tep=0.0, pass_td=4.0, is_tier_cliff=False,
                        starter_slots=None,
                        weights=None,
-                       depth_slope=None, depth_floor=None) -> int:
+                       depth_slope=None, depth_floor=None,
+                       adp_std=None, adp_pos_mean=None, adp_median_std=None,
+                       adp_uncertainty_enabled=None) -> int:
     """Mirror of static/pick_score.js `computePickScore`; the two are pinned
     identical by tests/test_pick_score_parity.py. This kernel is pure pick
     QUALITY only: live-draft timing (survival to the next pick, redraft
@@ -818,6 +803,11 @@ def compute_pick_score(*, pos, value, vor, tier, age, rank_change_7d,
     age = float(age) if age is not None else None
     rank_change_7d = float(rank_change_7d) if rank_change_7d is not None else None
     avg_pick = float(avg_pick) if avg_pick is not None else None
+    # ADP uncertainty shrinkage (Batch 3): grade a high-dispersion player
+    # against an ADP pulled toward his position-group mean. No-op unless the
+    # caller supplied std + segment median std + position mean.
+    avg_pick = ps_shrunk_adp(avg_pick, adp_std, adp_pos_mean, adp_median_std,
+                             enabled=adp_uncertainty_enabled)
     max_val = float(max_val) if max_val is not None else 0.0
     need_raw = float(need_raw) if need_raw is not None else 0.0
     total_picks = float(total_picks) if total_picks is not None else 0.0

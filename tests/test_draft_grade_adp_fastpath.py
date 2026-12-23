@@ -81,6 +81,11 @@ class FakeConn:
         if sql.startswith("UPDATE"):
             self.updates.append(tuple(params or ()))
             return _Result([])
+        if "COUNT(*)" in sql and "FROM draft_adp_drafts" in sql:
+            # Batch 3 leave-one-out segment-size probe: report a fat
+            # segment (>= 200 drafts) so these fast-path tests keep
+            # exercising the aggregate path, not the LOO recompute.
+            return _Result([{"n": 500}])
         if "FROM draft_adp_drafts WHERE draft_id" in sql:
             return _Result([DRAFT_ROW])
         if "FROM draft_adp_picks WHERE draft_id" in sql:
