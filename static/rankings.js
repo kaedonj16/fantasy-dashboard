@@ -1605,7 +1605,7 @@ function prFetchRoleLabels() {
       if (d && d.labels) {
         prRoleLabels = d.labels;
         const list = document.getElementById('prList');
-        if (list && list.children.length) prRender();
+        if (list && list.children.length) prQueueHydrationRender();
       }
     })
     .catch(() => {});
@@ -1654,7 +1654,7 @@ function prFetchCategories() {
         prCategories = d.categories;
         prCategoriesDate = d.snapshot_date || '';
         prSyncViewToggle();
-        if (prViewMode === 'categories') prRender();
+        if (prViewMode === 'categories') prQueueHydrationRender();
       }
     })
     .catch(() => {});
@@ -2691,6 +2691,34 @@ function prGetTier(p) {
 // explicitly asking for fresh data.
 var prForceFresh = false;
 
+// ── Hydration render coalescing ──────────────────────────────────────
+// The initial load fires four auxiliary fetches in parallel with the
+// players payload (sparklines, indicators, role labels, categories).
+// Each used to call prRender() the moment it landed, so the board paid
+// up to four full re-render passes while it hydrated. Aux completions
+// now schedule ONE deferred render through here: completions landing
+// in the same frame share the pass, and a later completion schedules
+// the next one. The sparkline sweep-on animation flag is carried
+// through the deferred render so the first reveal still animates.
+var _prHydrationRenderQueued = false;
+var _prSparkAnimatePending = false;
+function prQueueHydrationRender() {
+  if (_prHydrationRenderQueued) return;
+  _prHydrationRenderQueued = true;
+  var run = function() {
+    _prHydrationRenderQueued = false;
+    if (!prLoaded) return;
+    if (_prSparkAnimatePending) {
+      _prSparkAnimate = true;
+      _prSparkAnimatePending = false;
+    }
+    prRender();
+    _prSparkAnimate = false;
+  };
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run);
+  else setTimeout(run, 0);
+}
+
 // Load data
 function prLoadData() {
   var gen = ++_prLoadGen;
@@ -2925,14 +2953,13 @@ return Promise.all([
   _prSparkPromise.then(function(data) {
     if (gen !== _prLoadGen || !data) return;
     prSparklines = data;
-    _prSparkAnimate = true;   // sweep the lines on for this first reveal only
-    prRender();
-    _prSparkAnimate = false;
+    _prSparkAnimatePending = true;   // sweep the lines on for this first reveal only
+    prQueueHydrationRender();
   });
   _prIndPromise.then(function(d) {
     if (gen !== _prLoadGen || !d) return;
     prIndicators = d;
-    prRender();
+    prQueueHydrationRender();
   });
 }).catch(err => {
   if (gen !== _prLoadGen) return;

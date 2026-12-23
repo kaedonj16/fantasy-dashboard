@@ -86,7 +86,15 @@ console.log('ok');
 
 
 def test_scheduler_limits_and_navigation_cleanup_are_wired():
-    assert "DWELL_MS=500, MAX_ATTEMPTS=6, MAX_QUEUE=12" in MODAL
+    assert "DWELL_MS=500, MAX_ATTEMPTS=16, MAX_QUEUE=12" in MODAL
+    # Client pump widened to 2 concurrent speculative loads (guardrail
+    # item G): the running slot is a count, not a boolean, and the pump
+    # only starts a load while a slot is free. The server-side warm
+    # semaphores stay the binding cap -- nothing here raises them.
+    assert "MAX_CONCURRENT=2" in MODAL
+    assert "while(s.running<MAX_CONCURRENT&&s.attempts<MAX_ATTEMPTS)" in MODAL
+    assert "s.running++" in MODAL and "s.running--" in MODAL
+    assert "attempts:0,running:0" in MODAL
     assert "threshold:[.25],rootMargin:'0px'" in MODAL
     assert "navigator.connection" in MODAL and "saveData" in MODAL
     assert "pmStopVisibilityWarmup" in APP

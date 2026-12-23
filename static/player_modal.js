@@ -10105,7 +10105,7 @@ if (window.openPlayerModal) {
 // on soft navigation; its observer/timers never retain detached page trees.
 (function () {
   'use strict';
-  const DWELL_MS=500, MAX_ATTEMPTS=6, MAX_QUEUE=12, HOVER_MS=120;
+  const DWELL_MS=500, MAX_ATTEMPTS=16, MAX_QUEUE=12, HOVER_MS=120, MAX_CONCURRENT=2;
   let state=null;
   function enabled(){
     if(window.__PLAYER_DETAILS_WARMUP_DISABLED===true||!window._isSignedIn||!window.pmPlayerDetails)return false;
@@ -10122,11 +10122,18 @@ if (window.openPlayerModal) {
   }
   function paused(){return !enabled()||document.hidden||navigator.onLine===false||document.getElementById('dashboardLoadingOverlay')?.style.display==='flex'||document.querySelector('.player-modal-overlay');}
   function pump(s){
-    if(s!==state||s.running||s.attempts>=MAX_ATTEMPTS||paused())return;
-    while(s.queue.length){
-      const x=s.queue.shift();s.queued.delete(x.key);
-      if(x.el&&!hidden(x.el)){s.running=true;s.attempts++;try{if(typeof _pmEarlyResponseFetch==='function'&&typeof _pmRecentFormUrl==='function')_pmEarlyResponseFetch(_pmRecentFormUrl(x.id,x.opts&&x.opts.season));}catch(_){}window.pmPlayerDetails.load(x.id,x.opts).catch(()=>{}).finally(()=>{s.running=false;setTimeout(()=>pump(s),0);});return;
+    // Up to MAX_CONCURRENT speculative loads in flight (the server-side
+    // warm semaphores stay the binding cap; this only widens the client
+    // pump), up to MAX_ATTEMPTS per page view.
+    if(s!==state||paused())return;
+    while(s.running<MAX_CONCURRENT&&s.attempts<MAX_ATTEMPTS){
+      let started=false;
+      while(s.queue.length){
+        const x=s.queue.shift();s.queued.delete(x.key);
+        if(x.el&&!hidden(x.el)){s.running++;s.attempts++;started=true;try{if(typeof _pmEarlyResponseFetch==='function'&&typeof _pmRecentFormUrl==='function')_pmEarlyResponseFetch(_pmRecentFormUrl(x.id,x.opts&&x.opts.season));}catch(_){}window.pmPlayerDetails.load(x.id,x.opts).catch(()=>{}).finally(()=>{s.running--;setTimeout(()=>pump(s),0);});break;
+        }
       }
+      if(!started)return;
     }
   }
   function enqueue(s,el){
@@ -10143,7 +10150,7 @@ if (window.openPlayerModal) {
   function init(root){
     root=root&&root.querySelectorAll?root:document;teardown();
     if(!enabled()||typeof IntersectionObserver==='undefined')return;
-    const s=state={root:root,queue:[],queued:new Set(),seen:new Set(),timers:new Map(),hoverTimers:new Map(),attempts:0,running:false,abort:typeof AbortController!=='undefined'?new AbortController():null};
+    const s=state={root:root,queue:[],queued:new Set(),seen:new Set(),timers:new Map(),hoverTimers:new Map(),attempts:0,running:0,abort:typeof AbortController!=='undefined'?new AbortController():null};
     s.io=new IntersectionObserver(entries=>entries.forEach(e=>{
       const old=s.timers.get(e.target);if(old){clearTimeout(old);s.timers.delete(e.target);}
       if(e.isIntersecting&&e.intersectionRatio>=.25&&!hidden(e.target))s.timers.set(e.target,setTimeout(()=>{s.timers.delete(e.target);if(state===s&&!hidden(e.target))enqueue(s,e.target);},DWELL_MS));

@@ -32,6 +32,7 @@ def stubbed_loaders(monkeypatch):
                         _rec("projections"))
     monkeypatch.setattr(wm, "get_usage_trends", _rec("usage_trends"))
     monkeypatch.setattr(sw, "_load_model_value_table", _rec("value_table"))
+    monkeypatch.setattr(sw, "_kick_player_modal_warm", _rec("player_modal"))
     monkeypatch.setattr(sw, "_warm_recent_leagues", _rec("recent_leagues"))
     monkeypatch.setattr(sw, "_ENABLED", True)
     monkeypatch.setattr(sw, "_WARM_LEAGUE_CONTEXTS", True)
@@ -50,6 +51,7 @@ def test_warmup_runs_every_step_once(stubbed_loaders):
         "projections",
         "usage_trends",
         "value_table",
+        "player_modal",
         "recent_leagues",
     ]
     # season-scoped steps receive the season from nfl state
@@ -68,7 +70,7 @@ def test_one_failing_step_does_not_block_others(stubbed_loaders, monkeypatch):
     sw.warm_shared_caches()  # must not raise
     names = _names(stubbed_loaders)
     assert "players_index" not in names
-    assert len(names) == 5
+    assert len(names) == 6
 
 
 def test_disabled_warmup_is_noop(stubbed_loaders, monkeypatch):
@@ -91,6 +93,7 @@ def test_league_context_warming_disabled_by_default(stubbed_loaders, monkeypatch
         "projections",
         "usage_trends",
         "value_table",
+        "player_modal",
     ]
 
 
@@ -100,7 +103,7 @@ def test_warmup_async_spawns_daemon_thread(stubbed_loaders):
     assert thread.daemon
     thread.join(timeout=30)
     assert not thread.is_alive()
-    assert len(stubbed_loaders) == 6
+    assert len(stubbed_loaders) == 7
 
 
 # ── Recent-league warmup ──────────────────────────────────────────────────

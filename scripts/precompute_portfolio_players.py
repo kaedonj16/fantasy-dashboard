@@ -19,7 +19,7 @@ on a web worker. Two passes, both resumable and fail-soft per item:
 
 2. Player bundles. Bounded passes of the existing per-player
    precompute (dashboard_services/player_precompute, now covering
-   league sizes 10 AND 12), prioritised by the players rostered in the
+   league sizes 8, 10, 12 AND 14), prioritised by the players rostered in the
    leagues pass 1 just walked, then by value. Progress lives in the
    shared store, so a bounded run resumes where the last one stopped
    instead of restarting from the top of the pool.

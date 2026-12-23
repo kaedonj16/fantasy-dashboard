@@ -25869,6 +25869,18 @@ def _rankings_ssr_content(limit: int = 150, scoring_type: str = "dynasty",
     if not ranked:
         return "", ""
 
+    # The SSR top-N is exactly the set a rankings viewer is likeliest to
+    # click: kick a player-precompute pass with those ids as the priority
+    # set so their modal bundles exist before the click. The kick is
+    # deduped per (season, model ts, priority set) and admitted through
+    # the aggregate heavy-job cap, so repeat renders cost nothing; it
+    # never blocks or raises into the render.
+    try:
+        _kick_player_precompute(priority_ids=tuple(
+            str(p.get("id")) for p in ranked if p.get("id") is not None))
+    except Exception:
+        logger.debug("rankings SSR: precompute kick skipped", exc_info=True)
+
     rows = []
     items = []
     _ssr_no_sample = False
@@ -38540,6 +38552,57 @@ _INDICATORS_REBUILD_STATE: dict = {}  # fmt_key -> {"inflight": bool, "last_fail
 _INDICATORS_REBUILD_STATE_LOCK = threading.Lock()
 _INDICATORS_REBUILD_FAIL_BACKOFF_S = 30.0
 
+# Shared (cross-worker) last-good for player-indicators, via
+# dashboard_services.player_details_store (Redis, fail-soft to absent).
+# The in-process last-good above only helps the worker that computed
+# the format: after a worker recycle -- or on a sibling worker that
+# never computed it -- the first request still paid the full
+# synchronous compute (prod logged 6,270ms calls on 2026-12-22 with
+# the in-process SWR already live). The shared entry wraps the payload
+# with its table_ts so an adopting worker can tell a current-table
+# entry from a stale one, exactly like the in-process path. The bound
+# mirrors the player-precompute bundle's 6h stale window: indicator
+# inputs are daily-cadence (values/history refresh daily), so a shared
+# last-good inside that bound is safe to serve while the background
+# recompute runs; past it the entry is a miss and the cold path
+# computes synchronously, as today.
+_INDICATORS_SHARED_NS = "pind"
+_INDICATORS_SHARED_TTL = 6 * 3600  # store lifetime AND stale-serve bound
+
+
+def _indicators_shared_store(fmt_key, table_ts, payload, now) -> None:
+    """Publish a fresh payload to the shared last-good store. Never
+    raises; an oversized payload or a down store just skips the publish
+    (the in-process layers above are unaffected)."""
+    try:
+        from dashboard_services import player_details_store as _pds
+        _pds.set_json(_INDICATORS_SHARED_NS, fmt_key,
+                      {"table_ts": float(table_ts or 0), "payload": payload},
+                      now, _INDICATORS_SHARED_TTL)
+    except Exception:
+        logger.debug("[player-indicators] shared store failed",
+                     exc_info=True)
+
+
+def _indicators_shared_last_good(fmt_key):
+    """(table_ts, ts, payload) from the shared store, or None on any
+    miss/failure. Never raises."""
+    try:
+        from dashboard_services import player_details_store as _pds
+        hit = _pds.get_json(_INDICATORS_SHARED_NS, fmt_key,
+                            _INDICATORS_SHARED_TTL)
+        if not hit:
+            return None
+        wrapper = hit.get("payload") or {}
+        payload = wrapper.get("payload")
+        if not isinstance(payload, dict):
+            return None
+        return (float(wrapper.get("table_ts") or 0),
+                float(hit.get("ts") or 0), payload)
+    except Exception:
+        logger.debug("[player-indicators] shared get failed", exc_info=True)
+        return None
+
 
 def _indicators_store(fmt_key, table_ts, payload) -> None:
     """Store a fresh indicators payload in both cache layers: the exact
@@ -38550,6 +38613,7 @@ def _indicators_store(fmt_key, table_ts, payload) -> None:
                    (now, payload), 12)
     _lru_cache_put(_PLAYER_INDICATORS_LAST_GOOD, fmt_key,
                    (table_ts, now, payload), 12)
+    _indicators_shared_store(fmt_key, table_ts, payload, now)
 
 
 def _indicators_background_recompute(fmt_key) -> None:
@@ -38623,8 +38687,11 @@ def _get_player_indicators_cached(league_type: str, league_size: int,
     window (the exact entry may have been LRU-evicted). Stale path: the
     value table moved or the window lapsed and this format has a
     last-good -- serve it immediately and kick ONE background recompute.
-    Cold path: no last-good for THIS format (never another format's) --
-    compute synchronously, single-flight, with a post-lock re-check so a
+    A worker with no in-process last-good first adopts the shared
+    (cross-worker) last-good for the format, if one exists inside its
+    6h bound, and takes the same stale path. Cold path: no last-good
+    for THIS format anywhere (never another format's) -- compute
+    synchronously, single-flight, with a post-lock re-check so a
     thundering herd collapses to one compute. Compute exceptions
     propagate to the caller, exactly as a direct
     ``_compute_player_indicators`` call did.
@@ -38637,6 +38704,16 @@ def _get_player_indicators_cached(league_type: str, league_size: int,
     if hit and now - hit[0] < _PLAYER_INDICATORS_TTL:
         return hit[1]
     last_good = _PLAYER_INDICATORS_LAST_GOOD.get(fmt_key)
+    if last_good is None:
+        # Cross-worker last-good: a sibling worker may already hold a
+        # payload for this format in the shared store. Adopt it as this
+        # worker's last-good and fall into the same SWR path below --
+        # serve it now, recompute in the background -- instead of
+        # paying the synchronous compute on this request.
+        last_good = _indicators_shared_last_good(fmt_key)
+        if last_good is not None:
+            _lru_cache_put(_PLAYER_INDICATORS_LAST_GOOD, fmt_key,
+                           last_good, 12)
     if last_good is not None:
         _lru_cache_put(_PLAYER_INDICATORS_LAST_GOOD, fmt_key, last_good, 24)
         if last_good[0] == table_ts and now - last_good[1] < _PLAYER_INDICATORS_TTL:
