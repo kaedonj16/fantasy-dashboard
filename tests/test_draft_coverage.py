@@ -115,9 +115,10 @@ def test_entries_stay_backward_compatible():
             assert key in entry
     # Additive fields only: 2B itself did not bump the version for a
     # backward-compatible addition (existing readers use .get on the
-    # keys they know). The version on main is 4 from PR #3951's letter
-    # rescale, which landed before 2B.
-    assert GRADE_SUMMARY_VERSION == 4
+    # keys they know). The version was 4 from PR #3951's letter
+    # rescale when 2B landed; Batch 4's rookie team-score change has
+    # since bumped it to 5.
+    assert GRADE_SUMMARY_VERSION == 5
 
 
 # ── Coverage cube ─────────────────────────────────────────────────────

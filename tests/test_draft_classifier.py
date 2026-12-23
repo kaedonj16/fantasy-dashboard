@@ -91,4 +91,7 @@ def test_pick_mean_letter_ungradeable():
 def test_grade_summary_version_bumped_for_rescale():
     # Persisted v3 summaries carry best_draft letters on the old scale;
     # the version bump makes board/list rebuild-on-read re-derive them.
-    assert GRADE_SUMMARY_VERSION == 4
+    # The rescale took the version to 4; Batch 4's rookie team-score
+    # change bumped it further to 5, which still satisfies the rescale's
+    # requirement (any version past 3 rebuilds stale summaries).
+    assert GRADE_SUMMARY_VERSION >= 4

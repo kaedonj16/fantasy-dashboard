@@ -116,11 +116,15 @@ ROOKIE_PERF_NOTE = "Performance grades land after Week 18."
 #: moved onto the canonical 0-100 letter anchors shared with the
 #: composite scale, so a persisted v3 best_draft letter is on the old
 #: scale and must not be served as if it were the new one.
+#: Version 5 keeps the v4 model but changes the ROOKIE team score
+#: (``best_draft``) from the unweighted mean of per-pick letters to
+#: slot-adjusted per-pick efficiency against position curves (see
+#: ``ROOKIE_POS_CURVE_SHAPE`` / ``rookie_team_efficiency`` below).
 #: Readers that serve grades off the persisted summary (the Draft
 #: Database board) treat any other version as stale and rebuild it
 #: with ``rebuild_summary_from_persisted`` rather than serving the
 #: old model's verdicts.
-GRADE_SUMMARY_VERSION = 4
+GRADE_SUMMARY_VERSION = 5
 
 #: Coverage reason codes (Batch 2B). Every pick in a grade summary
 #: carries exactly one of these in its per-pick ``coverage`` field.
@@ -222,9 +226,133 @@ def team_grade(pick_letters: List[str]) -> str:
     2026-12-22 report 01 s5.2). It now delegates to the shared
     dr_team_letter_from_pick_letters: mean of the canonical 0-100
     letter scores, lettered by dr_grade_letter, so a letter means one
-    thing on every surface."""
+    thing on every surface.
+
+    Still the team score for startup/redraft drafts. For ROOKIE drafts
+    with realized production it is superseded by the slot-adjusted
+    efficiency score below (``rookie_team_efficiency``): the unweighted
+    letter mean weights a 4th-round hit exactly like the 1.01 and
+    carries no slot expectation at all."""
     from utils.draft import dr_team_letter_from_pick_letters
     return dr_team_letter_from_pick_letters(pick_letters)
+
+
+# ── Rookie slot-adjusted efficiency (Batch 4) ─────────────────────────────
+# Validated label from the draft learning loop (2026-12-02):
+# candidate2_rookie_curves.py built POSITION-SPECIFIC pick curves on the
+# 84,106-row rookie per-pick dataset (pass2-rookie-picks.json.gz) --
+# expected production at a slot from same-position picks only, +-2
+# pick-number smoothing, round-level fallback -- and the team label
+# sum(realized) / sum(expected) cut the label's pick-count correlation
+# from ~0.60 (total production) to 0.01-0.10. Round-level curves
+# reproduced every cell of that analysis within +-0.06, so the shipped
+# expectation uses the round-level variant of the same curves.
+#
+# The table below is the curve SHAPE: mean realized production for
+# (segment, position, round) divided by that (segment, position) mean,
+# fit on the saved dataset's <=2024 classes (the candidate-2 fit era),
+# all league sizes (the candidate-2 all-sizes universe). Source:
+# ~/workspace/draft-learning-loop/pass2-rookie-picks.json.gz via the
+# candidate2_rookie_curves.py method. The shape is unit-free, so the
+# grader anchors it to the draft's own graded pool: expected PPG for a
+# pick = shape(segment, pos, round) x pool-mean PPG at that position in
+# this draft. Rounds past 5 reuse the round-5 shape (rookie drafts in
+# the corpus are <=5 scored rounds; round 6 had <=3 fit picks).
+ROOKIE_POS_CURVE_SHAPE = {
+    True: {  # Superflex
+        "QB": [1.505, 0.822, 0.389, 0.269, 0.216],
+        "RB": [2.006, 0.973, 0.869, 0.718, 0.398],
+        "WR": [1.786, 1.053, 0.547, 0.470, 0.408],
+        "TE": [2.553, 1.209, 0.735, 0.553, 0.436],
+    },
+    False: {  # 1QB
+        "QB": [1.387, 1.205, 0.858, 0.480, 0.379],
+        "RB": [1.689, 0.941, 0.808, 0.583, 0.391],
+        "WR": [1.656, 0.924, 0.595, 0.456, 0.421],
+        "TE": [2.298, 1.194, 0.729, 0.537, 0.443],
+    },
+}
+
+
+def _rookie_expected_ppg(pos: str, rnd, pool_mean_ppg: float,
+                         is_superflex: bool) -> float:
+    """Pick-cost expectation (PPG units) for one rookie pick: the
+    position-curve shape for its round, anchored to the graded pool's
+    mean PPG at that position in this draft."""
+    shapes = ROOKIE_POS_CURVE_SHAPE[bool(is_superflex)].get(pos)
+    if not shapes or pool_mean_ppg <= 0:
+        return float(pool_mean_ppg or 0.0)
+    try:
+        r = int(rnd or 1)
+    except (TypeError, ValueError):
+        r = 1
+    idx = min(max(r, 1), len(shapes)) - 1
+    return shapes[idx] * float(pool_mean_ppg)
+
+
+def rookie_efficiency_letter(efficiency: float) -> str:
+    """Letter for a rookie team's slot-adjusted efficiency
+    (1.0 = exactly what its slots were expected to return)."""
+    if efficiency >= 1.75:
+        return "A+"
+    if efficiency >= 1.45:
+        return "A"
+    if efficiency >= 1.20:
+        return "B"
+    if efficiency >= 0.90:
+        return "C"
+    if efficiency >= 0.60:
+        return "D"
+    return "F"
+
+
+def rookie_team_efficiency(perf_rows: List[dict], *,
+                           is_superflex: bool = False) -> List[dict]:
+    """Per-team slot-adjusted efficiency for a rookie draft.
+
+    perf_rows: graded performance rows for the draft, each with
+    roster_id, team, pos, round and ppg (realized production, PPG as
+    supplied to ``build_grade_summary``). Team score =
+    sum(realized) / sum(position-curve expected) over the team's picks
+    -- the candidate-2 validated aggregation. Returns one dict per
+    roster, best efficiency first."""
+    pool_sum: Dict[str, float] = {}
+    pool_n: Dict[str, int] = {}
+    for r in perf_rows:
+        pos = str(r.get("pos") or "").upper()
+        if pos not in CORE_POSITIONS:
+            continue
+        pool_sum[pos] = pool_sum.get(pos, 0.0) + float(r["ppg"])
+        pool_n[pos] = pool_n.get(pos, 0) + 1
+    pool_mean = {p: pool_sum[p] / pool_n[p] for p in pool_sum if pool_n[p]}
+    by_roster: Dict[str, dict] = {}
+    for r in perf_rows:
+        pos = str(r.get("pos") or "").upper()
+        if pos not in pool_mean:
+            continue
+        rid = str(r.get("roster_id") or "")
+        e = by_roster.setdefault(rid, {
+            "roster_id": r.get("roster_id"), "team": r.get("team") or "",
+            "realized": 0.0, "expected": 0.0, "graded_picks": 0,
+        })
+        e["realized"] += float(r["ppg"])
+        e["expected"] += _rookie_expected_ppg(
+            pos, r.get("round"), pool_mean[pos], is_superflex)
+        e["graded_picks"] += 1
+    out = []
+    for e in by_roster.values():
+        if e["expected"] <= 0 or e["graded_picks"] == 0:
+            continue
+        eff = e["realized"] / e["expected"]
+        out.append({
+            "roster_id": e["roster_id"], "team": e["team"],
+            "grade": rookie_efficiency_letter(eff),
+            "efficiency": round(eff, 3),
+            "graded_picks": e["graded_picks"],
+        })
+    out.sort(key=lambda t: (-t["efficiency"], -t["graded_picks"],
+                            t["team"] or ""))
+    return out
 
 
 def _pick_out(p: dict, extra: dict) -> dict:
@@ -329,6 +457,7 @@ def build_grade_summary(picks: List[dict], adp_map: Dict[str, float],
 
     # ── At-draft superlatives ─────────────────────────────────────────────
     best_draft = None
+    _team_avg_diff: Dict[str, float] = {}
     if graded:
         by_roster: Dict[str, dict] = {}
         for r in graded:
@@ -351,6 +480,7 @@ def build_grade_summary(picks: List[dict], adp_map: Dict[str, float],
             "_gv": (dr_rookie_team_score(e["letters"]) or 0.0),
         } for e in by_roster.values()]
         teams.sort(key=lambda t: (-t["_gv"], -t["graded_picks"], t["team"] or ""))
+        _team_avg_diff = {str(t["roster_id"]): t["avg_adp_diff"] for t in teams}
         top = dict(teams[0])
         top.pop("_gv", None)
         best_draft = top
@@ -377,6 +507,7 @@ def build_grade_summary(picks: List[dict], adp_map: Dict[str, float],
     # at-draft letters and the headline family stays at_draft.
     performance = None
     performance_note = None
+    perf_rows_all: List[dict] = []
     if ppg_by_player and str(draft_type or "").strip().lower() != "startup":
         # Graded pool: core-position picks with a PPG line. Draft rank
         # and finish rank are both taken inside this pool (recap
@@ -448,6 +579,7 @@ def build_grade_summary(picks: List[dict], adp_map: Dict[str, float],
                 entry["coverage"] = COVERAGE_NON_CORE_POSITION
             else:
                 entry["coverage"] = COVERAGE_NO_WEEKLY_ROWS
+        perf_rows_all = perf_rows
         if perf_rows:
             steal = max(perf_rows,
                         key=lambda r: (r["score"], -(r.get("pick_no") or 0)))
@@ -486,6 +618,30 @@ def build_grade_summary(picks: List[dict], adp_map: Dict[str, float],
         "graded": cov_graded,
         "reasons": cov_counts,
     }
+
+    # ── Rookie team score: slot-adjusted efficiency (Batch 4) ─────────────
+    # For rookie drafts with realized production, the team score is NOT
+    # the unweighted mean of per-pick letters: it is the team's realized
+    # production vs the position-curve expectation for the slots it
+    # owned (rookie_team_efficiency). The winning team's entry replaces
+    # best_draft, carrying its efficiency and basis so no surface can
+    # mistake it for the letter mean. Without production data the
+    # efficiency is undefined and the letter mean stands (pre-Week-18
+    # rookie boards keep the performance note above).
+    if str(draft_type or "").strip().lower() == "rookie" and perf_rows_all:
+        eff_teams = rookie_team_efficiency(
+            perf_rows_all, is_superflex=bool(is_superflex))
+        if eff_teams:
+            top_eff = eff_teams[0]
+            at_draft["best_draft"] = {
+                "roster_id": top_eff["roster_id"],
+                "team": top_eff["team"],
+                "grade": top_eff["grade"],
+                "avg_adp_diff": _team_avg_diff.get(str(top_eff["roster_id"])),
+                "graded_picks": top_eff["graded_picks"],
+                "efficiency": top_eff["efficiency"],
+                "basis": "slot_adjusted_efficiency_position_curve",
+            }
 
     return {
         "version": GRADE_SUMMARY_VERSION,

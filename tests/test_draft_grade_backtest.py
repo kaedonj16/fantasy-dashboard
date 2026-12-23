@@ -371,3 +371,31 @@ def test_multiyear_loaders_safe_offline():
     f = lambda is_sf, dtype: (lambda pk: None)
     assert load_multiyear_samples("0", 2026, value_fn_factory=f, draft_types=("rookie",)) == []
     assert load_startup_multiyear_samples("0", 2026, value_fn_factory=f) == []
+
+
+# ---- Batch 4: per-type decay defaults + points-for primary label ----------
+
+def test_multiyear_decay_resolves_per_draft_type():
+    from data_building.draft_grade_backtest import multiyear_decay_for
+    assert multiyear_decay_for("rookie") == 0.9
+    assert multiyear_decay_for("startup") == 0.75
+    assert multiyear_decay_for("redraft") == 0.75
+    assert multiyear_decay_for("unknown-type") == 0.75
+    # Explicit override (CLI) always wins.
+    assert multiyear_decay_for("rookie", override=0.5) == 0.5
+    assert multiyear_decay_for("startup", override=0.9) == 0.9
+
+
+def test_pf_success_is_points_for_percentile():
+    from data_building.draft_grade_backtest import pf_success
+    out = pf_success({"1": 1000.0, "2": 2000.0, "3": 1500.0})
+    assert out["2"] == 1.0
+    assert out["1"] == 0.0
+    assert out["3"] == 0.5
+    # Ties share the average rank.
+    tied = pf_success({"1": 1000.0, "2": 1000.0, "3": 500.0})
+    assert tied["1"] == tied["2"] == 0.75
+    assert tied["3"] == 0.0
+    # All-zero PF is missing data, not a tie.
+    assert pf_success({"1": 0.0, "2": 0.0}) == {}
+    assert pf_success({"1": 100.0}) == {}
