@@ -109,9 +109,20 @@ def test_offseason_generic_body_carries_mounts_not_viewer_cards(offseason_env):
     assert "REVIEW-CARD" not in body
     assert "os-playoff-tile" not in body
     assert "Alpha" not in body
+    # The redesign's viewer pieces ride as mounts too: the hero wraps
+    # the generic league hero, and the rail cards + Trade Matches are
+    # invisible mounts in their slots.
+    assert 'data-dash-section="hero"' in body
+    assert 'data-dash-section="os_shape"' in body
+    assert 'data-dash-section="os_capital"' in body
+    assert 'data-dash-section="os_trend"' in body
+    assert 'data-dash-section="os_matches"' in body
+    # The removed right-rail Roster sidebar never renders.
+    assert "os-sidebar-shell" not in body
     # The fill script ships with the body and polls the section API
     # for exactly the offseason sections.
-    assert "['gm', 'review', 'os_playoff']" in body
+    assert ("['hero', 'gm', 'review', 'os_playoff', 'os_shape', "
+            "'os_capital',") in body
     assert "/api/dashboard-section?section=" in body
     # The shared ctx was copied, not stripped in place.
     assert ctx["viewer"] == {"viewer_roster_id": 2,

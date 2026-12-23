@@ -15510,12 +15510,6 @@ def _render_do_next_waiver_card(
     if not full_rows and (not draft_prep_hrefs or gate_emptied):
         return ""
 
-    _wv_url = url_for(
-        "league_pages.page_waivers",
-        platform=platform,
-        season=season,
-        league_id=league_id,
-    )
     row_count = full_rows.count('class="os-waiver-row"') if full_rows else 0
     show_expand = row_count > preview_limit
     collapsed_cls = " os-do-next-collapsed" if show_expand else ""
@@ -15550,17 +15544,12 @@ def _render_do_next_waiver_card(
           </div>"""
 
     waiver_list_html = ""
-    waivers_cta = ""
     if not undrafted:
         waiver_body = full_rows or '<p class="os-do-next-empty">No waiver values available yet.</p>'
         waiver_list_html = f"""
           <div class="os-waiver-list" id="do-next-waiver-body">
             {waiver_body}
           </div>"""
-        waivers_cta = (
-            f'<a class="recap-generate-btn os-action-cta" href="{html.escape(_wv_url)}">'
-            f"Claim players</a>"
-        )
 
     return f"""
         <section class="os-card os-action-card os-do-next-card{collapsed_cls}" data-action-card="waiver">
@@ -15571,7 +15560,6 @@ def _render_do_next_waiver_card(
             </div>
             <div class="os-section-head-actions">
               <span class="os-card-actions">
-                {waivers_cta}
                 {expand_btn}
                 <button type="button" class="os-action-dismiss" data-dismiss-card="waiver" aria-label="Dismiss">&times;</button>
               </span>
@@ -20279,7 +20267,10 @@ def api_dashboard_section():
     offseason_mode), section=review reuses the season-review renderer
     (both bodies build the card from the same ctx fields), and
     section=os_playoff renders the offseason projected playoff-odds
-    tile.
+    tile. section=hero on an offseason ctx renders the viewer-first
+    offseason hero, and sections os_shape / os_capital / os_trend /
+    os_matches render the offseason right-rail cards (Roster Shape,
+    Draft Capital, Value Trend) and the Trade Matches card.
 
     Every section is cache-only: a cold league ctx answers pending (the
     best-effort getter kicks a background warm); a warm ctx renders the
@@ -20295,7 +20286,8 @@ def api_dashboard_section():
         season = 0
     resp = None
     _sections = ("injury", "matchup", "actions", "awards", "gm", "review",
-                 "hero", "risers", "os_playoff")
+                 "hero", "risers", "os_playoff", "os_shape", "os_capital",
+                 "os_trend", "os_matches")
     if section not in _sections or not league_id or not season:
         resp = jsonify({"ready": False, "error": "bad params"})
         resp.status_code = 400
@@ -20363,6 +20355,35 @@ def api_dashboard_section():
                     "ready": True,
                     "html": dashboard_offseason_playoff_section_html(ctx)
                     or "",
+                })
+            elif section == "hero" and ctx.get("offseason_mode"):
+                # Offseason variant of the hero fill: the viewer-first
+                # hero (his team identity + viewer stat tiles) replaces
+                # the generic league hero the body carries.
+                from dashboard_services.pages.offseason_dashboard_page import (
+                    dashboard_offseason_hero_section_html,
+                )
+                resp = jsonify({
+                    "ready": True,
+                    "html": dashboard_offseason_hero_section_html(ctx)
+                    or "",
+                })
+            elif section in ("os_shape", "os_capital", "os_trend",
+                             "os_matches"):
+                # Offseason-only viewer cards (right rail + Trade
+                # Matches) for the generic offseason body's mounts.
+                from dashboard_services.pages import (
+                    offseason_dashboard_page as _osp,
+                )
+                _os_renderers = {
+                    "os_shape": _osp.dashboard_offseason_shape_section_html,
+                    "os_capital": _osp.dashboard_offseason_capital_section_html,
+                    "os_trend": _osp.dashboard_offseason_trend_section_html,
+                    "os_matches": _osp.dashboard_offseason_matches_section_html,
+                }
+                resp = jsonify({
+                    "ready": True,
+                    "html": _os_renderers[section](ctx) or "",
                 })
             else:
                 resp = jsonify({
