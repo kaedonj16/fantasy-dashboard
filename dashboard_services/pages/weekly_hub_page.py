@@ -439,6 +439,11 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
         scout_panel_content = scout_tab_html if scout_tab_html else _scout_unavail
 
         optimal_panel_content = ""
+        # The tab-bar chip below reads the count build_optimal_body
+        # stamps on the ctx; clear any value a previous request left
+        # there so a build that fails before stamping can't bake a
+        # stale count for this viewer either.
+        ctx.pop("lineup_swap_count", None)
         try:
             optimal_panel_content = build_optimal_body(ctx)
         except (LookupError, ValueError, RuntimeError, OSError):
@@ -446,7 +451,15 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
             optimal_panel_content = ("<div style='padding:20px;text-align:center;color:var(--muted);font-size:0.9em;'>"
                                      "Optimal lineup data unavailable.</div>")
 
-    _lw_swap_count = ctx.get("lineup_swap_count")
+    # The swap count is the building viewer's own (build_optimal_body
+    # stamps it on the ctx as a side effect), so only the direct build
+    # may bake it into the tab bar. The generic body is cached per
+    # league: baking the count there would serve whatever a previous
+    # request left on the shared ctx (or nothing) to every viewer.
+    # Generic bodies render no chip; the Lineup fill stamps the
+    # requesting viewer's count client-side from the tab response
+    # (window.__hubSetSwapChip).
+    _lw_swap_count = None if generic else ctx.get("lineup_swap_count")
     _lw_chip = (
         f'<span class="wk-tab-cnt">{int(_lw_swap_count)} swaps</span>'
         if _lw_swap_count else ""
@@ -835,6 +848,10 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
             if (d && d.ready) {{
               host.innerHTML = d.html || '';
               if (window.initPageRoot) window.initPageRoot(host);
+              if (tab === 'optimal' && window.__hubSetSwapChip) {{
+                window.__hubSetSwapChip(
+                  typeof d.swap_count === 'number' ? d.swap_count : null);
+              }}
               return;
             }}
             if (tries++ < 8) setTimeout(attempt, 2000);
@@ -1246,6 +1263,10 @@ def _hub_generic_script(platform, season, league_id) -> str:
               ? document.getElementById('optimalLineupContent') : slot.parentElement;
             if (host) host.innerHTML = d.html || '';
             if (window.initPageRoot) window.initPageRoot(host);
+            if (tab === 'optimal' && window.__hubSetSwapChip) {{
+              window.__hubSetSwapChip(
+                typeof d.swap_count === 'number' ? d.swap_count : null);
+            }}
             return;
           }}
           if (tries++ < 8) setTimeout(attempt, 2000);
@@ -1299,6 +1320,30 @@ _WK_SCOUT_SHOWALL_JS = """
 
 
 _WK_OPT_SEG_JS = """
+<script>
+// Lineup tab "N swaps" chip. The count is viewer-specific, so the
+// league-cached generic hub body never bakes it into the tab bar; the
+// /api/weekly-tab response carries the requesting viewer's own count
+// and every Lineup fill (first fill, refresh refill, baked-panel
+// refill) stamps it here. A null / zero count removes the chip, which
+// matches the direct build's rule (no chip when there are no swaps).
+window.__hubSetSwapChip = function(n) {
+  var btn = document.querySelector(
+    '#weeklyLeftTabs .tab-btn[data-tab="optimal"]');
+  if (!btn) return;
+  var chip = btn.querySelector('.wk-tab-cnt');
+  if (typeof n === 'number' && n > 0) {
+    if (!chip) {
+      chip = document.createElement('span');
+      chip.className = 'wk-tab-cnt';
+      btn.appendChild(chip);
+    }
+    chip.textContent = n + ' swaps';
+  } else if (chip) {
+    chip.remove();
+  }
+};
+</script>
 <script>
 // Lineup This Week / History segmented switch. Delegated at document level
 // (bound once) because the Lineup fragment is swapped via innerHTML by the

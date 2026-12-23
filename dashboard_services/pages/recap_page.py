@@ -726,7 +726,8 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
 
     ``viewer_snapshot`` carries the request-thread session values the builder
     used to read from Flask ``session`` directly (viewer_roster_id,
-    viewer_username, viewer_user_id); the builder never touches ``session``
+    viewer_username, viewer_user_id, and the Google ``account_id`` the
+    premium gate keys off); the builder never touches ``session``
     itself, so it can run in the session-less background build thread.
 
     ``generic=True`` builds the league-generic body that is cached per
@@ -1985,9 +1986,20 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
             )
 
         from dashboard_services.ai.weekly_recap import get_weekly_ai_recap, get_weekly_ai_recap_teaser
+        # The premium verdict must be a pure function of the snapshot:
+        # the shared viewer body is cached under a digest of it, so when
+        # the snapshot carries the account id (the recap section APIs
+        # always capture it) the gate judges THAT account -- never the
+        # live session of whoever happens to build first, whose account
+        # the cache key does not capture. Snapshots without the key
+        # (direct callers) keep the gate's session read.
+        _prem_kwargs = {}
+        if "account_id" in _snap:
+            _prem_kwargs["account_id"] = _snap.get("account_id")
         _has_prem = has_premium_for_viewer(
             _snap.get("viewer_username"), _snap.get("viewer_user_id"),
             _league_id, _platform, _season,
+            **_prem_kwargs,
         )
         if not _has_prem:
             ai_column_html, next_week_html = get_weekly_ai_recap_teaser()

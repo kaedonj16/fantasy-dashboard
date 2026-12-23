@@ -588,10 +588,14 @@ def viewer_is_league_member(
         return False
 
 
+_PREMIUM_ACCOUNT_UNSET = object()
+
+
 def has_premium_for_viewer(
     viewer_username: Optional[str], viewer_user_id: Optional[str],
     league_id: Optional[str], platform: str = "sleeper",
-    season: Optional[int] = None,
+    season: Optional[int] = None, *,
+    account_id=_PREMIUM_ACCOUNT_UNSET,
 ) -> bool:
     """Premium gate that is safe against ``league_id`` tampering.
 
@@ -602,6 +606,13 @@ def has_premium_for_viewer(
          soft dual-read identity)
       4. Legacy Sleeper user-plan via viewer id/username -- soft dual-read only
          (disabled when ``PRO_REQUIRE_GOOGLE=1``)
+
+    ``account_id``: by default the gate reads the Google account id from
+    the live session. A caller building output that is cached under a
+    key (the shared recap viewer body) passes the account id captured
+    in its snapshot instead -- explicitly, None for a guest -- so the
+    verdict is a pure function of the identity the cache key carries,
+    never of whoever's session happens to run the build first.
     """
     platform = platform or "sleeper"
     # Per-request memoization: render_page (every server-rendered page) plus some
@@ -609,7 +620,15 @@ def has_premium_for_viewer(
     # on flask.g so a page render costs at most one premium lookup.
     _cache = None
     _require_google = pro_require_google()
-    _acct = _session_account_id()
+    if account_id is _PREMIUM_ACCOUNT_UNSET:
+        _acct = _session_account_id()
+    elif account_id in (None, ""):
+        _acct = None
+    else:
+        try:
+            _acct = int(account_id)
+        except (TypeError, ValueError):
+            _acct = None
     _key = (viewer_username, viewer_user_id, league_id, platform, str(season),
             _acct, _require_google)
     try:

@@ -314,6 +314,108 @@ def test_my_season_wrapped_store_roundtrip(monkeypatch):
     assert store.load("acct1", 2026) is None
 
 
+# ── Premium gate: the shared body key carries the account identity ────
+# The AI column gate keys off the Google account_id, so the snapshot
+# captures it and the body key digests it. Before this fix the key held
+# only the viewer triple: all guests and all no-team-in-league accounts
+# share that empty triple, so whoever built first decided the premium
+# column for every colliding viewer for the body's 5-minute TTL.
+
+def _recap_app_premium(monkeypatch, ctx):
+    """_recap_app variant whose fake build mirrors build_recap_body's
+    premium contract: the AI section is the full column exactly when
+    the snapshot's account is PRO (account 111), else the teaser."""
+    import routes.league_pages_bp as bp
+
+    store = _FakePageStore()
+    builds = {"n": 0}
+
+    def fake_build(c, selected_week=None, viewer_snapshot=None,
+                   generic=False, defer_activity=False):
+        builds["n"] += 1
+        pro = (viewer_snapshot or {}).get("account_id") in (111, "111")
+        ai = "AI-FULL" if pro else "AI-TEASER"
+        return (
+            f"<!--recap-ai-start-->{ai}<!--recap-ai-end-->"
+            "<!--recap-upnext-start-->UP<!--recap-upnext-end-->"
+            "<!--recap-activity-start-->ACT<!--recap-activity-end-->"
+            "<!--recap-myteam-start-->MY<!--recap-myteam-end-->"
+            "<!--recap-toggle-start-->TOG<!--recap-toggle-end-->"
+        )
+
+    monkeypatch.setattr(bp, "get_league_ctx_from_cache",
+                        lambda *a, **k: ctx)
+    monkeypatch.setattr(bp, "ensure_weekly_bits", lambda c: None)
+    monkeypatch.setattr(bp, "build_recap_body", fake_build)
+    monkeypatch.setattr(bp, "get_page_html_from_cache", store.get)
+    monkeypatch.setattr(bp, "store_page_html", store.store)
+    monkeypatch.setattr(bp, "_fill_activity_section_async",
+                        lambda *a, **k: None)
+    bp._RECAP_VIEWER_LOCKS.clear()
+
+    from flask import Flask
+    app = Flask(__name__)
+    app.secret_key = "test"
+    app.register_blueprint(bp.league_pages_bp)
+    return app.test_client(), builds
+
+
+def test_recap_premium_pro_first_guest_still_gets_teaser(monkeypatch):
+    ctx = {"activity_df": pd.DataFrame()}
+    client, builds = _recap_app_premium(monkeypatch, ctx)
+    # PRO Google account with no Sleeper viewer identity in this
+    # league: the empty viewer triple that collides with every guest.
+    with client.session_transaction() as s:
+        s["account_id"] = 111
+    r = client.get(f"/api/recap-ai-column?{_QS}")
+    assert r.get_json()["story_html"] == "AI-FULL"
+    # The guest who arrives second never inherits the PRO body.
+    with client.session_transaction() as s:
+        s.clear()
+    r = client.get(f"/api/recap-ai-column?{_QS}")
+    assert r.get_json()["story_html"] == "AI-TEASER"
+    assert builds["n"] == 2
+
+
+def test_recap_premium_guest_first_pro_still_gets_full_column(monkeypatch):
+    ctx = {"activity_df": pd.DataFrame()}
+    client, builds = _recap_app_premium(monkeypatch, ctx)
+    r = client.get(f"/api/recap-ai-column?{_QS}")
+    assert r.get_json()["story_html"] == "AI-TEASER"
+    # The PRO viewer who arrives second gets the column he paid for,
+    # not the guest's teaser body.
+    with client.session_transaction() as s:
+        s["account_id"] = 111
+    r = client.get(f"/api/recap-ai-column?{_QS}")
+    assert r.get_json()["story_html"] == "AI-FULL"
+    assert builds["n"] == 2
+
+
+def test_recap_premium_same_account_still_shares_one_build(monkeypatch):
+    ctx = {"activity_df": pd.DataFrame()}
+    client, builds = _recap_app_premium(monkeypatch, ctx)
+    with client.session_transaction() as s:
+        s["account_id"] = 111
+    client.get(f"/api/recap-ai-column?{_QS}")
+    client.get(f"/api/recap-my-team?{_QS}")
+    # Identical identity (same account, same viewer triple): the
+    # batching win is preserved -- one build serves every section API.
+    assert builds["n"] == 1
+
+
+def test_recap_viewer_body_key_includes_account_id():
+    import routes.league_pages_bp as bp
+
+    base = {"viewer_user_id": "", "viewer_username": "",
+            "viewer_roster_id": ""}
+    pro = dict(base, account_id=111)
+    guest = dict(base, account_id=None)
+    assert (bp._recap_viewer_body_key(3, pro, "full")
+            != bp._recap_viewer_body_key(3, guest, "full"))
+    assert (bp._recap_viewer_body_key(3, pro, "full")
+            == bp._recap_viewer_body_key(3, dict(pro), "full"))
+
+
 # ── Leg 3: one boxscore sweep + cached weekly leaders ───────────────────
 
 def _wrapped_ctx(weeks=(1, 2, 3)):

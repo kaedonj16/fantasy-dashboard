@@ -503,11 +503,19 @@ def page_recap(platform: str, season: int, league_id: str):
 
 def _recap_snapshot() -> dict:
     """Session values the recap builder needs, captured on the request
-    thread (the builder itself never reads the session)."""
+    thread (the builder itself never reads the session).
+
+    ``account_id`` rides along because the builder's premium gate keys
+    off the Google account: the shared viewer body below is cached
+    under a digest of this snapshot, so every identity the build can
+    consult must be captured here -- otherwise the first builder's
+    account silently decides the premium AI column for every viewer
+    whose snapshot collides with his."""
     return {
         "viewer_roster_id": session.get("viewer_roster_id"),
         "viewer_username": session.get("viewer_username"),
         "viewer_user_id": session.get("viewer_user_id"),
+        "account_id": session.get("account_id"),
     }
 
 
@@ -532,8 +540,12 @@ _RECAP_VIEWER_LOCKS_GUARD = threading.Lock()
 
 
 def _recap_viewer_body_key(week, snapshot, variant: str) -> str:
+    # Every identity field the build consults is in the digest --
+    # including account_id, which the premium gate reads -- so a body
+    # is only ever shared between viewers with the same premium outcome.
     raw = "|".join(str((snapshot or {}).get(k) or "") for k in
-                   ("viewer_user_id", "viewer_username", "viewer_roster_id"))
+                   ("viewer_user_id", "viewer_username", "viewer_roster_id",
+                    "account_id"))
     digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
     return f"recap-viewer:{week or 'latest'}:{variant}:{digest}"
 

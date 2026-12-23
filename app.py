@@ -20273,6 +20273,14 @@ def api_dashboard_section():
     section=actions serves through _dashboard_actions_html_cached:
     its compute is a full pass, so repeat fills are cache hits.
 
+    The offseason generic body fills through the same endpoint:
+    section=gm on an offseason ctx renders the offseason Front Office
+    prompt card (the in-season section name, dispatched on the ctx's
+    offseason_mode), section=review reuses the season-review renderer
+    (both bodies build the card from the same ctx fields), and
+    section=os_playoff renders the offseason projected playoff-odds
+    tile.
+
     Every section is cache-only: a cold league ctx answers pending (the
     best-effort getter kicks a background warm); a warm ctx renders the
     section for this request's viewer (from the ctx's per-request viewer
@@ -20287,7 +20295,7 @@ def api_dashboard_section():
         season = 0
     resp = None
     _sections = ("injury", "matchup", "actions", "awards", "gm", "review",
-                 "hero", "risers")
+                 "hero", "risers", "os_playoff")
     if section not in _sections or not league_id or not season:
         resp = jsonify({"ready": False, "error": "bad params"})
         resp.status_code = 400
@@ -20335,6 +20343,26 @@ def api_dashboard_section():
                 resp = jsonify({
                     "ready": True,
                     "html": _dashboard_actions_html_cached(ctx),
+                })
+            elif section == "gm" and ctx.get("offseason_mode"):
+                # Offseason variant of the Front Office prompt card:
+                # same section name, offseason markup (see the generic
+                # offseason body's gm mount).
+                from dashboard_services.pages.offseason_dashboard_page import (
+                    dashboard_offseason_gm_section_html,
+                )
+                resp = jsonify({
+                    "ready": True,
+                    "html": dashboard_offseason_gm_section_html(ctx) or "",
+                })
+            elif section == "os_playoff":
+                from dashboard_services.pages.offseason_dashboard_page import (
+                    dashboard_offseason_playoff_section_html,
+                )
+                resp = jsonify({
+                    "ready": True,
+                    "html": dashboard_offseason_playoff_section_html(ctx)
+                    or "",
                 })
             else:
                 resp = jsonify({
@@ -23449,9 +23477,18 @@ def api_weekly_tab():
                 ensure_weekly_bits(ctx)
                 if tab == "scout":
                     tab_html = build_scout_body(ctx)
+                    resp = jsonify({"ready": True, "html": tab_html or ""})
                 else:
                     tab_html = build_optimal_body(ctx)
-                resp = jsonify({"ready": True, "html": tab_html or ""})
+                    # The Lineup tab bar chip ("N swaps") is this
+                    # viewer's own count, stamped on the ctx by the
+                    # build above; the generic hub body never bakes it
+                    # (it is cached per league), so the client stamps
+                    # it from this response instead.
+                    resp = jsonify({
+                        "ready": True, "html": tab_html or "",
+                        "swap_count": ctx.get("lineup_swap_count"),
+                    })
             except Exception as exc:  # noqa: BLE001
                 logger.warning("[weekly-tab] render failed: %s", exc, exc_info=True)
                 resp = jsonify({"ready": False, "error": "render failed"})
