@@ -14,8 +14,6 @@ def build_offseason_dashboard_body(ctx: dict, generic: bool = False) -> str:
         _league_is_redraft,
         _waiver_value_keys,
         _nfl_regular_season_kickoff_ms,
-        _playoff_sim_cached,
-        _playoff_tile_from_cache,
         _rank_move_html,
         _ranking_movement,
         _render_season_review_card,
@@ -38,10 +36,12 @@ def build_offseason_dashboard_body(ctx: dict, generic: bool = False) -> str:
         # The generic body is cached per league in page_html (see
         # build_dashboard_body): build from a viewer-less shallow copy
         # so no viewer data can enter it. The offseason body's viewer
-        # pieces (season review, Front Office prompt, projected playoff
-        # tile) are cache-served tiles or prompts that degrade to their
-        # no-viewer render; the projected-odds tile fills client-side
-        # from its own data attributes when a viewer is linked.
+        # pieces -- season review, Front Office prompt, projected
+        # playoff tile -- render as lazy mounts the client fills from
+        # the cache-only /api/dashboard-section API (the in-season
+        # pattern), so a signed-in viewer gets his own cards and a
+        # guest's mounts simply unwrap. See the mount overrides below
+        # and _offseason_generic_fill_script.
         ctx = dict(ctx)
         ctx["viewer"] = {}
 
@@ -362,67 +362,22 @@ def build_offseason_dashboard_body(ctx: dict, generic: bool = False) -> str:
           {_do_next_html}
         </div>"""
 
-    gm_card_html = ""
-    if viewer_roster_id:
-        # Show button to generate GM memo instead of auto-generating
-        gm_card_html = f"""
-        <section class="os-card">
-          <div class="os-section-head">
-            <div class="os-section-head-content">
-              <h2 class="os-section-title">Front Office Report</h2>
-              <div class="os-section-subtitle">{viewer.get("viewer_team_name") or "Your Team"}</div>
-            </div>
-            <div class="os-section-head-actions">
-              <button type="button" id="generateGmMemoBtn" class="recap-generate-btn" 
-                      data-league-id="{ctx.get('league_id')}" 
-                      data-season="{ctx.get('season')}" 
-                      data-platform="{ctx.get('platform')}" 
-                      data-viewer-roster-id="{viewer_roster_id}">
-                Generate Report
-              </button>
-              <button type="button" class="card-collapse-toggle" aria-label="Toggle section" aria-expanded="true" data-target="gm-memo-body">▼</button>
-            </div>
-          </div>
-          <div class="os-ai-copy card-collapsible-body" id="gm-memo-body">
-            <div class="otc-ai-empty" id="gm-memo-empty">
-              <div class="otc-ai-empty-sub">
-                Get personalized analysis on your roster, trade targets, and offseason strategy.
-              </div>
-            </div>
-            <div class="otc-ai-empty" id="gm-memo-loading" style="display:none;">
-              <div class="otc-ai-empty-title">Analyzing Your Roster...</div>
-              <div class="otc-ai-empty-sub">
-                <div class="loading-spinner" style="margin: 10px auto; width: 30px; height: 30px; border: 3px solid var(--border); border-radius: 50%; border-top-color: var(--accent); animation: spin 1s linear infinite; border-right-color: transparent;"></div>
-              </div>
-            </div>
-            <div id="gm-memo-result" style="display:none;"></div>
-          </div>
-        </section>
-        """
+    gm_card_html = _offseason_gm_card_html(
+        viewer_roster_id, viewer.get("viewer_team_name"),
+        ctx.get("league_id"), ctx.get("season"), ctx.get("platform"))
 
     # Projected playoff-odds tile -- serve a warm cache on first paint; a cold
     # sim is kicked off in the background and the client fills or removes the tile.
-    _os_playoff_tile_html = ""
-    if viewer_roster_id:
-        _os_val, _os_sub, _os_loaded = "-", "Projecting&hellip;", ""
-        try:
-            _os_warm = _playoff_sim_cached(ctx, platform, block=False) or []
-            _os_filled = _playoff_tile_from_cache(_os_warm, viewer_roster_id, projected=True)
-            if _os_filled:
-                _os_val = f"{_os_filled[0]}%"
-                _os_sub = html.escape(_os_filled[1])
-                _os_loaded = " is-loaded"
-        except Exception:
-            logger.debug("offseason playoff prefetch failed", exc_info=True)
-        _os_playoff_tile_html = f"""<div class="os-stat-card os-stat-playoff{_os_loaded}" id="os-playoff-tile"
-              data-platform="{html.escape(str(platform))}"
-              data-league="{html.escape(str(ctx.get('league_id', '')))}"
-              data-season="{html.escape(str(season))}"
-              data-roster="{html.escape(str(viewer_roster_id))}">
-              <div class="os-stat-label">Projected playoff odds</div>
-              <div class="os-stat-value" id="os-playoff-val">{_os_val}</div>
-              <div class="os-stat-sub" id="os-playoff-sub">{_os_sub}</div>
-            </div>"""
+    _os_playoff_tile_html = _offseason_playoff_tile_html(ctx, viewer_roster_id)
+
+    if generic:
+        # The viewer pieces computed above are empty under the stripped
+        # viewer; the generic body carries lazy mounts in their slots
+        # instead, filled per viewer from /api/dashboard-section (the
+        # Report panel's gm + review mounts, the hero row's odds tile).
+        season_review_html = _OS_REVIEW_MOUNT_HTML
+        gm_card_html = _OS_GM_MOUNT_HTML
+        _os_playoff_tile_html = _OS_PLAYOFF_MOUNT_HTML
 
     body = f"""
     <div class="os-layout">
@@ -543,43 +498,6 @@ def build_offseason_dashboard_body(ctx: dict, generic: bool = False) -> str:
           refresh();
         }})();
         </script>
-        <script>
-        (function() {{
-          var el = document.getElementById('os-playoff-tile');
-          if (!el) return;
-          if (el.classList.contains('is-loaded')) return;
-          var rid = el.getAttribute('data-roster');
-          var qs = 'platform=' + encodeURIComponent(el.getAttribute('data-platform')) +
-                   '&league_id=' + encodeURIComponent(el.getAttribute('data-league')) +
-                   '&season=' + encodeURIComponent(el.getAttribute('data-season'));
-          fetch('/api/playoff-odds?' + qs)
-            .then(function(r) {{ return r.ok ? r.json() : null; }})
-            .then(function(d) {{
-              var odds = (d && d.odds) || [];
-              var row = null;
-              for (var i = 0; i < odds.length; i++) {{
-                if (String(odds[i].roster_id) === String(rid)) {{ row = odds[i]; break; }}
-              }}
-              // Only a genuine preseason projection belongs here; if the sim
-              // couldn't project (no schedule/rosters yet) there's nothing to show.
-              if (!row || !row.is_projected) {{ el.remove(); return; }}
-              var pct = Math.round(row.playoff_pct || 0);
-              var valEl = document.getElementById('os-playoff-val');
-              var subEl = document.getElementById('os-playoff-sub');
-              if (valEl) {{
-                if (window.brCountUp) window.brCountUp(valEl, {{ to: pct, dp: 0, suffix: '%', dur: 800 }});
-                else valEl.textContent = pct + '%';
-              }}
-              var first = Math.round(row.first_seed_pct || 0);
-              if (subEl) subEl.textContent = first > 0
-                ? ('Projected · ' + first + '% top seed')
-                : 'Projected from current rosters';
-              el.classList.add('is-loaded');
-            }})
-            .catch(function() {{ el.remove(); }});
-        }})();
-        </script>
-
         <div id="sinceLastVisitCard" class="slv-wrap" data-slv-init="1"></div>
 
         <nav class="os-jump-nav" aria-label="Jump to section">
@@ -624,5 +542,261 @@ def build_offseason_dashboard_body(ctx: dict, generic: bool = False) -> str:
     }})();
     </script>
     """
+    if generic:
+        body += _offseason_generic_fill_script(
+            platform, season, ctx.get("league_id"))
     return body
+
+
+# ── Generic-body lazy mounts (shell-first sections) ─────────────────────
+# In a generic (per-league cached) offseason body, the viewer-specific
+# pieces render as these invisible mounts; the client fills each from
+# the cache-only /api/dashboard-section API (see
+# _offseason_generic_fill_script) and removes the mount when the
+# section renders empty for the viewer. The gm mount shares its section
+# name with the in-season Front Office card (the endpoint dispatches
+# on the ctx's offseason_mode); the review mount reuses the in-season
+# season-review renderer outright -- both bodies call
+# _render_season_review_card with the same ctx fields.
+_OS_GM_MOUNT_HTML = '<div data-dash-section="gm"></div>'
+_OS_REVIEW_MOUNT_HTML = '<div data-dash-section="review"></div>'
+_OS_PLAYOFF_MOUNT_HTML = '<div data-dash-section="os_playoff"></div>'
+
+
+def _offseason_gm_card_html(viewer_roster_id, viewer_team_name, league_id,
+                            season, platform) -> str:
+    """Offseason Front Office Report prompt card (prompt-only until
+    Generate Report), extracted from build_offseason_dashboard_body so
+    the section API renders identical markup for the generic body's
+    lazy mount. "" when the viewer has no roster in this league."""
+    gm_card_html = ""
+    if viewer_roster_id:
+        # Show button to generate GM memo instead of auto-generating
+        gm_card_html = f"""
+        <section class="os-card">
+          <div class="os-section-head">
+            <div class="os-section-head-content">
+              <h2 class="os-section-title">Front Office Report</h2>
+              <div class="os-section-subtitle">{viewer_team_name or "Your Team"}</div>
+            </div>
+            <div class="os-section-head-actions">
+              <button type="button" id="generateGmMemoBtn" class="recap-generate-btn"
+                      data-league-id="{league_id}"
+                      data-season="{season}"
+                      data-platform="{platform}"
+                      data-viewer-roster-id="{viewer_roster_id}">
+                Generate Report
+              </button>
+              <button type="button" class="card-collapse-toggle" aria-label="Toggle section" aria-expanded="true" data-target="gm-memo-body">▼</button>
+            </div>
+          </div>
+          <div class="os-ai-copy card-collapsible-body" id="gm-memo-body">
+            <div class="otc-ai-empty" id="gm-memo-empty">
+              <div class="otc-ai-empty-sub">
+                Get personalized analysis on your roster, trade targets, and offseason strategy.
+              </div>
+            </div>
+            <div class="otc-ai-empty" id="gm-memo-loading" style="display:none;">
+              <div class="otc-ai-empty-title">Analyzing Your Roster...</div>
+              <div class="otc-ai-empty-sub">
+                <div class="loading-spinner" style="margin: 10px auto; width: 30px; height: 30px; border: 3px solid var(--border); border-radius: 50%; border-top-color: var(--accent); animation: spin 1s linear infinite; border-right-color: transparent;"></div>
+              </div>
+            </div>
+            <div id="gm-memo-result" style="display:none;"></div>
+          </div>
+        </section>
+        """
+    return gm_card_html
+
+
+def dashboard_offseason_gm_section_html(ctx: dict) -> str:
+    """The viewer's offseason Front Office prompt card for
+    /api/dashboard-section (the generic offseason body's gm mount)."""
+    viewer = ctx.get("viewer") or {}
+    return _offseason_gm_card_html(
+        viewer.get("viewer_roster_id"), viewer.get("viewer_team_name"),
+        ctx.get("league_id"), ctx.get("season"),
+        ctx.get("platform", "sleeper"))
+
+
+# The tile's own fill: fetch the sim odds and fill the tile in place, or
+# remove it when the sim has no genuine preseason projection for the
+# viewer. The script rides INSIDE the tile fragment so the section
+# fill's swap re-activates it exactly as the inline body did.
+_OS_PLAYOFF_TILE_SCRIPT = """
+<script>
+(function() {
+  var el = document.getElementById('os-playoff-tile');
+  if (!el) return;
+  if (el.classList.contains('is-loaded')) return;
+  var rid = el.getAttribute('data-roster');
+  var qs = 'platform=' + encodeURIComponent(el.getAttribute('data-platform')) +
+           '&league_id=' + encodeURIComponent(el.getAttribute('data-league')) +
+           '&season=' + encodeURIComponent(el.getAttribute('data-season'));
+  fetch('/api/playoff-odds?' + qs)
+    .then(function(r) { return r.ok ? r.json() : null; })
+    .then(function(d) {
+      var odds = (d && d.odds) || [];
+      var row = null;
+      for (var i = 0; i < odds.length; i++) {
+        if (String(odds[i].roster_id) === String(rid)) { row = odds[i]; break; }
+      }
+      // Only a genuine preseason projection belongs here; if the sim
+      // couldn't project (no schedule/rosters yet) there's nothing to show.
+      if (!row || !row.is_projected) { el.remove(); return; }
+      var pct = Math.round(row.playoff_pct || 0);
+      var valEl = document.getElementById('os-playoff-val');
+      var subEl = document.getElementById('os-playoff-sub');
+      if (valEl) {
+        if (window.brCountUp) window.brCountUp(valEl, { to: pct, dp: 0, suffix: '%', dur: 800 });
+        else valEl.textContent = pct + '%';
+      }
+      var first = Math.round(row.first_seed_pct || 0);
+      if (subEl) subEl.textContent = first > 0
+        ? ('Projected · ' + first + '% top seed')
+        : 'Projected from current rosters';
+      el.classList.add('is-loaded');
+    })
+    .catch(function() { el.remove(); });
+})();
+</script>"""
+
+
+def _offseason_playoff_tile_html(ctx: dict, viewer_roster_id) -> str:
+    """The viewer's projected playoff-odds tile: a warm sim cache
+    fills it on first paint; a cold sim leaves the placeholder and the
+    tile's own script fills or removes it from /api/playoff-odds.
+    Extracted from build_offseason_dashboard_body so the section API
+    renders the identical tile for the generic body's lazy mount.
+    "" when the viewer has no roster in this league."""
+    from app import (  # noqa: E402  (lazy: avoids a circular import)
+        _playoff_sim_cached,
+        _playoff_tile_from_cache,
+        html,
+        logger,
+    )
+
+    if not viewer_roster_id:
+        return ""
+    platform = ctx.get("platform")
+    season = ctx.get("season")
+    _os_val, _os_sub, _os_loaded = "-", "Projecting&hellip;", ""
+    try:
+        _os_warm = _playoff_sim_cached(ctx, platform, block=False) or []
+        _os_filled = _playoff_tile_from_cache(
+            _os_warm, viewer_roster_id, projected=True)
+        if _os_filled:
+            _os_val = f"{_os_filled[0]}%"
+            _os_sub = html.escape(_os_filled[1])
+            _os_loaded = " is-loaded"
+    except Exception:
+        logger.debug("offseason playoff prefetch failed", exc_info=True)
+    return f"""<div class="os-stat-card os-stat-playoff{_os_loaded}" id="os-playoff-tile"
+          data-platform="{html.escape(str(platform))}"
+          data-league="{html.escape(str(ctx.get('league_id', '')))}"
+          data-season="{html.escape(str(season))}"
+          data-roster="{html.escape(str(viewer_roster_id))}">
+          <div class="os-stat-label">Projected playoff odds</div>
+          <div class="os-stat-value" id="os-playoff-val">{_os_val}</div>
+          <div class="os-stat-sub" id="os-playoff-sub">{_os_sub}</div>
+          {_OS_PLAYOFF_TILE_SCRIPT}
+        </div>"""
+
+
+def dashboard_offseason_playoff_section_html(ctx: dict) -> str:
+    """The viewer's projected playoff-odds tile for
+    /api/dashboard-section (the generic offseason body's os_playoff
+    mount). Offseason-only: an in-season ctx answers "" (the in-season
+    dashboard carries its own hero playoff tile), as does a ctx with
+    no resolved viewer -- the client then removes the mount."""
+    if not ctx.get("offseason_mode"):
+        return ""
+    viewer = ctx.get("viewer") or {}
+    return _offseason_playoff_tile_html(ctx, viewer.get("viewer_roster_id"))
+
+
+def _offseason_generic_fill_script(platform, season, league_id) -> str:
+    """Client fill for the generic offseason body's lazy mounts (the
+    in-season _dash_generic_fill_script contract): poll the cache-only
+    section API per section while it reports pending, then swap the
+    mount for the rendered section, or remove the mount when the
+    section renders empty for this viewer. Scripts inside a swapped
+    fragment are re-activated after the swap (the odds tile's fill
+    script must run). Retries continue on a capped backoff until the
+    section is ready and the loop re-arms on visibility / focus, so a
+    section is never stranded; the offseason mounts are invisible, so
+    the in-season failure note has no placeholder to attach to."""
+    import json as _json
+
+    qs = (
+        "platform=" + str(platform)
+        + "&season=" + str(season) + "&league_id=" + str(league_id)
+    )
+    return f"""
+<script>
+(function() {{
+  var qs = {_json.dumps(qs)};
+  var pending = {{}};
+  var flying = {{}};
+  var startedAt = {{}};
+  function swapIn(section, mount, htmlText) {{
+    if (!mount) return;
+    if (!htmlText) {{
+      mount.remove();
+      return;
+    }}
+    var t = document.createElement('div');
+    t.innerHTML = htmlText;
+    var frag = t.firstElementChild || mount;
+    mount.replaceWith(frag);
+    frag.querySelectorAll('script').forEach(function(old) {{
+      var s = document.createElement('script');
+      s.textContent = old.textContent;
+      old.replaceWith(s);
+    }});
+  }}
+  function retry(section, attempt) {{
+    var delay = 2000 * Math.pow(1.6, attempt);
+    if (delay > 15000) delay = 15000;
+    setTimeout(function() {{ fill(section, attempt + 1); }}, delay);
+  }}
+  function fill(section, attempt) {{
+    var mount = document.querySelector(
+      '[data-dash-section="' + section + '"]');
+    if (!mount) {{ pending[section] = false; return; }}
+    if (flying[section]) return;
+    flying[section] = true;
+    if (!startedAt[section]) startedAt[section] = Date.now();
+    fetch('/api/dashboard-section?section=' + section + '&' + qs)
+      .then(function(r) {{ return r.json(); }})
+      .then(function(d) {{
+        flying[section] = false;
+        if (d && d.ready) {{
+          pending[section] = false;
+          swapIn(section, mount, d.html || '');
+          return;
+        }}
+        retry(section, attempt);
+      }})
+      .catch(function() {{
+        flying[section] = false;
+        retry(section, attempt);
+      }});
+  }}
+  function rearm() {{
+    Object.keys(pending).forEach(function(section) {{
+      if (pending[section]) fill(section, 0);
+    }});
+  }}
+  document.addEventListener('visibilitychange', function() {{
+    if (!document.hidden) rearm();
+  }});
+  window.addEventListener('focus', rearm);
+  ['gm', 'review', 'os_playoff']
+    .forEach(function(section) {{
+      pending[section] = true;
+      fill(section, 0);
+    }});
+}})();
+</script>"""
 

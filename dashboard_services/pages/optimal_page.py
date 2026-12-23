@@ -761,6 +761,10 @@ def build_optimal_body(ctx):
         tw_html, swap_count = "", None
     history_html = _build_optimal_history(ctx)
     if not tw_html:
+        # No This Week panel, so this build has no swap count: stamp
+        # None rather than leaving a previous request's count on the
+        # shared ctx for a later reader to mistake for this viewer's.
+        ctx["lineup_swap_count"] = None
         return history_html
     ctx["lineup_swap_count"] = swap_count
     try:
