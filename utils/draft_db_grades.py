@@ -64,17 +64,30 @@ Summary shape (JSON, stored on draft_adp_drafts.grade_summary):
         "biggest_bust":  {pick fields + "verdict", "delta_pick"} | None,
       } | None,
       "performance_note": str | None,
+      "coverage": {"total": int, "graded": int,
+                   "reasons": {reason_code: int}},
       "per_pick": {player_id: {"grade": letter | None,
                                "adp_diff": float | None,
                                "verdict": str | None,
                                "delta_pick": int | None,
-                               "score": float | None}},
+                               "score": float | None,
+                               "coverage": reason_code}},
     }
 
     ``grade`` is the at-draft letter until a performance grade exists
     for the pick, at which point it is the performance letter (same
     score as ``verdict``). ``score`` is the performance model's
     percentile edge; None until performance grades exist.
+
+    ``coverage`` (Batch 2B) classifies EVERY pick in ``per_pick`` into
+    exactly one bucket, so no pick is ever silently excluded from
+    grading: ``graded``, or the reason it has no grade/verdict (see
+    COVERAGE_* below). The summary-level ``coverage`` block is the
+    per-draft roll-up of the same codes; ``coverage_cube`` aggregates
+    blocks across drafts per season/segment. Both fields are additive:
+    readers written before 2B ignore them, and summaries persisted
+    before 2B simply lack them (the cube reports such drafts as
+    uncounted rather than folding them in silently).
 
 Pick fields: player_id, pick_no, round, roster_id, team.
 """
@@ -108,6 +121,58 @@ ROOKIE_PERF_NOTE = "Performance grades land after Week 18."
 #: with ``rebuild_summary_from_persisted`` rather than serving the
 #: old model's verdicts.
 GRADE_SUMMARY_VERSION = 4
+
+#: Coverage reason codes (Batch 2B). Every pick in a grade summary
+#: carries exactly one of these in its per-pick ``coverage`` field.
+#: ``graded`` means the pick received the fullest grade its draft's
+#: grading could give it; the rest name why it did not:
+#:
+#: - ``no_position``: no position was resolved for the player (absent
+#:   from the positions map), so the performance pool's position check
+#:   excludes the pick.
+#: - ``no_weekly_rows``: core position, but no season PPG line exists
+#:   for the player (no player_weekly_metrics rows for the draft
+#:   season -- inactive / zero-usage all year), so there is no
+#:   performance evidence to grade.
+#: - ``k_def``: the pick is a K or DEF. Performance grading is
+#:   core-position only by design; these picks keep their at-draft
+#:   letter but never take a performance verdict.
+#: - ``non_core_position``: a position was resolved but is outside the
+#:   core four and is not K/DEF (e.g. IDP positions) -- same code path
+#:   as ``k_def`` (the pool's ``pos not in CORE_POSITIONS`` check),
+#:   recorded separately so the K/DEF share stays measurable.
+#: - ``missing_value``: the pick has no segment ADP (absent from the
+#:   segment ADP map), so the at-draft family cannot grade it either,
+#:   and no thinner-segment explanation applies.
+#: - ``thin_segment``: like ``missing_value``, but the caller supplied
+#:   segment ADP sample sizes and this player's sample is below
+#:   THIN_SEGMENT_MIN_SAMPLES (absent from the aggregate counts as 0):
+#:   the segment data is too thin to grade the pick against. This is a
+#:   coverage classification only -- it does not change whether the
+#:   at-draft family grades picks that DO have ADP (the unified
+#:   grading floor is Batch 3's work).
+COVERAGE_GRADED = "graded"
+COVERAGE_NO_POSITION = "no_position"
+COVERAGE_NO_WEEKLY_ROWS = "no_weekly_rows"
+COVERAGE_K_DEF = "k_def"
+COVERAGE_NON_CORE_POSITION = "non_core_position"
+COVERAGE_MISSING_VALUE = "missing_value"
+COVERAGE_THIN_SEGMENT = "thin_segment"
+
+#: All non-graded reason codes, in reporting order.
+COVERAGE_REASONS = (
+    COVERAGE_NO_POSITION,
+    COVERAGE_NO_WEEKLY_ROWS,
+    COVERAGE_K_DEF,
+    COVERAGE_NON_CORE_POSITION,
+    COVERAGE_MISSING_VALUE,
+    COVERAGE_THIN_SEGMENT,
+)
+
+#: Sample-size floor for the ``thin_segment`` coverage classification:
+#: the corpus/display segment-ADP default minimum (20) from the
+#: 2026-12-22 data-gaps audit. Classification only; see above.
+THIN_SEGMENT_MIN_SAMPLES = 20
 
 
 def pick_grade(adp_diff: Optional[float], bpa_gap: Optional[int],
@@ -174,11 +239,28 @@ def _pick_out(p: dict, extra: dict) -> dict:
     return out
 
 
+def _missing_adp_reason(pid: str,
+                        adp_sample_sizes: Optional[Dict[str, int]]) -> str:
+    """Why a pick with no segment ADP has no at-draft grade:
+    ``thin_segment`` when the caller supplied segment sample sizes and
+    this player's is under the floor (absent counts as 0), else
+    ``missing_value``."""
+    if adp_sample_sizes is not None:
+        try:
+            n = int(adp_sample_sizes.get(pid) or 0)
+        except (TypeError, ValueError):
+            n = 0
+        if n < THIN_SEGMENT_MIN_SAMPLES:
+            return COVERAGE_THIN_SEGMENT
+    return COVERAGE_MISSING_VALUE
+
+
 def build_grade_summary(picks: List[dict], adp_map: Dict[str, float],
                         positions: Dict[str, str], *,
                         is_superflex: bool = False, num_teams: int = 12,
                         draft_type: str = "",
-                        ppg_by_player: Optional[Dict[str, float]] = None) -> dict:
+                        ppg_by_player: Optional[Dict[str, float]] = None,
+                        adp_sample_sizes: Optional[Dict[str, int]] = None) -> dict:
     """Build the persisted summary for one draft.
 
     picks: [{player_id, pick_no, round, roster_id, team}] in any order.
@@ -188,6 +270,18 @@ def build_grade_summary(picks: List[dict], adp_map: Dict[str, float],
     for the draft's season, else None (performance family stays empty).
     Ignored for startup drafts: their picks are graded on the at-draft
     (market) family only, however much PPG data the caller supplies.
+    adp_sample_sizes: {player_id: segment ADP sample_size} when the
+    caller read the segment aggregate; used only to classify picks
+    with no ADP as ``thin_segment`` vs ``missing_value`` (coverage).
+
+    Coverage: every per-pick entry carries a ``coverage`` code. When
+    the performance family is active for this draft (PPG supplied, not
+    a startup), the code describes the PERFORMANCE pool, because that
+    family supersedes the at-draft letter on the board: a pick the
+    pool excludes records its exclusion reason even if it holds an
+    at-draft letter. When the performance family is inactive, the code
+    describes the at-draft family: graded, or the reason the pick has
+    no ADP grade.
     """
     ordered = sorted(
         (p for p in picks if p.get("player_id") and p.get("pick_no")),
@@ -214,7 +308,8 @@ def build_grade_summary(picks: List[dict], adp_map: Dict[str, float],
         if adp_diff is None:
             letter = "N/A"
             entry = {"grade": None, "adp_diff": None,
-                     "verdict": None, "delta_pick": None, "score": None}
+                     "verdict": None, "delta_pick": None, "score": None,
+                     "coverage": _missing_adp_reason(pid, adp_sample_sizes)}
         else:
             later_best = suffix_best[i + 1]
             is_bpa = later_best is None or (avg_pick is not None and later_best >= avg_pick)
@@ -225,7 +320,8 @@ def build_grade_summary(picks: List[dict], adp_map: Dict[str, float],
                                 bool(is_superflex), qb_counts.get(rid, 0),
                                 int(num_teams or 12))
             entry = {"grade": letter, "adp_diff": round(float(adp_diff), 1),
-                     "verdict": None, "delta_pick": None, "score": None}
+                     "verdict": None, "delta_pick": None, "score": None,
+                     "coverage": COVERAGE_GRADED}
             graded.append({**p, "grade": letter, "adp_diff": float(adp_diff)})
         per_pick[pid] = entry
         if pos == "QB":
@@ -329,6 +425,29 @@ def build_grade_summary(picks: List[dict], adp_map: Dict[str, float],
                 entry["verdict"] = g["verdict"]
                 entry["delta_pick"] = g["delta"]
                 entry["score"] = g["score"]
+                entry["coverage"] = COVERAGE_GRADED
+        # Coverage for the picks the performance pool excluded: record
+        # WHY, mirroring the pool's own checks in order (position gate
+        # first, then the PPG/weekly-rows gate). These picks may still
+        # hold an at-draft letter; the coverage code names the
+        # performance exclusion because that family supersedes.
+        perf_pids = {str(r["player_id"]) for r in perf_rows}
+        for p in ordered:
+            pid = str(p["player_id"])
+            if pid in perf_pids:
+                continue
+            entry = per_pick.get(pid)
+            if entry is None:
+                continue
+            pos = str(positions.get(pid) or "").upper()
+            if not pos:
+                entry["coverage"] = COVERAGE_NO_POSITION
+            elif pos in ("K", "DEF"):
+                entry["coverage"] = COVERAGE_K_DEF
+            elif pos not in CORE_POSITIONS:
+                entry["coverage"] = COVERAGE_NON_CORE_POSITION
+            else:
+                entry["coverage"] = COVERAGE_NO_WEEKLY_ROWS
         if perf_rows:
             steal = max(perf_rows,
                         key=lambda r: (r["score"], -(r.get("pick_no") or 0)))
@@ -350,11 +469,30 @@ def build_grade_summary(picks: List[dict], adp_map: Dict[str, float],
     if performance is None and draft_type == "rookie":
         performance_note = ROOKIE_PERF_NOTE
 
+    # Coverage roll-up: every per-pick entry carries exactly one code,
+    # so the counts sum to the pick total by construction.
+    cov_counts: Dict[str, int] = {c: 0 for c in COVERAGE_REASONS}
+    cov_graded = 0
+    for entry in per_pick.values():
+        code = entry.get("coverage") or COVERAGE_MISSING_VALUE
+        if code == COVERAGE_GRADED:
+            cov_graded += 1
+        elif code in cov_counts:
+            cov_counts[code] += 1
+        else:
+            cov_counts[COVERAGE_MISSING_VALUE] += 1
+    coverage = {
+        "total": len(per_pick),
+        "graded": cov_graded,
+        "reasons": cov_counts,
+    }
+
     return {
         "version": GRADE_SUMMARY_VERSION,
         "at_draft": at_draft,
         "performance": performance,
         "performance_note": performance_note,
+        "coverage": coverage,
         "per_pick": per_pick,
     }
 
@@ -423,3 +561,121 @@ def rebuild_summary_from_persisted(summary: Optional[dict],
         picks, adp_map, positions,
         is_superflex=bool(is_superflex), num_teams=int(num_teams or 12),
         draft_type=str(draft_type or ""), ppg_by_player=ppg_by_player)
+
+
+# ── Coverage cube (Batch 2B) ──────────────────────────────────────────
+#
+# Aggregates per-summary coverage blocks into a per-(season, segment)
+# cube for grading/backtest reports: % of picks graded plus the reason
+# breakdown for the rest. Counts always sum to the pick total, and the
+# percentage shares are largest-remainder rounded to 0.1 so they sum
+# to exactly 100.0. Summaries persisted before Batch 2B carry no
+# coverage data; they are counted separately as ``uncounted_drafts``
+# and never folded into the percentages silently.
+
+
+def coverage_counts(summary: Optional[dict]) -> Optional[Dict[str, int]]:
+    """{code: count} for one summary (``graded`` plus every reason), or
+    None when the summary carries no coverage data (pre-2B). Prefers
+    the stored roll-up; falls back to counting per-pick entries so a
+    summary whose roll-up was stripped still counts."""
+    if not summary:
+        return None
+    block = summary.get("coverage")
+    if isinstance(block, dict) and block.get("total"):
+        counts = {COVERAGE_GRADED: int(block.get("graded") or 0)}
+        reasons = block.get("reasons") or {}
+        for code in COVERAGE_REASONS:
+            counts[code] = int(reasons.get(code) or 0)
+        return counts
+    per_pick = summary.get("per_pick") or {}
+    if not per_pick:
+        return None
+    if not any("coverage" in (e or {}) for e in per_pick.values()):
+        return None
+    counts = {COVERAGE_GRADED: 0, **{c: 0 for c in COVERAGE_REASONS}}
+    for entry in per_pick.values():
+        code = (entry or {}).get("coverage") or COVERAGE_MISSING_VALUE
+        counts[code if code in counts else COVERAGE_MISSING_VALUE] += 1
+    return counts
+
+
+def _pct_shares(counts: Dict[str, int], total: int) -> Dict[str, float]:
+    """Percentage shares at 0.1 precision summing to exactly 100.0
+    (largest-remainder). All-zero when total is 0."""
+    if total <= 0:
+        return {k: 0.0 for k in counts}
+    exact = {k: (v * 1000.0 / total) for k, v in counts.items()}  # tenths
+    floors = {k: int(v) for k, v in exact.items()}
+    remainder = 1000 - sum(floors.values())
+    by_frac = sorted(counts, key=lambda k: (-(exact[k] - floors[k]), k))
+    for k in by_frac[:remainder]:
+        floors[k] += 1
+    return {k: floors[k] / 10.0 for k in counts}
+
+
+def coverage_cube(rows) -> dict:
+    """Build the coverage cube from (season, segment, summary) rows.
+
+    Returns {"cells": {(season, segment): cell}, "overall": cell,
+    "uncounted_drafts": int} where a cell is {"total", "graded",
+    "reasons": {code: count}, "graded_pct", "reason_pct": {code: pct}}
+    and graded_pct + sum(reason_pct) == 100.0 whenever total > 0.
+    """
+    cells: Dict[tuple, Dict[str, int]] = {}
+    overall: Dict[str, int] = {COVERAGE_GRADED: 0,
+                               **{c: 0 for c in COVERAGE_REASONS}}
+    uncounted = 0
+    for season, segment, summary in rows:
+        counts = coverage_counts(summary)
+        if counts is None:
+            uncounted += 1
+            continue
+        cell = cells.setdefault(
+            (season, segment),
+            {COVERAGE_GRADED: 0, **{c: 0 for c in COVERAGE_REASONS}})
+        for code, n in counts.items():
+            cell[code] += n
+            overall[code] += n
+
+    def _cell(counts: Dict[str, int]) -> dict:
+        total = sum(counts.values())
+        shares = _pct_shares(counts, total)
+        return {
+            "total": total,
+            "graded": counts[COVERAGE_GRADED],
+            "reasons": {c: counts[c] for c in COVERAGE_REASONS},
+            "graded_pct": shares[COVERAGE_GRADED],
+            "reason_pct": {c: shares[c] for c in COVERAGE_REASONS},
+        }
+
+    return {
+        "cells": {k: _cell(v) for k, v in sorted(
+            cells.items(), key=lambda kv: (str(kv[0][0]), str(kv[0][1])))},
+        "overall": _cell(overall),
+        "uncounted_drafts": uncounted,
+    }
+
+
+def format_coverage_header(cube: dict) -> str:
+    """The report header: one line per (season, segment) cell plus an
+    overall line, each naming the graded % and the reason breakdown."""
+    def _line(label: str, cell: dict) -> str:
+        parts = [f"{label}: {cell['graded_pct']:.1f}% graded "
+                 f"(n={cell['total']})"]
+        for code in COVERAGE_REASONS:
+            if cell["reasons"].get(code):
+                parts.append(f"{code} {cell['reason_pct'][code]:.1f}%")
+        return " — ".join([parts[0], ", ".join(parts[1:])]) if len(parts) > 1 \
+            else parts[0]
+
+    lines = ["Coverage (share of picks graded, by segment/season):"]
+    for (season, segment), cell in (cube.get("cells") or {}).items():
+        lines.append("  " + _line(f"{season} {segment}", cell))
+    lines.append("  " + _line("ALL", cube.get("overall") or
+                               {"total": 0, "graded_pct": 0.0,
+                                "reasons": {}, "reason_pct": {}}))
+    if cube.get("uncounted_drafts"):
+        lines.append(f"  ({cube['uncounted_drafts']} draft(s) predate "
+                     "coverage tracking and are not in these shares.)")
+    return "\n".join(lines)

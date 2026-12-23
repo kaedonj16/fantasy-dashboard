@@ -333,7 +333,14 @@ def test_grades_parallel_and_missing_only_by_default(store, monkeypatch):
 
     result = bf.backfill_grades(workers=3)
 
-    assert result == {"considered": 5, "graded": 5}
+    assert result["considered"] == 5
+    assert result["graded"] == 5
+    # Batch 2B: backfill_grades also returns the coverage cube for the
+    # graded drafts. The fake store serves no persisted summaries to
+    # the coverage query, so the cube is the empty cube (no picks
+    # counted, no pre-coverage drafts folded in).
+    from utils.draft_db_grades import coverage_cube
+    assert result["coverage"] == coverage_cube([])
     assert sorted(graded) == [f"g{i}" for i in range(5)]
     sql = store.queries[0][0]
     assert "grade_summary IS NULL" in sql        # resume: missing only

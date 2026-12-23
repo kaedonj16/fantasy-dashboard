@@ -454,6 +454,29 @@ def compute_and_store_grade_summary(conn, draft_id: str) -> Optional[dict]:
         adp_map = _segment_adp_map(
             conn, d, [r["player_id"] for r in pick_rows])
 
+        # Segment ADP sample sizes, for coverage classification only
+        # (thin_segment vs missing_value in utils/draft_db_grades).
+        # One indexed lookup on the same aggregate _segment_adp_map
+        # reads; when the aggregate has no rows for the segment the
+        # sizes stay unknown (None) and ungraded picks classify as
+        # missing_value instead of guessing at thinness.
+        adp_sample_sizes = None
+        try:
+            size_rows = conn.execute(
+                "SELECT player_id, sample_size FROM draft_adp "
+                "WHERE draft_type = %s AND season = %s "
+                "  AND is_superflex = %s AND num_teams = %s",
+                (d["draft_type"], d["season"], bool(d["is_superflex"]),
+                 int(d["num_teams"] or 12)),
+            ).fetchall()
+            if size_rows:
+                adp_sample_sizes = {
+                    str(r["player_id"]): int(r["sample_size"] or 0)
+                    for r in size_rows
+                }
+        except Exception:
+            adp_sample_sizes = None
+
         pids = [r["player_id"] for r in pick_rows]
         positions: dict[str, str] = {}
         model_values: dict[str, float] = {}
@@ -494,6 +517,7 @@ def compute_and_store_grade_summary(conn, draft_id: str) -> Optional[dict]:
             num_teams=int(d["num_teams"] or 12),
             draft_type=str(d["draft_type"] or ""),
             ppg_by_player=ppg or None,
+            adp_sample_sizes=adp_sample_sizes,
         )
         import json as _json
         conn.execute(

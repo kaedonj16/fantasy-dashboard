@@ -354,6 +354,40 @@ def _grade_one(_index, draft_id) -> tuple:
         return 0, 1
 
 
+def coverage_report(draft_ids: list) -> dict:
+    """Coverage cube over the given drafts' persisted summaries
+    (Batch 2B): % of picks graded + reason breakdown per
+    season/segment. Drafts whose summaries predate coverage tracking
+    are reported as uncounted, never folded into the shares."""
+    from utils.draft_db_grades import coverage_cube, format_coverage_header
+
+    if not draft_ids:
+        return coverage_cube([])
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT draft_id, season, draft_type, is_superflex, num_teams, "
+            "grade_summary FROM draft_adp_drafts "
+            "WHERE draft_id = ANY(%s)",
+            (list(draft_ids),),
+        ).fetchall()
+    cube_rows = []
+    for r in rows:
+        summary = r.get("grade_summary")
+        if isinstance(summary, str):
+            try:
+                summary = json.loads(summary)
+            except Exception:
+                summary = None
+        segment = (f"{r.get('draft_type') or '?'} "
+                   f"{'SF' if r.get('is_superflex') else '1QB'} "
+                   f"{int(r.get('num_teams') or 12)}tm")
+        cube_rows.append((r.get("season"), segment, summary))
+    cube = coverage_cube(cube_rows)
+    logger.info("[draft-db-backfill] %s",
+                format_coverage_header(cube).replace("\n", "\n[draft-db-backfill] "))
+    return cube
+
+
 def backfill_grades(limit: int | None = None,
                     league_id: str | None = None,
                     workers: int = DEFAULT_GRADE_WORKERS,
@@ -372,7 +406,14 @@ def backfill_grades(limit: int | None = None,
                 "" if recompute_all else " (missing summaries only)")
     _run_pool(_grade_one, units, _clamp_workers(workers), progress)
     progress.finish()
-    return {"considered": len(rows), "graded": progress.ok}
+    result = {"considered": len(rows), "graded": progress.ok}
+    try:
+        result["coverage"] = coverage_report(
+            [str(row["draft_id"]) for row in rows])
+    except Exception:
+        logger.warning("[draft-db-backfill] coverage report failed",
+                       exc_info=True)
+    return result
 
 
 def main() -> dict:
