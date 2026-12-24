@@ -51,11 +51,14 @@ _BOARD_TTL = 600
 # adp_service (fetch_crawler_adp_segment / fetch_crawler_adp_live_
 # segment) -- the same module the rankings page's BR Fantasy and
 # BR Fantasy Live ADP sources come from, so floors and windows can
-# never drift between pages. This endpoint only adds its exact segment
-# filters and one policy of its own: below ADP_LIVE_MIN_DRAFTS drafts
-# in the Live window the segment is too thin to quote live, so the
-# view falls back to the season aggregate and says so on the basis
-# line.
+# never drift between pages. The Live window's length is also
+# adp_service's call (live_adp_window_days: 14 days, or 30 for a
+# next-season segment in its offseason formation period, when the
+# segment's drafts are still a trickle). This endpoint only adds its
+# exact segment filters and one policy of its own: below
+# ADP_LIVE_MIN_DRAFTS drafts in the Live window the segment is too
+# thin to quote live, so the view falls back to the season aggregate
+# and says so on the basis line.
 ADP_LIVE_MIN_DRAFTS = 10
 
 TEAM_SIZES = (8, 10, 12, 14, 16)
@@ -791,9 +794,9 @@ def api_draft_database_board(draft_id: str):
 # ── ADP API ─────────────────────────────────────────────────────────────────
 
 def choose_adp_basis(live_draft_count: int) -> str:
-    """'live' when the Live window (adp_service.BRFANTASY_LIVE_DAYS
-    days) has enough segment drafts to quote Live ADP, else
-    'season_aggregate' (the draft_adp table)."""
+    """'live' when the segment's Live window
+    (adp_service.live_adp_window_days) has enough segment drafts to
+    quote Live ADP, else 'season_aggregate' (the draft_adp table)."""
     return ("live" if live_draft_count >= ADP_LIVE_MIN_DRAFTS
             else "season_aggregate")
 
@@ -841,13 +844,19 @@ def api_draft_database_adp():
         # exactly.
         num_teams = f.get("num_teams") or None
         from dashboard_services import adp_service
-        live_days = adp_service.BRFANTASY_LIVE_DAYS
+        # The window length is the segment's, not a constant: a
+        # next-season segment in its formation period quotes 30 days
+        # (live_adp_window_days), everything else 14. The count, the
+        # fetch and the basis line all use this one value, so the
+        # line always names the window that actually priced the view.
+        live_days = adp_service.live_adp_window_days(season)
         recent_n = adp_service.count_crawler_adp_segment_drafts(
             season, is_sf, draft_type, num_teams=num_teams, days=live_days)
         basis = choose_adp_basis(recent_n)
         if basis == "live":
             rows = adp_service.fetch_crawler_adp_live_segment(
-                season, is_sf, draft_type, num_teams=num_teams)
+                season, is_sf, draft_type, num_teams=num_teams,
+                days=live_days)
             seg_drafts = recent_n
         else:
             seg_drafts = adp_service.count_crawler_adp_segment_drafts(

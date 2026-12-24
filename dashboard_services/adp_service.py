@@ -1167,6 +1167,124 @@ def fetch_crawler_adp_live(
 # 600s window cannot go meaningfully stale.
 _SEGMENT_DRAFT_TYPES = ("startup", "rookie", "redraft")
 _SEGMENT_LIMIT = 300
+
+# ── Live-window stabilization for thin segments ─────────────────────
+# A next-season segment in its offseason formation period prices off
+# a trickle: the 2027 startup segments held 13-43 drafts in the last
+# 14 days of December 2026, and a 14-day window over that few drafts
+# wobbles -- one extra draft can move a mid-round player's "market
+# price" by rounds. Two stabilizers, both honest about what they do:
+#
+# 1. A wider window: a next-season segment in its formation period
+#    (December through February, per the season calendar below) gets
+#    a 30-day Live window instead of 14. The basis line quotes the
+#    window actually used, so nothing is silently widened.
+BRFANTASY_LIVE_DAYS_NEXT_SEASON = 30
+#
+# 2. Shrinkage: a Live row's ADP is pulled toward the same segment's
+#    season-aggregate ADP, weighted by the player's window sample
+#    (see ADP_SHRINKAGE_K / shrink_adp_value below), so a player the
+#    window barely saw prices near his established market and a
+#    player with a deep window sample keeps his window price.
+
+
+def live_adp_window_days(season, on_date=None) -> int:
+    """Live ADP window length (days) for one segment's season.
+
+    BRFANTASY_LIVE_DAYS (14) everywhere, EXCEPT a next-season segment
+    in its offseason formation period, which gets
+    BRFANTASY_LIVE_DAYS_NEXT_SEASON (30). "Next season" and the
+    formation period follow the codebase's season calendar
+    (utils.nfl.calendar_nfl_season: a season spans September of its
+    year through February of the next): the segment's season is the
+    one after the calendar season containing ``on_date`` (today by
+    default), and the formation period is December through February
+    -- the same boundary utils.draft_db_grades.grading_segment_season
+    uses to call a December startup a next-season draft. Current-
+    and past-season segments, and next-season segments before
+    December, keep 14 days exactly. Never raises."""
+    try:
+        season_i = int(season)
+    except (TypeError, ValueError):
+        return BRFANTASY_LIVE_DAYS
+    try:
+        from datetime import datetime, timezone
+
+        from utils.nfl import calendar_nfl_season
+        day = on_date or datetime.now(timezone.utc).date()
+        if season_i != calendar_nfl_season(day) + 1:
+            return BRFANTASY_LIVE_DAYS
+        if day.month == 12 or day.month <= 2:
+            return BRFANTASY_LIVE_DAYS_NEXT_SEASON
+    except Exception:
+        logger.debug("adp_service: live window rule failed", exc_info=True)
+    return BRFANTASY_LIVE_DAYS
+
+
+# Shrinkage strength, in pseudo-drafts at the aggregate price. k=10
+# means a player's window ADP counts once for every draft the window
+# actually saw him in, plus 10 phantom drafts at his season-aggregate
+# ADP: at n=5 the aggregate carries 2/3 of the weight (a thin window
+# cannot out-shout the established market), at n=40 it carries 1/5,
+# and at n=200 ~5% (a deep window is a real market and barely moves).
+ADP_SHRINKAGE_K = 10
+
+
+def shrink_adp_value(window_adp, aggregate_adp, sample_size,
+                     k: int = ADP_SHRINKAGE_K):
+    """One player's window ADP shrunk toward his season aggregate:
+    (n * window + k * aggregate) / (n + k), n = window sample size.
+
+    A missing window or aggregate value returns the window value
+    unchanged -- shrinkage stabilizes a price, it never invents or
+    drops one."""
+    try:
+        w = float(window_adp)
+    except (TypeError, ValueError):
+        return window_adp
+    try:
+        a = float(aggregate_adp)
+    except (TypeError, ValueError):
+        return window_adp
+    try:
+        n = max(0, int(sample_size or 0))
+    except (TypeError, ValueError):
+        n = 0
+    try:
+        kk = max(0, int(k))
+    except (TypeError, ValueError):
+        kk = ADP_SHRINKAGE_K
+    if n + kk <= 0:
+        return window_adp
+    return (n * w + kk * a) / (n + kk)
+
+
+def _shrink_live_rows(rows, aggregate_rows):
+    """Shrink Live segment rows toward the segment's season aggregate
+    (in place) and re-sort by the shrunk ADP. avg_round scales by the
+    same ratio as the pick so a row never shows a round that disagrees
+    with its ADP. Players with no aggregate row keep their window ADP
+    untouched. Returns the rows."""
+    agg = {}
+    for r in aggregate_rows or []:
+        if r.get("adp") is not None:
+            agg[str(r.get("player_id"))] = r["adp"]
+    if not agg:
+        return rows
+    for r in rows:
+        target = agg.get(str(r.get("player_id")))
+        if target is None or r.get("adp") is None:
+            continue
+        raw = r["adp"]
+        shrunk = shrink_adp_value(raw, target, r.get("sample_size"))
+        if shrunk is None or shrunk == raw:
+            continue
+        if r.get("avg_round") is not None and raw:
+            r["avg_round"] = round(r["avg_round"] * shrunk / raw, 2)
+        r["adp"] = round(float(shrunk), 2)
+    rows.sort(key=lambda r: (r["adp"] is None,
+                             r["adp"] if r["adp"] is not None else 0.0))
+    return rows
 _SEGMENT_CACHE: Dict[tuple, tuple] = {}
 _SEGMENT_CACHE_TTL = _CRAWLER_ADP_TTL  # 600s, same window as fetch_crawler_adp
 _SEGMENT_LOCK = threading.Lock()
@@ -1470,7 +1588,11 @@ def _fetch_crawler_adp_live_segment_uncached(
     draft_started_at/crawled_at inside the last ``days``, per-player
     COUNT(*) >= ``min_samples``), plus avg round, std dev, high/low pick
     and per-player draft count. Row shape matches
-    fetch_crawler_adp_segment. Empty on any failure."""
+    fetch_crawler_adp_segment. Before returning, each row's ADP is
+    shrunk toward the same segment's season aggregate
+    (shrink_adp_value) so a thin window cannot quote one-draft swings
+    as market prices; std dev and the high/low range stay the window's
+    own observed values. Empty on any failure."""
     if draft_type not in _SEGMENT_DRAFT_TYPES:
         return []
     try:
@@ -1518,7 +1640,24 @@ def _fetch_crawler_adp_live_segment_uncached(
                 """,
                 params,
             ).fetchall()
-        return [_segment_row(r) for r in rows or []]
+        out = [_segment_row(r) for r in rows or []]
+        # Stabilize the window against the same segment's season
+        # aggregate (shrink_adp_value): a thin Live window -- a
+        # next-season startup segment in December -- otherwise quotes
+        # one-draft swings as market prices. The aggregate is read
+        # through the uncached segment function on purpose: this runs
+        # inside _segment_cached's lock, and the cached wrapper would
+        # stall on that lock when the aggregate entry is cold. A
+        # failed aggregate read leaves the raw window rows untouched
+        # -- shrinkage is a stabilizer, never a gate.
+        try:
+            aggregate_rows = _fetch_crawler_adp_segment_uncached(
+                season, is_sf, draft_type, num_teams=num_teams)
+            out = _shrink_live_rows(out, aggregate_rows)
+        except Exception:
+            logger.debug("adp_service: live segment shrinkage skipped",
+                         exc_info=True)
+        return out
     except Exception:
         logger.debug("adp_service: live segment crawler ADP failed",
                      exc_info=True)
