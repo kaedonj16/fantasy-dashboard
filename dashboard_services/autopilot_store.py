@@ -59,6 +59,25 @@ _WRITABLE_SETTINGS = {
     "faab_cap_per_week",
 }
 
+#: The removed minimum-gain guardrail (Kaedon, 2026-12-23: Autopilot
+#: executes the optimal lineup exactly, with no gain floor). It was
+#: never a column on autopilot_settings, so no migration is needed;
+#: these legacy key names can only arrive in a settings payload or
+#: an extra row key, and both paths ignore them: _settings_from_row
+#: copies only DEFAULT_SETTINGS keys, and save_settings strips these
+#: keys instead of raising or enforcing them, so a stale client or
+#: stored value can never resurrect the floor or crash a save.
+_LEGACY_IGNORED_SETTINGS = {
+    "min_gain",
+    "min_projected_gain",
+    "gain_threshold",
+    "min_gain_threshold",
+    "minimum_gain",
+    "min_score_gain",
+    "score_gain_threshold",
+    "projected_gain_threshold",
+}
+
 DEFAULT_SETTINGS: Dict[str, Any] = {
     "mode": "off",
     "lineups_enabled": True,
@@ -325,8 +344,13 @@ def get_settings(account_id, platform, league_id, season) -> Dict[str, Any]:
 
 
 def save_settings(account_id, platform, league_id, season, updates: Dict[str, Any]) -> Dict[str, Any]:
-    """Upsert settings. Unknown keys raise."""
+    """Upsert settings. Unknown keys raise, except the removed
+    minimum-gain guardrail's legacy keys, which are stripped and
+    ignored so a stale stored value or client can never enforce
+    a gain floor again (or crash the save)."""
     updates = dict(updates or {})
+    for legacy_key in _LEGACY_IGNORED_SETTINGS:
+        updates.pop(legacy_key, None)
     unknown = set(updates) - _WRITABLE_SETTINGS
     if unknown:
         raise ValueError(f"Unknown autopilot settings: {sorted(unknown)}")
