@@ -108,6 +108,16 @@ INJURY_EXIT_SNAP_SHARE = 0.25
 #: derived for the pair (see derive_start_sit_inputs).
 CONTESTED_ROOM_MIN_LEAD_ABSENCE = 3
 
+#: Form-window ramp-up exemption (Kaedon, 2026-12-24): a first game
+#: back drops out of the rating's form windows and snap trend only
+#: when the layoff behind it reached this many missed team games.
+#: The projection cap's exemption (2026-12-17) fires at 1+; the form
+#: windows hold the higher line because ramp-up is a multi-week-
+#: layoff phenomenon (the return discount ladder shades a one-week
+#: return by 2% but a two-week one by 5%), and a one-week return at
+#: a full workload is real form evidence the windows should keep.
+FORM_RAMP_MIN_ABSENCE = 2
+
 #: Participation evidence for the played-week rule when a stat row
 #: carries no offensive snap count (see ``_row_is_played_week``): the
 #: counting stats of the player's own unit. Special-teams-only
@@ -478,13 +488,28 @@ def derive_start_sit_inputs(season: int, scoring_settings: dict) -> Dict[str, di
     not be playing) made by the scoring paths via
     ``utils.start_sit.rb_fillin_floor``.
 
-    The projection cap's evidence window carries one further
-    exclusion of its own (the ramp-up exemption, Kaedon, 2026-12-17):
-    a first game back after 1+ missed team games -- identified the
+    One further exclusion applies to every recent window (the
+    ramp-up exemption, Kaedon, 2026-12-17 for the cap's window,
+    extended to the form windows and the snap trend on 2026-12-24):
+    a first game back after missed team games -- identified the
     same way the first-game-back absence count identifies a layoff --
-    is not workload evidence, so it drops out of the cap's last-4
-    window (which extends back to stay at 4 games) while remaining in
-    every form window.
+    is not evidence of the player's current form or role (the return
+    is typically snap-limited: Tee Higgins' Week 14 return ran a
+    71.2% snap share), so it drops out of the cap's last-4 window
+    (any layoff, 1+ missed team games) and out of the form windows
+    (recent PPG, last-4 PPG, the usage delta's recent side) and the
+    snap trend (a real layoff, ``FORM_RAMP_MIN_ABSENCE``+ missed
+    team games), each window extending back over earlier played
+    weeks to stay full-size. The game stays in the season averages
+    and the played-game count: it is a real game he played, it is
+    just not recent-form evidence. The Dec-17 version exempted only
+    the cap's window, which left the same ramp game charged a
+    second time through the form blend, the form and usage factors
+    and the snap trend -- Higgins again, on the Week 16 board: a
+    17.2 projection scored 14.02 (WR24) off a last-4 of
+    W10/W11/W14/W15, half of it the game he was hurt in and the
+    reduced-snap return, while a healthy breakout with no absence
+    scored +3.0 over his projection on clean windows.
 
     This is the single derivation the bundle build and the Start/Sit page's
     live fallback share, so both paths feed ``compute_start_score`` identical
@@ -671,30 +696,54 @@ def derive_start_sit_inputs(season: int, scoring_settings: dict) -> Dict[str, di
         # injury-exit gate uses, so bye weeks sit on nobody's
         # calendar and never count as missed. A player's first played
         # week in the data is never a return: a debut is not a
-        # return, the same line the absence derivation draws. Only
-        # the projection cap's evidence window reads this set (see
-        # the ramp-up exemption there); the form windows keep the
-        # return game -- it is real form evidence, it is just not
-        # workload evidence of the role he returned to.
+        # return, the same line the absence derivation draws. The
+        # ramp-up exemption reads these sets at two depths (see the
+        # docstring): the projection cap's evidence window drops
+        # every return game (2026-12-17), while the form windows and
+        # the snap trend drop only returns from a layoff of
+        # FORM_RAMP_MIN_ABSENCE+ team games (2026-12-24) -- ramp-up
+        # is a multi-week-layoff phenomenon (the return discount's
+        # ladder shades a one-week return by just 2%), and a one-week
+        # return at a full workload is real form evidence.
         return_weeks: Dict[str, set] = {}
+        form_return_weeks: Dict[str, set] = {}
         for _pid, _weeks in played_weeks.items():
             _cal = team_weeks.get(teams.get(_pid) or "") or []
             if not _cal or len(_weeks) < 2:
                 continue
             _rets = set()
+            _frets = set()
             for _prev, _w in zip(_weeks, _weeks[1:]):
-                if any(_prev < tw < _w for tw in _cal):
+                _missed = sum(1 for tw in _cal if _prev < tw < _w)
+                if _missed >= 1:
                     _rets.add(_w)
+                if _missed >= FORM_RAMP_MIN_ABSENCE:
+                    _frets.add(_w)
             if _rets:
                 return_weeks[_pid] = _rets
+            if _frets:
+                form_return_weeks[_pid] = _frets
 
         out = {}
         for pid, pts in played_points.items():
             _keep = _kept(pid)
             _usage = played_usage.get(pid) or []
+            # Ramp-up exemption (see the docstring): the recent
+            # windows read the cleansed list minus first-game-back
+            # weeks from a real layoff, extending back over earlier
+            # played weeks to stay full-size; the season line and
+            # the played count keep every cleansed game. An empty
+            # window list (every cleansed game such a return) falls
+            # back to the cleansed lists inside form_usage_inputs.
+            _weeks = played_weeks.get(pid) or []
+            _rets = form_return_weeks.get(pid) or ()
+            _win = [i for i in _keep if _weeks[i] not in _rets]
             out[pid] = form_usage_inputs(
                 [pts[i] for i in _keep],
-                [_usage[i] if i < len(_usage) else None for i in _keep])
+                [_usage[i] if i < len(_usage) else None for i in _keep],
+                window_points=[pts[i] for i in _win],
+                window_usage=[_usage[i] if i < len(_usage) else None
+                              for i in _win])
         # Projection-cap evidence (Kaedon, 2026-11-20): each player's
         # expected PPG over his last 4 played weeks from the site's
         # expected-points model, read from the weekly advanced-metrics
@@ -955,16 +1004,20 @@ def derive_start_sit_inputs(season: int, scoring_settings: dict) -> Dict[str, di
                          exc_info=True)
         for _pid, _entry in out.items():
             _exits = exit_weeks.get(_pid)
-            if not _exits:
+            _rets = form_return_weeks.get(_pid)
+            if not _exits and not _rets:
                 _entry["snap_trend"] = snap_share_trend(
                     played_shares.get(_pid))
             else:
                 # The trend window is cleansed like the form windows:
-                # an injury-exit week is not role evidence.
+                # an injury-exit week is not role evidence, and a
+                # first game back (the ramp-up exemption) is a
+                # snap-limited return, not the role he settled into.
+                _drop = (_exits or set()) | (_rets or set())
                 _entry["snap_trend"] = snap_share_trend(
                     [s for s, w in zip(played_shares.get(_pid) or [],
                                        played_share_weeks.get(_pid) or [])
-                     if w not in _exits])
+                     if w not in _drop])
     except Exception:
         logger.debug("start_score_bundle input derivation failed", exc_info=True)
         out = {}
