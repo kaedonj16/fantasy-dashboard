@@ -326,6 +326,32 @@ _CHART_EDITORIAL_HTML = """
     Superflex deal with 1QB numbers underprices every quarterback in it, and it is a
     common way to talk yourself into a trade you regret.
   </p>
+  <h2 class="static-section-title">Rookie picks sit on the same scale</h2>
+  <p style="color:var(--text-muted);font-size:15px;line-height:1.75;">
+    Draft picks are priced on this chart beside the players, because a pick is a
+    player you have not named yet. An early first round pick carries the value of
+    the prospect pool it is likely to draw from, discounted for the wait and for
+    the chance the class disappoints. A late first is a different asset from an
+    early first even in the same draft, and the chart prices them separately for
+    exactly that reason. When you trade a player for a pick, you are not leaving
+    the value system, you are swapping a known career for a priced range of
+    careers. The further out the draft year, the wider that range and the deeper
+    the discount, which is why a first two years away costs less than the same
+    slot this spring.
+  </p>
+  <h2 class="static-section-title">How to spot a price that has not caught up</h2>
+  <p style="color:var(--text-muted);font-size:15px;line-height:1.75;">
+    Values update daily, but a price can still lag a role change by a week or
+    two, and that lag is where good trades live. The tell is a player whose
+    opportunity moved before his production did: snap share and target share up
+    over three weeks, box score still quiet. The reverse lag marks a sell: a
+    price still living on a touchdown streak while the role underneath it has
+    already shrunk. Neither lag lasts. The chart closes both as the new role
+    turns into points or fails to, so the work is checking the role before you
+    pay the price, not after. The
+    <a href="/guides/usage-over-box-score">usage over box score guide</a> walks
+    through that check in full.
+  </p>
   <h2 class="static-section-title">From the chart to a trade offer</h2>
   <p style="color:var(--text-muted);font-size:15px;line-height:1.75;">
     Use the chart in two passes. First, price the names you already have in mind and
@@ -1435,83 +1461,352 @@ def _ros_analysis_html(pos_filter: str | None,
     )
 
 
-def _ros_how_to_use_html(span: str = "the rest of the season") -> str:
+def _ros_how_to_use_html(span: str = "the rest of the season",
+                         position: str | None = None) -> str:
     """Below-the-table ROS explainer + FAQ (AdSense content depth, 2026-12-10).
 
-    Server-rendered in the initial HTML and placed UNDER the table on
-    purpose: the board stays the first thing on the page (Kaedon,
-    2026-11-20), and the guidance lives where a reader lands after
-    scanning the ranks. Copy states the one standing ROS truth, the
-    same sentence the header explainer uses: the order is each player's
-    projected points per game over the window span the header names
-    (``span``, from _ros_window_span), games left and
-    the bye are information only and never an ordering input, and no
-    per-game number or value is displayed, so rank gaps are not point
-    gaps and close ranks are one tier.
+    Per-position since 2026-12-24: the original block was word-for-word
+    identical on all seven ROS pages, which read as scaled duplicate
+    content. Each position now carries its own how-to prose and its own
+    FAQ answers, written for the decision that position actually poses
+    over the remaining window. Server-rendered in the initial HTML and
+    placed UNDER the table on purpose: the board stays the first thing
+    on the page (Kaedon, 2026-11-20). Shared truths stay shared in
+    substance, never in wording: the order is projected points per game
+    over ``span``, games left and the bye are information only and never
+    an ordering input, and no per-game number is displayed, so rank gaps
+    are not point gaps and close ranks are one tier.
     """
+    pos = (position or "").upper() or None
+    blocks = _ROS_HOW_TO_USE.get(pos) or _ROS_HOW_TO_USE[None]
+    intro = "".join(
+        f"<p>{para.replace('{span}', span)}</p>" for para in blocks["intro"])
+    faq = "".join(
+        f"<p><strong>{q}</strong><br>{a.replace('{span}', span)}</p>"
+        for q, a in blocks["faq"])
     return f"""
   <div class="static-section" style="margin:28px 0 0;text-align:left;">
     <h2 class="static-section-title">How to use these ROS rankings</h2>
-    <p>
-      These rankings are ordered by each player's projected points
-      <strong>per game</strong> over {span}, and that projection
-      leads the order. A player is not dropped below a lesser per-game player
-      because his bye is still ahead of him or because he has fewer games
-      left: expected games and the bye are information shown on the board,
-      never an ordering input. The per-game number itself is not displayed:
-      the order is the ranking, and a rank gap is not a point gap. Two
-      players can be ten ranks apart and nearly tied, or two ranks apart
-      and a full tier apart.
-    </p>
-    <p>
-      Treat close ranks as the same tier. Inside a tier, decide on schedule,
-      health, and role trend instead of pretending the higher rank is the
-      better player. When you price a rest-of-season deal, a small rank gap
-      near the top can be worth less than a bigger one in the middle of the
-      board, so ask whether the extra piece in the deal covers a real
-      weekly edge across the weeks you will actually start him.
-    </p>
-    <p>
-      Role moves a player here before the box score does. Snaps and targets
-      rising over three weeks will lift a player up this board ahead of a rival
-      whose one huge yardage game changed nothing about his job, because the
-      huge game is an outcome and the role is the thing that repeats. The
-      reverse holds too: a starter whose usage is quietly shrinking slides
-      before his points do. If you are choosing between two names on this page,
-      the one whose last three weeks of usage point up is usually the one the
-      board is about to agree with.
-    </p>
+    {intro}
     <h2 class="static-section-title">ROS rankings FAQ</h2>
-    <p>
-      <strong>Why is a player with fewer games left ranked above one with more?</strong><br>
-      Because the order is per game. Games left change a player's total, not his
-      weekly value to your lineup, and the board ranks the weekly value. Use
-      the Exp. Games column when you need the total picture, for example when
-      a playoff bye week makes one player's missing week free.
-    </p>
-    <p>
-      <strong>How close is close enough to call it a tie?</strong><br>
-      Treat players a few ranks apart as one tier unless the board separates
-      them by a wide margin. At close range the schedule, the injury report,
-      and the role trend are bigger than the projection gap, and they are the
-      tiebreakers the board itself would use next.
-    </p>
-    <p>
-      <strong>Should I trade the higher-ranked player for the lower one plus a piece?</strong><br>
-      Only if the piece covers the weekly edge you are giving up. Rank gaps
-      flatter deals: five ranks at the top of the board can be worth less than
-      two ranks in the middle of it. Price the deal by the weeks you will
-      actually start him, and ask whether the extra piece beats that.
-    </p>
-    <p>
-      <strong>A player's team is on bye this week. Does that change his rank?</strong><br>
-      No. The bye is already public information, every manager faces the same
-      calendar, and a one-week absence does not change what he is worth in the
-      weeks he plays. It changes whether you can start him this week, which is
-      a lineup question, not a ranking one.
-    </p>
+    {faq}
   </div>
 """
+
+
+# Per-position below-the-table copy for the ROS boards. Every entry is
+# original prose for that position (2026-12-24 de-duplication); no two
+# pages share a paragraph. No em dashes (site rule).
+_ROS_HOW_TO_USE = {
+    None: {
+        "intro": [
+            "These rankings are ordered by each player's projected points "
+            "<strong>per game</strong> over {span}, and that projection "
+            "leads the order. A player is not dropped below a lesser per-game player "
+            "because his bye is still ahead of him or because he has fewer games "
+            "left: expected games and the bye are information shown on the board, "
+            "never an ordering input. The per-game number itself is not displayed: "
+            "the order is the ranking, and a rank gap is not a point gap. Two "
+            "players can be ten ranks apart and nearly tied, or two ranks apart "
+            "and a full tier apart.",
+            "Treat close ranks as the same tier. Inside a tier, decide on schedule, "
+            "health, and role trend instead of pretending the higher rank is the "
+            "better player. When you price a rest-of-season deal, a small rank gap "
+            "near the top can be worth less than a bigger one in the middle of the "
+            "board, so ask whether the extra piece in the deal covers a real "
+            "weekly edge across the weeks you will actually start him.",
+            "Role moves a player here before the box score does. Snaps and targets "
+            "rising over three weeks will lift a player up this board ahead of a rival "
+            "whose one huge yardage game changed nothing about his job, because the "
+            "huge game is an outcome and the role is the thing that repeats. The "
+            "reverse holds too: a starter whose usage is quietly shrinking slides "
+            "before his points do. If you are choosing between two names on this page, "
+            "the one whose last three weeks of usage point up is usually the one the "
+            "board is about to agree with.",
+        ],
+        "faq": [
+            ("Why is a player with fewer games left ranked above one with more?",
+             "Because the order is per game. Games left change a player's total, not his "
+             "weekly value to your lineup, and the board ranks the weekly value. Use "
+             "the Exp. Games column when you need the total picture, for example when "
+             "a playoff bye week makes one player's missing week free."),
+            ("How close is close enough to call it a tie?",
+             "Treat players a few ranks apart as one tier unless the board separates "
+             "them by a wide margin. At close range the schedule, the injury report, "
+             "and the role trend are bigger than the projection gap, and they are the "
+             "tiebreakers the board itself would use next."),
+            ("Should I trade the higher-ranked player for the lower one plus a piece?",
+             "Only if the piece covers the weekly edge you are giving up. Rank gaps "
+             "flatter deals: five ranks at the top of the board can be worth less than "
+             "two ranks in the middle of it. Price the deal by the weeks you will "
+             "actually start him, and ask whether the extra piece beats that."),
+            ("A player's team is on bye this week. Does that change his rank?",
+             "No. The bye is already public information, every manager faces the same "
+             "calendar, and a one-week absence does not change what he is worth in the "
+             "weeks he plays. It changes whether you can start him this week, which is "
+             "a lineup question, not a ranking one."),
+        ],
+    },
+    "QB": {
+        "intro": [
+            "Quarterback rest-of-season order blends the forward projection with what a "
+            "passer has actually done lately: recent form and season scoring both feed "
+            "the per-game rate, because weekly quarterback projections are the noisiest "
+            "on the board and a passer's last month says real things about the shape of "
+            "his offense. The order is still per game over {span}. Expected games and "
+            "the bye sit on the board as information, and neither one moves a passer up "
+            "or down.",
+            "Format decides how to read the top of this list. In 1QB, the gap between "
+            "the fifth and fifteenth quarterback is a few points a week, so this board "
+            "is mostly a streaming map: work it week to week and spend nothing to climb "
+            "it. In Superflex, the same names are scarce starters, the drop from the "
+            "last startable passer to the waiver wire is the cliff that decides "
+            "matchups, and holding two names from the top half of this board is a "
+            "roster requirement, not a luxury.",
+            "Rushing is the tiebreaker that lasts. A passer with a real rushing floor "
+            "carries a weekly base that survives a bad passing matchup, which is why "
+            "dual-threat quarterbacks hold their ranks through rough stretches that "
+            "sink pocket passers with similar passing projections. When two passers sit "
+            "close here, take the one whose legs travel.",
+        ],
+        "faq": [
+            ("Why does recent form count so much for quarterbacks?",
+             "Because a quarterback projection is a bet on his whole offense, and the "
+             "last four games are the freshest evidence of what that offense is doing: "
+             "play volume, red zone shape and how much of the scoring runs through the "
+             "passer. The board blends that form in instead of trusting a season-long "
+             "projection to notice a changed offense on its own."),
+            ("Should I stream from this board or hold one starter?",
+             "In 1QB, stream: hold the highest-ranked passer you own and play the "
+             "matchup, using the Sched column to plan a week ahead. In Superflex, hold: "
+             "a second startable quarterback is worth more on your bench than as trade "
+             "bait, because his replacement level is the steepest drop on the board."),
+            ("My quarterback's bye lands in the fantasy playoffs. Does his rank drop?",
+             "No. The rank prices the weeks he plays. The bye is a lineup problem with "
+             "a known date, solved by carrying a second passer for that one week, not "
+             "a reason to sell the better player at a discount."),
+            ("Is a rushing quarterback safer than a pocket passer with the same rank?",
+             "Usually, yes. Rushing points do not depend on game script or receiver "
+             "health, so the floor week to week is steadier. The ceiling still comes "
+             "from passing volume, which is why the board prices both instead of "
+             "crowning one style."),
+        ],
+    },
+    "RB": {
+        "intro": [
+            "Running back rest-of-season value is a volume bet, and this board prices it "
+            "that way: the per-game rate is the forward projection, and a back's projected "
+            "workload already carries his recent form inside it. Expected games over "
+            "{span} is information on the board, never an ordering input, so a workhorse "
+            "with more games left no longer laps a better back on the calendar alone.",
+            "The board is gated by role. A back needs his team's top rushing job or "
+            "roughly twelve touches a game to appear here, so one-week injury fill-ins "
+            "and goal-line specialists do not crowd out the backs who will actually "
+            "carry a playoff run. That gate is the first thing to check when a name you "
+            "expected is missing: his role, not his talent, kept him off.",
+            "Late in the season, read this board as a touches market. Backfields split "
+            "and consolidate on a few weeks of evidence, and the back whose share is "
+            "climbing is the one whose projection is still catching up to his job. The "
+            "back losing work to a rookie in December rarely gets it back, whatever his "
+            "season-long rank says.",
+        ],
+        "faq": [
+            ("Why is a back I started all year missing from this board?",
+             "The role gate. If his touches have fallen under the threshold, or a "
+             "teammate has taken the top rushing job, he no longer projects as a "
+             "rest-of-season starter and the board says so honestly instead of ranking "
+             "him on reputation."),
+            ("Should I trade for the higher-ranked back if mine has more games left?",
+             "Price it per game, the way the board does. More games left is a real "
+             "tiebreaker for your total, but it does not close a per-game gap: a better "
+             "back in five games outscores a lesser back in six whenever the weekly "
+             "edge is bigger than the extra week."),
+            ("How much should I pay for a handcuff this late?",
+             "As insurance, not as a starter. A handcuff's value is the starter's role "
+             "landing on your roster the week he misses, so he is worth the most to the "
+             "manager who owns that starter, and worth a bench spot, not a headline "
+             "piece in a trade."),
+            ("Two backs are ranked close. What breaks the tie?",
+             "Passing work and schedule. A back catching passes holds his floor in "
+             "negative game scripts, and the Sched column shows whose remaining run of "
+             "defenses is softer. Role trend over the last three weeks breaks whatever "
+             "tie is left."),
+        ],
+    },
+    "WR": {
+        "intro": [
+            "Receiver is the deepest position on this board, and depth changes what a "
+            "rank means: the difference between the twentieth and fortieth receiver is "
+            "smaller than at any other position, so tiers matter more than slots. The "
+            "order is the per-game projection over {span}, with target trend and the "
+            "remaining schedule feeding that projection. A full slate ahead is "
+            "information only; it no longer buries the better receiver whose bye is "
+            "still to come.",
+            "Eligibility is a target diet: a team's top receiver, or about five and a "
+            "half targets a game. That keeps the board honest about the difference "
+            "between a receiver producing on sustained volume and one living on two "
+            "long touchdowns. When you compare two names here, compare their targets "
+            "first and their yardage second. Targets are the coaching decision that "
+            "repeats; yardage is what the defense allowed that week.",
+            "The receivers who climb this board in December are usually the ones whose "
+            "role grew before their box scores did: a rookie earning more routes, a "
+            "number two becoming the first read while the top option draws coverage. "
+            "The board rewards that trend early, which is why a riser here deserves a "
+            "second look before his price catches up.",
+        ],
+        "faq": [
+            ("Why is a receiver with big yardage games ranked below a quieter one?",
+             "Because the board prices the role, not the highlight. A receiver earning "
+             "steady targets projects to keep producing; a receiver depending on long "
+             "touchdowns needs the same luck again. Over the weeks left, volume is the "
+             "safer bet, and the ranks say so."),
+            ("What does the Sched column actually tell me at receiver?",
+             "How soft the remaining secondaries are against receivers, as one rank. "
+             "Inside a tier it is a real tiebreaker for start and sit calls. It does "
+             "not move the order itself, because a great matchup cannot manufacture "
+             "targets for a receiver without a role."),
+            ("Should I start the higher-ranked receiver or the one with the better matchup?",
+             "Start the role, then the matchup. A receiver with a secure target share "
+             "in a hard matchup outprojects a fringe receiver in a soft one more often "
+             "than the matchup talk suggests. Only inside the same tier does the "
+             "matchup become the deciding vote."),
+            ("A receiver's quarterback got hurt. How fast does his rank react?",
+             "The projection reprices with the new quarterback's expected volume and "
+             "efficiency, so the move lands as the evidence does: a small drop for a "
+             "capable backup, a real one when the offense itself shrinks. Check his "
+             "target share in the first game after the change before assuming the "
+             "worst or the best."),
+        ],
+    },
+    "TE": {
+        "intro": [
+            "Tight end is where per-game rate matters most, because the position falls "
+            "off a cliff: past the first few names, the weekly difference between "
+            "starters is a catch or two, and the streaming pool is never far behind. "
+            "This board leads with the per-game rate over {span} alone. Expected games "
+            "is information only and never adjusts the order, so an elite rate is not "
+            "buried by another tight end's extra game.",
+            "The gate is a target floor: a team's top tight end, or about five and a "
+            "half targets a game. Touchdown-dependent names without weekly volume do "
+            "not make the board, because a scoring drought at this position is how "
+            "playoff lineups die quietly: three points from a starter is a hole no "
+            "other slot covers.",
+            "Read the board in two parts. The top tier is a real weekly advantage and "
+            "worth paying for like one. Everything below it is a streaming decision "
+            "wearing a rank: hold the best available name, and if two sit close, the "
+            "one with red zone targets owns the tiebreak, because touchdowns are the "
+            "only way a mid-tier tight end separates in a given week.",
+        ],
+        "faq": [
+            ("Why is the gap between the top tight ends and the rest so big?",
+             "Targets. A handful of tight ends are their team's first or second read; "
+             "the rest split leftovers. That role gap is bigger than at any other "
+             "position, so the per-game rates separate into a tier of weekly starters "
+             "and a pool of matchup plays, and the ranks show the cliff honestly."),
+            ("Should I roster two tight ends for the playoffs?",
+             "Only if both are in the top tier, which almost no roster has. Otherwise "
+             "the second tight end is a bench spot that scores like the waiver wire. "
+             "Hold one, stream the bye or a bad matchup week, and spend the spot on a "
+             "running back handcuff instead."),
+            ("Is a touchdown-or-bust tight end ever the right start?",
+             "In a week where you are a heavy underdog and need ceiling, yes, as a "
+             "deliberate gamble. As a default, no: the board ranks the target floor "
+             "higher because most weeks the bust outcome is what actually happens."),
+            ("What should I look for in a streaming tight end?",
+             "Targets first, red zone work second, matchup third. A tight end seeing "
+             "five targets with a look near the goal line projects better than a "
+             "name-brand tight end running routes as the fourth option, whatever the "
+             "season totals say."),
+        ],
+    },
+    "DEF": {
+        "intro": [
+            "Defense is a streaming position, and this board is built for the claim, "
+            "not the season. The order is each defense's projected points per game over "
+            "{span}, and the weekly projections already price the opponent in, so the "
+            "defense facing the weakest offense left rises on the number itself. "
+            "Expected games is information only and never moves the order.",
+            "Every team's defense is ranked, so the board doubles as the claim list "
+            "for the remaining weeks: work from the top down, and check the Exp. Games "
+            "column for a bye that lands inside your window before you spend a claim. "
+            "A top-five defense whose bye sits in your semifinal is a two-move "
+            "problem, not a set-and-forget answer. Sacks and turnovers drive the "
+            "scoring here, not yardage allowed, so a defense that pressures a bad "
+            "offensive line outranks a steadier defense facing a careful offense, "
+            "even when the second defense is the better real-world unit.",
+            "For the playoff weeks, the strongest play is usually a pair: two defenses "
+            "whose best matchups cover different weeks beat one good defense with a "
+            "hole in the final. Read this board week by week when you build that pair, "
+            "because the per-game order over the whole window can hide a single bad "
+            "week exactly where you cannot afford it.",
+        ],
+        "faq": [
+            ("Should I hold one defense or carry two into the playoffs?",
+             "Two, if their matchups pair well. One defense rarely has the best "
+             "matchup in all three playoff weeks, and the second roster spot costs "
+             "less than a semifinal played against a top offense. Build the pair from "
+             "this board by checking each week, not just the overall order."),
+            ("Does a defense's own offense matter?",
+             "Indirectly, yes. A defense playing with a lead faces pass-heavy, "
+             "desperate offenses, which is where sacks and interceptions come from. "
+             "The projections price the opponent's offense; the game script that "
+             "offense creates is the part worth a second look in close calls."),
+            ("When should I claim my playoff defense?",
+             "A week earlier than feels necessary. The defenses with the best "
+             "championship-week matchups are claimed by every manager reading the "
+             "same schedule, and the claim costs the same this week as next. Early is "
+             "the whole edge."),
+            ("My defense has a great rank but a bye in the window. What now?",
+             "Keep it and pair it. The rank prices the weeks it plays, and the bye is "
+             "one week to cover with the best streaming option from the middle of "
+             "this board, not a reason to drop a top defense into someone else's "
+             "lineup."),
+        ],
+    },
+    "K": {
+        "intro": [
+            "Kicker is the other streaming slot, and this board is the claim order, "
+            "not a talent ranking. The order is each kicker's projected points per "
+            "game over {span}: the weekly projections already price his offense, his "
+            "opponent and his stadium into that number. Expected games is information "
+            "only and never moves the order.",
+            "Only kickers holding a real job appear here: a kicker needs played games "
+            "this season and a live projection for the weeks left, so a backup or a "
+            "kicker who lost his job does not take a slot from one you can actually "
+            "start. When a name you expected is missing, the job changed before the "
+            "board did.",
+            "The right way to use this list late is to settle. Pick the highest-ranked "
+            "kicker whose offense keeps giving him attempts and whose bye is outside "
+            "your window, then stop spending claims on the position. The weekly "
+            "difference between mid-tier kickers is the smallest on the board, and "
+            "the claims you save are worth more at running back and defense. One "
+            "more check before you settle: his team's remaining schedule. A kicker "
+            "whose offense finishes against defenses that bend in the red zone "
+            "keeps getting the short attempts that make this position predictable.",
+        ],
+        "faq": [
+            ("How much does the kicker himself matter versus his offense?",
+             "Mostly the offense. Attempts come from drives that stall in range, so a "
+             "good offense with red zone trouble is the ideal kicker setup. The "
+             "kicker's own accuracy separates the very top of the board; everywhere "
+             "else, opportunity is the ranking."),
+            ("Should I carry a second kicker for a bye?",
+             "No. Stream the bye week from the middle of this board and keep the "
+             "bench spot for a handcuff or a playoff defense. A backup kicker is the "
+             "one roster spot that almost never wins a week."),
+            ("Do weather and domes change the order?",
+             "They are inside the weekly projections already: a kicker in a dome on a "
+             "high-total game projects higher than the same kicker outdoors in wind. "
+             "That is priced week to week, so trust the order and check it again "
+             "when the forecast turns late in the week."),
+            ("When is a kicker worth a real waiver claim?",
+             "Almost never on his own. The exception is the playoff settle: one claim "
+             "for the top available kicker with no bye in your window, made a week "
+             "early, so the position is closed while other managers spend on it "
+             "later."),
+        ],
+    },
+}
 
 
 def _fmt_ros_games(games) -> str:
@@ -1833,7 +2128,7 @@ def build_ros_rankings_body(ros_payload: dict, value_table: list[dict],
       </tbody>
     </table>
   </div>
-  {_ros_how_to_use_html(window_span)}
+  {_ros_how_to_use_html(window_span, pos_filter)}
   <div class="static-section" style="max-width:860px;margin:24px auto 0;text-align:center;">
     <p style="font-size:14px;color:var(--text-muted);">These are the same rankings as the Rest of Season mode on the live board, with Stretch and Playoff windows:</p>
     <a href="/players" style="display:inline-block;padding:12px 28px;border-radius:8px;background:var(--accent);color:#fff;font-size:15px;font-weight:700;text-decoration:none;">Open the live Player Rankings</a>

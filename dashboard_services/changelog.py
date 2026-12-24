@@ -66,6 +66,12 @@ and the tier decides how loudly it ships.
 
 CHANGELOG = [
     {
+        "date": "2026-12-24",
+        "tag": "feature",
+        "text": "Three new guides are live: the dynasty offseason calendar, selling aging veterans before the cliff, and how rookie pick values move through the offseason. The prospect rankings, advanced metrics, and ROS rankings pages also gained fuller explanations of how their numbers work.",
+        "link": "/guides"
+    },
+    {
         "date": "2026-12-23",
         "tag": "update",
         "title": "Draft grades, one scale",

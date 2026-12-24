@@ -734,6 +734,30 @@ def page_advanced_metrics(platform: str = None, season: int = None, league_id: s
         has_premium, LEADERBOARD_METRICS, league_id, season, platform,
         is_guest=not session.get("viewer_username"),
     )
+    # Crawler-visible content below the board (AdSense audit, 2026-12-24):
+    # the board's rows are client-loaded, so the served HTML carried an
+    # empty table to crawlers. Append a server-rendered snapshot of the
+    # default metric's real leaderboard plus the metrics explainer.
+    # Fail-soft: any failure still serves the explainer prose, and the
+    # snapshot table is omitted rather than rendered empty.
+    try:
+        from dashboard_services.pages.advanced_metrics_page import (
+            build_metrics_seo_section)
+        _seo_rows = []
+        _seo_season = None
+        try:
+            from data_building.advanced_metrics import get_metric_leaderboard
+            _seo_rows = get_metric_leaderboard(
+                "expected_ppr_per_game", limit=25) or []
+            for _r in _seo_rows:
+                if isinstance(_r, dict) and _r.get("season"):
+                    _seo_season = int(_r["season"])
+                    break
+        except Exception:
+            _seo_rows = []
+        body = body + build_metrics_seo_section(_seo_rows, _seo_season)
+    except Exception:
+        pass
     # When a shared graph link is opened (?graph=1&gx=&gy=...), give it a rich
     # social preview whose image is a server-rendered screenshot of that graph.
     og_tags = ""

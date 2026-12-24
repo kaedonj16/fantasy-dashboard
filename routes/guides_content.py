@@ -698,7 +698,7 @@ GUIDES = {
         "summary": "Dynasty value is always moving. Learn to recognize the windows where you can "
                    "buy a player below his real worth or sell above it.",
         "published": "2026-06-15",
-        "updated": "2026-10-02",
+        "updated": "2026-12-24",
         "category": "Market Movement",
         "body": """
             <p>
@@ -851,6 +851,30 @@ GUIDES = {
                   cheap. There has to be a reason the price recovers: talent, draft
                   capital, a path to snaps. Hope is not a catalyst.</li>
             </ul>
+            <h2 class="static-section-title">The offseason is the buy-low season</h2>
+            <p>
+              Most of this guide is written for the season, when prices move weekly.
+              The same logic runs slower and cheaper in the offseason, and it is
+              worth a section of its own. From January through August there are no
+              box scores to overreact to, so prices move on news, memory, and
+              neglect. The receiver who finished the season hurt is priced on his
+              last healthy month being ancient history. The running back whose team
+              drafted competition is priced as if the competition already won the
+              job. The veteran with no headlines is priced by whoever happens to be
+              paying attention, which in July is almost nobody.
+            </p>
+            <p>
+              That makes the offseason the best buy-low window of the year for a
+              patient manager, with one discipline attached: the dip has to be about
+              perception, not about a role that is actually gone. A player whose
+              price fell because his situation got cloudy in March can be repriced
+              by September. A player whose price fell because he lost his job is
+              not a buy-low, he is just priced correctly. The
+              <a href="/guides/dynasty-offseason-calendar">offseason calendar guide</a>
+              maps which months produce which kind of dip, and the check is the same
+              one this guide uses in season: buy the role, sell the spike, and let
+              the market's memory do your discounting for you.
+            </p>
             <div class="highlight-box">
               The market overreacts to recent results. Your edge is patience: buy the
               dip on talent, sell the spike on age and luck.
@@ -1276,7 +1300,7 @@ GUIDES = {
         "summary": "When to tear it down, which assets to sell, and how to restock with youth "
                    "and picks without wasting two seasons.",
         "published": "2026-10-02",
-        "updated": "2026-10-02",
+        "updated": "2026-12-24",
         "category": "Roster Construction",
         "body": """
             <p>
@@ -1421,6 +1445,29 @@ GUIDES = {
                   or three teams with real title odds, and remember that a good offer
                   in October beats a great offer that never comes.</li>
             </ul>
+            <h2 class="static-section-title">The offseason is a rebuild's working season</h2>
+            <p>
+              A rebuild decided in October does most of its real work between
+              January and the rookie draft. That is when the picks you collected
+              get priced properly, when free agency opens roles on other rosters
+              that make your stashed young players starters, and when contenders
+              who fell short come shopping for the veterans you have left. Treat
+              the offseason as the second half of the teardown, not the pause
+              between seasons: map which of your young players gain or lose a path
+              to snaps with every signing, and keep your remaining veterans on the
+              market while playoff memories are still setting prices.
+            </p>
+            <p>
+              It is also when a rebuild can stall. The failure mode is falling in
+              love with the collection: a roster of picks and prospects that never
+              gets converted into a core, because every individual asset feels too
+              promising to trade. Set the conversion date when you start the
+              teardown, usually the draft where your stockpiled picks land, and
+              judge every offseason move by whether it brings that date closer.
+              The <a href="/guides/dynasty-offseason-calendar">offseason calendar
+              guide</a> lays out the windows in order. A rebuild with a calendar
+              is a plan. A rebuild without one is just losing slowly.
+            </p>
             <div class="highlight-box">
               Tear down once, sell aging production for youth and picks, and stop
               rebuilding the week your young core can win games.
@@ -2187,7 +2234,7 @@ GUIDES = {
         "summary": "Why running backs fall off earlier than receivers and quarterbacks, "
                    "and how to stop treating every 27-year-old the same.",
         "published": "2026-10-02",
-        "updated": "2026-10-02",
+        "updated": "2026-12-24",
         "category": "Inside the Model",
         "body": """
             <p>
@@ -2327,6 +2374,29 @@ GUIDES = {
               three with a 12% target share is not young, he is a veteran of failing
               to get open. The curve describes players with roles. Without a role,
               there is nothing to age gracefully.
+            </p>
+            <h2 class="static-section-title">Using the curves in the offseason market</h2>
+            <p>
+              The curves do their most useful work in the offseason, because that is
+              when birthdays quietly reprice rosters. A running back who turns 27
+              in February loses value in March without playing a snap: the market
+              prices the season he is about to have, and it prices one fewer prime
+              season than it did in December. Receivers barely move on the same
+              birthday, and Superflex quarterbacks can gain value over a winter
+              simply by surviving it as a confirmed starter. Knowing which of your
+              players the calendar is taxing, and which it is not, tells you who to
+              shop before the tax shows up in the offers.
+            </p>
+            <p>
+              The practical move is a winter audit. List your starters by position
+              and age, mark the ones entering the steep part of their curve, and
+              decide in January which ones you would sell at a fair price, because
+              by the time the season starts their price will already include the
+              year they just spent. The
+              <a href="/guides/selling-aging-veterans">selling aging veterans guide</a>
+              covers the timing of those sales. The curve does not tell you a player
+              is finished. It tells you what the market will pay for his remaining
+              seasons, and that number only moves in one direction.
             </p>
             <div class="highlight-box">
               Age is position-specific. Price running backs as rentals, receivers as
@@ -4082,6 +4152,355 @@ GUIDES = {
             </div>
         """,
     },
+    "dynasty-offseason-calendar": {
+        "title": "The Dynasty Offseason Calendar: What to Do and When",
+        "summary": "The dynasty offseason runs on a rhythm: audit in winter, watch free agency in spring, convert picks at the draft, and buy quiet in summer. What to do in each window.",
+        "published": "2026-12-24",
+        "updated": "2026-12-24",
+        "category": "Roster Construction",
+        "body": """
+            <p>
+              Dynasty leagues are won in the months when nothing is happening on the
+              field. The season rewards the manager who set lineups well for seventeen
+              weeks. The offseason rewards the manager who understood the calendar:
+              when prices sleep, when news moves them, and when a pick is worth the
+              most it will ever be worth. Every window below asks for a different kind
+              of move, and doing the right move in the wrong window is how value leaks
+              out of a roster all winter.
+            </p>
+            <h2 class="static-section-title">December and January: audit before you act</h2>
+            <p>
+              The first job is honesty, not trading. Sort your roster by window, not by
+              name: who helps you win in the next two seasons, who is a hold because his
+              value is likely to rise, and who is production you are renting without a
+              title to spend it on. The end of a season is when aging veterans carry
+              their highest remaining price, because contenders just watched them score
+              in the playoffs. It is also when your leaguemates are most emotional
+              about their own rosters, which cuts both ways: the manager who lost the
+              final will pay for a proven starter, and the manager who won it will sell
+              you his depth at a discount because he is already looking at next year.
+            </p>
+            <p>
+              Do the unglamorous work in this window too. Check contract and keeper
+              deadlines in your league rules, clear the dead weight from the end of
+              your bench before your league's roster cuts, and write down the three
+              moves you actually want to make before the market heats up. An offseason
+              plan written in January survives March. A plan improvised in a group
+              chat usually becomes someone else's good trade.
+            </p>
+            <h2 class="static-section-title">February: the combine and the setup trades</h2>
+            <p>
+              February is information season for the incoming class. The combine does
+              not change what a prospect was in college, but it changes what the
+              market believes, and dynasty prices follow belief before they follow
+              film. Players rise and fall on measurements and testing, and rookie pick
+              values start to firm up as the class takes shape. If you hold early
+              picks, this is the window to learn the class properly, position by
+              position, before your leaguemates start pricing picks off highlight
+              clips.
+            </p>
+            <p>
+              It is also a quiet trade window. Managers are paying less attention, and
+              the players whose situations are about to change in free agency can
+              still be bought at their old prices. A running back whose team is about
+              to lose its starter, a receiver whose target competition is about to
+              leave in free agency: February is the last month those prices are set
+              by last season's depth chart.
+            </p>
+            <h2 class="static-section-title">March and April: free agency moves the board</h2>
+            <p>
+              NFL free agency is the loudest repricing event of the offseason. Every
+              signing redraws a depth chart somewhere, and dynasty values move on the
+              depth chart, not on the contract headline. When a starter changes teams,
+              three prices move at once: his own, the backup he left behind, and the
+              player whose role he just took. The managers who profit are the ones who
+              mapped those chains in advance, because the first hour after a signing
+              is when the old prices are still sitting in trade offers.
+            </p>
+            <p>
+              The NFL Draft closes this window, and it is where rookie picks reach
+              their peak. A pick is a range of outcomes, and the range never feels
+              narrower or safer than it does on draft week, which is exactly why that
+              is the most expensive week to buy one and the richest week to sell one.
+              If you plan to convert picks into proven players, do it into the draft,
+              not after it. The same pick buys less the moment it turns into a name,
+              because the name can disappoint in a way a pick never could.
+            </p>
+            <h2 class="static-section-title">May through August: the quiet market</h2>
+            <p>
+              After the draft, prices go to sleep. Rookies who landed badly drift down
+              as managers stare at depth charts, veterans with no news drift down
+              because nobody is thinking about October, and the managers who win this
+              window are simply the ones still paying attention. Buy the post-draft
+              dip on prospects you liked before their landing spots scared people off,
+              as long as the spot is a delay and not a wall. Sell nothing out of
+              boredom. Summer is when the worst dynasty trades get made, because
+              there is no football to argue with a bad idea.
+            </p>
+            <p>
+              Training camp and the preseason are the last information window before
+              prices lock for the season. Roles get confirmed or quietly taken away,
+              and the depth chart news that matters is about who runs with the first
+              team, not who scores in an exhibition. Keep a short list of the players
+              whose value hinges on camp, and be ready to move in the first week the
+              news lands, in either direction.
+            </p>
+            <h2 class="static-section-title">The calendar is the strategy</h2>
+            <p>
+              None of these windows requires a prediction. They require knowing which
+              kind of price you are looking at: a winter price set by emotion, a
+              spring price set by news, a draft price set by hope, or a summer price
+              set by neglect. Match the move to the window and the offseason stops
+              being downtime. It becomes the part of the year where your roster gets
+              cheaper to build than everyone else's. The
+              <a href="/guides/dynasty-rebuild-strategy">rebuild strategy guide</a>
+              covers the teardown version of this calendar, and the
+              <a href="/guides/rookie-pick-values-offseason">rookie pick values guide</a>
+              prices the draft window in detail.
+            </p>
+            <div class="highlight-box">
+              Bottom line: audit in winter, buy situations in February, let free
+              agency and the draft reprice everyone else's roster, and spend the
+              quiet summer buying what the market got bored of.
+            </div>
+        """,
+    },
+    "selling-aging-veterans": {
+        "title": "Selling Aging Veterans Before the Cliff",
+        "summary": "An aging veteran's price falls before his production does. How to spot the sell window, what to ask for, and when the right move is to hold him instead.",
+        "published": "2026-12-24",
+        "updated": "2026-12-24",
+        "category": "Market Movement",
+        "body": """
+            <p>
+              Every dynasty roster eventually holds the same uncomfortable asset: a
+              veteran who is still producing, still starting for you every week, and
+              quietly becoming unsellable. The mistake is rarely holding him too
+              early. It is holding him one season too long, because the season where
+              his production finally falls is the same season his trade value falls
+              through the floor, and by then the offers have already stopped coming.
+              Selling aging veterans well is a timing skill, and the timing is set by
+              the market, not by the player.
+            </p>
+            <h2 class="static-section-title">The cliff is a market event first</h2>
+            <p>
+              Prices fall before production does. A running back at 27 with a full
+              workload still scores like a starter, but every manager in your league
+              has seen the aging curve, and nobody pays a young player's price for a
+              season they expect to be his last big one. That is why the return on a
+              veteran shrinks gradually and then suddenly: first the offers lose the
+              extra pick, then they lose the young player, then they stop. The
+              production cliff, when it comes, only confirms what the market already
+              charged you for. Read the
+              <a href="/guides/positional-aging-curves">positional aging curves</a>
+              for where each position's price typically starts to bend.
+            </p>
+            <p>
+              The practical tell is not age alone. It is age plus any softening in the
+              role: a few snaps a game drifting to a younger teammate, the goal line
+              work getting shared, the targets arriving a little later in the
+              progression. A veteran holding his full role at 28 is a different asset
+              from the same player at 28 losing the edges of his job, and the second
+              one needs to be sold while his box scores still argue for him.
+            </p>
+            <h2 class="static-section-title">The sell window opens earlier than you think</h2>
+            <p>
+              The best time to sell a veteran is the moment your team stops being a
+              real contender with him. A fringe playoff team holding a 29-year-old
+              starter is paying contender prices for a roster that cannot cash them
+              in. Sell into the playoff race instead: the teams actually chasing a
+              title will pay for points this December in a way they never will in
+              February, because in December the points are real and the alternative
+              is losing. In-season, to a contender, at full price is the whole
+              strategy. Every month after that, the same player is a depreciating
+              asset being marketed to fewer buyers.
+            </p>
+            <p>
+              If you miss the in-season window, the opening of the offseason is the
+              second chance: playoff production is fresh, and at least one manager
+              who fell short will want to buy the season he just watched. What you
+              should not do is carry the veteran through an entire offseason hoping
+              his price recovers. Prices for aging players almost never recover. They
+              pause, and then they fall again.
+            </p>
+            <h2 class="static-section-title">What to ask for in return</h2>
+            <p>
+              Ask for time, not points. The return for an aging starter should be
+              some mix of draft picks and younger players whose values are still
+              rising, because you are trading the last of his window for the start of
+              someone else's. A first-round pick is the cleanest return. A younger
+              player a tier below with a growing role is often the better one,
+              because picks still have to survive your own drafting. What you should
+              avoid is the lateral return: another veteran of similar age coming back
+              the other way. That trade changes the name on the problem without
+              solving it, and both rosters get older for nothing.
+            </p>
+            <p>
+              Price the deal with the
+              <a href="/dynasty-trade-value-chart">trade value chart</a> open, and
+              expect to give a small discount off the sticker price. The chart says
+              what the veteran is worth today. The market pays for what he will be
+              worth next year, and the gap between those two numbers is the cost of
+              being the seller who waited. Taking slightly less than full value in
+              November is not losing the trade. It is how you avoid getting nothing
+              in June.
+            </p>
+            <h2 class="static-section-title">When to hold the veteran instead</h2>
+            <p>
+              Selling is not a religion. If you are a genuine contender, an aging
+              starter's points this season can be worth more than any realistic
+              return, because titles are the point of the exercise and a pick does
+              not start in your semifinal. Hold him, ride the season, and accept that
+              his value may end with your run. The same logic covers the veteran
+              whose market has already collapsed: if the best offer is a late pick
+              and a prayer, the points he scores for a rebuilding team's lineup, and
+              the floor he gives your younger players' development window, can be
+              worth more than the prayer.
+            </p>
+            <p>
+              The line is honesty about your window. Contenders hold veterans.
+              Everyone else sells them, earlier than feels comfortable, to the teams
+              still chasing this season. The managers who lose value are the ones in
+              the middle who call themselves contenders in October and rebuilders in
+              January, and end up selling at January prices the player they could
+              have sold at October prices.
+            </p>
+            <h2 class="static-section-title">How the conversation usually goes wrong</h2>
+            <p>
+              Most veteran sales die in the negotiation, not the valuation. The seller
+              opens with the season the player just had, the buyer answers with the
+              season he is afraid of, and both are describing the same player
+              honestly. Close the gap by selling the role instead of the age: the
+              touches, the red zone work, and the weekly floor the buyer is actually
+              acquiring for his playoff run. Offers framed on the next eight weeks
+              get accepted. Offers framed on the last three seasons get argued with,
+              because the buyer is not purchasing the last three seasons. And send
+              the offer to more than one contender. A veteran with two bidders is a
+              market. A veteran with one bidder is a favor you are asking for.
+            </p>
+            <div class="highlight-box">
+              Bottom line: a veteran's price falls before his production does. Sell
+              him to a contender while he is still scoring, ask for picks and rising
+              players, and only hold him if your own title window is real.
+            </div>
+        """,
+    },
+    "rookie-pick-values-offseason": {
+        "title": "How Rookie Pick Values Move Through the Offseason",
+        "summary": "A rookie pick is a range of outcomes, and the market prices that range differently every month. When picks are cheap, when they peak, and what they become on draft day.",
+        "published": "2026-12-24",
+        "updated": "2026-12-24",
+        "category": "Market Movement",
+        "body": """
+            <p>
+              A rookie draft pick is the strangest asset in dynasty. It has no stats,
+              no injury risk, and no bad games, and yet its price moves more over an
+              offseason than almost any player's. That is because a pick is not a
+              player. It is a range of possible players, and the market prices the
+              range, widening and narrowing it as information arrives. Understanding
+              that rhythm tells you when to buy picks, when to sell them, and why the
+              same pick can be a bargain in January and a trap in April.
+            </p>
+            <h2 class="static-section-title">Winter: picks are quiet and usually cheap</h2>
+            <p>
+              In the first weeks after a season ends, picks trade at their softest
+              prices of the year. The class has no faces yet, the draft feels far
+              away, and managers are pricing this year's production because it is the
+              last thing they watched. A future first changes hands in this window as
+              a throw-in to balance a veteran deal more often than it should, because
+              nobody has done the work on what the pick actually buys. If your team
+              is rebuilding, winter is when you collect picks: attach them to every
+              veteran sale, and prefer them over the marginal young player in a deal,
+              because the pick cannot lose value to an injury or a depth chart in
+              February.
+            </p>
+            <p>
+              The exception is the very top of a strong class. Once a prospect at the
+              top separates himself, the first one or two picks start pricing like
+              the player himself, and the discount for uncertainty mostly disappears.
+              The value in winter is in the middle of the first round and the seconds
+              nobody has bothered to project yet.
+            </p>
+            <h2 class="static-section-title">Spring: information reprices every slot</h2>
+            <p>
+              The combine, pro days, and free agency each move pick values, because
+              each one narrows the range. Testing confirms or questions the athletes
+              at the top of the class. Free agency opens and closes landing spots: a
+              team that signs a veteran starter no longer needs the rookie at that
+              position, and the pick that was going to buy him slides to a different
+              name. As the likely contents of each slot get clearer, the slots
+              holding the popular names rise and the ones after the tier break fall,
+              sometimes hard. This is the window where the difference between an
+              early first and a late first stops being a guess and becomes the real
+              shape of the class.
+            </p>
+            <p>
+              Watch the tier breaks, not the order. A class usually has a group of
+              prospects the market treats as near-equals, then a cliff. The last pick
+              inside the tier is worth nearly as much as the first one, and the first
+              pick after the cliff is worth much less than the pick in front of it.
+              Trading down inside a tier is free value. Trading down across the cliff
+              is selling the asset and keeping the receipt.
+            </p>
+            <h2 class="static-section-title">Draft week: the peak, and the drop after</h2>
+            <p>
+              Picks reach their highest prices in the days around the NFL Draft, and
+              peak again during your own rookie draft, when every manager can see the
+              exact name a pick is about to become. Hope is the most expensive
+              emotion in the format, and an unspent pick is pure hope: it cannot
+              disappoint until it is spent. That is why the richest sell window of
+              the year is offering your pick while it is on the clock to a manager
+              who has fallen for the player still on the board.
+            </p>
+            <p>
+              The drop after the pick is spent is just as reliable. The drafted
+              player now has a team, a depth chart, and a path that can be doubted,
+              and his price settles to what the market thinks of the actual outcome
+              instead of the best one. Some picks beat the drop, the ones that land
+              a falling prospect in a clean role. Most do not. If you intend to
+              convert picks into proven production, sell them at the peak rather
+              than drafting and hoping to sell the player for the same price in May.
+              The math is in the
+              <a href="/guides/dynasty-trade-value">trade value guide</a>: the pick
+              and the player sit on the same scale, and the pick is usually the side
+              priced on optimism.
+            </p>
+            <h2 class="static-section-title">What actually sets a pick's price</h2>
+            <p>
+              Four things: the strength of the class at that slot, the pick's
+              position inside its tier, how far away the draft is, and your league's
+              own habits. A future first from a strong team is a late pick in
+              disguise, and a future first from a rebuilding team can be the best
+              asset in a deal, so price the team, not just the year. In Superflex,
+              early picks carry a premium that 1QB picks never will, because the top
+              of the class holds quarterbacks. And every league has managers who
+              overpay for picks and managers who give them away. Knowing which is
+              which is worth more than any chart, though the
+              <a href="/dynasty-trade-value-chart">value chart</a> is where you check
+              your price before you send the offer.
+            </p>
+            <h2 class="static-section-title">Trading picks without a draft in sight</h2>
+            <p>
+              Future picks, the ones a year or more out, trade at a standing discount
+              because they are the easiest asset to be patient about and the hardest
+              to picture. That discount is the rebuilding manager's friend: a future
+              first accepted today as a balancing piece in a veteran deal is often
+              the most valuable thing in the trade by the time it comes due,
+              especially when it belongs to a team whose own window is closing. The
+              risk runs the other way for contenders. Spending a future first on a
+              rental is borrowing from a roster you have not met yet, and the bill
+              arrives in the season where your core is a year older. Spend future
+              picks on players who will still be starters when the pick would have
+              been spent, and the calendar stops being your creditor.
+            </p>
+            <div class="highlight-box">
+              Bottom line: buy picks in the quiet winter, let spring information
+              sort the tiers, and sell at the draft-week peak, when an unspent pick
+              is priced on hope instead of on a player.
+            </div>
+        """,
+    },
+
 }
 
 GUIDE_ORDER = [
@@ -4111,6 +4530,9 @@ GUIDE_ORDER = [
     "dynasty-outlook-burden-tate-golden",
     "trade-windows-week-7",
     "carnell-tate-trade-polls",
+    "dynasty-offseason-calendar",
+    "selling-aging-veterans",
+    "rookie-pick-values-offseason",
 ]
 
 
@@ -4146,6 +4568,9 @@ GUIDE_TOOL_LINKS = {
     "dynasty-outlook-burden-tate-golden": ("/dynasty-trade-value-chart", "dynasty trade value chart"),
     "trade-windows-week-7": ("/trade", "trade calculator"),
     "carnell-tate-trade-polls": ("/trade", "trade calculator"),
+    "dynasty-offseason-calendar": ("/rankings/dynasty", "dynasty rankings"),
+    "selling-aging-veterans": ("/dynasty-trade-value-chart", "dynasty trade value chart"),
+    "rookie-pick-values-offseason": ("/dynasty-trade-value-chart", "dynasty trade value chart"),
 }
 
 _DEFAULT_GUIDE_TOOL = ("/trade", "trade calculator")

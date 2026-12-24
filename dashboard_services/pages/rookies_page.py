@@ -389,7 +389,15 @@ def prospects_seo_section(class_year) -> str:
     guest (and a crawler) gets the method, not just rows. Copy rules:
     no em dashes, bands exactly as prospect_tag defines them, and the
     ordering rule as settled: grade first until a player carries a
-    real dynasty value, then value with the grade alongside."""
+    real dynasty value, then value with the grade alongside.
+
+    Expanded 2026-12-24 (AdSense content depth): the original section
+    ran under 200 words, so the page read as a bare numbers table.
+    This version carries the full method: what the grade is (a pure
+    talent grade and a future outlook, not a college production
+    ranking and not a draft prediction), the legs that build it, why
+    a suppressed early season does not cap it, and an FAQ.
+    """
     band_items = "".join(
         f'<li><strong>{label}:</strong> {span}</li>'
         for label, span in _PROSPECT_BAND_LINES
@@ -407,15 +415,60 @@ def prospects_seo_section(class_year) -> str:
         'value instead, with the grade still shown alongside it. The '
         f'{class_year} class has no real dynasty values yet, so this '
         'board is in grade order from top to bottom.</p>'
+        '<h3 style="margin:14px 0 6px;">What the grade measures</h3>'
+        '<p style="color:var(--text-muted);line-height:1.7;margin:0 0 10px;">'
+        'The grade is a future outlook, not a ranking of college careers '
+        'and not a prediction of draft position. It carries no draft '
+        'capital weight at all: where the NFL is expected to take a '
+        'player never raises or lowers his number here, so the grade '
+        'grades the player, not the league\'s opinion of him. Each '
+        'performance leg is read as a percentile against the drafted '
+        'players who came before him at his position, so a grade in the '
+        '90s means his college profile sits with the prospects who '
+        'became real NFL producers, not merely that he was productive '
+        'in school.</p>'
+        '<h3 style="margin:14px 0 6px;">Why a quiet early season does not cap a grade</h3>'
+        '<p style="color:var(--text-muted);line-height:1.7;margin:0 0 10px;">'
+        'A prospect who spent his first seasons behind older starters, '
+        'in a loaded position room, hurt, or in a suppressed offense is '
+        'not graded as if those seasons were his ceiling. The model '
+        'rewards the peak and the per-game evidence a player did post, '
+        'so spiky excellence counts for more than steady volume at a '
+        'lower level. The reverse is priced too: a long career of '
+        'ordinary efficiency does not climb just because the totals are '
+        'big. Read the percentiles on any prospect\'s report to see '
+        'which legs carry his grade and which ones are still a question.</p>'
         '<div style="font-weight:700;margin:12px 0 6px;">Grade bands</div>'
         f'<ul style="color:var(--text-muted);line-height:1.8;'
         f'margin:0 0 10px;padding-left:20px;">{band_items}</ul>'
         '<p style="color:var(--text-muted);line-height:1.7;margin:0 0 10px;">'
+        'The bands are a reading scale, not buckets: no quota fills any '
+        'band, and a 99 is reachable at every position through the '
+        'model\'s own legs, which is why almost nobody gets there. '
         'Open any prospect for his full report: season lines, metric '
         'breakdown, comparable players and scouting notes. His archetype '
         'evidence prints as one plain line, each fact separated by a '
         'middot, so the case for the grade is readable at a glance.</p>'
-        '<p style="line-height:1.7;margin:0;">'
+        '<h3 style="margin:14px 0 6px;">Prospect grades FAQ</h3>'
+        '<p style="color:var(--text-muted);line-height:1.7;margin:0 0 10px;">'
+        '<strong>Is the grade where he will be drafted?</strong><br>'
+        'No. Draft capital is deliberately left out of the grade. A '
+        'player the NFL takes late can grade above one it takes early '
+        'when his college profile is stronger, and the board will say '
+        'so.</p>'
+        '<p style="color:var(--text-muted);line-height:1.7;margin:0 0 10px;">'
+        '<strong>Why do two players at the same position grade so far apart?</strong><br>'
+        'Because the legs are percentiles, not totals. Efficiency and '
+        'peak production separate prospects whose raw counting stats '
+        'look similar, especially across different team contexts and '
+        'career lengths.</p>'
+        '<p style="color:var(--text-muted);line-height:1.7;margin:0;">'
+        '<strong>When do grades turn into dynasty values?</strong><br>'
+        'After the draft, when landing spots and real market prices '
+        'exist. From then on the board orders by value with the grade '
+        'alongside it, so you can see where the market and the model '
+        'agree and where they split.</p>'
+        '<p style="line-height:1.7;margin:12px 0 0;">'
         'Next steps: <a href="/rankings/dynasty">dynasty rankings</a>, '
         'the <a href="/trade">trade calculator</a>, and the '
         '<a href="/guides">strategy guides</a>.</p>'

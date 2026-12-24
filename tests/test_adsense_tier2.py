@@ -31,16 +31,16 @@ EXPECTED_GUIDE_META = {
     "superflex-vs-1qb": ("Roster Construction", "2026-06-15", "2026-10-02"),
     "reading-advanced-metrics": ("Inside the Model", "2026-06-15", "2026-10-02"),
     "rookie-draft-strategy": ("Roster Construction", "2026-06-15", "2026-10-02"),
-    "buy-low-sell-high": ("Market Movement", "2026-06-15", "2026-10-02"),
+    "buy-low-sell-high": ("Market Movement", "2026-06-15", "2026-12-24"),
     "evaluating-a-trade": ("Trade Case Studies", "2026-06-15", "2026-10-02"),
     "two-for-one-consolidation-trade-case": ("Trade Case Studies", "2026-10-30", "2026-10-30"),
-    "dynasty-rebuild-strategy": ("Roster Construction", "2026-10-02", "2026-10-02"),
+    "dynasty-rebuild-strategy": ("Roster Construction", "2026-10-02", "2026-12-24"),
     "contending-in-dynasty": ("Roster Construction", "2026-10-02", "2026-10-02"),
     "te-premium-leagues": ("Roster Construction", "2026-10-02", "2026-10-02"),
     "startup-draft-guide": ("Roster Construction", "2026-10-02", "2026-10-02"),
     "waiver-wire-and-faab": ("Weekly Decisions", "2026-10-02", "2026-10-02"),
     "adp-vs-trade-value": ("Market Movement", "2026-10-02", "2026-10-02"),
-    "positional-aging-curves": ("Inside the Model", "2026-10-02", "2026-10-02"),
+    "positional-aging-curves": ("Inside the Model", "2026-10-02", "2026-12-24"),
     "using-the-trade-calculator": ("Guides", "2026-10-02", "2026-10-02"),
     "fantasy-playoff-checklist": ("Weekly Decisions", "2026-12-10", "2026-12-10"),
     "streaming-defenses-and-kickers": ("Weekly Decisions", "2026-12-10", "2026-12-10"),
@@ -53,6 +53,9 @@ EXPECTED_GUIDE_META = {
     "dynasty-outlook-burden-tate-golden": ("Guides", "2026-12-01", "2026-12-01"),
     "trade-windows-week-7": ("Weekly Decisions", "2026-10-27", "2026-10-27"),
     "carnell-tate-trade-polls": ("Trade Case Studies", "2026-12-09", "2026-12-09"),
+    "dynasty-offseason-calendar": ("Roster Construction", "2026-12-24", "2026-12-24"),
+    "selling-aging-veterans": ("Market Movement", "2026-12-24", "2026-12-24"),
+    "rookie-pick-values-offseason": ("Market Movement", "2026-12-24", "2026-12-24"),
 }
 
 
@@ -64,7 +67,7 @@ def test_guides_are_long_form_with_sections():
         guide_read_minutes,
     )
 
-    assert len(GUIDE_ORDER) == 26
+    assert len(GUIDE_ORDER) == 29
     assert set(GUIDE_ORDER) == set(GUIDES) == set(EXPECTED_GUIDE_META)
     for slug in GUIDE_ORDER:
         category, published, updated = EXPECTED_GUIDE_META[slug]
