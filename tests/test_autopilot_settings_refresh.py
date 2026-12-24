@@ -236,7 +236,8 @@ class FakeConn:
             return FakeCursor()
         if "INSERT INTO autopilot_plans" in sql_n:
             (account_id, platform, league_id, season, team_id, period, mode,
-             snapshot, snap_hash, swaps, items, issues, gaps) = params
+             snapshot, snap_hash, swaps, items, issues, gaps,
+             upgrades) = params
             pid = self._next_plan_id
             self._next_plan_id += 1
             row = {
@@ -247,6 +248,7 @@ class FakeConn:
                 "swaps": json.loads(swaps), "lineup_items": json.loads(items),
                 "issues": json.loads(issues),
                 "coverage_gaps": json.loads(gaps),
+                "waiver_upgrades": json.loads(upgrades),
             }
             self.plans[pid] = row
             return FakeCursor(one=dict(row))
@@ -456,6 +458,10 @@ def test_waivers_flip_on_rebuilds_once_and_adds_proposal(
     assert builds["n"] == 1  # exactly one rebuild for the flip
 
     cascades = store.list_cascades(ACCOUNT, "espn", LEAGUE, SEASON)
+    # The TE gap proposal is the subject here; a waiver upgrade for
+    # another slot may also seed since 2026-12-24 (upgrades seed
+    # alongside gaps), so filter to the gap's cascade.
+    cascades = [c for c in cascades if c["gap_slot"] == "TE"]
     assert len(cascades) == 1
     assert cascades[0]["status"] == "proposed"
     body = _page(offline_client)
@@ -469,7 +475,9 @@ def test_waivers_flip_off_removes_proposals(offline_client, env, builds):
     _page(offline_client)
     resp = _post_settings(offline_client, {"waivers_enabled": True})
     assert resp.get_json()["plan_refreshed"] is True
-    assert len(store.list_cascades(ACCOUNT, "espn", LEAGUE, SEASON)) == 1
+    assert len([c for c in store.list_cascades(
+        ACCOUNT, "espn", LEAGUE, SEASON)
+        if c["gap_slot"] == "TE"]) == 1
 
     builds["n"] = 0
     resp = _post_settings(offline_client, {"waivers_enabled": False})

@@ -49,8 +49,9 @@ Guardrails applied at plan time (re-checked again at execution):
   instead of the bench when one is free. Protected and locked players
   are never moved to IR. No new transaction shape is involved.
 - Coverage gaps: when the plan's final lineup still starts a player
-  on bye (or with no game this week), or leaves a starting slot
-  empty, because no rostered player can fill the slot at a real
+  on bye (or with no game this week), a player who cannot play
+  (Out / IR / PUP / NFI) with no bench cover, or leaves a starting
+  slot empty, because no rostered player can fill the slot at a real
   score, the plan carries an explicit ``coverage_gaps`` item for the
   slot instead of silently starting the zero. Each gap names a
   RANKED list of free-agent pickup targets (best first, up to
@@ -58,6 +59,12 @@ Guardrails applied at plan time (re-checked again at execution):
   pool read) for the Phase 1.5 waiver cascade to walk down. Gaps are
   information, never executable moves: no pickup is ever planned as
   a LINEUP item.
+- Waiver upgrades: a healthy starter whose slot has a free agent
+  outscoring him by the x1.05 waiver bar gets a ``waiver_upgrades``
+  item in the same shape (starter + ranked clearing targets), for
+  the same cascade. Protected and locked starters are never
+  upgrade targets, and upgrades are skipped under
+  ``problem_slots_only``.
 
 Plans are keyed to ESPN's ``scoringPeriodId`` from the roster read, never
 the site's week number (plan doc risk note). For ESPN the scoring period
@@ -106,6 +113,28 @@ _CANONICAL_SLOT_IDS = {
 }
 
 _PLAN_POSITIONS = ("QB", "RB", "WR", "TE", "K", "DEF")
+
+#: Position labels other sources use for a plan position: the player
+#: index (and therefore the start-score bundles built from it) stores
+#: kickers as "PK", and some feeds label defenses "DST". Normalized
+#: at the scoring seam (_player_score) so a kicker or defense can
+#: never silently score None just because his bundle carries the
+#: other label (the Dec 22 ROS bug class: kickers stored as "PK"
+#: were skipped by every surface that only looked for "K").
+_POS_NORM = {"PK": "K", "DST": "DEF"}
+
+
+def _normalize_pos(pos) -> str:
+    pos = str(pos or "").upper()
+    return _POS_NORM.get(pos, pos)
+
+
+#: The waiver-upgrade bar: a free-agent target must beat the starter
+#: he would displace by this factor to be proposed. Mirrors
+#: autopilot_cascade.WAIVER_BAR (the placement-time bar against the
+#: drop candidate); the two must stay equal so a target the plan
+#: proposes is a target placement will actually take.
+WAIVER_UPGRADE_BAR = 1.05
 
 #: Live statuses (site vocabulary) that make a player IR-move
 #: eligible when ESPN also lists the IR slot in his eligibleSlots:
@@ -190,7 +219,7 @@ def _player_score(canon_pid: str, bundles: Dict[str, dict], season: int,
         start_sit_pool_excluded,
     )
 
-    pos = str(bundle.get("pos") or "").upper()
+    pos = _normalize_pos(bundle.get("pos"))
     if pos not in _PLAN_POSITIONS:
         return None
     status = live_status or bundle.get("injury_status")
@@ -688,7 +717,9 @@ def build_plan(account_id, platform, league_id, season, *, transport=None,
             "entry": e,
             "canon_id": canon,
             "name": e["name"],
-            "pos": (scored or {}).get("pos") or (bundle or {}).get("pos") or e.get("position"),
+            "pos": (scored or {}).get("pos")
+                   or _normalize_pos((bundle or {}).get("pos"))
+                   or e.get("position"),
             "score": eff_score,
             "excluded": eff_excluded,
             "on_bye": bool((bundle or {}).get("on_bye")),
@@ -994,11 +1025,13 @@ def build_plan(account_id, platform, league_id, season, *, transport=None,
         final_by_slot.setdefault(final_slot[e["player_id"]], []).append(
             e["player_id"])
     coverage_gaps: List[Dict[str, Any]] = []
-    for inst in instances:
+    final_occupants: Dict[int, Optional[int]] = {}
+    for idx, inst in enumerate(instances):
         if inst["espn_slot_id"] is None:
             continue  # a slot id we cannot learn: never guess about it
         slot_pool = final_by_slot.get(inst["espn_slot_id"]) or []
         occupant_pid = slot_pool.pop(0) if slot_pool else None
+        final_occupants[idx] = occupant_pid
         if occupant_pid is None:
             coverage_gaps.append({
                 "kind": "coverage_gap", "slot": inst["name"],
@@ -1012,6 +1045,17 @@ def build_plan(account_id, platform, league_id, season, *, transport=None,
             reason = "bye"
         elif info.get("no_game"):
             reason = "no_game"
+        elif info.get("excluded") and occupant_pid not in protected \
+                and not info["entry"]["locked"] \
+                and not info.get("sched_locked"):
+            # Out / IR / PUP / NFI starter the plan could not cover
+            # from the bench: he is still sitting in the slot at a
+            # zero, so the slot is a fillable hole, exactly like an
+            # empty one. Protected or locked starters are pinned by
+            # guardrail and are never gap targets: Autopilot cannot
+            # legally move them, so naming a pickup for their slot
+            # would promise a fill it cannot make.
+            reason = "out"
         if reason:
             coverage_gaps.append({
                 "kind": "coverage_gap", "slot": inst["name"],
@@ -1019,12 +1063,64 @@ def build_plan(account_id, platform, league_id, season, *, transport=None,
                 "starter_id": occupant_pid, "starter_name": info["name"],
                 "targets": [],
             })
-    if coverage_gaps:
+
+    # --- Waiver upgrades --------------------------------------------------
+    # A healthy, active starter can still be the wrong starter: when
+    # a free agent at his slot outscores him by the waiver bar, the
+    # plan names a waiver upgrade (same shape as a coverage gap, with
+    # the starter's score attached) for the cascade to work. This is
+    # the "needed a new kicker" case: the K is rostered and playing,
+    # so no coverage gap ever fired, and the upgrade was never even
+    # proposed. Skipped under problem_slots_only (that scope is
+    # problem slots only) and for protected / locked starters, who
+    # can never be displaced.
+    waiver_upgrades: List[Dict[str, Any]] = []
+    if not settings["problem_slots_only"]:
+        gap_slot_ids = {g["slot_id"] for g in coverage_gaps}
+        for idx, inst in enumerate(instances):
+            if inst["espn_slot_id"] is None \
+                    or inst["espn_slot_id"] in gap_slot_ids:
+                continue
+            occupant_pid = final_occupants.get(idx)
+            if occupant_pid is None:
+                continue
+            info = by_pid[occupant_pid]
+            if occupant_pid in protected or info["entry"]["locked"] \
+                    or info.get("sched_locked"):
+                continue
+            if info.get("excluded") or info["on_bye"] \
+                    or info.get("no_game"):
+                continue
+            starter_score = info.get("score")
+            if starter_score is None or float(starter_score) <= 0:
+                continue
+            waiver_upgrades.append({
+                "kind": "waiver_upgrade", "slot": inst["name"],
+                "slot_id": inst["espn_slot_id"], "reason": "upgrade",
+                "starter_id": occupant_pid, "starter_name": info["name"],
+                "starter_score": round(float(starter_score), 2),
+                "targets": [],
+            })
+    if coverage_gaps or waiver_upgrades:
         _rank_gap_targets(
             account_id, league_id, season, period,
-            globals_["scoring_settings"], coverage_gaps, entries, bundles,
+            globals_["scoring_settings"],
+            coverage_gaps + waiver_upgrades, entries, bundles,
             espn_to_canon, transport=transport,
         )
+        # An upgrade target only counts when it clears the bar
+        # against the starter it displaces; anything under it is
+        # churn, and an upgrade with no clearing target is dropped.
+        kept_upgrades = []
+        for upgrade in waiver_upgrades:
+            bar = WAIVER_UPGRADE_BAR * float(upgrade["starter_score"])
+            upgrade["targets"] = [
+                t for t in upgrade["targets"]
+                if float(t["score"]) >= bar
+            ]
+            if upgrade["targets"]:
+                kept_upgrades.append(upgrade)
+        waiver_upgrades = kept_upgrades
 
     plan = {
         "team_id": state["team_id"],
@@ -1035,6 +1131,7 @@ def build_plan(account_id, platform, league_id, season, *, transport=None,
         "lineup_items": items,
         "issues": issues,
         "coverage_gaps": coverage_gaps,
+        "waiver_upgrades": waiver_upgrades,
     }
     if not persist:
         return {"status": "planned" if swaps else "no_moves", "plan": plan}
@@ -1068,6 +1165,8 @@ def build_plan(account_id, platform, league_id, season, *, transport=None,
             what = f"{gap['starter_name']} is on bye"
         elif gap["reason"] == "no_game":
             what = f"{gap['starter_name']} has no game this week"
+        elif gap["reason"] == "out":
+            what = f"{gap['starter_name']} cannot play this week"
         else:
             what = "the slot is empty"
         detail = (
@@ -1083,6 +1182,22 @@ def build_plan(account_id, platform, league_id, season, *, transport=None,
             player_name=gap.get("starter_name"),
             from_slot=gap["slot_id"], to_slot=gap["slot_id"],
             detail=detail,
+        )
+    for upgrade in waiver_upgrades:
+        top = upgrade["targets"][0]
+        store.record_audit(
+            account_id, platform, league_id, season, "planned",
+            plan_id=saved["id"], scoring_period=period, mode=mode,
+            player_id=upgrade.get("starter_id"),
+            player_name=upgrade.get("starter_name"),
+            from_slot=upgrade["slot_id"], to_slot=upgrade["slot_id"],
+            detail=(
+                f"Waiver upgrade at {upgrade['slot']}: {top['name']} "
+                f"(start score {_score_text(top['score'])}) outscores "
+                f"the starter {upgrade['starter_name']} "
+                f"({_score_text(upgrade['starter_score'])}) by more "
+                "than the x1.05 waiver bar"
+            ),
         )
     return {
         "status": "planned" if swaps else "no_moves",

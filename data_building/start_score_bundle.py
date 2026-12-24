@@ -82,6 +82,18 @@ VARIANT_SCORING: Dict[str, Dict[str, float]] = {
 # Fantasy positions the Start/Sit advisor ranks.
 _BUNDLE_POSITIONS = ("QB", "RB", "WR", "TE", "K", "DEF")
 
+#: The player index stores kickers as "PK" (and some feeds label
+#: defenses "DST"): normalize those labels to the bundle positions
+#: when the universe is built, or kickers silently get no bundle at
+#: all and every bundle consumer (Start/Sit pools, Autopilot) scores
+#: them None.
+_BUNDLE_POS_NORM = {"PK": "K", "DST": "DEF"}
+
+
+def _bundle_pos(meta) -> str:
+    pos = str((meta or {}).get("pos") or (meta or {}).get("position") or "").upper()
+    return _BUNDLE_POS_NORM.get(pos, pos)
+
 #: Injury-exit cleansing (Kaedon, 2026-11-27): a played week whose
 #: snap share falls under this line, where the player then missed his
 #: team's next game, is a week he left hurt. It drops out of the
@@ -1112,7 +1124,7 @@ def build_start_score_bundles(season: int = None, week: int = None) -> dict:
         # ── Player universe: index fantasy positions + projection entries ───
         universe: Dict[str, dict] = {}
         for pid, meta in players_index.items():
-            pos = str((meta or {}).get("pos") or (meta or {}).get("position") or "").upper()
+            pos = _bundle_pos(meta)
             if pos in _BUNDLE_POSITIONS:
                 universe[str(pid)] = {
                     "pos": pos,
@@ -1124,7 +1136,7 @@ def build_start_score_bundles(season: int = None, week: int = None) -> dict:
             pid = str(pid)
             if pid not in universe and isinstance(entry, dict):
                 meta = players_index.get(pid) or {}
-                pos = str(meta.get("pos") or meta.get("position") or "").upper()
+                pos = _bundle_pos(meta)
                 if pos in _BUNDLE_POSITIONS:
                     universe[pid] = {
                         "pos": pos,

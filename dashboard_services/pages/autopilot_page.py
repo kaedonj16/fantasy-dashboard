@@ -383,6 +383,9 @@ def _cascade_rows(cascades: List[dict], mode: str, period) -> str:
         cascade_id = int(cascade.get("id") or 0)
         actions = ""
         chip = ""
+        is_upgrade = cascade.get("gap_reason") == "upgrade"
+        starter_name = html.escape(
+            str(cascade.get("starter_name") or "the starter"))
         if status == "proposed":
             if target.get("availability") == "free_agent":
                 avail = "Free agent: added right away when the step runs."
@@ -391,13 +394,23 @@ def _cascade_rows(cascades: List[dict], mode: str, period) -> str:
                 clear = target.get("waiver_clear")
                 if clear:
                     avail += f" Clears {html.escape(str(clear))}."
-            why = (
-                f"Cascade target {index + 1} of {len(targets)} for the "
-                f"{slot} gap. {avail} If a roster spot is needed, "
-                "Autopilot drops your lowest-value bench player "
-                "(protected players are never dropped)."
-            )
-            title = f"Add {tname}{position} for the {slot} gap"
+            if is_upgrade:
+                why = (
+                    f"Cascade target {index + 1} of {len(targets)} for "
+                    f"the {slot} upgrade. {avail} If a roster spot is "
+                    f"needed, Autopilot drops {starter_name}, the "
+                    "starter being upgraded (protected players are "
+                    "never dropped)."
+                )
+                title = f"Upgrade {slot}: add {tname}{position} over {starter_name}"
+            else:
+                why = (
+                    f"Cascade target {index + 1} of {len(targets)} for the "
+                    f"{slot} gap. {avail} If a roster spot is needed, "
+                    "Autopilot drops your lowest-value bench player "
+                    "(protected players are never dropped)."
+                )
+                title = f"Add {tname}{position} for the {slot} gap"
             if mode == "approve":
                 actions = f"""
         <div class="ap-move-actions">
@@ -415,7 +428,9 @@ def _cascade_rows(cascades: List[dict], mode: str, period) -> str:
                  == int(cascade.get("claim_target_id") or 0)),
                 target)
             pname = html.escape(str(placed.get("name") or "A player"))
-            title = f"Claim in for {pname} for the {slot} gap"
+            title = (f"Claim in for {pname} for the {slot} upgrade"
+                     if is_upgrade else
+                     f"Claim in for {pname} for the {slot} gap")
             why = (
                 "The claim processes at the league's next waiver run. "
                 "If it does not go through, the cascade moves to the "
@@ -428,7 +443,8 @@ def _cascade_rows(cascades: List[dict], mode: str, period) -> str:
           <button class="ap-btn ap-btn-ghost" type="button" data-ap-cascade-cancel="{cascade_id}">Cancel claim</button>
         </div>"""
         elif status == "filled":
-            title = f"{slot} gap filled"
+            title = (f"{slot} upgraded" if is_upgrade
+                     else f"{slot} gap filled")
             why = "The pickup is on your roster, verified by re-read."
             label, cls = _CASCADE_STATUS["filled"]
             chip = f'<span class="ap-status {cls}">{label}</span>'
@@ -1165,7 +1181,7 @@ def build_autopilot_body(platform: str, season: int, league_id: str,
       <div class="ap-sumrow"><span>Scope</span><b>{'Problem slots only' if settings.get('problem_slots_only') else 'Full optimal lineup'}</b></div>
       <div class="ap-sumrow"><span>Protected players</span><b>Never benched, never dropped</b></div>
       <div class="ap-sumrow"><span>Notifications</span><b>Push and email, after every move</b></div>
-      <div class="ap-sumrow"><span>Waivers</span><b>{'On: coverage-gap claims cascade from Tuesday nights' if settings.get('waivers_enabled') else 'Off. Turn on Waivers in the guardrails to include claims.'}</b></div>
+      <div class="ap-sumrow"><span>Waivers</span><b>{'On: coverage gaps and starter upgrades (past the x1.05 bar) cascade on every run' if settings.get('waivers_enabled') else 'Off. Autopilot cannot place claims or pickups. Turn on Waivers in the guardrails to include them.'}</b></div>
       {auto_queue}{cascade_rows}
       <div class="ap-actions">
         <button class="ap-btn ap-btn-ghost" type="button" data-ap-pause="{'0' if paused else '1'}" data-label-pause="Pause Autopilot" data-label-resume="Resume Autopilot">{'Resume Autopilot' if paused else 'Pause Autopilot'}</button>
