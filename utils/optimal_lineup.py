@@ -11,9 +11,12 @@ from utils.lineups import (  # noqa: F401,F403
     analyze_lineup,
     analyze_team_week,
     compute_optimal_lineup,
+    superflex_qb_cross_position_value,
+    superflex_solver_scores,
+    QB_SUPERFLEX_SCORE_BAND,
 )
 
-__all__ = ['_pid', 'starting_slots', 'assign_optimal_lineup', 'assign_fixed_lineup', 'analyze_lineup', 'analyze_team_week', 'compute_optimal_lineup']
+__all__ = ['_pid', 'starting_slots', 'assign_optimal_lineup', 'assign_fixed_lineup', 'analyze_lineup', 'analyze_team_week', 'compute_optimal_lineup', 'superflex_qb_cross_position_value', 'superflex_solver_scores', 'QB_SUPERFLEX_SCORE_BAND']
 
 
 # --- monkeypatch propagation (see utils/_shim.py) ---

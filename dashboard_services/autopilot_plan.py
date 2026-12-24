@@ -809,7 +809,21 @@ def build_plan(account_id, platform, league_id, season, *, transport=None,
 
     target_slot: Dict[int, int] = {e["player_id"]: e["slot"] for e in entries}
     if opt_slots and pool_pids:
-        optimal = assign_optimal_lineup(pts_map, pos_map, opt_slots, pool_pids)
+        # Superflex QB leg: pts_map holds start scores, so a QB's
+        # value for the OP/SUPER_FLEX comparison is re-anchored to
+        # his bundle projection (see utils.lineups
+        # .superflex_solver_scores). 1QB leagues are untouched.
+        _sf_proj_map = {}
+        for _cpid in pool_pids:
+            _bun = bundles.get(str(_cpid)) or {}
+            if _bun.get("proj_pts") is not None:
+                try:
+                    _sf_proj_map[str(_cpid)] = float(_bun["proj_pts"])
+                except (TypeError, ValueError):
+                    continue
+        optimal = assign_optimal_lineup(
+            pts_map, pos_map, opt_slots, pool_pids,
+            superflex_proj_map=_sf_proj_map or None)
         assigned: Dict[str, int] = {}
         for inst_idx, canon in zip(unpinned_instances, optimal["assignment"]):
             if canon:

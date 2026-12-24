@@ -2396,6 +2396,8 @@ def _lineup_lock_send(games, season, week, *, dedupe_key, dedupe_value, tag,
                                 max_swaps=2,
                                 injury_status=injury_status,
                                 locked_pids=locked_pids,
+                                superflex_proj_map=(
+                                    proj_map_wk if _score_driven else None),
                             )
                             if swaps:
                                 # Copy must match the math that made the

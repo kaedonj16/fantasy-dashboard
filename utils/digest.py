@@ -633,7 +633,8 @@ def start_sit_swap_note(
             overlay = {pid: scores.get(pid, float(proj_map.get(pid) or 0.0))
                        for pid in proj_map}
             score_swaps = projection_upgrades(
-                *_args, overlay, min_gain=0.5, **_kw)
+                *_args, overlay, min_gain=0.5,
+                superflex_proj_map=proj_map, **_kw)
             both = [s for s in score_swaps
                     if str(s.get("in") or "") in scores
                     and str(s.get("out") or "") in scores]

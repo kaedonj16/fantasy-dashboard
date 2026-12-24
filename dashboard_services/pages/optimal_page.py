@@ -497,12 +497,20 @@ def _build_lineup_this_week(ctx):
     score_driven = any(pid in score_by_pid for pid in roster_pids)
 
     slots_spec = ctx.get("roster_positions") or []
-    data = analyze_lineup(value_map, positions, slots_spec, roster_pids, starter_pids)
+    # Superflex QB leg: on the score path the solver's QB values are
+    # re-anchored to their projections for the SUPERFLEX comparison
+    # (see utils.lineups.superflex_solver_scores); the projection
+    # fallback (no pool scores) solves on projections already, where
+    # points are the cross-position currency and no leg is needed.
+    _sf_proj = proj if score_by_pid else None
+    data = analyze_lineup(value_map, positions, slots_spec, roster_pids, starter_pids,
+                          superflex_proj_map=_sf_proj)
     if not data.get("complete"):
         keep = [p for p in roster_pids if p in value_map and positions.get(p)]
         data = analyze_lineup(
             value_map, positions, slots_spec, keep,
-            [p for p in starter_pids if p in set(keep)])
+            [p for p in starter_pids if p in set(keep)],
+            superflex_proj_map=_sf_proj)
         roster_pids = keep
     if not data.get("complete"):
         return "", None

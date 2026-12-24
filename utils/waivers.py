@@ -3208,7 +3208,8 @@ def optimal_starters_and_points(pts_map: Dict[str, float],
                                 positions: Dict[str, str],
                                 roster_positions: Iterable,
                                 pids: Iterable,
-                                locked_starter_pids: Optional[Iterable] = None
+                                locked_starter_pids: Optional[Iterable] = None,
+                                superflex_proj_map: Optional[Dict[str, float]] = None
                                 ) -> "tuple[set, float]":
     """Best legal lineup over ``pids`` and its total. Locked starters (already
     played / lineup-locked) are forced into the lineup first so the optimizer
@@ -3222,6 +3223,7 @@ def optimal_starters_and_points(pts_map: Dict[str, float],
             tuple((p, (pts_map or {}).get(p)) for p in pids),
             tuple((p, (positions or {}).get(p)) for p in pids),
             tuple(str(p) for p in (locked_starter_pids or [])),
+            tuple((p, (superflex_proj_map or {}).get(p)) for p in pids),
         )
         _hit = _OPTIMAL_SOLVE_CACHE.get(_key)
     except TypeError:
@@ -3232,7 +3234,7 @@ def optimal_starters_and_points(pts_map: Dict[str, float],
         return set(_hit[0]), _hit[1]
     starters, total = _optimal_starters_and_points_uncached(
         pts_map, positions, list(_rp_key) if _key is not None else roster_positions,
-        pids, locked_starter_pids)
+        pids, locked_starter_pids, superflex_proj_map)
     if _key is not None:
         if len(_OPTIMAL_SOLVE_CACHE) >= _OPTIMAL_SOLVE_CACHE_CAP:
             _OPTIMAL_SOLVE_CACHE.clear()
@@ -3244,21 +3246,27 @@ def _optimal_starters_and_points_uncached(pts_map: Dict[str, float],
                                           positions: Dict[str, str],
                                           roster_positions: Iterable,
                                           pids: Iterable,
-                                          locked_starter_pids: Optional[Iterable] = None
+                                          locked_starter_pids: Optional[Iterable] = None,
+                                          superflex_proj_map: Optional[Dict[str, float]] = None
                                           ) -> "tuple[set, float]":
     pids = [str(p) for p in pids]
     locked = [str(p) for p in (locked_starter_pids or []) if str(p) in pids]
     if not locked:
-        return compute_optimal_lineup(pts_map, positions, list(roster_positions), pids)
+        return compute_optimal_lineup(
+            pts_map, positions, list(roster_positions), pids,
+            superflex_proj_map=superflex_proj_map)
 
     counts = _slot_counts(roster_positions)
     remaining = _assign_locked(locked, positions, counts)
     if remaining is None:
         # Locks can't be honored legally; fall back to a plain optimal lineup.
-        return compute_optimal_lineup(pts_map, positions, list(roster_positions), pids)
+        return compute_optimal_lineup(
+            pts_map, positions, list(roster_positions), pids,
+            superflex_proj_map=superflex_proj_map)
     rest = [p for p in pids if p not in set(locked)]
     rest_set, rest_pts = compute_optimal_lineup(
-        pts_map, positions, _counts_to_positions(remaining), rest)
+        pts_map, positions, _counts_to_positions(remaining), rest,
+        superflex_proj_map=superflex_proj_map)
     starters = set(locked) | rest_set
     total = sum(float(pts_map.get(p) or 0) for p in starters)
     return starters, round(total, 2)
@@ -3287,6 +3295,7 @@ def evaluate_pickup_week(candidate_pid: str,
                          *,
                          droppable_pids: Optional[Iterable] = None,
                          locked_starter_pids: Optional[Iterable] = None,
+                         superflex_proj_map: Optional[Dict[str, float]] = None,
                          ) -> dict:
     """One week's lineup math for adding ``candidate_pid`` (+ best drop if full).
 
@@ -3305,14 +3314,15 @@ def evaluate_pickup_week(candidate_pid: str,
         if _bench_slots(roster_positions) is not None else len(roster_pids) >= starter_slots
 
     starters_before, before = optimal_starters_and_points(
-        pts_map, positions, roster_positions, roster_pids, locked_starter_pids)
+        pts_map, positions, roster_positions, roster_pids, locked_starter_pids,
+        superflex_proj_map=superflex_proj_map)
 
     # The unconstrained add (candidate in, nobody out) is solved either way:
     # it IS the after_add answer when a slot is open, and when the roster is
     # full it prices every drop trial below without a fresh solve per drop.
     starters_add, _after_any = optimal_starters_and_points(
         pts_map, positions, roster_positions, roster_pids + [candidate_pid],
-        locked_starter_pids)
+        locked_starter_pids, superflex_proj_map=superflex_proj_map)
 
     # Add without dropping (only legal when the roster isn't full).
     after_add = None
@@ -3337,7 +3347,8 @@ def evaluate_pickup_week(candidate_pid: str,
                 post = [p for p in roster_pids if p != d] + [candidate_pid]
                 s_after, pts_after = optimal_starters_and_points(
                     pts_map, positions, roster_positions, post,
-                    [p for p in (locked_starter_pids or []) if p != d])
+                    [p for p in (locked_starter_pids or []) if p != d],
+                    superflex_proj_map=superflex_proj_map)
             else:
                 # Dropping a player outside the post-add lineup cannot
                 # change that lineup: it stays legal (same locks, the
@@ -3362,7 +3373,8 @@ def evaluate_pickup_week(candidate_pid: str,
             _post = [p for p in roster_pids if p != best_drop] + [candidate_pid]
             best_starters_drop, _re_pts = optimal_starters_and_points(
                 pts_map, positions, roster_positions, _post,
-                [p for p in (locked_starter_pids or []) if p != best_drop])
+                [p for p in (locked_starter_pids or []) if p != best_drop],
+                superflex_proj_map=superflex_proj_map)
             best_after_drop = _re_pts
 
     # Choose the representative "after" lineup for who-starts / who's-replaced.
@@ -3624,7 +3636,13 @@ def evaluate_pickup(candidate_pid: str,
                 candidate_pid, candidate_pos, roster_pids, _score_pm,
                 positions, roster_positions,
                 droppable_pids=[drop_pid] if drop_pid else droppable_pids,
-                locked_starter_pids=locked_starter_pids)
+                locked_starter_pids=locked_starter_pids,
+                # Superflex QB leg on the score re-solve: QB values
+                # re-anchor to the week-0 projections (the map the
+                # score overlay was built over), so this verdict
+                # cannot bench a QB for the SUPERFLEX seat on the raw
+                # cross-position score comparison either.
+                superflex_proj_map=_wk0_pm)
             _replaces = _score_res.get("replaces_pid")
             if (_score_res["best_after"] is not None
                     and (_replaces is None or str(_replaces) in _scores)):

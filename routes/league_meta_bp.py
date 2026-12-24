@@ -702,6 +702,7 @@ def api_lineup_lock_hint():
                 roster_positions,
                 min_gain=0.5 if score_by_pid else 2.0, max_swaps=2,
                 injury_status=injury_status, locked_pids=_locked_pids,
+                superflex_proj_map=proj_map_wk if score_by_pid else None,
             )
             if swaps:
                 for _sw in swaps:

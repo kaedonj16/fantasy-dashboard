@@ -15743,6 +15743,7 @@ def _next_steps_lineup_actions(ctx: dict, viewer_roster_id) -> list:
                 min_gain=0.5 if _score_driven else 2.0,
                 injury_status=injury_status,
                 locked_pids=_locked_pids(eligible),
+                superflex_proj_map=proj_map if _score_driven else None,
             )
             _sub_threshold = False
             if not swaps and not _score_driven:
@@ -22696,6 +22697,27 @@ def _build_start_sit_options(platform: str, league_id: str, season: int,
     # SFLEX keys left that seat invisible here, so Advise judged the
     # QB2 against a single-QB lineup and said SIT while the Lineup Lab
     # started him in the same league.
+    # Superflex QB leg (2026-12-23): when this league starts a
+    # SUPER_FLEX / QB-WR-TE seat, a QB row's value FOR THAT SEAT is
+    # re-anchored to his projection (score deviation clamped to
+    # +/-5%; see utils.lineups.superflex_qb_cross_position_value) and
+    # carried as sf_score. Raw start-score comparison across positions
+    # benched a 15.3-projection QB for a 13.2-projection RB at
+    # SUPER_FLEX. Within-QB seating and every 1QB league keep the
+    # raw score exactly as before.
+    _sf_seats = int(lineup_requirements.get("SUPER_FLEX") or 0) + int(
+        lineup_requirements.get("QB_WR_TE") or 0)
+    if _sf_seats:
+        from utils.lineups import (
+            superflex_qb_cross_position_value as _sf_qb_value,
+        )
+        for _qb_row in positions_out.get("QB") or []:
+            _qb_row["sf_score"] = round(_sf_qb_value(
+                _qb_row.get("_score"), _qb_row.get("proj_pts")), 2)
+        for _gpos_sf, _grow_sf in guest_rows:
+            if _gpos_sf == "QB":
+                _grow_sf["sf_score"] = round(_sf_qb_value(
+                    _grow_sf.get("_score"), _grow_sf.get("proj_pts")), 2)
     from utils.lineups import seat_flex_starts as _seat_flex_starts
     flex_slots, sflex_slots = _seat_flex_starts(
         positions_out, lineup_requirements)
@@ -22757,7 +22779,14 @@ def _build_start_sit_options(platform: str, league_id: str, season: int,
     _score_by_pid, _name_by_pid, _pos_by_pid = {}, {}, {}
     for _pos in positions_out:
         for _p in positions_out[_pos]:
-            _score_by_pid[_p["player_id"]] = _p["start_score"]
+            # Totals and swap gains must use the same value that seated
+            # the player: a QB in a Superflex league carries his
+            # re-anchored sf_score (see the seating leg above), so a
+            # SUPER_FLEX swap can never quote a gain the seating math
+            # did not produce.
+            _score_by_pid[_p["player_id"]] = (
+                _p["sf_score"] if _p.get("sf_score") is not None
+                else _p["start_score"])
             _name_by_pid[_p["player_id"]] = _p["name"]
             _pos_by_pid[_p["player_id"]] = _pos
     _optimal_ids = {_p["player_id"] for _pos in positions_out for _p in positions_out[_pos] if _p.get("start")}
@@ -22874,11 +22903,30 @@ def _build_start_sit_options(platform: str, league_id: str, season: int,
                 else ())
             for _kind in _eligible_kinds:
                 _floor = _flex_floors.get(_kind)
-                if _floor is None or _gscore <= (
-                        _floor.get("start_score") or 0.0):
+                if _floor is None:
                     continue
-                if _disp_row is None or (_floor.get("start_score") or 0.0) < (
-                        _disp_row.get("start_score") or 0.0):
+                # SUPER_FLEX comparisons use the re-anchored values
+                # (sf_score) on both sides when they exist -- a QB
+                # guest included -- so a guest verdict cannot revive
+                # the raw cross-position comparison the seating leg
+                # removed. FLEX comparisons stay on start score.
+                if _kind == "SUPER_FLEX":
+                    _g_cmp = (_grow.get("sf_score")
+                              if _grow.get("sf_score") is not None
+                              else _gscore)
+                    _f_cmp = (_floor.get("sf_score")
+                              if _floor.get("sf_score") is not None
+                              else _floor.get("start_score") or 0.0)
+                else:
+                    _g_cmp, _f_cmp = _gscore, (
+                        _floor.get("start_score") or 0.0)
+                if _g_cmp <= _f_cmp:
+                    continue
+                if _disp_row is None or _f_cmp < (
+                        _disp_row.get("sf_score")
+                        if _kind == "SUPER_FLEX"
+                        and _disp_row.get("sf_score") is not None
+                        else _disp_row.get("start_score") or 0.0):
                     _disp_row = _floor
                     _disp_slot = "SUPER FLEX" if _kind == "SUPER_FLEX" else "FLEX"
             if _grow.get("on_bye"):
