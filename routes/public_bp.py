@@ -717,7 +717,9 @@ def contact_page(platform: Optional[str] = None, season: Optional[int] = None,
                 Found an error or have a suggestion? Send it to us on X at
                 <a href="https://x.com/brfantasyhq" target="_blank" rel="noopener">@brfantasyhq</a>.
                 That is where errors, corrections, and suggestions should go. Email is best for
-                privacy requests and account issues, and Discord works for product questions too.
+                privacy requests and account issues: write to us at
+                <a href="mailto:{email}">{email}</a>.
+                Discord works for product questions too.
               </p>
 
               <div style="display:flex; flex-wrap:wrap; gap:10px; margin-top:12px;">
@@ -1966,7 +1968,7 @@ def guide_page(slug: str, platform: Optional[str] = None, season: Optional[int] 
             <span class="guide-dates">{dates_line}</span>
           </div>
           <h1 class="static-hero-title">{g['title']}</h1>
-          <p class="guide-byline">By BR Fantasy &middot; {minutes} min read</p>
+          <p class="guide-byline">By <a href="{GUIDE_AUTHOR_URL}" target="_blank" rel="noopener">{GUIDE_AUTHOR_NAME}</a>, founder of BR Fantasy &middot; {minutes} min read</p>
           {toc_html}
         </div>
     """
@@ -2022,6 +2024,16 @@ def guide_page(slug: str, platform: Optional[str] = None, season: Optional[int] 
             {article_head}
             <div class="static-section">
               {body_html}
+            </div>
+            <div class="guide-author-block" style="margin-top:22px;padding-top:16px;border-top:1px solid var(--border);">
+              <p style="margin:0 0 6px;font-weight:700;">About the author</p>
+              <p style="margin:0;color:var(--text-muted);font-size:14px;line-height:1.7;">
+                <a href="{GUIDE_AUTHOR_URL}" target="_blank" rel="noopener">{GUIDE_AUTHOR_NAME}</a>
+                is the founder of BR Fantasy. He builds the site, maintains the
+                models behind its values and grades, and writes every guide here.
+                More about how the site works is on the
+                <a href="/about">About page</a>.
+              </p>
             </div>
             <footer class="guide-article-footer">
             {cta_html}

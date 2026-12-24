@@ -54,6 +54,96 @@ _LOCK_SVG_HTML = (
 )
 
 
+def build_metrics_seo_section(rows: list | None = None,
+                              season: int | None = None) -> str:
+    """Server-rendered content below the Advanced Metrics board.
+
+    The board itself is client-driven (its rows load from the
+    leaderboard API), so a crawler used to receive the page as an
+    empty table plus a glossary modal (AdSense audit, 2026-12-24).
+    This section fixes that in the served HTML: a real top-25 snapshot
+    of the board's default metric (Expected FPTS/G, the Key Metrics
+    preset's primary) built from the same get_metric_leaderboard data
+    the API serves, plus the explainer prose on what the metrics mean
+    and how to use them. Rows are the caller's real leaderboard rows;
+    when no rows are available the table is omitted entirely rather
+    than rendered empty, and the prose still serves. Placed below the
+    board by the route, never above it. No em dashes (site rule).
+    """
+    rows = [r for r in (rows or []) if isinstance(r, dict) and r.get("name")]
+    table_html = ""
+    if rows:
+        trs = ""
+        for i, r in enumerate(rows[:25], 1):
+            try:
+                val = f"{float(r.get('value')):.2f}"
+            except (TypeError, ValueError):
+                val = ""
+            games = r.get("games")
+            games_txt = "" if games is None else _esc(str(games))
+            trs += (
+                f"<tr><td>{i}</td>"
+                f"<td>{_esc(str(r.get('name')))}</td>"
+                f"<td>{_esc(str(r.get('position') or ''))}</td>"
+                f"<td>{_esc(str(r.get('team') or ''))}</td>"
+                f"<td>{games_txt}</td><td>{val}</td></tr>"
+            )
+        season_txt = f" ({int(season)})" if season else ""
+        table_html = f"""
+    <h3 style="margin:16px 0 6px;">Expected points per game leaders{season_txt}</h3>
+    <div class="am-ssr-table-wrap">
+      <table class="am-ssr-table">
+        <thead><tr><th>#</th><th>Player</th><th>Pos</th><th>Team</th><th>G</th><th>Expected FPTS/G</th></tr></thead>
+        <tbody>{trs}</tbody>
+      </table>
+    </div>
+    <p style="color:var(--text-muted);line-height:1.7;">
+      This snapshot is the board's default view in plain form. Open the board
+      above to change the metric, filter by position, or narrow the week range.
+    </p>"""
+    return f"""
+<section class="card central" id="metricsAbout" style="max-width:1180px;margin-top:14px;">
+  <div style="padding:6px 4px;">
+    <h2 style="margin:0 0 8px;">What these advanced metrics mean</h2>
+    <p style="color:var(--text-muted);line-height:1.7;">
+      Fantasy points are an outcome. The metrics on this board measure the
+      inputs that produce them, because the inputs repeat more reliably than
+      the outcomes do. Opportunity metrics count the work a player is given:
+      snap share, target share, carries, and the red zone share of his team's
+      chances near the goal line. Efficiency metrics measure what he does with
+      that work: yards per target, expected points added per play, and yards
+      after the catch against expectation. Expected points tie the two
+      together, pricing every target and carry by where it happened on the
+      field, so a player can be compared with the points his role should have
+      produced, not only the points it did produce.
+    </p>
+    <p style="color:var(--text-muted);line-height:1.7;">
+      That comparison is the most useful read on the page. A player scoring
+      well below his expected points on a large, stable role is usually
+      unlucky, not bad: the work is real and the finishing has lagged, which
+      makes him a buy in dynasty and a hold in redraft. A player scoring far
+      above expectation on a thin role is living on touchdowns and long plays,
+      and his line is the one most likely to fall back. Neither signal is a
+      verdict by itself. Sample size is the guardrail: a share built on three
+      games is a rumor, the same share over ten games is a job, which is why
+      the board carries minimum volume filters and why the decision presets
+      group metrics by the question they answer, start or sit, buy low or
+      sell high, waiver adds, and whether a breakout is real.
+    </p>
+    <p style="color:var(--text-muted);line-height:1.7;">
+      Use the board in that order: role first, efficiency second, box score
+      last. The
+      <a href="/guides/reading-advanced-metrics">reading advanced metrics guide</a>
+      walks through each metric family in plain language, and the
+      <a href="/guides/usage-over-box-score">usage over box score guide</a>
+      shows how to act when the two disagree.
+    </p>
+    {table_html}
+  </div>
+</section>
+"""
+
+
 def build_advanced_metrics_body(
         has_premium: bool,
         metrics_spec: dict,

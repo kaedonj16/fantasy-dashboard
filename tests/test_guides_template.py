@@ -130,9 +130,9 @@ def test_index_groups_guides_by_category(offline_client):
         chip_label = GUIDE_CATEGORY_CHIPS[category][0]
         assert f">{chip_label}</span>" in segment
         assert "min read" in segment
-    # Every guide appears exactly once on the page: 26 cards total, not
-    # 26 category cards plus the Latest strip repeating 3 of them.
-    assert len(GUIDE_ORDER) == 26
+    # Every guide appears exactly once on the page: 29 cards total, not
+    # 29 category cards plus the Latest strip repeating 3 of them.
+    assert len(GUIDE_ORDER) == 29
     assert html.count('class="guide-card"') == len(GUIDE_ORDER)
 
 
@@ -196,7 +196,7 @@ def test_article_header_chip_dates_byline_and_chapter_list(offline_client, slug)
     published_long = "Jun 15, 2026" if slug == "dynasty-trade-value" else "Oct 2, 2026"
     assert f"Published {published_long}" in html
     assert "Updated Oct 2, 2026" in html
-    assert "By BR Fantasy" in html
+    assert "By" in html and "hoodiekj" in html and "founder of BR Fantasy" in html
     assert f"{guide_read_minutes(guide['body'])} min read" in html
 
     # The chapter list is generated from the article's actual h2 sections:
@@ -553,12 +553,12 @@ def test_index_latest_strip_leads_with_newest_article(offline_client):
     )
     assert latest_at < first_group_at
     latest = html[latest_at:first_group_at]
-    # The newest articles (published 2026-12-10, the AdSense content
-    # wave) lead the strip: the playoff checklist is the first Latest
-    # card, and the strip holds exactly 3 cards.
+    # The newest articles (published 2026-12-24, the AdSense Dec 31
+    # wave) lead the strip: the dynasty offseason calendar is the first
+    # Latest card, and the strip holds exactly 3 cards.
     assert latest.count('class="guide-card"') == 3
     first_card = latest.index('class="guide-card"')
-    a1_card = latest.index('href="/guides/fantasy-playoff-checklist"')
+    a1_card = latest.index('href="/guides/dynasty-offseason-calendar"')
     assert first_card < a1_card < first_card + 200
 
 
