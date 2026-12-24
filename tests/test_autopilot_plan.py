@@ -255,3 +255,51 @@ def test_already_optimal_is_no_moves(harness):
     out = build(harness, make_payload())
     assert out["status"] == "no_moves"
     assert out["plan"]["swaps"] == []
+
+
+# ── No minimum-gain guardrail (Kaedon, 2026-12-23) ──────────────────
+# Autopilot executes the optimal lineup exactly: any positive
+# start-score gain is planned, however small. The Revenge-shaped case
+# is the +0.8 one: a bench RB scoring 8.8 over a starting RB at 8.0.
+
+@pytest.mark.parametrize("gain", [0.8, 0.6, 0.1])
+def test_small_positive_gain_preference_swap_is_planned(harness, gain):
+    harness["bundles"] = make_bundles({**SCORES, "rb3": 8 + gain})
+    out = build(harness, make_payload())
+    assert out["status"] == "planned"
+    plan = out["plan"]
+    assert len(plan["swaps"]) == 1
+    swap = plan["swaps"][0]
+    assert [e["player_id"] for e in swap["in"]] == [110]   # rb3 in
+    assert [e["player_id"] for e in swap["out"]] == [102]  # rb1 out
+    assert swap["delta"] == pytest.approx(gain, abs=0.05)
+    items = {(i["player_id"], i["from_slot"], i["to_slot"])
+             for i in plan["lineup_items"]}
+    assert items == {(110, 20, 2), (102, 2, 20)}
+
+
+def test_zero_gain_preference_swap_is_not_planned(harness):
+    # rb3 exactly ties the weakest starting RB: a 0.0 gain is churn,
+    # not a recommended move, and stays out of the plan.
+    harness["bundles"] = make_bundles({**SCORES, "rb3": 8})
+    out = build(harness, make_payload())
+    assert out["status"] == "no_moves"
+    assert out["plan"]["swaps"] == []
+    assert out["plan"]["lineup_items"] == []
+
+
+def test_small_gain_swap_still_blocked_for_protected_starter(harness):
+    harness["settings"]["protected_player_ids"] = [102]  # weak RB starter
+    harness["bundles"] = make_bundles({**SCORES, "rb3": 8.8})
+    out = build(harness, make_payload())
+    plan = out["plan"]
+    assert all(i["player_id"] != 102 for i in plan["lineup_items"])
+    assert plan["swaps"] == []
+
+
+def test_small_gain_swap_still_blocked_for_locked_starter(harness):
+    harness["bundles"] = make_bundles({**SCORES, "rb3": 8.8})
+    out = build(harness, make_payload(locked=(102,)))
+    plan = out["plan"]
+    assert all(i["player_id"] != 102 for i in plan["lineup_items"])
+    assert plan["swaps"] == []

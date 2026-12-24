@@ -35,6 +35,11 @@ Guardrails applied at plan time (re-checked again at execution):
 - ``problem_slots_only`` (the Auto scope setting): only swap groups that
   fill an empty slot or bench an empty/bye/injured problem starter are
   kept (guardrail 5).
+- No minimum-gain guardrail: a preference swap with any positive
+  start-score gain is planned and executable, exactly as the optimal
+  solver recommends it. Only zero or negative gain preference swaps
+  are dropped, as churn. There is no per-league gain setting; any
+  legacy stored value for one is ignored (see autopilot_store).
 - IR slots ride the same proven ROSTER/LINEUP path (a LINEUP item's
   slot ids are generic; IR is slot 21): a healthy, scored player
   sitting on IR joins the optimizer pool like a bench player and can
@@ -882,13 +887,17 @@ def build_plan(account_id, platform, league_id, season, *, transport=None,
     # instances keep their current occupants, which stays legal and does
     # not affect any surviving group.
     swaps = [s for s in swaps if s["in"] or s["out"]]
-    # Coin-flip floor (alignment sweep): a preference swap whose total
-    # start-score gain is under 0.5 is not executed, matching the floor
-    # every advice surface applies before recommending the same move.
-    # Hard-issue moves are NOT swaps and are never floored out: a group
-    # that fills an empty slot (more ins than outs) or benches a player
-    # who cannot play (excluded, zero score, bye, or no game) survives
-    # at any delta.
+    # No minimum-gain guardrail (Kaedon, 2026-12-23): Autopilot
+    # executes the optimal lineup exactly, so any preference swap
+    # with a positive start-score gain survives, however small
+    # (+0.8, +0.6, +0.1 all execute). The earlier floors (a 1.0
+    # projected-gain guardrail, then the alignment sweep's 0.5
+    # coin-flip floor) are removed. A preference swap at zero or
+    # negative gain is churn, not a recommended move: drop it.
+    # Hard-issue moves are NOT swaps and are never floored out: a
+    # group that fills an empty slot (more ins than outs) or benches
+    # a player who cannot play (excluded, zero score, bye, or no
+    # game) survives at any delta.
     def _is_preference_swap(swap):
         if len(swap["in"]) > len(swap["out"]):
             return False
@@ -901,7 +910,7 @@ def build_plan(account_id, platform, league_id, season, *, transport=None,
         return True
 
     swaps = [s for s in swaps
-             if not _is_preference_swap(s) or float(s["delta"]) >= 0.5]
+             if not _is_preference_swap(s) or float(s["delta"]) > 0]
     items = [it for swap in swaps for it in swap["items"]]
 
     if settings["problem_slots_only"]:

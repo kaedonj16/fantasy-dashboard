@@ -400,9 +400,12 @@ def test_assistant_no_swap_when_score_flips_projection(
     assert pack["decisions"] == []
 
 
-# ── Item 14a: Autopilot preference floor ────────────────────────────────
+# ── Item 14a: Autopilot has no gain floor ─────────────────────────────
+# Updated 2026-12-23: Kaedon removed the minimum-gain guardrail, so
+# the 0.5 coin-flip floor this item originally added is gone. A small
+# positive preference gain now plans, and an empty slot still fills.
 
-def test_autopilot_floor_blocks_coin_flip_but_fills_empty_slot():
+def test_autopilot_no_floor_small_gain_plans_and_fills_empty_slot():
     pytest.importorskip("pandas")
     from test_autopilot_plan import (SWID, FakeTransport, make_bundles,
                                      make_payload)
@@ -443,7 +446,8 @@ def test_autopilot_floor_blocks_coin_flip_but_fills_empty_slot():
         m.setattr(store, "record_audit", lambda *a, **k: None)
 
         # rb3 (bench) beats rb1 (starter) by only 0.3 of start score:
-        # a preference swap the 0.5 floor must block.
+        # with no gain floor, that small positive preference swap IS
+        # planned now (it executes the optimal lineup to the T).
         scores = dict(h["bundles"])
         flat = {pid: dict(b) for pid, b in scores.items()}
         flat["rb3"] = dict(flat["rb3"], proj_pts=8.3, recent_ppg=8.3,
@@ -453,13 +457,13 @@ def test_autopilot_floor_blocks_coin_flip_but_fills_empty_slot():
             42, "espn", "887776065", 2026,
             transport=FakeTransport(make_payload()))
         swaps = (out.get("plan") or {}).get("swaps") or []
-        assert all(
-            not any(e.get("canon_id") == "rb3" for e in s["in"])
+        assert any(
+            any(e.get("canon_id") == "rb3" for e in s["in"])
             for s in swaps), out
 
-        # Empty RB slot: even a sub-floor bench back fills it (a hard
-        # issue, not a preference swap). rb2 is off the roster here,
-        # and both bench backs score under the 0.5 floor.
+        # Empty RB slot: a low-scoring bench back still fills it (a
+        # hard issue, not a preference swap). rb2 is off the roster
+        # here, and both bench backs score under the old 0.5 floor.
         flat2 = {pid: dict(b) for pid, b in h["bundles"].items()}
         for pid, pts in (("rb3", 0.3), ("rb4", 0.2)):
             flat2[pid] = dict(flat2[pid], proj_pts=pts, recent_ppg=pts,

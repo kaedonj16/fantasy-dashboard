@@ -227,6 +227,23 @@ def test_mode_validation_and_phase15_settings(fake_db):
                             {"faab_cap_per_claim": -5})
 
 
+def test_legacy_min_gain_setting_is_ignored_not_enforced(fake_db):
+    # The minimum-gain guardrail was removed (2026-12-23): a stale
+    # stored value or client payload carrying any of its legacy keys
+    # must not raise, must not be stored, and must not appear in the
+    # settings a league reads back.
+    saved = store.save_settings(ACCOUNT, "espn", LEAGUE, SEASON, {
+        "mode": "auto", "min_gain": 1.0, "gain_threshold": 1.0,
+        "min_projected_gain": 1.0})
+    assert saved["mode"] == "auto"
+    for key in ("min_gain", "gain_threshold", "min_projected_gain"):
+        assert key not in saved
+    # A genuinely unknown key still raises.
+    with pytest.raises(ValueError):
+        store.save_settings(ACCOUNT, "espn", LEAGUE, SEASON,
+                            {"not_a_setting": 1})
+
+
 def test_kill_switch_defaults_off(fake_db):
     assert store.get_kill_switch(ACCOUNT) is False
     assert store.set_kill_switch(ACCOUNT, True) is True
