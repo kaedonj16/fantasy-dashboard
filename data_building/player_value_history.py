@@ -625,6 +625,16 @@ def get_player_value_history(
 # runs a ~14-query day-search loop + heavy CTE and is hit from several endpoints.
 _TOP_MOVERS_CACHE: dict = {}
 
+# Minimum absolute movement for a player to be listed as a riser or a
+# faller. Values are stored on a ~1000-point scale and displayed rounded
+# to whole numbers, so a move smaller than this is model jitter, not a
+# move: without the floor the risers list pads out to the caller's limit
+# with +0/+1 players whenever a format's week is mostly down (live
+# 2026-12-24: redraft 7d risers tailed +1, +1, +0, +0 while fallers ran
+# to -114). Lists run short instead of padding; a side with nobody over
+# the floor renders its honest empty state.
+_MIN_MOVER_DELTA = 5.0
+
 
 def get_top_movers(
         *,
@@ -729,6 +739,40 @@ def _get_top_movers_uncached(
 
     max_days = max(int(days), 1)
 
+    # The value expression for this format must be chosen BEFORE the
+    # baseline search: a candidate date only counts as a baseline if it
+    # actually carries values in THIS format's column. Snapshot dates
+    # predate redraft tracking (which began late October 2026), so an
+    # unfiltered search happily picked a September dynasty snapshot as
+    # the redraft 90d baseline; every redraft value on it is NULL, the
+    # join below dropped every player, and /top-movers?days=90&
+    # format=redraft rendered both sides empty while every other combo
+    # populated (live 2026-12-24). Counting only rows where the format's
+    # own value is present makes the search walk forward to the first
+    # date that really has this format's data, and used_days then
+    # honestly reports the shorter window.
+    if str(scoring_type or "dynasty").lower() == "redraft":
+        # Redraft columns hold the WLS solve exactly as stored:
+        # read the one column directly, never COALESCE to a
+        # dynasty column (a size the WLS never solved is a gap,
+        # not a point at the dynasty value). The query's
+        # IS NOT NULL filter then drops gap players entirely.
+        if league_size == 10:
+            value_expr = "redraft_sf_value" if league_type == "sf" else "redraft_value"
+        else:
+            value_expr = (f"redraft_sf_value_{league_size}" if league_type == "sf"
+                          else f"redraft_value_{league_size}")
+    else:
+        # Fallback chain: size-specific -> 10-team (value_sf=calibrated, sf_value=raw) -> value
+        if league_type == "sf" and league_size != 10:
+            value_expr = f"COALESCE(sf_value_{league_size}, value_sf, sf_value, value)"
+        elif league_type == "sf":
+            value_expr = "COALESCE(value_sf, sf_value, value)"
+        elif league_size != 10:
+            value_expr = f"COALESCE(value_{league_size}, value)"
+        else:
+            value_expr = "value"
+
     with get_conn() as conn:
         with conn.cursor() as cur:
             comparison_date = None
@@ -742,11 +786,12 @@ def _get_top_movers_uncached(
                 target_date = latest_date - timedelta(days=candidate_days)
 
                 cur.execute(
-                    """
+                    f"""
                     SELECT MAX(as_of_date) AS comparison_date
                     FROM player_value_history
                     WHERE source = %s
                       AND as_of_date <= %s
+                      AND {value_expr} IS NOT NULL
                     """,
                     (source, target_date),
                 )
@@ -754,12 +799,14 @@ def _get_top_movers_uncached(
                 candidate_date = row["comparison_date"] if row else None
 
                 if candidate_date and candidate_date < latest_date:
-                    # Check data coverage for this candidate date
+                    # Check data coverage for this candidate date: only
+                    # rows carrying this format's value count.
                     cur.execute(
-                        """
+                        f"""
                         SELECT COUNT(DISTINCT player_id) as player_count
                         FROM player_value_history
                         WHERE source = %s AND as_of_date = %s
+                          AND {value_expr} IS NOT NULL
                         """,
                         (source, candidate_date),
                     )
@@ -792,28 +839,6 @@ def _get_top_movers_uncached(
                     "risers": [],
                     "fallers": [],
                 }
-
-            if str(scoring_type or "dynasty").lower() == "redraft":
-                # Redraft columns hold the WLS solve exactly as stored:
-                # read the one column directly, never COALESCE to a
-                # dynasty column (a size the WLS never solved is a gap,
-                # not a point at the dynasty value). The query's
-                # IS NOT NULL filter then drops gap players entirely.
-                if league_size == 10:
-                    value_expr = "redraft_sf_value" if league_type == "sf" else "redraft_value"
-                else:
-                    value_expr = (f"redraft_sf_value_{league_size}" if league_type == "sf"
-                                  else f"redraft_value_{league_size}")
-            else:
-                # Fallback chain: size-specific -> 10-team (value_sf=calibrated, sf_value=raw) -> value
-                if league_type == "sf" and league_size != 10:
-                    value_expr = f"COALESCE(sf_value_{league_size}, value_sf, sf_value, value)"
-                elif league_type == "sf":
-                    value_expr = "COALESCE(value_sf, sf_value, value)"
-                elif league_size != 10:
-                    value_expr = f"COALESCE(value_{league_size}, value)"
-                else:
-                    value_expr = "value"
 
             cur.execute(
                 f"""
@@ -947,8 +972,13 @@ def _get_top_movers_uncached(
     movers = _drop_dead_pick_movers(movers, current_pick_cutoff_year())
 
     # Re-sort by the (possibly rescaled) delta so ordering matches the shown values.
-    risers = sorted(movers, key=lambda x: (x["delta"], x["new_value"]), reverse=True)[:limit]
-    fallers = sorted(movers, key=lambda x: (x["delta"], x["new_value"]))[:limit]
+    # The movement floor keeps non-moves off both lists: risers are only
+    # genuine risers and fallers only genuine fallers, even when that
+    # leaves a side short (or empty) for the window.
+    risers = [m for m in sorted(movers, key=lambda x: (x["delta"], x["new_value"]), reverse=True)
+              if float(m["delta"] or 0) >= _MIN_MOVER_DELTA][:limit]
+    fallers = [m for m in sorted(movers, key=lambda x: (x["delta"], x["new_value"]))
+               if float(m["delta"] or 0) <= -_MIN_MOVER_DELTA][:limit]
 
     return {
         "latest_date": latest_date.isoformat(),

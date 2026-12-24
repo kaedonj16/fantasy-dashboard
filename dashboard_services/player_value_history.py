@@ -57,6 +57,12 @@ def __dir__():
 
 logger = logging.getLogger(__name__)
 
+# Minimum absolute movement for a riser/faller listing; mirrors
+# data_building.player_value_history._MIN_MOVER_DELTA (values sit on a
+# ~1000-point scale and display as whole numbers, so sub-5 moves are
+# jitter, not movement).
+_MIN_MOVER_DELTA = 5.0
+
 # The shared pool sets a 60s statement_timeout per connection
 # (dashboard_services.db, tuned so a wedged WEB query fails fast). The
 # daily snapshot's previous-value read runs a DISTINCT ON over the full
@@ -315,6 +321,24 @@ def _get_top_movers_from_db(
     if isinstance(latest_date, str):
         latest_date = date.fromisoformat(latest_date)
 
+    # The value expression for this format must be chosen BEFORE the
+    # baseline search: a candidate date only counts as a baseline if it
+    # carries values in THIS format's column. Snapshot dates predate
+    # redraft tracking (began late October 2026), so an unfiltered
+    # search picked a pre-redraft dynasty snapshot as the redraft 90d
+    # baseline; every redraft value on it is NULL and the join below
+    # dropped every player (mirrors the canonical fix in
+    # data_building.player_value_history).
+    if str(scoring_type or "dynasty").lower() == "redraft":
+        # Redraft columns hold the WLS solve exactly as stored:
+        # read directly, never COALESCE to the dynasty value (a
+        # size the WLS never solved is a gap, not a dynasty point).
+        vcol_expr = _redraft_value_col(league_type, league_size)
+    else:
+        vcol = _value_col(league_type, league_size)
+        # Fall back to base 'value' column for rows that predate multi-size storage
+        vcol_expr = f"COALESCE({vcol}, value)"
+
     with get_conn() as conn:
         with conn.cursor() as cur:
             comparison_date = None
@@ -324,11 +348,12 @@ def _get_top_movers_from_db(
                 target_date = latest_date - timedelta(days=candidate_days)
 
                 cur.execute(
-                    """
+                    f"""
                     SELECT MAX(as_of_date) AS comparison_date
                     FROM player_value_history
                     WHERE source = %s
                       AND as_of_date <= %s
+                      AND {vcol_expr} IS NOT NULL
                     """,
                     (source, target_date),
                 )
@@ -349,16 +374,6 @@ def _get_top_movers_from_db(
                     "risers": [],
                     "fallers": [],
                 }
-
-            if str(scoring_type or "dynasty").lower() == "redraft":
-                # Redraft columns hold the WLS solve exactly as stored:
-                # read directly, never COALESCE to the dynasty value (a
-                # size the WLS never solved is a gap, not a dynasty point).
-                vcol_expr = _redraft_value_col(league_type, league_size)
-            else:
-                vcol = _value_col(league_type, league_size)
-                # Fall back to base 'value' column for rows that predate multi-size storage
-                vcol_expr = f"COALESCE({vcol}, value)"
 
             cur.execute(
                 f"""
@@ -456,8 +471,14 @@ def _get_top_movers_from_db(
             row_dict["name"] = fallback if fallback else f"Player {player_id}"
         movers.append(row_dict)
     
-    risers = movers[:limit]
-    fallers = sorted(movers, key=lambda x: (x["delta"], x["new_value"]))[:limit]
+    # Movement floor (mirrors data_building.player_value_history):
+    # a riser must actually have risen and a faller actually fallen,
+    # so a mostly-down window never pads the risers list with +0/+1
+    # players. Lists run short instead of padding.
+    risers = [m for m in movers
+              if float(m["delta"] or 0) >= _MIN_MOVER_DELTA][:limit]
+    fallers = [m for m in sorted(movers, key=lambda x: (x["delta"], x["new_value"]))
+               if float(m["delta"] or 0) <= -_MIN_MOVER_DELTA][:limit]
 
     return {
         "latest_date": latest_date.isoformat(),
