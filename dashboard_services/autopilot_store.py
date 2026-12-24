@@ -183,6 +183,15 @@ def init_autopilot_tables() -> None:
                 "ADD COLUMN IF NOT EXISTS coverage_gaps "
                 "JSONB NOT NULL DEFAULT '[]'::jsonb"
             )
+            # Waiver upgrades (a healthy starter outscored by a free
+            # agent past the waiver bar) ride the plan row the same
+            # way; the column postdates the original table, so add
+            # it idempotently (migration 091).
+            conn.execute(
+                "ALTER TABLE autopilot_plans "
+                "ADD COLUMN IF NOT EXISTS waiver_upgrades "
+                "JSONB NOT NULL DEFAULT '[]'::jsonb"
+            )
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS autopilot_audit (
@@ -370,6 +379,16 @@ def save_settings(account_id, platform, league_id, season, updates: Dict[str, An
                 raise ValueError(f"Invalid {cap_key}: {cap} (must be >= 0)")
             updates[cap_key] = cap
     current = get_settings(account_id, platform, league_id, season)
+    # Auto means full autonomy (Kaedon, 2026-12-24): a league being
+    # switched INTO Auto gets waivers on by default, so Auto never
+    # silently does nothing on the waiver wire. This only fires on
+    # the transition into Auto and only when the save does not carry
+    # its own waivers_enabled value: an explicit user-off in the same
+    # save (or any later save) stands, and the cascade flags it on
+    # the run instead of overriding it.
+    if updates.get("mode") == "auto" and current.get("mode") != "auto" \
+            and "waivers_enabled" not in updates:
+        updates["waivers_enabled"] = True
     current.update(updates)
     init_autopilot_tables()
     with _conn() as conn:
@@ -448,7 +467,8 @@ def _plan_from_row(row) -> Optional[Dict[str, Any]]:
     if row is None:
         return None
     out = dict(row)
-    for key in ("snapshot", "swaps", "lineup_items", "issues", "coverage_gaps"):
+    for key in ("snapshot", "swaps", "lineup_items", "issues",
+                "coverage_gaps", "waiver_upgrades"):
         value = out.get(key)
         if isinstance(value, str):
             try:
@@ -475,9 +495,11 @@ def save_plan(account_id, platform, league_id, season, plan: Dict[str, Any]) -> 
             """INSERT INTO autopilot_plans
                    (account_id, platform, league_id, season, team_id,
                     scoring_period, mode, status, snapshot, snapshot_hash,
-                    swaps, lineup_items, issues, coverage_gaps)
+                    swaps, lineup_items, issues, coverage_gaps,
+                    waiver_upgrades)
                VALUES (%s, %s, %s, %s, %s, %s, %s, 'open', %s::jsonb, %s,
-                       %s::jsonb, %s::jsonb, %s::jsonb, %s::jsonb)
+                       %s::jsonb, %s::jsonb, %s::jsonb, %s::jsonb,
+                       %s::jsonb)
                RETURNING *""",
             (
                 int(account_id), str(platform), str(league_id), int(season),
@@ -487,6 +509,7 @@ def save_plan(account_id, platform, league_id, season, plan: Dict[str, Any]) -> 
                 json.dumps(plan.get("lineup_items") or []),
                 json.dumps(plan.get("issues") or []),
                 json.dumps(plan.get("coverage_gaps") or []),
+                json.dumps(plan.get("waiver_upgrades") or []),
             ),
         ).fetchone()
         conn.commit()

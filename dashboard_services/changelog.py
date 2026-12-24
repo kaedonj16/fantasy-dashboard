@@ -67,6 +67,13 @@ and the tier decides how loudly it ships.
 CHANGELOG = [
     {
         "date": "2026-12-24",
+        "tag": "update",
+        "title": "Autopilot now works the waiver wire",
+        "text": "Autopilot in Auto mode now does waivers too, on every run: it fills spots left open by injuries, and when a free agent clearly outscores your starter at a spot, kickers and defenses included, it makes the swap for you.",
+        "link": "/portfolio"
+    },
+    {
+        "date": "2026-12-24",
         "tag": "feature",
         "text": "Three new guides are live: the dynasty offseason calendar, selling aging veterans before the cliff, and how rookie pick values move through the offseason. The prospect rankings, advanced metrics, and ROS rankings pages also gained fuller explanations of how their numbers work.",
         "link": "/guides"

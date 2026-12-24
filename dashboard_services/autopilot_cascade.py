@@ -1,9 +1,14 @@
 """Autopilot waiver cascade (Phase 1.5): coverage gaps become claims.
 
 The plan builder (PR #3377) names the starting slots no rostered
-player can fill (bye / no game / empty) and ranks up to five pickup
-targets per gap. This module works that list on Kaedon's cadence
-(2026-12-02):
+player can fill (bye / no game / empty / cannot-play) and ranks up
+to five pickup targets per gap. It also names waiver upgrades
+(2026-12-24): a healthy starter, K and DEF included, whom a free
+agent outscores by the x1.05 waiver bar. Both seed cascades here,
+in the same shape. This module works that list on Kaedon's cadence
+(2026-12-02), plus the same-pass step the lineup runs and Run now
+invoke (run_league_cascade has no evening gate of its own; only the
+standalone evening pass is evening-gated):
 
 - Seeding happens on every evening pass: a fresh plan's coverage
   gaps become cascades the evening they are first seen. Tuesday is
@@ -32,9 +37,13 @@ else in Autopilot.
 Guardrails enforced here, at placement time, against fresh reads:
 
 - No trades, ever (there is no trade shape in espn_writes).
-- Protected players are never dropped; neither is the gap's own
-  starter (the cascade fills a roster spot, it does not churn the
-  starter) nor a player the source plan is about to start.
+- Protected players are never dropped; neither is a coverage
+  gap's own starter (the cascade fills a roster spot, it does not
+  churn the starter) nor a player the source plan is about to start.
+  A waiver UPGRADE cascade is the one exception by design: its whole
+  job is displacing the starter, so when the starter is a legal drop
+  (not protected, not locked, not plan-promoted) he is the drop and
+  the bar is checked against his score.
 - The x1.05 waiver bar: when a pickup needs a drop, the target's
   blended start score must clear 1.05 x the drop candidate's score.
   A target who cannot clear it is skipped for the next target, the
@@ -365,8 +374,9 @@ def _refresh_plan_after_fill(account_id, platform, league_id, season,
                     pass
             return str(gap.get("slot") or "") == slot_name
 
-        if not any(_is_filled_gap(gap)
-                   for gap in open_plan.get("coverage_gaps") or []):
+        plan_items = list(open_plan.get("coverage_gaps") or []) \
+            + list(open_plan.get("waiver_upgrades") or [])
+        if not any(_is_filled_gap(gap) for gap in plan_items):
             return
         from dashboard_services import autopilot_plan
 
@@ -384,12 +394,20 @@ def _fill(account_id, platform, league_id, season, cascade, target, *,
           transport=None):
     store.update_cascade(cascade["id"], status="filled")
     cascade["status"] = "filled"
+    if cascade.get("gap_reason") == "upgrade":
+        fill_detail = (
+            f"{target.get('name')} upgrades the "
+            f"{cascade.get('gap_slot')} slot ({how}); verified by "
+            "re-reading the roster.")
+    else:
+        fill_detail = (
+            f"{target.get('name')} fills the "
+            f"{cascade.get('gap_slot')} gap ({how}); verified by "
+            "re-reading the roster.")
     _audit(account_id, platform, league_id, season, "executed", cascade,
            player_id=target.get("player_id"),
            player_name=target.get("name"),
-           detail=f"{target.get('name')} fills the "
-                  f"{cascade.get('gap_slot')} gap ({how}); verified by "
-                  "re-reading the roster.",
+           detail=fill_detail,
            verification="verified")
     if how in ("added", "won"):
         autopilot_notify.notify_cascade_event(
@@ -411,7 +429,8 @@ def _fill(account_id, platform, league_id, season, cascade, target, *,
 
 def seed_cascades_from_plan(account_id, platform, league_id, season,
                             plan: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Create one cascade per coverage gap with targets on ``plan``.
+    """Create one cascade per coverage gap with targets on ``plan``,
+    and one per waiver upgrade on it.
 
     The store's unique constraint dedups: re-seeding the same week
     never creates a second cascade for a gap. Gaps without targets
@@ -421,7 +440,9 @@ def seed_cascades_from_plan(account_id, platform, league_id, season,
     created: List[Dict[str, Any]] = []
     if not plan:
         return created
-    for gap in plan.get("coverage_gaps") or []:
+    gap_items = list(plan.get("coverage_gaps") or []) \
+        + list(plan.get("waiver_upgrades") or [])
+    for gap in gap_items:
         targets = gap.get("targets") or []
         if not targets:
             continue
@@ -439,12 +460,21 @@ def seed_cascades_from_plan(account_id, platform, league_id, season,
         if row is None:
             continue
         created.append(row)
+        if gap.get("reason") == "upgrade":
+            detail = (
+                f"Waiver upgrade cascade for the {gap.get('slot')} "
+                f"slot: {len(targets)} ranked targets over "
+                f"{gap.get('starter_name')}, top target "
+                f"{targets[0].get('name')}.")
+        else:
+            detail = (
+                f"Waiver cascade for the {gap.get('slot')} gap: "
+                f"{len(targets)} ranked targets, top target "
+                f"{targets[0].get('name')}.")
         _audit(account_id, platform, league_id, season, "planned", row,
                player_id=targets[0].get("player_id"),
                player_name=targets[0].get("name"),
-               detail=f"Waiver cascade for the {gap.get('slot')} gap: "
-                      f"{len(targets)} ranked targets, top target "
-                      f"{targets[0].get('name')}.")
+               detail=detail)
     return created
 
 
@@ -572,6 +602,28 @@ def place_current_target(account_id, platform, league_id, season,
                 score = (scores.get(pid) or {}).get("score")
                 candidates.append((pid, 0.0 if score is None else score,
                                      entry))
+            if cascade.get("gap_reason") == "upgrade" \
+                    and starter_id is not None:
+                # An upgrade displaces its starter: when the starter
+                # is a legal drop (not protected, not locked, not a
+                # player the plan is about to start), he is the drop
+                # and the x1.05 bar is checked against HIS score, the
+                # player the target actually replaces. The bench
+                # candidates above remain the fallback when the
+                # starter cannot legally be dropped.
+                starter_entry = next(
+                    (e for e in entries
+                     if int(e["player_id"]) == int(starter_id)), None)
+                if starter_entry is not None \
+                        and int(starter_id) not in protected \
+                        and int(starter_id) not in promoted \
+                        and not starter_entry.get("locked"):
+                    s_score = (scores.get(int(starter_id)) or {}).get(
+                        "score")
+                    candidates = [(
+                        int(starter_id),
+                        0.0 if s_score is None else s_score,
+                        starter_entry)]
             if not candidates:
                 return _stop(
                     account_id, platform, league_id, season, cascade,
@@ -1045,6 +1097,26 @@ def run_league_cascade(account_id, platform, league_id, season, *,
         return step
     if refusal:
         step["outcome"] = f"gated_{refusal}"
+        if refusal == "waivers_off" \
+                and str((settings or {}).get("mode") or "") == "auto":
+            # Auto promises full autonomy: waivers off must never be
+            # a silent no-op. Surface it as a needs-attention audit
+            # line on this run (the explicit user-off stands; it is
+            # flagged, never overridden).
+            step["waivers_off"] = True
+            step["needs_attention"] = True
+            try:
+                store.record_audit(
+                    account_id, platform, league_id, season, "skipped",
+                    detail="Needs attention: waivers are off for this "
+                           "Auto league, so Autopilot cannot place "
+                           "waiver claims or free-agent pickups. Turn "
+                           "on Waivers in the Autopilot guardrails to "
+                           "include them.")
+            except Exception:
+                logger.debug(
+                    "autopilot cascade: waivers-off audit failed for "
+                    "league %s", league_id, exc_info=True)
         return step
     if plan is None:
         try:
@@ -1060,7 +1132,7 @@ def run_league_cascade(account_id, platform, league_id, season, *,
                 "league %s", league_id, exc_info=True)
             step["errors"] += 1
             plan = {}
-    if plan and plan.get("coverage_gaps"):
+    if plan and (plan.get("coverage_gaps") or plan.get("waiver_upgrades")):
         period = int(plan.get("scoring_period") or 0)
         if period and _week_stale(season, period, now_utc):
             step["details"].append(

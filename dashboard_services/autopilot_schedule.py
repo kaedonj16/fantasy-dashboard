@@ -542,6 +542,12 @@ def run_league_pass(
                 }
                 if any(counts.values()):
                     outcome["cascade"] = counts
+                if step.get("waivers_off"):
+                    # An Auto league with waivers off: the cascade
+                    # step recorded the needs-attention audit line;
+                    # carry the flag on the run outcome so the run is
+                    # never reported as a silent clean pass.
+                    outcome["waivers_off"] = True
             except Exception:
                 logger.warning(
                     "autopilot schedule: cascade step failed for "

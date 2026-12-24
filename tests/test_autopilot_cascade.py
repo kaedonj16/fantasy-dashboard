@@ -1077,9 +1077,13 @@ def test_end_to_end_fill_rebuilds_plan_without_the_gap(
     assert plan["coverage_gaps"][0]["targets"][0]["player_id"] == 201
     created = cascade_mod.seed_cascades_from_plan(
         ACCOUNT, "espn", LEAGUE, SEASON, plan)
-    assert len(created) == 1
+    # The TE gap seeds, and so does a FLEX waiver upgrade (the FA
+    # WR outscores the FLEX starter past the bar): upgrades seed
+    # alongside gaps since 2026-12-24. This test works the TE one.
+    te_created = [c for c in created if c["gap_slot"] == "TE"]
+    assert len(te_created) == 1
     out = cascade_mod.place_current_target(
-        ACCOUNT, "espn", LEAGUE, SEASON, created[0]["id"],
+        ACCOUNT, "espn", LEAGUE, SEASON, te_created[0]["id"],
         transport=transport, now=TUE_EVENING)
     assert out["outcome"] == "filled"
     roster_ids = {e["playerId"] for e in transport.payload["teams"][0]

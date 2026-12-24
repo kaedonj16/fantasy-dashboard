@@ -80,7 +80,8 @@ class FakeConn:
             return FakeCursor()
         if "INSERT INTO autopilot_plans" in sql_n:
             (account_id, platform, league_id, season, team_id, period, mode,
-             snapshot, snap_hash, swaps, items, issues, gaps) = params
+             snapshot, snap_hash, swaps, items, issues, gaps,
+             upgrades) = params
             pid = self._next_plan_id
             self._next_plan_id += 1
             row = {
@@ -91,6 +92,7 @@ class FakeConn:
                 "swaps": json.loads(swaps), "lineup_items": json.loads(items),
                 "issues": json.loads(issues),
                 "coverage_gaps": json.loads(gaps),
+                "waiver_upgrades": json.loads(upgrades),
             }
             self.plans[pid] = row
             return FakeCursor(one=dict(row))
@@ -242,6 +244,50 @@ def test_legacy_min_gain_setting_is_ignored_not_enforced(fake_db):
     with pytest.raises(ValueError):
         store.save_settings(ACCOUNT, "espn", LEAGUE, SEASON,
                             {"not_a_setting": 1})
+
+
+def test_switching_into_auto_defaults_waivers_on(fake_db):
+    # Kaedon, 2026-12-24: Auto means full autonomy, so the
+    # transition into Auto turns waivers on by default.
+    saved = store.save_settings(ACCOUNT, "espn", LEAGUE, SEASON,
+                                {"mode": "auto"})
+    assert saved["mode"] == "auto"
+    assert saved["waivers_enabled"] is True
+
+
+def test_explicit_waivers_off_in_auto_save_stands(fake_db):
+    # An explicit off in the same save is the user's word: it is
+    # never overridden by the Auto default, only flagged on runs.
+    saved = store.save_settings(
+        ACCOUNT, "espn", LEAGUE, SEASON,
+        {"mode": "auto", "waivers_enabled": False})
+    assert saved["waivers_enabled"] is False
+    # And a later non-mode save does not flip it back on either.
+    saved = store.save_settings(ACCOUNT, "espn", LEAGUE, SEASON,
+                                {"paused": True})
+    assert saved["waivers_enabled"] is False
+
+
+def test_approve_save_does_not_default_waivers_on(fake_db):
+    saved = store.save_settings(ACCOUNT, "espn", LEAGUE, SEASON,
+                                {"mode": "approve"})
+    assert saved["waivers_enabled"] is False
+
+
+def test_plan_round_trips_waiver_upgrades(fake_db):
+    upgrades = [{
+        "kind": "waiver_upgrade", "slot": "K", "slot_id": 17,
+        "reason": "upgrade", "starter_id": 108,
+        "starter_name": "Player k1", "starter_score": 8.0,
+        "targets": [{"player_id": 208, "score": 12.0}],
+    }]
+    saved = store.save_plan(ACCOUNT, "espn", LEAGUE, SEASON, {
+        "team_id": 2, "scoring_period": 13, "mode": "auto",
+        "snapshot": {1: 2}, "swaps": [], "lineup_items": [],
+        "issues": [], "waiver_upgrades": upgrades,
+    })
+    assert saved["waiver_upgrades"] == upgrades
+    assert store.get_plan(saved["id"])["waiver_upgrades"] == upgrades
 
 
 def test_kill_switch_defaults_off(fake_db):
