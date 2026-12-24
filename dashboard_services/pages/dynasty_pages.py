@@ -104,6 +104,13 @@ def build_dynasty_value_chart_body(value_table: list[dict], as_of_date: str | No
         if (r.get("position") or "").upper() not in ("PICK", "K", "DEF")
         and float(r.get("value") or 0) > 0
     ]
+    # Deliberate default: this chart's canonical sort is 1QB (its tier
+    # bands are 1QB bands). The rankings hub defaults to Superflex and
+    # has a user format toggle; this chart has no toggle, so silently
+    # re-sorting it to SF would re-rank a flagship surface and re-band
+    # every tier. Instead both surfaces label their basis (subtitle:
+    # "Ranked by 1QB value" here, "Ranked in Superflex order" there)
+    # and the hub prints its sorting column first.
     rows.sort(key=lambda r: float(r.get("value") or 0), reverse=True)
 
     positions = ["All", "QB", "RB", "WR", "TE"]
@@ -178,7 +185,7 @@ def build_dynasty_value_chart_body(value_table: list[dict], as_of_date: str | No
 <div class="dvt-page">
   <div class="dvt-hero">
     <h1 class="dvt-title">Dynasty Fantasy Football Trade Value Chart</h1>
-    <p class="dvt-subtitle">Updated {html.escape(date_str)}</p>
+    <p class="dvt-subtitle">Updated {html.escape(date_str)} · Ranked by 1QB value</p>
     <div class="dvt-stat-pills">
       <span class="dvt-stat-pill"><strong>{player_count}</strong> players</span>
       <span class="dvt-stat-pill">1QB &amp; Superflex</span>
@@ -677,6 +684,27 @@ def build_risers_fallers_body(movers: dict, as_of_date: str | None = None,
         if comp_date and latest_date else html.escape(date_str)
     )
 
+    # Honest window label: when the format's history does not reach back
+    # the full requested window (redraft tracking began late October
+    # 2026, so a 90d redraft board compares against the oldest redraft
+    # snapshot there is), say so on the board instead of letting the 90d
+    # toggle claim a window the data does not cover.
+    _window_note = ""
+    if comp_date and latest_date:
+        try:
+            _span_days = (
+                datetime.fromisoformat(str(latest_date)).date()
+                - datetime.fromisoformat(str(comp_date)).date()
+            ).days
+        except Exception:
+            _span_days = None
+        if _span_days is not None and 0 <= _span_days < days:
+            _window_note = (
+                f'<p class="rf-updated">{range_note}. {_fmt_word} value '
+                f'history only reaches back {_span_days} days, so this '
+                f'board uses the oldest snapshot available.</p>'
+            )
+
     _win_word = {7: "this week", 30: "over the last 30 days", 90: "over the last 90 days"}.get(days, "this week")
 
     def _tf_opt(d: int, lbl: str) -> str:
@@ -743,6 +771,7 @@ def build_risers_fallers_body(movers: dict, as_of_date: str | None = None,
   <div class="rf-hero">
     <h1 class="rf-title">{_fmt_word} Fantasy Football Top Movers</h1>
     <p class="rf-updated"><span class="rf-updated-dot"></span>Updated {html.escape(date_str)} · refreshed daily</p>
+    {_window_note}
     {toggle_html}
     {fmt_toggle_html}
   </div>
@@ -1188,6 +1217,20 @@ def build_rankings_hub_body(
             else f'<span class="rnk-pos-badge" style="background:{_pc(pos)};">{html.escape(pos)}</span>'
         )
 
+        # The value column the board is sorted by comes FIRST: with the
+        # Superflex default the old fixed 1QB-then-SF order printed the
+        # non-sorting column first, so the #1 row showed a lower first
+        # value than #2 and the table read as mis-sorted.
+        _cell_1qb = (
+            f'<td class="rnk-val{" rnk-val-primary" if fmt=="1qb" else ""}" '
+            f'style="color:{_val_color(val)};">{val:.0f}</td>'
+        )
+        _cell_sf = (
+            f'<td class="rnk-val{" rnk-val-primary" if fmt=="sf" else ""}" '
+            f'style="color:{_val_color(sf_val)};">{sf_val:.0f}</td>'
+        )
+        _val_cells = (_cell_sf + _cell_1qb) if fmt == "sf" else (_cell_1qb + _cell_sf)
+
         table_rows += (
             f'<tr>'
             f'<td class="rnk-rank">{rank}</td>'
@@ -1197,8 +1240,7 @@ def build_rankings_hub_body(
             f'<a class="rnk-player-link" href="/player/{slug}/trade-value">{html.escape(name)}</a>'
             f'<span class="rnk-team">{html.escape(team)}</span>'
             f'</td>'
-            f'<td class="rnk-val{" rnk-val-primary" if fmt=="1qb" else ""}" style="color:{_val_color(val)};">{val:.0f}</td>'
-            f'<td class="rnk-val{" rnk-val-primary" if fmt=="sf" else ""}" style="color:{_val_color(sf_val)};">{sf_val:.0f}</td>'
+            f'{_val_cells}'
             f'<td class="rnk-age">{age or "-"}</td>'
             f'<td data-sort-value="{int(change) if change else 0}">{_rank_arrow(change)}</td>'
             f'</tr>'
@@ -1242,8 +1284,8 @@ def build_rankings_hub_body(
         <tr>
           <th class="rnk-rank">#</th>
           <th class="rnk-player">Player</th>
-          <th class="rnk-val">1QB</th>
-          <th class="rnk-val">SF</th>
+          <th class="rnk-val">{"SF" if fmt == "sf" else "1QB"}</th>
+          <th class="rnk-val">{"1QB" if fmt == "sf" else "SF"}</th>
           <th class="rnk-age">Age</th>
           <th>7d</th>
         </tr>
