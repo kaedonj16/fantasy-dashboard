@@ -2082,6 +2082,14 @@ def build_trade_suggestions_context(
                     or mv.get("trade_value")),
                 "age": mv.get("age"),
                 "team": str(_meta.get("team") or mv.get("team") or ""),
+                # Injury designation rides along so the shared
+                # startable definition can rule an OUT/IR player out
+                # of the partner's starter minimum (the Maye leg in
+                # trade_partner_checks.player_startable).
+                "injury_status": _meta.get("injury_status")
+                or mv.get("injury_status") or "",
+                "injury_severity": _meta.get("injury_severity") or "",
+                "injury_type": _meta.get("injury_type") or "",
             })
         return out
 

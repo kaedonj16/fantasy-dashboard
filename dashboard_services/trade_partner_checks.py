@@ -167,6 +167,20 @@ def player_startable(info: dict, role_states: Optional[dict] = None,
         return False
     pos = _pos(info)
     pid = _pid(info)
+    # Ruled-out leg (Dec 24, league 92916): a player the feed has ruled
+    # OUT or placed on IR is never startable, whatever his value or a
+    # stale projection says. Without this leg, Goodfellas' keeper QB
+    # Drake Maye (OUT, lower leg) satisfied their Superflex QB2 minimum
+    # on value alone in every layer-absent read, so packages sending no
+    # QB back for Caleb Williams passed viability. Applies at every
+    # position and in every layer combination: an OUT player cannot
+    # start, full stop.
+    _inj = str(info.get("injury_status") or info.get("status") or "").strip().upper()
+    _sev = str(info.get("injury_severity") or "").strip().upper()
+    _itype = str(info.get("injury_type") or "").strip().upper()
+    if _inj in ("OUT", "IR", "INJURED_RESERVE", "INJURED RESERVE", "PUP") \
+            or _sev == "OUT" or "INJURED RESERVE" in _itype:
+        return False
     bars = value_bars or DEFAULT_VALUE_BARS
     bar = _starter_bar(pos, ctx)
     proj = None

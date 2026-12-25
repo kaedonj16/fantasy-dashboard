@@ -3605,7 +3605,19 @@ def render_matchup_slide(
         # projection snapshots, not real performance. Show it once players
         # are actually on the field.
         if not any_started:
-            return f"<span class='num m-proj-only'>{live_proj_total:.1f}</span>", False
+            # Provider scoreboard projection is authoritative when the
+            # provider publishes one (Fleaflicker does): the site-summed
+            # per-player total can diverge from it (Dec 24, league 92916:
+            # feed projected 132.20/124.46 at 0-0 while the header showed
+            # phantom 122-123 site sums). Fall back to the summed total
+            # only when the provider gave no projection (e.g. Sleeper).
+            _pregame = t.get("proj_total")
+            _headline = (
+                float(_pregame)
+                if isinstance(_pregame, (int, float)) and _pregame > 0
+                else live_proj_total
+            )
+            return f"<span class='num m-proj-only'>{_headline:.1f}</span>", False
         # Provider scoreboard totals remain authoritative.  A partially mapped
         # Yahoo lineup may enrich rows but must never zero the matchup header.
         actual_total = t.get("pts_total")
