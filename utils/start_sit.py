@@ -583,7 +583,7 @@ def form_usage_inputs(played_points, played_usage=None, *,
 
 
 def lead_filtered_last4_ppg(played_points, played_weeks, lead_played_weeks,
-                            window: int = 4) -> float:
+                            window: int = 4, exclude_weeks=None) -> float:
     """Last-``window`` played PPG counting only games the room's lead
     also played.
 
@@ -593,21 +593,41 @@ def lead_filtered_last4_ppg(played_points, played_weeks, lead_played_weeks,
     his position on his team played. Shared games keep their chronology
     and the window takes the most recent ``window`` of them.
 
+    ``exclude_weeks`` is the ramp-up exemption's window rule applied to
+    the shared games (Kaedon, 2026-12-24 follow-up): the player's own
+    first games back from a real layoff (the derivation's
+    ``FORM_RAMP_MIN_ABSENCE``+ set) drop out of the shared window,
+    which extends back over earlier shared games to stay full-size --
+    the same exclusion the raw form windows take through
+    :func:`form_usage_inputs`' window lists, so a player scored on his
+    lead-filtered inputs is cleansed identically to one scored raw.
+    The no-shared-games fallback below stands unexcluded: with no
+    shared game there is no shared window to cleanse, and the raw
+    last-``window`` the fallback reads is itself ramp-cleansed where
+    the rating consumes it.
+
     Fallbacks (the filter never zeroes a player out over bookkeeping):
     at least one shared game -> average what remains, even a single
-    game; zero shared games (the two were never on the field together
-    in the sample -- a mid-season arrival, or the lead missed exactly
-    the weeks the player produced) -> the unfiltered last-``window``
-    average. No played games at all -> 0.0.
+    game; an exclusion that would empty the shared list is not
+    applied; zero shared games (the two were never on the field
+    together in the sample -- a mid-season arrival, or the lead
+    missed exactly the weeks the player produced) -> the unfiltered
+    last-``window`` average. No played games at all -> 0.0.
     """
     pts = [float(p) for p in (played_points or [])]
     if not pts:
         return 0.0
     lead_weeks = set(lead_played_weeks or ())
-    shared = [p for p, w in zip(pts, list(played_weeks or []))
-              if w in lead_weeks]
+    weeks = list(played_weeks or [])
+    shared = [p for p, w in zip(pts, weeks) if w in lead_weeks]
     if not shared:
         shared = pts
+    elif exclude_weeks:
+        excluded = set(exclude_weeks)
+        kept = [p for p, w in zip(pts, weeks)
+                if w in lead_weeks and w not in excluded]
+        if kept:
+            shared = kept
     tail = shared[-window:] if window and window > 0 else shared
     return sum(tail) / len(tail)
 
