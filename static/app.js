@@ -41965,12 +41965,14 @@ function _rzGamePrimaryActor(contribs) {
     for (var i = 0; i < contribs.length; i++) { if (fn(contribs[i].statLine || {})) return contribs[i]; }
     return null;
   };
-  return pick(function (L) { return L.rec_td > 0; })
+  // Interception first, mirroring _selectPrimaryActor: the QB who threw
+  // the pick headlines it, ahead of the intended receiver's bare target.
+  return pick(function (L) { return L.int > 0; })
+    || pick(function (L) { return L.rec_td > 0; })
     || pick(function (L) { return L.rec > 0; })
     || pick(function (L) { return L.targets > 0 && !L.rec; })
     || pick(function (L) { return L.rush_td > 0; })
     || pick(function (L) { return L.carries > 0; })
-    || pick(function (L) { return L.int > 0; })
     || pick(function (L) { return L.pass_td > 0; })
     || pick(function (L) { return L.pass_yds > 0; })
     || pick(function (L) { return L.def_td > 0; })

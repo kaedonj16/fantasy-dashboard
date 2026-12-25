@@ -1821,6 +1821,11 @@
     // yards he gained on the way (same treatment as a QB's interception).
     var fumLost = contributions.find(function(c) { return c.line.fum_lost > 0; });
     if (fumLost) return fumLost;
+    // An interception is the play too: the QB who threw the pick headlines
+    // it (and takes the negative points), ahead of the intended receiver's
+    // bare target, which scores nothing.
+    var passInt = contributions.find(function(c) { return c.line.int > 0; });
+    if (passInt) return passInt;
     // Hierarchy: receiver > rusher > QB > kicker > DEF
     var recTD = contributions.find(function(c) { return c.line.rec_td > 0; });
     if (recTD) return recTD;
@@ -1832,8 +1837,6 @@
     if (rushTD) return rushTD;
     var rush = contributions.find(function(c) { return c.line.carries > 0; });
     if (rush) return rush;
-    var passInt = contributions.find(function(c) { return c.line.int > 0; });
-    if (passInt) return passInt;
     var passTD = contributions.find(function(c) { return c.line.pass_td > 0; });
     if (passTD) return passTD;
     var pass = contributions.find(function(c) { return c.line.pass_yds > 0; });

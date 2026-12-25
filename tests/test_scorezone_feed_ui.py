@@ -10,6 +10,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SCOREZONE_JS = (ROOT / "static" / "scorezone.js").read_text(encoding="utf-8")
+APP_JS = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
 DASHBOARD_CSS = (ROOT / "static" / "dashboard.css").read_text(encoding="utf-8")
 
 
@@ -200,6 +201,71 @@ console.log(JSON.stringify({{
 """
     out = json.loads(subprocess.check_output(["node", "-e", script], text=True))
     assert out == {"pid": "wr", "eventMine": False, "eventOpp": True}
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not available")
+def test_primary_actor_on_interception_is_the_qb_not_the_target():
+    """Regression (2026-12-25, GB @ CHI): a "J.Love pass ... intended for
+    S.Williams INTERCEPTED" play produces two rows -- the QB with int:1
+    (-2 at the default pass_int) and the intended receiver with a bare
+    target (0). The target branch used to outrank the int branch in
+    _selectPrimaryActor, so the Moments rail headlined the receiver at 0
+    instead of the QB at -2. The QB who threw the pick headlines it, the
+    same turnover treatment a lost fumble already got."""
+    helper = SCOREZONE_JS[
+        SCOREZONE_JS.index("function _selectPrimaryActor")
+        : SCOREZONE_JS.index("function _isPlayNullified")
+    ]
+    script = f"""
+{helper}
+function headline(contribs) {{
+  var p = _selectPrimaryActor(contribs);
+  // Default league scoring: pass_int = -2 (utils/league.py).
+  return {{pid: p.pid, pts: (p.line.int || 0) * -2}};
+}}
+var qbInt = {{pid:'love', line:{{int:1, pass_att:1}}}};
+var wrTargetOnly = {{pid:'williams', line:{{targets:1}}}};
+var wrIncomplete = {{pid:'wr', line:{{targets:1}}}};
+var qbIncomplete = {{pid:'qb', line:{{pass_att:1}}}};
+var wrCatch = {{pid:'wr', line:{{rec:1, rec_yds:15, targets:1}}}};
+var qbComplete = {{pid:'qb', line:{{pass_att:1, pass_yds:15}}}};
+console.log(JSON.stringify({{
+  // Receiver listed first: contribution order must not save him.
+  interception: headline([wrTargetOnly, qbInt]),
+  incompleteTarget: headline([qbIncomplete, wrIncomplete]),
+  completion: headline([qbComplete, wrCatch])
+}}));
+"""
+    out = json.loads(subprocess.check_output(["node", "-e", script], text=True))
+    assert out["interception"] == {"pid": "love", "pts": -2}
+    # Guards: without a pick, an ordinary incomplete target still
+    # headlines the target and a completion still headlines the receiver.
+    assert out["incompleteTarget"]["pid"] == "wr"
+    assert out["completion"]["pid"] == "wr"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not available")
+def test_game_sheet_primary_actor_matches_interception_headline():
+    """The Matchups game sheet's _rzGamePrimaryActor documents itself as
+    mirroring _selectPrimaryActor's order, so the same INT play must
+    headline the QB there too, not the target."""
+    helper = APP_JS[
+        APP_JS.index("function _rzGamePrimaryActor")
+        : APP_JS.index("window._rzGameEvents")
+    ]
+    script = f"""
+{helper}
+var qbInt = {{pid:'love', statLine:{{int:1, pass_att:1}}}};
+var wrTargetOnly = {{pid:'williams', statLine:{{targets:1}}}};
+var wrCatch = {{pid:'wr', statLine:{{rec:1, rec_yds:15, targets:1}}}};
+var qbComplete = {{pid:'qb', statLine:{{pass_att:1, pass_yds:15}}}};
+console.log(JSON.stringify({{
+  interception: _rzGamePrimaryActor([wrTargetOnly, qbInt]).pid,
+  completion: _rzGamePrimaryActor([qbComplete, wrCatch]).pid
+}}));
+"""
+    out = json.loads(subprocess.check_output(["node", "-e", script], text=True))
+    assert out == {"interception": "love", "completion": "wr"}
 
 
 def test_on_deck_is_a_scroll_strip_with_shared_kickoff_and_matches_gutter():
