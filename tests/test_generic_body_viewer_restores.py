@@ -120,9 +120,10 @@ def test_offseason_generic_body_carries_mounts_not_viewer_cards(offseason_env):
     # The removed right-rail Roster sidebar never renders.
     assert "os-sidebar-shell" not in body
     # The fill script ships with the body and polls the section API
-    # for exactly the offseason sections.
-    assert ("['hero', 'gm', 'review', 'os_playoff', 'os_shape', "
-            "'os_capital',") in body
+    # for exactly the offseason sections (the SECTIONS list the
+    # re-arm surface iterates).
+    assert ("var SECTIONS = ['hero', 'gm', 'review', 'os_playoff', 'os_shape', "
+            "'os_capital', 'os_trend', 'os_matches'];") in " ".join(body.split())
     assert "/api/dashboard-section?section=" in body
     # The shared ctx was copied, not stripped in place.
     assert ctx["viewer"] == {"viewer_roster_id": 2,

@@ -3171,9 +3171,25 @@ def _dash_generic_fill_script(platform, season, league_id) -> str:
 (function() {{
   var qs = {_json.dumps(qs)};
   var FAIL_AFTER_MS = 60000;
+  var SECTIONS = ['hero', 'matchup', 'actions', 'awards', 'gm',
+    'review', 'risers'];
   var pending = {{}};
   var flying = {{}};
   var startedAt = {{}};
+  var fillWaiters = [];
+  function anyPending() {{
+    return SECTIONS.some(function(s) {{ return !!pending[s]; }});
+  }}
+  function notifyFillWaiters() {{
+    if (anyPending()) return;
+    var w = fillWaiters.splice(0, fillWaiters.length);
+    w.forEach(function(fn) {{ fn(); }});
+  }}
+  function viewerSignedIn() {{
+    var m = document.querySelector('meta[name="br-viewer-state"]');
+    var c = m ? (m.getAttribute('content') || '') : '';
+    return c.indexOf('v1:1:') === 0;
+  }}
   function swapIn(section, mount, htmlText) {{
     if (!mount) return;
     if (!htmlText) {{
@@ -3221,7 +3237,7 @@ def _dash_generic_fill_script(platform, season, league_id) -> str:
   function fill(section, attempt) {{
     var mount = document.querySelector(
       '[data-dash-section="' + section + '"]');
-    if (!mount) {{ pending[section] = false; return; }}
+    if (!mount) {{ pending[section] = false; notifyFillWaiters(); return; }}
     if (flying[section]) return;
     flying[section] = true;
     if (!startedAt[section]) startedAt[section] = Date.now();
@@ -3230,8 +3246,22 @@ def _dash_generic_fill_script(platform, season, league_id) -> str:
       .then(function(d) {{
         flying[section] = false;
         if (d && d.ready) {{
+          if (section === 'hero' && !(d.html || '') && viewerSignedIn()) {{
+            if (attempt < 6) retry(section, attempt);
+            // A per-request viewer miss on the section API must not
+            // make the generic league hero terminal for a signed-in
+            // viewer: keep the section pending and retry instead of
+            // unwrapping to the generic strip for good. Past the
+            // attempt cap the chain stops with the section still
+            // pending, so a rearm (visibility / focus /
+            // brRunDashboardFills) restarts it and can still land
+            // the viewer's own hero.
+            retry(section, attempt);
+            return;
+          }}
           pending[section] = false;
           swapIn(section, mount, d.html || '');
+          notifyFillWaiters();
           return;
         }}
         retry(section, attempt);
@@ -3258,11 +3288,67 @@ def _dash_generic_fill_script(platform, season, league_id) -> str:
     startedAt[section] = 0;
     fill(section, 0);
   }});
-  ['hero', 'matchup', 'actions', 'awards', 'gm', 'review', 'risers']
-    .forEach(function(section) {{
-      pending[section] = true;
-      fill(section, 0);
+  // Re-arm + completion surface for the refresh machinery (app.js):
+  // a page swap can introduce mounts this loop already marked done
+  // (or strand the ones it was filling), so any path that brings
+  // mounts into the page calls brRunDashboardFills to re-scan the
+  // document and restart fills for whatever mounts are actually
+  // present. Idempotent; resolves once no section is pending.
+  window.brRunDashboardFills = function() {{
+    SECTIONS.forEach(function(section) {{
+      var mount = document.querySelector(
+        '[data-dash-section="' + section + '"]');
+      if (mount && !pending[section]) {{
+        pending[section] = true;
+        startedAt[section] = 0;
+      }}
+      if (pending[section]) fill(section, 0);
     }});
+    if (!anyPending()) return Promise.resolve();
+    return new Promise(function(resolve) {{ fillWaiters.push(resolve); }});
+  }};
+  // In-place data refresh for sections a page swap preserved in
+  // filled form: fetch the section's current markup and swap it over
+  // the painted section in ONE step (the painted content is never
+  // replaced by a loading placeholder first). An empty answer removes
+  // the section (it now renders empty for this viewer) -- except the
+  // hero, whose painted strip stays when no viewer hero resolves.
+  var FILLED_IDS = {{ matchup: 'dash-sec-matchup',
+    actions: 'os-jump-actions', awards: 'dash-sec-awards',
+    risers: 'dash-sec-risers' }};
+  function filledEl(section) {{
+    if (section === 'hero') {{
+      var strip = document.querySelector('.os-hero-strip');
+      if (strip && !(strip.closest
+          && strip.closest('[data-dash-section]'))) return strip;
+      return null;
+    }}
+    var id = FILLED_IDS[section];
+    if (!id) return null;
+    var el = document.getElementById(id);
+    if (el && !el.hasAttribute('data-dash-section')) return el;
+    return null;
+  }}
+  window.brRefreshDashboardSections = function(sections) {{
+    var list = (sections && sections.length ? sections : SECTIONS)
+      .filter(function(s) {{ return !!filledEl(s); }});
+    return Promise.all(list.map(function(section) {{
+      return fetch('/api/dashboard-section?section=' + section + '&' + qs)
+        .then(function(r) {{ return r.json(); }})
+        .then(function(d) {{
+          if (!d || !d.ready) return;
+          var el = filledEl(section);
+          if (!el) return;
+          if (d.html) swapIn(section, el, d.html);
+          else if (section !== 'hero') el.remove();
+        }})
+        .catch(function() {{}});
+    }}));
+  }};
+  SECTIONS.forEach(function(section) {{
+    pending[section] = true;
+    fill(section, 0);
+  }});
 }})();
 </script>"""
 
@@ -3363,6 +3449,14 @@ def _dash_injury_fill_script(platform, season, league_id) -> str:
     startedAt = 0;
     attemptFill(0);
   }});
+  // Re-arm surface for the refresh machinery (app.js): a page swap
+  // can replace the mount this closure captured, so re-bind to the
+  // live mount before restarting the fill.
+  window.brRunDashboardInjuryFill = function() {{
+    var live = document.getElementById('dashInjuryWatch');
+    if (live && live.hasAttribute('data-dash-section')) mount = live;
+    rearm();
+  }};
   attemptFill(0);
 }})();
 </script>"""

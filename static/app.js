@@ -2615,6 +2615,13 @@ window.brHaptic = function (pattern) {
     for (var i = 0; i < ext.length; i++) {
       if (!scriptReRunnable(ext[i].getAttribute('src') || '')) throw new Error('unhandled external script');
     }
+    // No-un-fill (Kaedon, 2026-12-24): on a same-league swap the fresh
+    // generic body carries pending dashboard mounts where this page
+    // already shows the filled sections. Carry the live filled sections
+    // into the fresh tree first, so the swap updates everything around
+    // them and never repaints a filled section as a loading placeholder.
+    window.__brLastPreservedFilled = sameSnapshot
+      ? transplantLiveSections(curRoot, newRoot) : [];
     if (window.brEvacuateMobileNav) window.brEvacuateMobileNav();
     if (window.pmStopVisibilityWarmup) window.pmStopVisibilityWarmup();
     if (window.pmPlayerDetails) window.pmPlayerDetails.invalidate();
@@ -2730,6 +2737,109 @@ window.brHaptic = function (pattern) {
   }
   window.brSectionSwapBlockedRoot = sectionSwapBlockedRoot;
 
+  // ── No-un-fill transplant ─────────────────────────────────────────────
+  // A refresh updates data IN PLACE (Kaedon, 2026-12-24): sections and
+  // cards stay painted, only the content inside them changes. The fresh
+  // document for a generic-body page (the league dashboard) carries
+  // PENDING mounts ([data-dash-section]) where the live page already
+  // shows the filled, personalized sections -- swapping those mounts in
+  // wipes the sections back to "Loading..." placeholders, and because
+  // the fill script never re-runs after a swap, they stayed empty
+  // forever while the refresh still reported success.
+  //
+  // Before any swap walk, transplant the LIVE counterpart of every
+  // fresh mount into the fresh tree:
+  // - live side still has the mount (both pending): clone the live
+  //   mount, so the walk sees no change and the live fill loop keeps
+  //   owning it;
+  // - live side has the FILLED section (found by the mount's anchor id,
+  //   or by the mount's tree position when the filled markup carries
+  //   no marker): clone the filled section, so an ancestor-level swap
+  //   carries the painted content over instead of the placeholder, and
+  //   record the section name -- its data is refreshed afterwards via
+  //   window.brRefreshDashboardSections, one atomic content swap, no
+  //   placeholder paint in between;
+  // - no live counterpart at all (the section rendered empty and its
+  //   mount was removed): leave the fresh mount; the swap walk refuses
+  //   to land it over unrelated content (see walk), and the caller's
+  //   fill gate re-arms the fills if one ever does land.
+  // Returns the list of section names whose filled content was carried
+  // over (their data still needs the atomic section refresh).
+  function dashSectionOf(el) {
+    return (el && el.getAttribute) ? (el.getAttribute('data-dash-section') || '') : '';
+  }
+  function findInTree(root, pred) {
+    var found = null;
+    (function walk(n) {
+      if (found || !n) return;
+      if (n.nodeType === 1 && pred(n)) { found = n; return; }
+      var kids = n.childNodes || [];
+      for (var i = 0; i < kids.length; i++) walk(kids[i]);
+    })(root);
+    return found;
+  }
+  function indexPathOf(root, el) {
+    var path = [];
+    var n = el;
+    while (n && n !== root) {
+      var p = n.parentNode;
+      if (!p || !p.childNodes) return null;
+      path.unshift(Array.prototype.indexOf.call(p.childNodes, n));
+      n = p;
+    }
+    return n === root ? path : null;
+  }
+  function nodeAtPath(root, path) {
+    var n = root;
+    for (var i = 0; i < path.length; i++) {
+      if (!n || !n.childNodes || !n.childNodes[path[i]]) return null;
+      n = n.childNodes[path[i]];
+    }
+    return n;
+  }
+  function transplantLiveSections(curRoot, newRoot) {
+    var preservedFilled = [];
+    if (!curRoot || !newRoot || !newRoot.querySelectorAll) return preservedFilled;
+    var mounts = Array.prototype.slice.call(newRoot.querySelectorAll('[data-dash-section]'));
+    mounts.forEach(function (mount) {
+      var section = dashSectionOf(mount);
+      if (!section || !mount.parentNode) return;
+      var liveMount = findInTree(curRoot, function (el) { return dashSectionOf(el) === section; });
+      if (liveMount) {
+        mount.replaceWith(liveMount.cloneNode(true));
+        return;
+      }
+      var filled = null;
+      if (mount.id) {
+        filled = findInTree(curRoot, function (el) { return el.id === mount.id && !dashSectionOf(el); });
+      }
+      if (!filled) {
+        // Position fallback, only when the mount's parent has the
+        // same element-child count on both sides: a filled section
+        // whose mount was REMOVED (it rendered empty) shifts every
+        // following sibling's position, and cloning whatever sits at
+        // the mount's old index would duplicate the wrong section.
+        var path = indexPathOf(newRoot, mount);
+        var atPath = path ? nodeAtPath(curRoot, path) : null;
+        var liveParent = (path && path.length) ? nodeAtPath(curRoot, path.slice(0, -1)) : null;
+        var elemKids = function (el) {
+          if (!el || !el.childNodes) return -1;
+          return Array.prototype.filter.call(el.childNodes, function (n) { return n.nodeType === 1; }).length;
+        };
+        if (atPath && liveParent && elemKids(liveParent) === elemKids(mount.parentNode)
+            && atPath.nodeType === 1 && !dashSectionOf(atPath) && atPath.tagName !== 'SCRIPT') {
+          filled = atPath;
+        }
+      }
+      if (filled) {
+        mount.replaceWith(filled.cloneNode(true));
+        if (preservedFilled.indexOf(section) === -1) preservedFilled.push(section);
+      }
+    });
+    return preservedFilled;
+  }
+  window.brTransplantLiveSections = transplantLiveSections;
+
   window.brSwapChangedSections = function (html) {
     var curRoot = document.getElementById('page-root');
     if (!curRoot || !html) return null;
@@ -2758,6 +2868,11 @@ window.brHaptic = function (pattern) {
     for (var i = 0; i < ext.length; i++) {
       if (!scriptReRunnable(ext[i].getAttribute('src') || '')) return null;
     }
+    // No-un-fill: carry the live filled sections over the fresh
+    // document's pending dashboard mounts before walking, so no part
+    // of the walk -- aligned node or wholesale ancestor swap -- can
+    // replace a painted section with a loading placeholder.
+    var preservedFilled = transplantLiveSections(curRoot, newRoot);
     function keyOf(el) {
       return el.tagName + '|' + (el.id || '') + '|' + (typeof el.className === 'string' ? el.className : '');
     }
@@ -2816,8 +2931,31 @@ window.brHaptic = function (pattern) {
     // success -- or stamp the new freshness timestamp -- over a
     // skippedChanged > 0 result; they fall through to the full-root
     // swap / hard reload instead.
-    var stats = { swapped: 0, skipped: 0, skippedChanged: 0 };
+    var stats = { swapped: 0, skipped: 0, skippedChanged: 0, preservedFilled: preservedFilled, pendingMounts: 0 };
     function swapUnit(cur, next) {
+      // Last line of the no-un-fill defence: a wholesale unit swap
+      // must not import a pending mount whose filled counterpart lives
+      // elsewhere on the live page (the transplant normally rewrites
+      // these in the fresh tree; if one slipped through, preserve the
+      // whole unit and let the caller's section-data refresh update
+      // the filled section's content instead).
+      var nextMounts = [];
+      if (dashSectionOf(next)) nextMounts.push(next);
+      if (next.querySelectorAll) {
+        nextMounts = nextMounts.concat(Array.prototype.slice.call(next.querySelectorAll('[data-dash-section]')));
+      }
+      for (var mi = 0; mi < nextMounts.length; mi++) {
+        var mSec = dashSectionOf(nextMounts[mi]);
+        if (findInTree(cur, function (el) { return dashSectionOf(el) === mSec; })) continue;
+        var filledElsewhere = nextMounts[mi].id
+          ? findInTree(curRoot, function (el) { return el.id === nextMounts[mi].id && !dashSectionOf(el); })
+          : null;
+        if (filledElsewhere) {
+          stats.skipped++;
+          if (preservedFilled.indexOf(mSec) === -1) preservedFilled.push(mSec);
+          return;
+        }
+      }
       if (cur.tagName === 'SCRIPT') {
         // A changed standalone script (e.g. Graphs' embedded figure
         // payloads): load the new code into the live element and re-run
@@ -2858,6 +2996,20 @@ window.brHaptic = function (pattern) {
     }
     function walk(cur, next) {
       if (cur.outerHTML === next.outerHTML) return;
+      // A fresh pending mount must never land on live content: when
+      // both sides are mounts the live one stays (its fill loop owns
+      // it), and when the live side is anything else (filled content
+      // the transplant could not match) the live node is preserved
+      // whole and the section is counted for the caller's atomic
+      // section-data refresh instead of a placeholder swap.
+      var nextSection = dashSectionOf(next);
+      if (nextSection) {
+        stats.skipped++;
+        if (!dashSectionOf(cur) && preservedFilled.indexOf(nextSection) === -1) {
+          preservedFilled.push(nextSection);
+        }
+        return;
+      }
       if (preserved(cur)) {
         stats.skipped++;
         // A preserved win % graph legend ships with empty percentage
@@ -2933,6 +3085,7 @@ window.brHaptic = function (pattern) {
       if (newRoot.dataset.adEligible != null) curRoot.dataset.adEligible = newRoot.dataset.adEligible;
     }
     if (doc.title) document.title = doc.title;
+    stats.pendingMounts = curRoot.querySelectorAll('[data-dash-section]').length;
     return stats;
   };
 
@@ -6617,7 +6770,8 @@ function showLoginGate(target, opts) {
     var nextTs = root ? parseInt(root.dataset.cacheTs || '0', 10) : 0;
     if (!root || !nextTs) throw new Error('invalid refreshed document');
     if (beforeTs && nextTs <= beforeTs) throw new Error('stale refreshed document');
-    return { html: html, cacheTs: nextTs };
+    var vm = doc.querySelector ? doc.querySelector('meta[name="br-viewer-state"]') : null;
+    return { html: html, cacheTs: nextTs, viewerState: vm ? (vm.getAttribute('content') || '') : '' };
   }
 
   // Shared freshness-probe helpers, used by the document fetch below
@@ -6752,6 +6906,84 @@ function showLoginGate(target, opts) {
     if (ts <= cacheTs()) return false;
     root.dataset.cacheTs = String(ts);
     return true;
+  }
+
+  // ── Viewer identity + no-un-fill settle gating ──────────────────────
+  // The header is server-rendered OUTSIDE #page-root, so when the fresh
+  // document's identity marker (<meta name="br-viewer-state">) differs
+  // from the painted page's -- the classic case is a service-worker
+  // cached GUEST shell painted for a signed-in user -- no in-place swap
+  // can ever fix the header. Take the same rate-limited reload the SW
+  // nav-fresh viewerChanged path uses instead of swapping in place.
+  function paintedViewerState() {
+    var m = document.querySelector ? document.querySelector('meta[name="br-viewer-state"]') : null;
+    return m ? (m.getAttribute('content') || '') : '';
+  }
+  function freshViewerChanged(fresh) {
+    if (!fresh || !fresh.viewerState) return false;
+    var cur = paintedViewerState();
+    return !!(cur && cur !== fresh.viewerState);
+  }
+  function tryViewerChangedReload() {
+    try {
+      var key = 'brViewerSwapAt';
+      var last = {};
+      try { last = JSON.parse(sessionStorage.getItem(key) || '{}'); } catch (e) {}
+      var now = Date.now();
+      if (last.url === location.href && now - (last.ts || 0) < 30000) return false;
+      sessionStorage.setItem(key, JSON.stringify({ url: location.href, ts: now }));
+    } catch (e) {}
+    location.reload();
+    return true;
+  }
+
+  // A refresh is only DONE when the page it leaves behind is complete:
+  // no pending dashboard mount ([data-dash-section]) may remain
+  // unfilled when the modal settles success (Kaedon, 2026-12-24 -- the
+  // pass that swapped the generic body's mounts in over the filled
+  // dashboard still announced "You're up to date"). The wait re-arms
+  // the dashboard fills first (a swap can strand mounts the original
+  // fill loop already marked done), then polls the DOM -- mounts
+  // disappearing is the ground truth -- on a bounded budget. False on
+  // timeout/abort: callers settle failure/retry and do NOT credit the
+  // freshness stamp.
+  var DASH_FILL_WAIT_BUDGET_MS = 17500;
+  function pendingDashMountCount() {
+    return document.querySelectorAll ? document.querySelectorAll('[data-dash-section]').length : 0;
+  }
+  async function waitForDashFills(signal) {
+    if (!pendingDashMountCount()) return true;
+    if (typeof window.brRunDashboardFills === 'function') {
+      try { window.brRunDashboardFills(); } catch (e) {}
+    }
+    if (typeof window.brRunDashboardInjuryFill === 'function') {
+      try { window.brRunDashboardInjuryFill(); } catch (e) {}
+    }
+    var startedAt = Date.now();
+    while (pendingDashMountCount() > 0) {
+      if (signal && signal.aborted) return false;
+      if (Date.now() - startedAt >= DASH_FILL_WAIT_BUDGET_MS) return false;
+      try { await refreshAbortableWait(250, signal); } catch (e) { return false; }
+    }
+    return true;
+  }
+
+  // Sections a swap preserved in their filled form (see
+  // transplantLiveSections) kept their OLD data while everything
+  // around them updated. Refresh just those sections' data through the
+  // dashboard fill script's atomic content swap -- the painted section
+  // is replaced by the new filled section in one step, never by a
+  // placeholder first. Bounded so a hung section fetch cannot strand
+  // the refresh run; a failure leaves the current content painted.
+  async function refreshPreservedDashSections(sections, signal) {
+    if (!sections || !sections.length) return;
+    if (typeof window.brRefreshDashboardSections !== 'function') return;
+    try {
+      await Promise.race([
+        window.brRefreshDashboardSections(sections),
+        refreshAbortableWait(15000, signal).then(function () {}, function () {})
+      ]);
+    } catch (e) {}
   }
 
   // Targeted-hook freshness wait: after a page's own loader succeeds,
@@ -7187,6 +7419,14 @@ function showLoginGate(target, opts) {
       // they are reading now; the expire above still warmed the cache.
       if (location.href !== startHref) { updateLabels(); return; }
       acceptedTs = fresh.cacheTs;
+      // Identity changed between the painted page and the fresh
+      // document (e.g. the paint was a cached guest shell): the header
+      // lives outside #page-root, so no in-place swap can fix it --
+      // take the same rate-limited reload the SW nav-fresh path uses.
+      if (freshViewerChanged(fresh) && tryViewerChangedReload()) {
+        reloadStarted = true;
+        return;
+      }
       // Targeted section tier: server-rendered pages without their own
       // loader swap only the sections whose markup changed (see
       // brSwapChangedSections). A null result means the page is not
@@ -7204,6 +7444,15 @@ function showLoginGate(target, opts) {
       if (sectionRes && sectionRes.skippedChanged) sectionRes = null;
       if (sectionRes) {
         if (cacheTs() !== acceptedTs) throw new Error('freshness timestamp was not applied');
+        // Sections the swap preserved filled get their data updated
+        // in place, and the run may only settle success once no
+        // pending dashboard mount remains on the page.
+        await refreshPreservedDashSections(sectionRes.preservedFilled, controller ? controller.signal : undefined);
+        if (runId !== doRefresh._run) return;
+        if (!(await waitForDashFills(controller ? controller.signal : undefined))) {
+          throw new Error('dashboard sections still loading after refresh swap');
+        }
+        if (runId !== doRefresh._run) return;
         updateLabels();
         var sectionLabel = btn && btn.querySelector && btn.querySelector('span:not(.br-sheet-time)');
         if (sectionLabel) sectionLabel.textContent = 'Refresh Data';
@@ -7211,6 +7460,12 @@ function showLoginGate(target, opts) {
       } else if (canSwapInPlace() && window.brSwapPageRoot(fresh.html)) {
         // brSwapPageRoot copies the authoritative server build timestamp.
         if (cacheTs() !== acceptedTs) throw new Error('freshness timestamp was not applied');
+        await refreshPreservedDashSections(window.__brLastPreservedFilled, controller ? controller.signal : undefined);
+        if (runId !== doRefresh._run) return;
+        if (!(await waitForDashFills(controller ? controller.signal : undefined))) {
+          throw new Error('dashboard sections still loading after refresh swap');
+        }
+        if (runId !== doRefresh._run) return;
         updateLabels();
         var refreshedLabel = btn && btn.querySelector && btn.querySelector('span:not(.br-sheet-time)');
         if (refreshedLabel) refreshedLabel.textContent = 'Refresh Data';
@@ -7297,6 +7552,10 @@ function showLoginGate(target, opts) {
     // means this tier did not deliver the fresh page, so reject and
     // let the pull settle on its fallback instead of a false success.
     if (res.skippedChanged) throw new Error('section swap skipped changed regions');
+    await refreshPreservedDashSections(res.preservedFilled, undefined);
+    if (!(await waitForDashFills(undefined))) {
+      throw new Error('dashboard sections still loading after section refresh');
+    }
     updateLabels();
     return res;
   };
@@ -7525,6 +7784,14 @@ function showLoginGate(target, opts) {
           if (location.href !== startHref) return;
           if (autoHookFreshTs) stampFreshTs(autoHookFreshTs);
           else if (revalidateTs) stampFreshTs(revalidateTs);
+          // No success settle over a page still carrying unfilled
+          // dashboard mounts: throw into the wait path below, which
+          // owns the fill gate for its own settle.
+          if (!(await waitForDashFills(controller ? controller.signal : undefined))) {
+            throw new Error('dashboard sections still loading after targeted refresh');
+          }
+          if (runId !== doRefresh._run) return;
+          if (location.href !== startHref) return;
           updateLabels();
           tapOutcome = 'success';
           return;
@@ -7551,6 +7818,10 @@ function showLoginGate(target, opts) {
             var fresh = await fetchFreshDocument(beforeTs, controller ? controller.signal : undefined, startHref);
             if (runId !== doRefresh._run) return;
             if (location.href !== startHref) return;
+            // Identity changed vs the painted page (cached guest
+            // shell): the header sits outside #page-root, so reload
+            // through the viewer-changed path instead of swapping.
+            if (freshViewerChanged(fresh) && tryViewerChangedReload()) return;
             // Swap in place when the page allows it; otherwise leave
             // the cache refreshed so the next load is fresh. A
             // background pass must never yank the page out from under
@@ -7571,6 +7842,14 @@ function showLoginGate(target, opts) {
               } else if (!autoSwapBlocked() && canSwapInPlace() && window.brSwapPageRoot(fresh.html)) {
                 updateLabels();
               }
+              // Sections either swap preserved in filled form carry
+              // pre-refresh data: update their content in place
+              // before the settle gate below judges the page complete.
+              await refreshPreservedDashSections(
+                (autoSectionRes && autoSectionRes.preservedFilled) || window.__brLastPreservedFilled,
+                controller ? controller.signal : undefined);
+              if (runId !== doRefresh._run) return;
+              if (location.href !== startHref) return;
             }
           } catch (docErr) {
             // The section refresh landed but the document fetch did
@@ -7584,8 +7863,17 @@ function showLoginGate(target, opts) {
           }
         }
       }
-      if (revalidateTs) stampFreshTs(revalidateTs);
-      tapOutcome = 'success';
+      // Final settle gate: success (and the freshness-stamp credit)
+      // only when the page left behind has no unfilled dashboard
+      // mount. A timed-out wait settles as failure instead -- the
+      // modal must never announce "You're up to date" over loading
+      // placeholders.
+      if (!(await waitForDashFills(controller ? controller.signal : undefined))) {
+        tapOutcome = 'fail';
+      } else {
+        if (revalidateTs) stampFreshTs(revalidateTs);
+        tapOutcome = 'success';
+      }
     } catch (e) {
       // Keep the cached paint; the modal's failure card (settled below)
       // says the refresh failed and offers a manual retry.
