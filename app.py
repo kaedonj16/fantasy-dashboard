@@ -26687,7 +26687,8 @@ def _ssr_rank_value(p: dict, scoring_type: str = "dynasty",
 
 
 def _rankings_ssr_content(limit: int = 150, scoring_type: str = "dynasty",
-                          is_sf: bool = False, league_size: int = 10):
+                          is_sf: bool = False, league_size: int = 10,
+                          link_player_pages: bool = False):
     """Server-render the top-N rankings as real HTML rows + JSON-LD.
 
     The rankings table is otherwise hydrated entirely client-side (rankings.js
@@ -26768,6 +26769,14 @@ def _rankings_ssr_content(limit: int = 150, scoring_type: str = "dynasty",
         _pos = str(p.get("position") or "").upper()
         _pos_counts[_pos] = _pos_counts.get(_pos, 0) + 1
         p["_ssr_pos_rank"] = _pos_counts[_pos]
+    # Player-page linking (public value chart only): resolved once here
+    # so the row loop stays import-free.
+    _slugify = None
+    if link_player_pages:
+        try:
+            from dashboard_services.pages.player_page import slugify as _slugify
+        except Exception:
+            _slugify = None
     for i, p in enumerate(ranked, 1):
         name = html.escape(str(p.get("name") or "Unknown"))
         team = html.escape(str(p.get("team") or "–"))
@@ -26852,10 +26861,23 @@ def _rankings_ssr_content(limit: int = 150, scoring_type: str = "dynasty",
             )
         else:
             _photo = f'<span class="pr-photo">{_mono.replace("display:none", "display:flex")}</span>'
+        # Public value-chart rows link the player name to his trade-value
+        # page, the way the server-rendered rankings boards do
+        # (rnk-player-link), so the chart's served HTML carries the same
+        # discovery links. Other surfaces keep the plain name: their rows
+        # are modal entry points, not crawl paths.
+        _name_html = name
+        if _slugify is not None:
+            _slug = _slugify(str(p.get("name") or ""))
+            if _slug:
+                _name_html = (
+                    f'<a class="rnk-player-link" href="/player/{_slug}/trade-value">'
+                    f"{name}</a>"
+                )
         rows.append(
             '<div class="pr-player-row pr-grid-row">'
             f'<span class="pr-rank">#{i}</span>'
-            f'<span class="pr-name player-clickable">{_photo}<span class="pr-name-text"><span class="pr-name-main">{name}</span><span class="pr-sub">{_sub_html}</span></span></span>'
+            f'<span class="pr-name player-clickable">{_photo}<span class="pr-name-text"><span class="pr-name-main">{_name_html}</span><span class="pr-sub">{_sub_html}</span></span></span>'
             f'<span class="pr-ppg">{ppg}</span>'
             f'<span class="pr-total">{tot}</span>'
             f'<span class="pr-value">{val}</span>'
@@ -27020,7 +27042,8 @@ def page_players(platform: str = None, season: int = None, league_id: str = None
     # content-rich table instead of a "Loading players…" spinner. rankings.js
     # wipes and re-renders #prList on load, so this is a no-flash first paint.
     _ssr_rows, _ssr_jsonld = _rankings_ssr_content(
-        scoring_type=_ssr_st, is_sf=_ssr_sf, league_size=_ssr_size)
+        scoring_type=_ssr_st, is_sf=_ssr_sf, league_size=_ssr_size,
+        link_player_pages=(_canonical == "/dynasty-trade-value-chart"))
     if _ssr_rows:
         body_html = body_html.replace(
             '<div id="prList"></div>',

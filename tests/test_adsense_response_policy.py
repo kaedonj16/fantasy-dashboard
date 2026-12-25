@@ -165,14 +165,20 @@ def _sitemap_paths(client):
 
 def test_sitemap_lists_only_substantive_content_pages(offline_client):
     paths = _sitemap_paths(offline_client)
-    # Excluded (pages stay live; they are just not submitted): the templated
-    # per-player pages, the /players duplicate of the value chart, the
-    # /trade-intel redirect, and the JS-shell pages whose server-rendered
-    # body is only a loading state.
-    assert not any(p.startswith("/player/") for p in paths)
+    # Excluded (pages stay live; they are just not submitted): the
+    # /players duplicate of the value chart, the /trade-intel redirect,
+    # and the JS-shell pages whose server-rendered body is only a
+    # loading state.
     for excluded in ("/players", "/trade-intel", "/nfl-teams", "/breakouts",
                      "/trade-database"):
         assert excluded not in paths, f"{excluded} must not be in the sitemap"
+    # Included since 2026-12-25 (owner's call): the per-player
+    # trade-value pages. Every /player/ entry must be a canonical
+    # trade-value URL from the slug index (the bare /player/<slug>
+    # redirect form is never submitted).
+    player_paths = [p for p in paths if p.startswith("/player/")]
+    assert player_paths, "player trade-value pages must be in the sitemap"
+    assert all(p.endswith("/trade-value") for p in player_paths)
     # Kept: the substantive public content surface, guides included.
     # /prospects is kept: its top 50 rows server-render, so the served
     # HTML carries real names and grades like the other rankings boards.
