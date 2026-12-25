@@ -3904,7 +3904,7 @@
       + '<button type="button" class="rz-dir-switch' + (_dir.on ? ' is-on' : '') + '" id="rz-dir-toggle" role="switch" aria-checked="' + (_dir.on ? 'true' : 'false') + '" aria-label="Director"><span class="rz-dir-knob"></span></button>'
       + '</div>'
       + '<div class="rz-ctrl-actions">' + _quickToggleBtnsHtml()
-      + '<button type="button" class="rz-settings-btn" id="rz-settings-btn" aria-haspopup="true" aria-expanded="' + (_settingsOpen ? 'true' : 'false') + '"' + (filterCount ? ' aria-label="Settings, ' + filterCount + (filterCount === 1 ? ' filter' : ' filters') + ' active"' : '') + '>' + _DIR_ICONS.gear + '<span>Settings</span>' + filterBadge + '</button>'
+      + '<button type="button" class="rz-settings-btn" id="rz-settings-btn" aria-haspopup="true" aria-expanded="' + (_settingsOpen ? 'true' : 'false') + '" aria-label="' + (filterCount ? 'Settings, ' + filterCount + (filterCount === 1 ? ' filter' : ' filters') + ' active' : 'Settings') + '">' + _DIR_ICONS.gear + '<span class="rz-settings-label">Settings</span>' + filterBadge + '</button>'
       + '</div>'
       + '</div>'
       + (_settingsOpen ? _settingsPopoverHtml() : '')
@@ -4404,18 +4404,17 @@
     _animStickyBar(bar);
     var board = root.querySelector('#rz-nfl-board');
     var field = board ? (board.querySelector('.rz-fb') || board) : null;
-    var header = root.querySelector('.rz-header');
+    // No Bar (Kaedon, 2026-12-24): the page has no .rz-header anymore, so
+    // the sticky bar pins directly under the site nav. Clear any
+    // --rz-header-h a previous version measured inline onto <html> so a
+    // stale value can never offset the bar.
+    document.documentElement.style.removeProperty('--rz-header-h');
     var navH = parseFloat(window.getComputedStyle(document.documentElement).getPropertyValue('--rz-nav-h')) || 0;
-    var headH = 0;
-    if (header) {
-      headH = Math.ceil(header.getBoundingClientRect().height);
-      if (headH > 0) document.documentElement.style.setProperty('--rz-header-h', headH + 'px');
-    }
     if (!field || typeof window.IntersectionObserver !== 'function') {
       bar.classList.remove('is-on');
       return;
     }
-    var topOff = Math.max(0, Math.round(navH + headH));
+    var topOff = Math.max(0, Math.round(navH));
     _stickyObs = new window.IntersectionObserver(function(entries) {
       for (var i = 0; i < entries.length; i++) {
         bar.classList.toggle('is-on', !entries[i].isIntersecting);
@@ -5024,10 +5023,12 @@
       var aLead = ptsA >= ptsB;
       // Two compact rows (one per team: name flexes, score right) so
       // team names stay fully readable at phone widths; the one-line
-      // form ellipsized names to a character or two. Status rides a
-      // corner pill on the card's top-right border, NOT the second
-      // row, where it read as part of team B's score line. The
-      // unknown state ('–') gets no pill.
+      // form ellipsized names to a character or two. Status rides
+      // INLINE at the end of team A's row, after its score (No Bar
+      // compact stack, Kaedon 2026-12-24): the old corner pill
+      // straddled the card's top border and forced 14px of headroom
+      // padding on the whole carousel row. The unknown state ('–')
+      // gets no pill.
       var pillCls = ms.state === 'live' ? ' is-live'
         : ms.state === 'final' ? ' is-final'
         : ms.state === 'toplay' ? ' is-toplay' : '';
@@ -5037,12 +5038,12 @@
       return '<div class="rz-mc-strip' + (selected ? ' selected' : '') + (ms.state === 'live' ? ' is-live' : '') + (isViewer ? ' viewer-matchup' : '') + '" data-heromid="' + id + '"'
         + ' role="button" tabindex="0" aria-pressed="' + (selected ? 'true' : 'false') + '"'
         + ' aria-label="' + _esc(_matchupAria(nameA, ptsA, nameB, ptsB, ms)) + '">'
-        + pill
         + '<div class="rz-mcs-main">'
         + '<div class="rz-mcs-row">'
         + (leagueName ? '<span class="rz-mcs-league">' + _esc(leagueName) + '</span>' : '')
         + '<span class="rz-mcs-name">' + _esc(nameA) + '</span>'
         + '<span class="rz-mcs-score' + (aLead ? ' lead' : '') + '" data-score-rid="' + ridA + '">' + _fmt(ptsA) + '</span>'
+        + pill
         + '</div>'
         + '<div class="rz-mcs-row">'
         + '<span class="rz-mcs-name">' + _esc(nameB) + '</span>'
@@ -6868,16 +6869,18 @@
 
   function _syncStaleBadge() {
     if (!root || !root.querySelector) return;
-    var headerRight = root.querySelector('.rz-header-right');
-    if (!headerRight) return;
-    var badge = headerRight.querySelector('.rz-data-stale');
+    // The badge lives in the scope row's meta group (.rz-scope-meta),
+    // the container that replaced the old header's right side.
+    var meta = root.querySelector('.rz-scope-meta');
+    if (!meta) return;
+    var badge = meta.querySelector('.rz-data-stale');
     if (_dataIsStale()) {
       var staleText = 'Stale' + (_lastCollectAt ? ' · updated ' + new Date(_lastCollectAt).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'}) : '');
       if (!badge) {
         badge = document.createElement('span');
         badge.className = 'rz-stale-badge rz-data-stale';
         var timerEl = document.getElementById('rz-timer');
-        headerRight.insertBefore(badge, (timerEl && timerEl.parentNode === headerRight) ? timerEl : null);
+        meta.insertBefore(badge, (timerEl && timerEl.parentNode === meta) ? timerEl : null);
       }
       if (badge.textContent !== staleText) badge.textContent = staleText;
     } else if (badge) {
@@ -6919,13 +6922,13 @@
     // Update status text without rebuilding header controls (the refresh button
     // may currently own keyboard focus).
     var liveChipEl = root.querySelector('.rz-live-chip, .rz-next-chip, .rz-final-chip');
-    var headerRight = root.querySelector('.rz-header-right');
-    if (headerRight) {
+    var meta = root.querySelector('.rz-scope-meta');
+    if (meta) {
       var liveChipHtml = _statusChipHtml();
       var chipHost = document.createElement('div'); chipHost.innerHTML = liveChipHtml;
       var nextChip = chipHost.firstChild;
       if (liveChipEl && nextChip && liveChipEl.outerHTML !== nextChip.outerHTML) liveChipEl.replaceWith(nextChip);
-      else if (!liveChipEl && nextChip) headerRight.insertBefore(nextChip, timerEl);
+      else if (!liveChipEl && nextChip) meta.insertBefore(nextChip, timerEl);
       else if (liveChipEl && !nextChip) liveChipEl.remove();
       // The stale badge follows the data's age, not the last poll's fate;
       // _syncStaleBadge targets .rz-data-stale specifically so it can never
@@ -7211,14 +7214,23 @@
         ? '<div class="rz-notif-cta" id="rz-notif-cta"><span>Enable TD alerts</span><button class="rz-notif-cta-btn" id="rz-notif-enable">Enable</button><button class="rz-notif-cta-x" id="rz-notif-dismiss">✕</button></div>'
         : '';
     }
+    // No Bar (Kaedon, 2026-12-24): there is no .rz-header title bar
+    // (the site nav above already carries the BR Fantasy Football
+    // brand, so the second BR title was pure height). Everything the
+    // header showed folds into the scope row: the league toggle on the
+    // left, and a meta group on the right carrying the week chip, the
+    // demo pill / exit / link, the stale badge, the delayed-scores chip
+    // and the live chip. _syncStaleBadge and _partialUpdate retarget
+    // .rz-scope-meta for their in-place chip updates.
+    var scopeRow =
+        '<div class="rz-scope-row">'
+      + _renderScopeToggle(true)
+      + '<div class="rz-scope-meta"><span class="rz-brand-week">Wk ' + (_state.week || '') + '</span>' + demoPill + exitBtn + demoLink + staleChip + sbChip + liveChip + '</div>'
+      + '</div>';
     root.innerHTML =
       notifCta
-      + '<div class="rz-header">'
-      + '<div class="rz-brand"><div class="rz-brand-dot' + (live ? ' is-live' : '') + '"></div><span class="rz-brand-name">BR ScoreZone</span><span class="rz-brand-week">Wk ' + (_state.week || '') + '</span>' + demoPill + '</div>'
-      + '<div class="rz-header-right">' + exitBtn + demoLink + staleChip + sbChip + liveChip + '</div>'
-      + '</div>'
       + '<div class="rz-content">'
-      + _renderScopeToggle(true)
+      + scopeRow
       + summary
       + _dirControlHtml()
       + _onDeckHtml()
@@ -8084,7 +8096,6 @@
     if (el) el.textContent = _fmtTimer(_countdown);
     _syncStaleBadge(); // data can cross the stale threshold between polls
     if (typeof _dirTick === 'function') _dirTick();
-    _syncHeaderStuck(); // shadow tracks the sticky header even without scroll events
     if (_countdown <= 0) {
       // Never let an automatic poll pile onto an in-flight request; retry shortly.
       if (_inflight) { _countdown = 1; }
@@ -8604,23 +8615,8 @@
 
   // ── End game box score sheet ──
 
-  // Stuck-header shadow (v3 look): the sticky ScoreZone header carries a
-  // soft shadow only while it is actually stuck under the nav. The header is
-  // stuck once its viewport top reaches its sticky top offset (the computed
-  // `top`, i.e. --rz-nav-h resolved); the listener re-queries the header on
-  // every scroll because _render() rebuilds it.
-  function _syncHeaderStuck() {
-    if (!root || !root.querySelector) return;
-    var header = root.querySelector('.rz-header');
-    if (!header) return;
-    var stuckTop = parseFloat(window.getComputedStyle(header).top) || 0;
-    var stuck = header.getBoundingClientRect().top <= stuckTop + 1;
-    header.classList.toggle('is-stuck', stuck);
-  }
-  window.addEventListener('scroll', _syncHeaderStuck, { passive: true });
-
-  // A resize can change the sticky header's height (it wraps), which moves
-  // both the sticky bar's pin line and its observer margin: rebind.
+  // A resize can change the site nav's height, which moves both the
+  // sticky bar's pin line and its observer margin: rebind.
   window.addEventListener('resize', _bindStickyBar);
   window.addEventListener('resize', _updateHeroArrows);
   window.addEventListener('resize', _updateGameArrows);

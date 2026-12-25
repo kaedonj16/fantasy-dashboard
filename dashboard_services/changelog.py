@@ -68,6 +68,13 @@ CHANGELOG = [
     {
         "date": "2026-12-24",
         "tag": "update",
+        "title": "ScoreZone, more compact",
+        "text": "ScoreZone drops its second title bar on every screen: the week and live status now sit beside the league toggle, and matchup status rides inside the score strip, so the plays start higher up.",
+        "link": "/scorezone"
+    },
+    {
+        "date": "2026-12-24",
+        "tag": "update",
         "title": "Autopilot now works the waiver wire",
         "text": "Autopilot in Auto mode now does waivers too, on every run: it fills spots left open by injuries, and when a free agent clearly outscores your starter at a spot, kickers and defenses included, it makes the swap for you.",
         "link": "/portfolio"

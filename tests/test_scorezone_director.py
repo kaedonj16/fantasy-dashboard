@@ -136,9 +136,11 @@ def test_director_bar_matches_sibling_card_gutter():
     # toggle and matchup strip instead of running edge-to-edge.
     assert "margin: 14px 14px 0" in _css_rule(".rz-scope-toggle")
     wrap = _css_rule(".rz-ctrl-wrap")
-    # Tightened 2026-12-17: the gap above the Director row shrank with
-    # the rest of the ScoreZone header stack (was 8px).
-    assert "margin: 4px 14px 0" in wrap
+    # Tightened 2026-12-24 (No Bar compact): the gap above the Director
+    # row shrank again with the rest of the ScoreZone header stack
+    # (was 4px; with the hero row's 6px bottom padding the row now
+    # sits ~8px under the matchup strips).
+    assert "margin: 2px 14px 0" in wrap
     assert "position: relative" in wrap
     row = _css_rule(".rz-ctrl-row")
     assert "min-height: 44px" in row
@@ -262,12 +264,16 @@ def test_settings_popover_holds_view_filters_scope_appearance():
     assert "localStorage.setItem('rzLiveDark'" in RZ
 
 
-def test_header_bar_is_slim_brand_week_live_only():
-    render = RZ[RZ.index("root.innerHTML ="):]
+def test_no_header_bar_week_and_live_live_in_scope_row():
+    render = RZ[RZ.index("var scopeRow ="):]
     render = render[: render.index("_syncFeed();")]
     assert 'id="rz-live-dark-btn"' not in render
     assert 'id="rz-timer"' not in render
-    assert "rz-brand-name" in render and "liveChip" in render
+    # No Bar (2026-12-24): no .rz-header / brand title in the render;
+    # the week chip and live chip ride the scope row's meta group.
+    assert "rz-header" not in render and "rz-brand-name" not in render
+    assert "rz-scope-row" in render and "rz-scope-meta" in render
+    assert "rz-brand-week" in render and "liveChip" in render
 
 
 def test_director_toggle_has_44px_tap_target():
@@ -285,11 +291,11 @@ def test_scope_row_restored_above_matchup_strip_compact():
     # are wired via querySelectorAll, so the two stay in sync.
     assert "function _renderScopeToggle(row)" in RZ
     assert "rz-scope-toggle-row" in RZ
-    render = RZ[RZ.index("root.innerHTML ="):]
+    render = RZ[RZ.index("var scopeRow ="):]
     render = render[: render.index("_syncFeed();")]
     assert "_renderScopeToggle(true)" in render
     # The row sits above the hero (matchup strip) in the content stack.
-    assert render.index("_renderScopeToggle(true)") < render.index("+ summary")
+    assert render.index("+ scopeRow") < render.index("+ summary")
     # Popover keeps its own (non-row) copy.
     pop = RZ[RZ.index("function _settingsPopoverHtml()"):]
     assert "var scopeHtml = _renderScopeToggle();" in pop

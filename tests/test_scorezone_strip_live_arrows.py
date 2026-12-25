@@ -1,11 +1,13 @@
-"""ScoreZone compact matchup strip: corner status pill + hero arrow fixes.
+"""ScoreZone compact matchup strip: inline status pill + hero arrow fixes.
 
 Kaedon's direction (2026-12-10): the Live status trailing team B's score
 in row 2 read as part of that team's line, and the carousel arrows sat on
 top of the peeking card's names and scrolled to mid-card positions. The
-status now rides a pill on the card's top-right corner (the placement he
-picked from the mock), and the arrows sit in gutters and scroll exactly
-one card. Follow-up (2026-12-13): the arrows still felt dead in live
+status rode a pill on the card's top-right corner until 2026-12-24,
+when the No Bar compact stack moved it inline at the end of team A's
+row (after its score): the corner placement forced 14px of headroom
+padding on the whole carousel row. The arrows sit in gutters and
+scroll exactly one card. Follow-up (2026-12-13): the arrows still felt dead in live
 games, so both this strip and the NFL game strip now share one scroll
 helper that scrolls to an explicit target and preserves that target
 across poll refreshes, the game strip gained the same arrows, and
@@ -41,19 +43,18 @@ def _css_block(selector):
     return DASHBOARD_CSS.split(selector, 1)[1].split("}", 1)[0]
 
 
-# ── Corner pill: status leaves row 2 ────────────────────────────────────────
+# ── Inline pill: status rides team A's row, after its score ────────────────
 def test_status_no_longer_rides_the_second_row():
     item = _strip_item()
     # The old in-row status span is gone from the renderer and the CSS.
     assert "rz-mcs-status" not in item
     assert "rz-mcs-status" not in SCOREZONE_JS
     assert ".rz-mcs-status" not in DASHBOARD_CSS
-    # Both rows are name + score only: stripStatus is consulted exactly
-    # once in stripItem, for the pill.
+    # stripStatus is consulted exactly once in stripItem, for the pill.
     assert item.count("stripStatus(ms)") == 1
 
 
-def test_corner_pill_markup_and_states():
+def test_inline_pill_markup_and_states():
     item = _strip_item()
     # Pill is built from the same stripStatus values, with a dot span.
     assert '<span class="rz-mcs-pill' in item
@@ -64,16 +65,19 @@ def test_corner_pill_markup_and_states():
     assert "ms.state === 'final' ? ' is-final'" in item
     assert "ms.state === 'toplay' ? ' is-toplay' : ''" in item
     assert "var pill = pillCls" in item
-    # The pill is inserted into the strip, before the two team rows.
-    assert "+ pill" in item
-    assert item.index("+ pill") < item.index("_esc(nameA)")
+    # The pill is inserted INSIDE the first row, after team A's score
+    # span (not as a direct child of the strip, where it used to sit
+    # over the top border).
+    row1 = item[item.index('<div class="rz-mcs-row">'):]
+    row1 = row1[: row1.index("</div>")]
+    assert "data-score-rid=\"' + ridA" in row1
+    assert row1.index("data-score-rid=\"' + ridA") < row1.index("+ pill")
 
 
-def test_corner_pill_css_straddles_the_top_right_border():
+def test_inline_pill_css_has_no_absolute_positioning():
     pill = _css_block(".rz-mcs-pill {")
-    assert "position: absolute" in pill
-    assert "top: -8px" in pill
-    assert "right: 10px" in pill
+    assert "position: absolute" not in pill
+    assert "top: -8px" not in pill
     assert "border-radius: 99px" in pill
     assert "font-size: 11px" in pill and "font-weight: 700" in pill
     # The banned pill radius appears nowhere in the stylesheet.
@@ -81,29 +85,21 @@ def test_corner_pill_css_straddles_the_top_right_border():
     live = _css_block(".rz-mcs-pill.is-live {")
     assert "var(--rz-live)" in live
     assert "color-mix" in live  # green tint derived from the live token
-    # The strip anchors the pill and no longer clips it.
     strip = _css_block(".rz-mc-strip {")
     assert "position: relative" in strip
     assert "overflow: visible" in strip
 
 
-def test_row_top_padding_clears_the_corner_pill():
-    # Regression (Kaedon, 2026-12-20): the Live pill rendered flat-topped
-    # on desktop. The pill straddles the strip's top border at top:-8px,
-    # and the cards row is overflow-x:auto, which clips anything that
-    # rises above the row's padding box -- so the row's top padding is
-    # the pill's headroom. The 2026-12-17 spacing pass tightened the
-    # desktop top padding to 6px (< 8px protrusion) and the pill
-    # clipped; the phone rule kept 14px and never clipped. Both widths
-    # must keep at least the pill's protrusion plus its border, with
-    # the shipped value at 14px like the pill CSS comment states.
-    pill = _css_block(".rz-mcs-pill {")
-    assert "top: -8px" in pill
+def test_row_top_padding_is_plain_spacing_now():
+    # The row's top padding used to be 14px of headroom for the corner
+    # pill (which straddled the strip's top border and clipped against
+    # the row's overflow-x:auto). The pill is inline now, so the
+    # headroom is gone: 6px of plain spacing at both widths.
     row = _css_block(".rz-hero-cards-row {")
     assert "overflow-x: auto" in row
-    assert "padding: 14px 40px 2px 0" in row
+    assert "padding: 6px 40px 2px 0" in row
     after_off = DASHBOARD_CSS.split(".rz-hero-arrow.rz-arrow-off", 1)[1][:700]
-    assert "padding: 14px 40px 6px 0" in after_off
+    assert "padding: 6px 40px 6px 0" in after_off
 
 
 # ── Arrows: gutters, one-card scroll, single smooth driver ──────────────────
@@ -113,14 +109,14 @@ def test_arrows_sit_in_gutters_on_desktop_and_hide_on_phone():
     # edge (the left arrow is hidden at scroll start, so a left gutter
     # read as a big empty gap). Only the right gutter remains, for the
     # next arrow over the peek card.
-    assert "padding: 14px 40px 2px 0" in row  # top is pill headroom, see test_row_top_padding_clears_the_corner_pill
+    assert "padding: 6px 40px 2px 0" in row  # top is plain spacing now, see test_row_top_padding_is_plain_spacing_now
     assert "scroll-padding-inline: 0 40px" in row
     # The phone block lands right after the arrow-off rule: arrows hidden,
     # same flush-left padding.
     after_off = DASHBOARD_CSS.split(".rz-hero-arrow.rz-arrow-off", 1)[1][:700]
     assert "@media (max-width: 768px)" in after_off
     assert ".rz-hero-arrow" in after_off and "display: none" in after_off
-    assert "padding: 14px 40px 6px 0" in after_off
+    assert "padding: 6px 40px 6px 0" in after_off
 
 
 def test_arrow_click_scrolls_to_an_explicit_target_with_one_smooth_driver():

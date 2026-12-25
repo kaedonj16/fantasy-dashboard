@@ -40,7 +40,9 @@ def test_live_token_is_the_established_green():
 def test_scorezone_live_selectors_use_green():
     green = ("var(--rz-live)", "var(--dot-live)")
     for selector in (
-        ".rz-brand-dot.is-live",
+        # .rz-brand-dot.is-live is gone with the header bar (No Bar,
+        # 2026-12-24); the live chip's .rz-nav-dot carries the header's
+        # live state now and is covered by the animations suite.
         ".rz-live-chip",
         ".rz-mc-dot",
         ".rz-mch-live",

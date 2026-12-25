@@ -14,8 +14,10 @@ harness cannot see:
   height per breakpoint instead of the old flat 62px that matched no
   breakpoint (slit under the nav on phones, header behind the nav on
   desktop);
-- the brand block can never shrink/ellipsize to make room for the stale
-  badge (flex 0 0 auto + nowrap; the right group wraps instead).
+- the week chip in the scope row's meta group can never shrink/wrap
+  to make room for the stale badge (nowrap; the meta group wraps
+  instead), and the badge sync targets .rz-scope-meta, the container
+  that replaced the deleted header's right side.
 """
 from __future__ import annotations
 
@@ -74,13 +76,16 @@ def test_rz_nav_h_tracks_measured_nav_heights_per_breakpoint():
     assert "--rz-nav-h: 62px" not in CSS  # the magic number is gone
 
 
-# ── Header overflow: brand never compresses ──────────────────────────────────
-def test_brand_never_shrinks_or_wraps_for_the_stale_badge():
-    brand = _block(CSS, ".rz-brand {", ".rz-brand-dot")
-    assert "flex: 0 0 auto;" in brand
-    name = _block(CSS, ".rz-brand-name {", ".rz-brand-week")
-    assert "white-space: nowrap;" in name
-    week = _block(CSS, ".rz-brand-week {", ".rz-header-right")
+# ── Scope-row meta: week chip never compresses ───────────────────────────────
+def test_meta_group_never_shrinks_or_wraps_the_week_chip():
+    # No Bar layout: the old header is gone; the stale badge and the
+    # other chips live in the scope row's .rz-scope-meta group, and the
+    # week chip keeps the old brand chip's no-wrap contract there.
+    assert ".rz-header {" not in CSS and ".rz-header-right {" not in CSS
+    week = _block(CSS, ".rz-brand-week {", ".rz-scope-meta")
     assert "white-space: nowrap;" in week  # "Wk 7" never wraps to two lines
-    right = _block(CSS, ".rz-header-right {", ".rz-live-chip")
-    assert "flex-wrap: wrap;" in right  # chips wrap below the brand instead
+    meta = _block(CSS, ".rz-scope-meta {", ".rz-live-chip")
+    assert "flex-wrap: wrap;" in meta  # chips wrap instead of compressing
+    sync = _block(JS, "function _syncStaleBadge(", "// Patch a mounted panel")
+    assert "querySelector('.rz-scope-meta')" in sync
+    assert ".rz-header-right" not in JS
