@@ -1817,6 +1817,24 @@
   function _selectPrimaryActor(contributions) {
     if (!contributions || !contributions.length) return null;
     if (contributions.length === 1) return contributions[0];
+    // A defensive TD on a turnover is the play: on a pick-six or a
+    // scoop-and-score the defense scored (~+8), which outweighs the
+    // offender's turnover penalty below. The turnover-context gate keeps
+    // a stray def_td stat (e.g. a cumulative teamStats figure riding an
+    // offensive TD play) from ever stealing an offensive scorer's
+    // headline; a return TD has no turnover context and still wins
+    // through the defTD branch further down.
+    var turnoverCtx = contributions.some(function(c) {
+      return c.line.int > 0 || c.line.fum_lost > 0 || c.line.def_int > 0 || c.line.fum_rec > 0;
+    });
+    var defTD = contributions.find(function(c) { return c.line.def_td > 0; });
+    if (defTD && turnoverCtx) return defTD;
+    // A safety is the defense's score too (+2): the DST headlines it,
+    // ahead of the ball carrier's negative yardage on a rush or a catch
+    // in his own end zone. (Sack / incomplete-pass safeties already
+    // resolved to the DST, since those rows match no yardage branch.)
+    var defSafety = contributions.find(function(c) { return c.line.def_safety > 0; });
+    if (defSafety) return defSafety;
     // A lost fumble is the play: the fumbler headlines it, ahead of the
     // yards he gained on the way (same treatment as a QB's interception).
     var fumLost = contributions.find(function(c) { return c.line.fum_lost > 0; });
@@ -1841,12 +1859,34 @@
     if (passTD) return passTD;
     var pass = contributions.find(function(c) { return c.line.pass_yds > 0; });
     if (pass) return pass;
-    var defTD = contributions.find(function(c) { return c.line.def_td > 0; });
     if (defTD) return defTD;
-    var defPlay = contributions.find(function(c) { return c.line.sacks || c.line.def_int || c.line.fum_rec || c.line.def_safety; });
+    // A sacks-only DST row (the Tank01 extractor's text fallback emits
+    // one where the ESPN path emits none) must not headline a plain sack
+    // over the sacked QB: his sack_yds row below is the headline, the
+    // ESPN treatment. The DST row still counts in totals; it just does
+    // not win this branch when the QB's own sack row is present.
+    var sackedQB = contributions.find(function(c) { return c.line.sack_yds < 0; });
+    var defPlay = contributions.find(function(c) {
+      if (c.line.def_int || c.line.fum_rec || c.line.def_safety) return true;
+      return c.line.sacks && !sackedQB;
+    });
     if (defPlay) return defPlay;
+    // Standalone two-point conversion: the conversion actors carry only
+    // the *_2pt keys, which no branch above matches, so without this tier
+    // the headline fell to contribution order. Mirror the TD logic:
+    // receiver, then rusher, then passer.
+    var rec2pt = contributions.find(function(c) { return c.line.rec_2pt > 0; });
+    if (rec2pt) return rec2pt;
+    var rush2pt = contributions.find(function(c) { return c.line.rush_2pt > 0; });
+    if (rush2pt) return rush2pt;
+    var pass2pt = contributions.find(function(c) { return c.line.pass_2pt > 0; });
+    if (pass2pt) return pass2pt;
     var kick = contributions.find(function(c) { return c.line.fgm || c.line.xpm || c.line.fgmiss; });
     if (kick) return kick;
+    // A sack is the QB's play even when the only other row is an empty
+    // mention (e.g. his own team's fumble recovery on the play): his
+    // negative sack yards headline over the pid-order fallback.
+    if (sackedQB) return sackedQB;
     return contributions[0];
   }
 

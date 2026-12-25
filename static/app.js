@@ -41965,9 +41965,23 @@ function _rzGamePrimaryActor(contribs) {
     for (var i = 0; i < contribs.length; i++) { if (fn(contribs[i].statLine || {})) return contribs[i]; }
     return null;
   };
-  // Interception first, mirroring _selectPrimaryActor: the QB who threw
-  // the pick headlines it, ahead of the intended receiver's bare target.
-  return pick(function (L) { return L.int > 0; })
+  // Defensive TD on a turnover first, mirroring _selectPrimaryActor:
+  // on a pick-six / scoop-and-score the defense's score headlines over
+  // the offender's turnover penalty. Gated on turnover context so a
+  // stray def_td stat can never steal an offensive scorer's headline;
+  // a return TD (no turnover context) still wins at the def_td pick
+  // below. A safety (+2 DST) likewise headlines over the ball carrier's
+  // negative yardage on a rush / catch in his own end zone.
+  var hasTurnover = contribs.some(function (c) {
+    var L = c.statLine || {};
+    return L.int > 0 || L.fum_lost > 0 || L.def_int > 0 || L.fum_rec > 0;
+  });
+  var hasSackedQB = contribs.some(function (c) { return (c.statLine || {}).sack_yds < 0; });
+  return (hasTurnover && pick(function (L) { return L.def_td > 0; }))
+    || pick(function (L) { return L.def_safety > 0; })
+    // Interception next, mirroring _selectPrimaryActor: the QB who threw
+    // the pick headlines it, ahead of the intended receiver's bare target.
+    || pick(function (L) { return L.int > 0; })
     || pick(function (L) { return L.rec_td > 0; })
     || pick(function (L) { return L.rec > 0; })
     || pick(function (L) { return L.targets > 0 && !L.rec; })
@@ -41976,8 +41990,20 @@ function _rzGamePrimaryActor(contribs) {
     || pick(function (L) { return L.pass_td > 0; })
     || pick(function (L) { return L.pass_yds > 0; })
     || pick(function (L) { return L.def_td > 0; })
-    || pick(function (L) { return L.sacks || L.def_int || L.fum_rec || L.def_safety; })
+    // A sacks-only DST row must not headline a plain sack over the
+    // sacked QB (Tank01 emits one where ESPN emits none); his sack_yds
+    // pick below headlines instead.
+    || pick(function (L) { return L.def_int || L.fum_rec || L.def_safety || (L.sacks && !hasSackedQB); })
+    // Standalone two-point conversion, mirroring the TD logic:
+    // receiver, then rusher, then passer (the *_2pt keys match no
+    // branch above, so these plays used to fall to contribution order).
+    || pick(function (L) { return L.rec_2pt > 0; })
+    || pick(function (L) { return L.rush_2pt > 0; })
+    || pick(function (L) { return L.pass_2pt > 0; })
     || pick(function (L) { return L.fgm || L.xpm; })
+    // A sack headlines the QB over empty / mention rows (e.g. his own
+    // team's fumble recovery on the play).
+    || pick(function (L) { return L.sack_yds < 0; })
     || contribs[0];
 }
 window._rzGameEvents = function (data, gid, game) {

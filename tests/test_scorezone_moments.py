@@ -28,13 +28,14 @@ def _classify(play):
         int(stat.get("rush_yds") or 0),
         int(stat.get("rec_yds") or 0),
     )
-    text_low = str(play.get("play_text") or "").lower()
+    # Stat-only, mirroring api_scorezone_moments: a text match marks
+    # every row of an INT play (the target-only row became a duplicate
+    # 0-pt turnover Moment) and own-recovery fumbles alike.
     is_turnover = (
         int(stat.get("int") or 0) > 0
         or int(stat.get("def_int") or 0) > 0
         or int(stat.get("fum_lost") or 0) > 0
         or int(stat.get("fum_rec") or 0) > 0
-        or "intercepted" in text_low
     )
     is_big_gain = yards >= 40
     if not (is_td or is_big_gain or is_turnover):
@@ -77,6 +78,15 @@ def test_classify_fumble_not_lost_is_not_turnover():
     assert _classify(play) is None
     play = {"is_td": False, "stat_line": {"rush_yds": 5},
             "play_text": "Run for 5 yards, FUMBLES, ball out of bounds"}
+    assert _classify(play) is None
+
+
+def test_classify_target_only_row_on_int_play_is_not_turnover():
+    # GB @ CHI (2026-12-25): the intended receiver's row on a pick play
+    # carries only a target. The booth line says INTERCEPTED, but that is
+    # the QB's turnover, not his -- no duplicate 0-pt Moment.
+    play = {"is_td": False, "stat_line": {"targets": 1},
+            "play_text": "J.Love pass short middle intended for S.Williams INTERCEPTED by CHI"}
     assert _classify(play) is None
 
 
@@ -342,6 +352,35 @@ def test_moments_endpoint_own_recovery_fumble_is_not_a_moment(monkeypatch):
         }])
     body = resp.get_json()
     assert body["plays"] == []
+
+
+def test_moments_endpoint_int_play_emits_only_the_qbs_moment(monkeypatch):
+    """Both rows of the GB @ CHI pick are starters on opposite sides:
+    only the QB's -2 turnover Moment may surface, never the target-only
+    receiver's duplicate 0-pt one."""
+    resp, _captured = _call_moments_endpoint(
+        monkeypatch, "platform=sleeper&league_id=L1&season=2026&week=4",
+        plays_override=[
+            {
+                "pid": "123", "is_td": False, "play_id": "pint",
+                "game_id": "20261225_GB@CHI", "team": "GB", "name": "Test Player",
+                "quarter": "2",
+                "play_text": "J.Love pass intended for Test Player INTERCEPTED by CHI",
+                "stat_line": {"targets": 1},
+            },
+            {
+                "pid": "456", "is_td": False, "play_id": "pint",
+                "game_id": "20261225_GB@CHI", "team": "GB", "name": "Opp Player",
+                "quarter": "2",
+                "play_text": "J.Love pass intended for Test Player INTERCEPTED by CHI",
+                "stat_line": {"int": 1, "pass_att": 1},
+            },
+        ])
+    body = resp.get_json()
+    assert len(body["plays"]) == 1
+    assert body["plays"][0]["pid"] == "456"
+    assert body["plays"][0]["kind"] == "turnover"
+    assert body["plays"][0]["fantasy_pts"] == -2.0
 
 
 def test_moment_fantasy_pts_uses_league_scoring():

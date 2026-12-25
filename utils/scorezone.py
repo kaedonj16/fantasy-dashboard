@@ -727,6 +727,7 @@ def extract_pbp_plays(
     identity_counts: dict[str, int] = {}
 
     for seq, play in enumerate(raw):
+        play_out_start = len(out)
         if not isinstance(play, dict):
             continue
         text = _play_text(play)
@@ -1202,6 +1203,15 @@ def extract_pbp_plays(
                 "stat_line": {},
                 "is_td": "touchdown" in text.lower() or " TD" in text,
             })
+
+        # Player rows above stamp is_td from the booth line (text_is_td),
+        # which marks EVERY row of a TD play -- this extractor was the one
+        # path still outside the Nov 22 guard the ESPN / Sleeper paths
+        # apply. Run the same play-level guard over just this play's rows
+        # (they are the slice appended since play_out_start): when a real
+        # TD-stat row exists only it keeps the flag; otherwise the
+        # missed-scorer exemption narrows to the first drive-team row.
+        _apply_td_flag_guard(out[play_out_start:], offense_team)
 
     if logger.isEnabledFor(logging.DEBUG) and identity_counts:
         unresolved = sum(1 for p in out if (p.get("identity") or {}).get("confidence") == "unresolved")

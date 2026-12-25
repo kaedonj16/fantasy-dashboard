@@ -111,6 +111,46 @@ def test_extract_pbp_dst_def_td_on_pick_six_is_a_td_row():
     assert dst[0]["is_td"] is True
 
 
+def test_extract_pbp_td_flag_guard_demotes_non_scorer_rows():
+    """The Tank01 extractor stamps is_td from the booth line on EVERY
+    row of a TD play; the play-level guard (as on the ESPN / Sleeper
+    paths) must keep the flag only on rows carrying a TD stat."""
+    box = {
+        "allPlayByPlay": [
+            {
+                "playId": "77",
+                "play": ("Patrick Mahomes pass complete to Travis Kelce "
+                         "for 17 yards TOUCHDOWN. Harrison Butker extra "
+                         "point is good"),
+                "playerStats": {
+                    "a": {
+                        "longName": "Patrick Mahomes",
+                        "Passing": {"passYds": "17", "passTD": "1", "passCompletions": "1", "passAttempts": "1"},
+                    },
+                    "b": {
+                        "longName": "Travis Kelce",
+                        "Receiving": {"receptions": "1", "recYds": "17", "recTD": "1", "targets": "1"},
+                    },
+                    "c": {
+                        "longName": "Harrison Butker",
+                        "Kicking": {"xpm": "1", "xpAtt": "1"},
+                    },
+                },
+            }
+        ]
+    }
+    plays = extract_pbp_plays(
+        box, "g",
+        name_to_pid={"patrick mahomes": "4046", "travis kelce": "2133",
+                     "harrison butker": "9999"},
+    )
+    by_pid = {p["pid"]: p for p in plays}
+    assert by_pid["4046"]["is_td"] is True
+    assert by_pid["2133"]["is_td"] is True
+    # The PAT kicker packed into the same booth line is not a TD row.
+    assert by_pid["9999"]["is_td"] is False
+
+
 def test_extract_pbp_empty_box_is_safe():
     assert extract_pbp_plays({}, "g") == []
     assert extract_pbp_plays(None, "g") == []  # type: ignore[arg-type]
