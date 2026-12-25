@@ -509,7 +509,13 @@ def derive_start_sit_inputs(season: int, scoring_settings: dict) -> Dict[str, di
     17.2 projection scored 14.02 (WR24) off a last-4 of
     W10/W11/W14/W15, half of it the game he was hurt in and the
     reduced-snap return, while a healthy breakout with no absence
-    scored +3.0 over his projection on clean windows.
+    scored +3.0 over his projection on clean windows. The
+    lead-filtered windows (``*_lead``) take the same exclusion
+    (2026-12-24 follow-up): the Dec-24 extension at first reached
+    only the raw windows, and Higgins -- a non-lead whose lead
+    played every one of his games -- is scored on the shared-games
+    inputs whenever his lead is active, so he stayed at 14.02
+    until the shared windows were cleansed identically.
 
     This is the single derivation the bundle build and the Start/Sit page's
     live fallback share, so both paths feed ``compute_start_score`` identical
@@ -928,9 +934,23 @@ def derive_start_sit_inputs(season: int, scoring_settings: dict) -> Dict[str, di
                     if _entry is None:
                         continue
                     _entry["lead_pid"] = _lead
+                    # The ramp-up exemption reaches the lead-filtered
+                    # windows too (Kaedon, 2026-12-24 follow-up): the
+                    # player's own first games back from a real
+                    # layoff (``form_return_weeks``, the same set the
+                    # raw windows drop) are not form evidence in the
+                    # shared games either -- the Dec-24 extension
+                    # cleansed only the raw windows, which left a
+                    # non-lead whose lead played every one of his
+                    # games (Tee Higgins behind Ja'Marr Chase) scored
+                    # on the raw shared windows and unmoved by the
+                    # fix. The shared season line keeps every shared
+                    # game, exactly as the raw season line keeps the
+                    # return game.
+                    _frets = form_return_weeks.get(_pid) or ()
                     _entry["last4_ppg_lead"] = lead_filtered_last4_ppg(
                         played_points.get(_pid), played_weeks.get(_pid),
-                        _lead_weeks)
+                        _lead_weeks, exclude_weeks=_frets)
                     # The rest of the rating's inputs over the same
                     # shared games (Kaedon, 2026-11-19): what the
                     # player scores per game alongside his lead, his
@@ -946,10 +966,17 @@ def derive_start_sit_inputs(season: int, scoring_settings: dict) -> Dict[str, di
                                    if w in _lead_weeks]
                     if _shared_idx:
                         _p_usage = played_usage.get(_pid) or []
+                        _shared_win = [i for i in _shared_idx
+                                       if _p_weeks[i] not in _frets]
                         _lead_inputs = form_usage_inputs(
                             [played_points[_pid][i] for i in _shared_idx],
                             [_p_usage[i] if i < len(_p_usage) else None
-                             for i in _shared_idx])
+                             for i in _shared_idx],
+                            window_points=[played_points[_pid][i]
+                                           for i in _shared_win],
+                            window_usage=[
+                                _p_usage[i] if i < len(_p_usage) else None
+                                for i in _shared_win])
                         _entry["season_ppg_lead"] = _lead_inputs[
                             "season_ppg"]
                         _entry["recent_ppg_lead"] = _lead_inputs[
@@ -960,7 +987,7 @@ def derive_start_sit_inputs(season: int, scoring_settings: dict) -> Dict[str, di
                         _entry["snap_trend_lead"] = snap_share_trend(
                             [s for s, w in zip(
                                 played_shares.get(_pid) or [], _s_weeks)
-                             if w in _lead_weeks])
+                             if w in _lead_weeks and w not in _frets])
         except Exception:
             logger.debug("start_score_bundle lead-form derivation failed",
                          exc_info=True)
