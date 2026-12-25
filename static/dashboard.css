@@ -49382,6 +49382,15 @@ a.rz-demo-link:hover {
     line-height: 1;
 }
 
+/* Active-filter count on the closed Settings button: same badge shape,
+   but sky, never the tab badge's red (red is negatives/errors/live).
+   The sky is literal, not var(--rz-accent): that token resolves to navy
+   in light mode, which would swallow the navy count text. */
+.rz-tab-badge.rz-filter-badge {
+    background: #38bdf8;
+    color: #122d4b;
+}
+
 /* ── Milestone feed event ────────────── */
 .rz-event.milestone {
     background: linear-gradient(135deg, rgba(234, 179, 8, .07) 0%, transparent 100%);
