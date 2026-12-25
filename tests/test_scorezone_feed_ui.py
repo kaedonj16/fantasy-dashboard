@@ -268,6 +268,103 @@ console.log(JSON.stringify({{
     assert out == {"interception": "love", "completion": "wr"}
 
 
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not available")
+def test_primary_actor_headline_sibling_cases():
+    """Sibling sweep of the INT headline bug (2026-12-25 audit): every
+    other play type where a 0-pt / secondary row could headline over the
+    play's real fantasy actor in _selectPrimaryActor."""
+    helper = SCOREZONE_JS[
+        SCOREZONE_JS.index("function _selectPrimaryActor")
+        : SCOREZONE_JS.index("function _isPlayNullified")
+    ]
+    script = f"""
+{helper}
+function H(contribs) {{ return _selectPrimaryActor(contribs).pid; }}
+console.log(JSON.stringify({{
+  // Safety on a rush: DST (+2) over the carrier's -0.2.
+  safetyRush: H([{{pid:'rb', line:{{carries:1, rush_yds:-2}}}},
+                 {{pid:'dst', line:{{def_safety:1}}}}]),
+  // Safety on a catch behind the goal line: DST over the receiver.
+  safetyCatch: H([{{pid:'wr', line:{{rec:1, rec_yds:-3, targets:1}}}},
+                  {{pid:'dst', line:{{def_safety:1}}}}]),
+  // Pick-six: DST def_td (+8) over the QB's int (-2) and the target.
+  pickSix: H([{{pid:'wr', line:{{targets:1}}}},
+              {{pid:'qb', line:{{int:1, pass_att:1}}}},
+              {{pid:'dst', line:{{def_td:1, def_int:1}}}}]),
+  // Scoop-and-score: DST def_td over the fumbler's fum_lost.
+  scoopScore: H([{{pid:'rb', line:{{carries:1, rush_yds:4, fum_lost:1}}}},
+                 {{pid:'dst', line:{{def_td:1, fum_rec:1}}}}]),
+  // Guards: plain INT (no def TD) still headlines the QB; plain lost
+  // fumble (no def TD) still headlines the fumbler.
+  plainInt: H([{{pid:'wr', line:{{targets:1}}}},
+               {{pid:'qb', line:{{int:1, pass_att:1}}}}]),
+  plainFumbleLost: H([{{pid:'rb', line:{{carries:1, rush_yds:4, fum_lost:1}}}},
+                      {{pid:'dst', line:{{fum_rec:1}}}}]),
+  // Standalone 2PT pass: receiver (rec_2pt) over the passer, even with
+  // the passer listed first (used to fall to contribution order).
+  twoPtPass: H([{{pid:'qb', line:{{pass_2pt:1}}}},
+                {{pid:'wr', line:{{rec_2pt:1}}}}]),
+  twoPtRush: H([{{pid:'rb', line:{{rush_2pt:1}}}}]),
+  // Sack + own-team fumble recovery: the QB's sack_yds headline over
+  // the empty mention row, whichever order they arrive in.
+  sackOwnRecovery: H([{{pid:'teammate', line:{{}}}},
+                      {{pid:'qb', line:{{sack_yds:-7}}}}]),
+  // Tank01 plain sack: a sacks-only DST row must not headline over the
+  // sacked QB (the ESPN path emits no DST row and headlines the QB).
+  tank01Sack: H([{{pid:'dst', line:{{sacks:1}}}},
+                 {{pid:'qb', line:{{sack_yds:-8}}}}]),
+  // Guards: rush TD and pass TD headlines are unchanged.
+  rushTd: H([{{pid:'rb', line:{{carries:1, rush_yds:3, rush_td:1}}}}]),
+  passTd: H([{{pid:'qb', line:{{pass_td:1, pass_yds:12}}}},
+             {{pid:'wr', line:{{rec:1, rec_td:1, rec_yds:12}}}}]),
+  fg: H([{{pid:'k', line:{{fgm:1}}}}])
+}}));
+"""
+    out = json.loads(subprocess.check_output(["node", "-e", script], text=True))
+    assert out == {
+        "safetyRush": "dst", "safetyCatch": "dst",
+        "pickSix": "dst", "scoopScore": "dst",
+        "plainInt": "qb", "plainFumbleLost": "rb",
+        "twoPtPass": "wr", "twoPtRush": "rb",
+        "sackOwnRecovery": "qb", "tank01Sack": "qb",
+        "rushTd": "rb", "passTd": "wr", "fg": "k",
+    }
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not available")
+def test_game_sheet_primary_actor_headline_sibling_cases():
+    """The game sheet mirror (_rzGamePrimaryActor) takes the same
+    headline-sibling fixes as _selectPrimaryActor."""
+    helper = APP_JS[
+        APP_JS.index("function _rzGamePrimaryActor")
+        : APP_JS.index("window._rzGameEvents")
+    ]
+    script = f"""
+{helper}
+function H(contribs) {{ return _rzGamePrimaryActor(contribs).pid; }}
+console.log(JSON.stringify({{
+  safetyRush: H([{{pid:'rb', statLine:{{carries:1, rush_yds:-2}}}},
+                 {{pid:'dst', statLine:{{def_safety:1}}}}]),
+  pickSix: H([{{pid:'wr', statLine:{{targets:1}}}},
+              {{pid:'qb', statLine:{{int:1, pass_att:1}}}},
+              {{pid:'dst', statLine:{{def_td:1, def_int:1}}}}]),
+  twoPtPass: H([{{pid:'qb', statLine:{{pass_2pt:1}}}},
+                {{pid:'wr', statLine:{{rec_2pt:1}}}}]),
+  sackOwnRecovery: H([{{pid:'teammate', statLine:{{}}}},
+                      {{pid:'qb', statLine:{{sack_yds:-7}}}}]),
+  tank01Sack: H([{{pid:'dst', statLine:{{sacks:1}}}},
+                 {{pid:'qb', statLine:{{sack_yds:-8}}}}]),
+  completion: H([{{pid:'qb', statLine:{{pass_att:1, pass_yds:15}}}},
+                 {{pid:'wr', statLine:{{rec:1, rec_yds:15, targets:1}}}}])
+}}));
+"""
+    out = json.loads(subprocess.check_output(["node", "-e", script], text=True))
+    assert out == {
+        "safetyRush": "dst", "pickSix": "dst", "twoPtPass": "wr",
+        "sackOwnRecovery": "qb", "tank01Sack": "qb", "completion": "wr",
+    }
+
+
 def test_on_deck_is_a_scroll_strip_with_shared_kickoff_and_matches_gutter():
     """On Deck is a header + one snap-scrolling chip row (Kaedon's B pick,
     2026-11-08): a shared kickoff is shown once in the header and chips only

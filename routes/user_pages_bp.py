@@ -7415,18 +7415,21 @@ def api_scorezone_moments():
             int(stat.get("rush_yds") or 0),
             int(stat.get("rec_yds") or 0),
         )
-        text_low = str(play.get("play_text") or "").lower()
-        # Turnover means the ball actually changed hands. A raw "fumble"
-        # text match false-fires on own-team recoveries and fumbles out of
-        # bounds, so fumbles count only on the lost evidence the play's
-        # stat line carries (fum_lost for the fumbler, fum_rec for the
-        # recovering defense).
+        # Turnover means the ball actually changed hands. A raw text
+        # match false-fires: "fumble" fires on own-team recoveries and
+        # fumbles out of bounds, and "intercepted" fires on EVERY row of
+        # the play -- including the intended receiver's target-only row,
+        # which surfaced as a duplicate 0-pt turnover Moment next to the
+        # QB's -2 (GB @ CHI, 2026-12-25). Turnovers count only on the
+        # evidence the play's stat line carries: int for the QB who threw
+        # the pick, def_int for the defense, fum_lost for the fumbler,
+        # fum_rec for the recovering defense. A target-only row carries
+        # none of those and can never qualify.
         is_turnover = (
             int(stat.get("int") or 0) > 0
             or int(stat.get("def_int") or 0) > 0
             or int(stat.get("fum_lost") or 0) > 0
             or int(stat.get("fum_rec") or 0) > 0
-            or "intercepted" in text_low
         )
         is_big_gain = yards >= 40
         if not (is_td or is_big_gain or is_turnover):

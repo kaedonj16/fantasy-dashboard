@@ -1946,3 +1946,25 @@ def test_purge_nonvideo_clips_evicts_only_confirmed_pictures(
     assert stats["flagged"] == 1
     assert (EGBUKA_GAME, "4018730942114") in store.get_play_clips(
         2026, [EGBUKA_GAME])
+
+
+def test_wanted_plays_turnover_classification_is_stat_only():
+    """A fumble the offense keeps (own recovery / out of bounds) is not
+    a turnover wanted play: the booth line says FUMBLES, but no row
+    carries a turnover stat, so the play classifies as an ordinary play
+    (still clip-matchable, at the lower tier). A real pick on stat
+    evidence still classifies as a turnover."""
+    rows = [
+        _nrow("f1", "bijan", {"rush_yds": 6}, "2026-11-08T15:10:00Z",
+              "Run for 6 yards, FUMBLES, recovered by ATL at ATL 40"),
+        _nrow("i1", "burrow", {"int": 1, "pass_att": 1},
+              "2026-11-08T15:20:00Z",
+              "Pass intended for Chase INTERCEPTED by BAL"),
+        _nrow("i1", "chase", {"targets": 1}, "2026-11-08T15:20:00Z",
+              "Pass intended for Chase INTERCEPTED by BAL"),
+    ]
+    wanted = clips.build_wanted_plays(
+        "20261108_ATL@BAL", rows, _NAMES_EXT, away="ATL", home="BAL")
+    kinds = {w["play_id"]: w["kind"] for w in wanted}
+    assert kinds["f1"] == "play"
+    assert kinds["i1"] == "turnover"

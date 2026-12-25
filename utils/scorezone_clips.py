@@ -354,6 +354,7 @@ def _is_turnover_row(stat: dict) -> bool:
             float(stat.get("int") or 0) > 0
             or float(stat.get("def_int") or 0) > 0
             or float(stat.get("fum_lost") or 0) > 0
+            or float(stat.get("fum_rec") or 0) > 0
         )
     except (TypeError, ValueError):
         return False
@@ -424,15 +425,14 @@ def build_wanted_plays(
             kind = "td"
             credit_rows = td_rows
         else:
-            play_text = ""
-            for r in group:
-                if r.get("play_text"):
-                    play_text = str(r["play_text"]).lower()
-                    break
-            is_turnover = (
-                any(_is_turnover_row(r.get("stat_line") or {}) for r in group)
-                or "intercepted" in play_text
-                or "fumble" in play_text
+            # Turnover is stat-only, like the Moments API: a raw text
+            # match classifies own-team fumble recoveries and fumbles
+            # out of bounds as turnovers, and an "intercepted" booth line
+            # marks every row of the play. With no turnover stat on any
+            # row the play falls through to big_gain / ordinary play,
+            # where a clip can still match it at the lower tier.
+            is_turnover = any(
+                _is_turnover_row(r.get("stat_line") or {}) for r in group
             )
             is_big_gain = any(
                 _row_yards(r.get("stat_line") or {}) >= _BIG_GAIN_YDS
