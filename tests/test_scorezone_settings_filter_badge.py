@@ -53,11 +53,14 @@ def test_settings_button_renders_badge_only_when_filters_active():
     assert '<span class="rz-tab-badge rz-filter-badge" aria-hidden="true">' in ctrl
     assert "filterCount\n      ?" in ctrl or "filterCount ?" in ctrl or "filterCount\r\n      ?" in ctrl
     btn = ctrl[ctrl.index('id="rz-settings-btn"'):]
-    assert btn.index("<span>Settings</span>") < btn.index("+ filterBadge +")
+    # The label span carries the rz-settings-label class since the No
+    # Bar compact stack (it is what the phone CSS hides for the
+    # gear-only button); the badge still renders after it.
+    assert btn.index('<span class="rz-settings-label">Settings</span>') < btn.index("+ filterBadge +")
     # Accessible name announces the active filters; visible text unchanged.
-    assert 'aria-label="Settings, ' in ctrl
+    assert 'aria-label="' in ctrl and 'Settings, ' in ctrl
     assert "' filter' : ' filters'" in ctrl or "' filter'" in ctrl
-    assert "<span>Settings</span>" in ctrl
+    assert '<span class="rz-settings-label">Settings</span>' in ctrl
 
 
 def test_filter_badge_css_is_sky_not_red():

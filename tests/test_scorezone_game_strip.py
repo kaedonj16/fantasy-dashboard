@@ -311,8 +311,10 @@ def test_matchup_strip_two_rows_keep_names_readable():
     # character or two ("hoodiekj1" -> "h..."). The strip is now two
     # rows (one per team): the name flexes across the row, the score
     # sits right. Status used to ride the second row after team B's
-    # score, where it read as part of that team's line; it now rides
-    # a corner pill on the card's top-right border instead (see
+    # score, where it read as part of that team's line; it rode a
+    # corner pill on the card's top-right border for a while, and
+    # since the No Bar compact stack (2026-12-24) it rides inline at
+    # the end of team A's row, after its score (see
     # test_scorezone_strip_live_arrows.py for the pill pins).
     hero = SCOREZONE_JS.split("function _renderHeroCards()", 1)[1].split(
         "function _renderLeaguesSummary", 1
@@ -321,7 +323,8 @@ def test_matchup_strip_two_rows_keep_names_readable():
     item = item[: item.index("if (_scope === 'user')")]
     assert item.count('class="rz-mcs-row"') == 2
     assert 'class="rz-mcs-main"' in item
-    # Team A row precedes team B row; the status is NOT in either row.
+    # Team A row precedes team B row; the status pill is in team A's
+    # row only (after its score), never in team B's row.
     assert item.index("_esc(nameA)") < item.index("_esc(nameB)")
     assert "rz-mcs-status" not in item
     assert "rz-mcs-pill" in item

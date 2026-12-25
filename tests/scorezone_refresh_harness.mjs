@@ -44,7 +44,7 @@ const REAL = [
   '_rzLog', '_ownsScreen', '_cancelInflight', '_recoverScopeLoad', '_manualRefresh',
   '_refresh', '_refreshUserStream', '_tick', '_emptyUserState', '_mergeLeagueSlice',
   '_hasViewerIdentityFields', '_snapshotAgeMs', '_visitReconcile',
-  '_noteCollectAt', '_dataIsStale', '_syncStaleBadge', '_syncHeaderStuck',
+  '_noteCollectAt', '_dataIsStale', '_syncStaleBadge',
 ].map(extract).join('\n');
 
 // ── Fake infrastructure ─────────────────────────────────────────────────────

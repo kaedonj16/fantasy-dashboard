@@ -57,14 +57,18 @@ def test_change5_sticky_bar():
     assert "mb-fld-track" in SZ and "mb-fld-fill" in SZ and "mb-fld-ball" in SZ
     assert "mb-fld-fd" in SZ  # yellow first-down tick
     assert "rz-sticky-mini" not in SZ and "rz-sticky-mini" not in CSS
-    # Fixed under the ScoreZone header (nav + measured header height) and
+    # Fixed directly under the site nav (No Bar layout: there is no
+    # ScoreZone header, so no header height enters the offset; the JS
+    # clears any stale --rz-header-h a previous version set inline) and
     # shown only while the hero field board is out of view: an
     # IntersectionObserver toggles .is-on; it never sits in flow.
     # The base rule is the one opening with position: fixed (a 640px
     # width override and a reduced-motion rule share the selector).
     assert ".rz-sticky-bar {\n    position: fixed" in CSS
     bar_css = CSS.split(".rz-sticky-bar {\n    position: fixed", 1)[1].split("}", 1)[0]
-    assert "--rz-header-h" in bar_css and "--rz-header-h" in SZ
+    assert "--rz-header-h" not in bar_css
+    assert "top: calc(var(--rz-nav-h, 56px) + 6px)" in bar_css
+    assert "removeProperty('--rz-header-h')" in SZ
     assert "IntersectionObserver" in SZ and "_bindStickyBar" in SZ
     assert ".rz-sticky-bar.is-on" in CSS
     # Animation: entry/exit rides the glide token at 250ms; drive

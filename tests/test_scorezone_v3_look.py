@@ -379,15 +379,18 @@ def test_color_jobs_and_dechrome_contracts():
     assert "#d97706" not in _block(".rz-event.td .rz-event-delta")
 
 
-def test_selected_pill_header_and_clearance_contracts():
+def test_selected_pill_no_bar_and_clearance_contracts():
     sel = _block(".rz-game-pill.is-selected")
     assert "background: var(--accent)" in sel
     assert "rz-red" not in sel
     assert "min-width: 68px" in _block(".rz-game-pill-all")
-    # Sticky header: 1px hairline, shadow only when stuck.
-    assert "height: 1px" in _block(".rz-header::after")
-    assert "box-shadow: 0 10px 22px -12px" in _block(".rz-header.is-stuck")
-    assert "_syncHeaderStuck" in RZ and "is-stuck" in RZ
+    # No Bar (2026-12-24): the sticky ScoreZone header bar is gone
+    # entirely (the site nav carries the brand); no header rules, no
+    # stuck-shadow machinery anywhere.
+    assert ".rz-header {" not in CSS and ".rz-header::after" not in CSS
+    assert ".rz-header.is-stuck" not in CSS
+    assert 'class="rz-header"' not in RZ and "querySelector('.rz-header')" not in RZ
+    assert "_syncHeaderStuck" not in RZ and "is-stuck" not in RZ
     # Feed clearance + ScoreZone-scoped FAB size via the page-shell hook.
     assert "max(110px, calc(var(--dock-safe-bottom) + 66px))" in CSS
     fab = CSS.split('body:has(.page-shell[data-page="scorezone"]) .br-asst-launcher {', 1)[1]

@@ -128,7 +128,7 @@ const T0 = 1761430000000; // fixed epoch (ms) so collect clocks are exact
 
 function build(opts) {
   const clock = new FakeClock(T0);
-  const headerRight = new El('div'); headerRight.className = 'rz-header-right';
+  const headerRight = new El('div'); headerRight.className = 'rz-scope-meta';
   const timerEl = new El('button'); timerEl.className = 'rz-refresh-timer';
   headerRight.appendChild(timerEl);
   const rootEl = new El('div');

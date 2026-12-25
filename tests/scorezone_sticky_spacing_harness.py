@@ -9,15 +9,15 @@ board card's gutter; the sticky bar uses the Matchups drive bar
 (mb-fld-*) for its field; and it only shows when the field board isn't
 visible.
 
-This harness boots the REAL static/scorezone.js + static/dashboard.css
-(Playwright, iPhone viewport + touch) against the same scorezone-data
-fixture shape as the Moments click harness, deep-linked to one live
-game (?game=g1: BUF 17 @ KC 24, KC ball at the BUF 30, 2nd & 6), and
-asserts:
+This harness boots the REAL static/app.js + static/scorezone.js +
+static/dashboard.css (Playwright, iPhone viewport + touch) against the
+same scorezone-data fixture shape as the Moments click harness,
+deep-linked to one live game (?game=g1: BUF 17 @ KC 24, KC ball at the
+BUF 30, 2nd & 6), and asserts:
   * the sticky bar's field is the Matchups drive bar markup with the
     right geometry (fill 56%, FD tick at 29.2%, ball at 34%);
   * the bar is hidden at rest (field board in view), appears pinned
-    directly under the ScoreZone header once the field board has
+    directly under the site nav once the field board has
     scrolled under it, and hides again scrolled back;
   * measured insets: Moments label/rail, Box score box (re-parented to
     the board's next sibling, the shared renderer's DOM shape) and the
@@ -29,9 +29,20 @@ asserts:
     and under prefers-reduced-motion the same update lands instantly
     with no intermediate samples.
 
-Env: RZ_STATIC_DIR overrides where scorezone.js/dashboard.css are read
-from (for before/after screenshots); RZ_SHOT_DIR is where the top and
-scrolled screenshots are written.
+Boot order matches production: app.py serves app.js first and
+scorezone.js deferred after it, and the harness does the same. That
+order is load-bearing, not cosmetic: since Field board v2 the field
+board lives ONLY in app.js's shared renderer
+(window._rzRenderGameBoard) -- scorezone.js's own _nflFieldBoardHtml
+fallback returns '' by design (the v2 SVG markup cannot be drawn
+without the app.js helpers). Booting scorezone.js alone therefore
+renders the board with no .rz-fb at all and the first wait below
+times out; that was this harness's failure on main, not a product
+bug (the fixture renders the full board once app.js is present).
+
+Env: RZ_STATIC_DIR overrides where app.js/scorezone.js/dashboard.css
+are read from (for before/after screenshots); RZ_SHOT_DIR is where
+the top and scrolled screenshots are written.
 
 Run: python3 tests/scorezone_sticky_spacing_harness.py  (exit 0 = pass)
 """
@@ -44,6 +55,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 STATIC_DIR = Path(os.environ.get("RZ_STATIC_DIR", ROOT / "static"))
+APP_JS = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
 SCOREZONE_JS = (STATIC_DIR / "scorezone.js").read_text(encoding="utf-8")
 DASHBOARD_CSS = (STATIC_DIR / "dashboard.css").read_text(encoding="utf-8")
 SHOT_DIR = Path(os.environ.get("RZ_SHOT_DIR", "/tmp/rz-sticky-shots"))
@@ -220,6 +232,7 @@ HTML = """<!DOCTYPE html>
 <div id="page-root"><div id="rz-root"></div></div>
 </div></div>
 <script>window.__rz__ = __PAYLOAD__;</script>
+<script src="/static/app.js"></script>
 <script src="/static/scorezone.js"></script>
 </body></html>"""
 
@@ -266,6 +279,9 @@ def main():
             if "scorezone-data" in url:
                 route.fulfill(status=200, content_type="application/json",
                               body=current["body"])
+            elif url.endswith("/static/app.js"):
+                route.fulfill(status=200, content_type="application/javascript",
+                              body=APP_JS)
             elif url.endswith("/static/scorezone.js"):
                 route.fulfill(status=200, content_type="application/javascript",
                               body=SCOREZONE_JS)
@@ -300,6 +316,19 @@ def main():
 
         def close(a, b, tol=2):
             return a is not None and b is not None and abs(a - b) <= tol
+
+        def wait_drive(pg, fill_width):
+            # Force-applied polls used to be a tap on #rz-timer, but
+            # that element no longer exists in the rendered page (every
+            # scorezone.js reference to it is null-guarded, so only
+            # these harnesses noticed). The live auto-poll (8s) applies
+            # the flipped snapshot through the same _partialUpdate ->
+            # _bindStickyBar path, so wait for the drive geometry the
+            # new snapshot produces instead of tapping a dead element.
+            pg.wait_for_function(
+                "var f = document.querySelector('.rz-sticky-bar .mb-fld-fill');"
+                "f && f.style.width === '" + fill_width + "'",
+                timeout=25000)
 
         board = rect("#rz-nfl-board")
         check("board + field board render for the filtered live game", board is not None)
@@ -344,10 +373,11 @@ def main():
               json.dumps(state))
 
         # --- A/B: one gutter for Moments, Box score and the board. -----
-        # The harness boots scorezone.js alone, so the fallback renderer
-        # nests the Box score button inside the board; the production
-        # shared renderer emits it as the board's next sibling. Move it
-        # out to reproduce the production DOM shape before measuring.
+        # The shared renderer nests the Box score button inside the
+        # board's drive wrap; the fallback renderer / no-field case
+        # emits it as the board's next sibling instead, styled by the
+        # .rz-nfl-board + .rz-boxscore-btn rule. Move it out to that
+        # sibling shape before measuring its edges.
         page.evaluate(
             "var board = document.querySelector('#rz-nfl-board');"
             "var btn = board.querySelector('.rz-boxscore-btn');"
@@ -375,12 +405,10 @@ def main():
         page.evaluate(
             "var navH = parseFloat(getComputedStyle(document.documentElement)"
             "  .getPropertyValue('--rz-nav-h')) || 0;"
-            "var headH = document.querySelector('.rz-header')"
-            "  .getBoundingClientRect().height;"
             "var fr = document.querySelector('#rz-nfl-board .rz-fb')"
             "  .getBoundingClientRect();"
             "document.body.scrollTop = document.body.scrollTop"
-            "  + fr.bottom - (navH + headH) + 80;")
+            "  + fr.bottom - navH + 80;")
         try:
             page.wait_for_function(
                 "document.querySelector('.rz-sticky-bar')"
@@ -389,16 +417,19 @@ def main():
         except Exception:
             shown = False
         check("sticky bar shows once the field board is scrolled away", shown)
+        check("no ScoreZone header bar in the No Bar layout",
+              page.query_selector(".rz-header") is None)
         page.wait_for_timeout(350)  # fade/slide settles
         bar = rect(".rz-sticky-bar")
-        header = rect(".rz-header")
-        # Pinned directly under the header: never overlapping it, with
-        # the designed 6px gap (a couple px of slack for a header whose
-        # wrapped height changed after the last observer bind).
-        gap = (bar["top"] - header["bottom"]) if bar and header else None
-        check("sticky bar pins directly under the ScoreZone header",
-              gap is not None and -1 <= gap <= 9,
-              f"gap={gap} bar={bar} header={header}")
+        nav_h = page.evaluate(
+            "parseFloat(getComputedStyle(document.documentElement)"
+            "  .getPropertyValue('--rz-nav-h')) || 0")
+        # Pinned directly under the site nav (no header bar anymore):
+        # the bar's top is the nav height plus the designed 6px gap.
+        gap = (bar["top"] - nav_h) if bar else None
+        check("sticky bar pins directly under the site nav",
+              gap is not None and 3 <= gap <= 9,
+              f"gap={gap} bar={bar} navH={nav_h}")
         check("sticky bar edges match the board card",
               bar and close(bar["left"], board["left"]) and close(bar["right"], board["right"]),
               f"bar={bar} board={board}")
@@ -427,12 +458,10 @@ def main():
         scroll_away = (
             "var navH = parseFloat(getComputedStyle(document.documentElement)"
             "  .getPropertyValue('--rz-nav-h')) || 0;"
-            "var headH = document.querySelector('.rz-header')"
-            "  .getBoundingClientRect().height;"
             "var fr = document.querySelector('#rz-nfl-board .rz-fb')"
             "  .getBoundingClientRect();"
             "document.body.scrollTop = document.body.scrollTop"
-            "  + fr.bottom - (navH + headH) + 80;")
+            "  + fr.bottom - navH + 80;")
         sampler = (
             "window.__glide = [];"
             "window.__glideTimer = setInterval(function(){"
@@ -457,7 +486,7 @@ def main():
         page.wait_for_timeout(250)  # baseline samples at the old spot
         current["body"] = json.dumps(payload_with(
             yard_line="BUF 18", game_clock="0:38"))
-        page.tap("#rz-timer")
+        wait_drive(page, "65.6%")
         page.wait_for_timeout(1150)
         samples = page.evaluate(
             "clearInterval(window.__glideTimer); window.__glide")
@@ -482,7 +511,10 @@ def main():
         # the unchanged away score stays plain.
         current["body"] = json.dumps(payload_with(
             yard_line="BUF 18", game_clock="0:31", home_pts="31"))
-        page.tap("#rz-timer")
+        page.wait_for_function(
+            "var bs = document.querySelectorAll('.rz-sticky-bar .rz-sticky-team b');"
+            "bs.length > 1 && bs[1].classList.contains('rz-score-flash-team')",
+            timeout=25000)
         page.wait_for_timeout(400)
         flash = page.evaluate(
             "(function(){"
@@ -515,6 +547,9 @@ def main():
             if "scorezone-data" in url:
                 route.fulfill(status=200, content_type="application/json",
                               body=current_rm["body"])
+            elif url.endswith("/static/app.js"):
+                route.fulfill(status=200, content_type="application/javascript",
+                              body=APP_JS)
             elif url.endswith("/static/scorezone.js"):
                 route.fulfill(status=200, content_type="application/javascript",
                               body=SCOREZONE_JS)
@@ -544,7 +579,7 @@ def main():
         page2.wait_for_timeout(250)
         current_rm["body"] = json.dumps(payload_with(
             yard_line="BUF 18", game_clock="0:38"))
-        page2.tap("#rz-timer")
+        wait_drive(page2, "65.6%")
         page2.wait_for_timeout(900)
         samples2 = page2.evaluate(
             "clearInterval(window.__glideTimer); window.__glide")

@@ -261,7 +261,7 @@
      needs in-browser stacking verification, so it is deliberately not done
      here -- new code should still reference these tokens rather than invent
      new magic numbers. */
-    --z-sticky: 99; /* sticky in-page headers (e.g. .rz-header), below all banners/chrome */
+    --z-sticky: 99; /* sticky in-page headers, below all banners/chrome */
     --z-toast-legacy: 9000; /* .toast-container (legacy host) */
     --z-banner-push: 9989; /* #push-notif-banner */
     --z-banner-pwa: 9990; /* #pwa-install-banner */
@@ -45393,7 +45393,9 @@ button:disabled {
     --rz-card-soft: var(--card-soft);
     --rz-fg: var(--text);
     --rz-chip-bg: rgba(120, 120, 140, 0.18);
-    /* Sticky offset for .rz-header = the .top-nav's real height, measured in
+    /* Sticky offset under the .top-nav (the condensed sticky bar pins
+       here; it used to also clear the sticky ScoreZone header) = the
+       .top-nav's real height, measured in
        a Playwright harness with the real nav markup + this stylesheet
        (Chromium, safe-area insets 0): 99px desktop (>=1025px, 180px logo),
        67px at 769-1024px (102px logo), 59px at <=768px (92px logo, pills and
@@ -45557,86 +45559,16 @@ button:disabled {
     background: rgba(220, 38, 38, .08);
 }
 
-/* Header -- a clean app bar with a thin red identity line */
-.rz-header {
-    background: var(--rz-card);
-    border-bottom: 1px solid var(--rz-border);
-    box-shadow: 0 1px 0 rgba(0, 0, 0, .02);
-    padding: 13px 16px;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    row-gap: 8px;
-    position: sticky;
-    top: var(--rz-nav-h, 99px);
-    z-index: var(--z-sticky);
-}
-
-.rz-header::after {
-    content: '';
-    position: absolute;
-    bottom: 0;
-    left: 0;
-    right: 0;
-    height: 1px;
-    background: var(--rz-border);
-}
-
-/* Soft shadow only while the header is actually stuck under the nav
-   (.is-stuck is toggled from scorezone.js by scroll position); at rest the
-   header is finished by the hairline above alone. */
-.rz-header {
-    transition: box-shadow .18s ease;
-}
-
-.rz-header.is-stuck {
-    box-shadow: 0 10px 22px -12px rgba(15, 23, 42, .28);
-}
-
-/* Full-bleed the alert + header bars to the viewport edges (flush), regardless
+/* Full-bleed the alert bar to the viewport edges (flush), regardless
    of the page shell's side padding. */
-.rz-notif-cta,
-.rz-header {
+.rz-notif-cta {
     margin-left: calc(50% - 50vw);
     margin-right: calc(50% - 50vw);
 }
 
-.rz-brand {
-    display: flex;
-    align-items: center;
-    gap: 9px;
-    /* The brand is the page identity: it never shrinks or ellipsizes to make
-       room for status chips. When the header runs out of room the right-hand
-       group wraps below instead (see .rz-header-right). */
-    flex: 0 0 auto;
-}
-
-/* The identity dot is static/muted by default and only "lives" (green + pulse)
-   when games are actually in progress, so the page doesn't look live in the
-   offseason. */
-.rz-brand-dot {
-    width: 9px;
-    height: 9px;
-    border-radius: 50%;
-    background: var(--rz-muted);
-}
-
-.rz-brand-dot.is-live {
-    background: var(--rz-live);
-    box-shadow: 0 0 0 4px var(--rz-live-soft);
-    animation: rz-pulse 1.6s ease-in-out infinite;
-}
-
-.rz-brand-name {
-    font-size: 15px;
-    font-weight: 900;
-    letter-spacing: .12em;
-    text-transform: uppercase;
-    color: var(--rz-text);
-    white-space: nowrap;
-}
-
+/* No Bar (Kaedon, 2026-12-24): there is no .rz-header title bar; the
+   week chip keeps its .rz-brand-week styling inside the scope row's
+   meta group (.rz-scope-meta, below). */
 .rz-brand-week {
     font-size: 11px;
     font-weight: 800;
@@ -45651,18 +45583,21 @@ button:disabled {
     flex: 0 0 auto;
 }
 
-.rz-header-right {
+/* Meta group: the right side of the scope row, carrying everything the
+   old header's right side showed (demo exit/link, stale badge,
+   delayed-scores chip, live chip) plus the week chip and demo pill.
+   _syncStaleBadge and _partialUpdate target this one container for
+   their in-place chip updates. It never compresses the week chip: when
+   the row runs out of room the group wraps under the toggle instead. */
+.rz-scope-meta {
     display: flex;
     align-items: center;
     gap: 8px;
-    /* Grows to fill its line, and when brand + chips no longer fit (the
-       stale badge appearing at 390px used to squeeze the brand to "BR ..."
-       and wrap the week pill) the whole group wraps onto its own full-width
-       line under the brand instead of compressing it. */
     flex: 1 1 auto;
     flex-wrap: wrap;
     row-gap: 6px;
     justify-content: flex-end;
+    margin-left: auto;
     min-width: 0;
 }
 
@@ -45780,13 +45715,43 @@ button:disabled {
 /* Compact scope row restored above the matchup strip (the Settings
    popover keeps its own full-size copy; both render from _scope). */
 .rz-scope-toggle-row {
-    margin-top: 10px;
+    margin-top: 8px;
     padding: 3px;
 }
 
 .rz-scope-toggle-row .rz-scope-btn {
     padding: 5px 6px;
     border-radius: var(--radius-inner-3); /* concentric: .rz-scope-toggle-row --radius shell, 3px inset */
+}
+
+/* No Bar scope row (Kaedon, 2026-12-24): the page-level scope toggle
+   and the .rz-scope-meta group share one flex row where the header bar
+   used to be. The toggle sizes to its content here (its buttons stop
+   flexing full-width); the Settings popover's own copy of the toggle
+   is outside this row and keeps the full-width treatment. The wrapper
+   carries the row's outer margin, so the toggle's own margins zero
+   out in this context only. */
+.rz-scope-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    /* When the meta group outgrows the space beside the toggle (the
+       long stale badge appearing mid-game), it wraps onto its own
+       full-width line under the toggle instead of stacking inside a
+       narrow column, the old header-right behaviour. */
+    flex-wrap: wrap;
+    row-gap: 6px;
+    margin: 8px 14px 0;
+}
+
+.rz-scope-row .rz-scope-toggle {
+    flex: 0 1 auto;
+    margin: 0;
+}
+
+.rz-scope-row .rz-scope-btn {
+    flex: 0 0 auto;
+    white-space: nowrap;
 }
 
 .rz-scope-btn:hover:not(.active) {
@@ -45978,20 +45943,18 @@ button:disabled {
        peeking card's names. The left arrow, once it appears after
        scrolling, overlays the left edge fade. The phone media query
        below uses this same padding (arrows hidden there, swipe only). */
-    padding: 14px 40px 2px 0;
+    padding: 6px 40px 2px 0;
     /* scroll-padding matches the gutters, so each card's snap position is
        its offsetLeft minus the left gutter (0) -- exactly the target the
        shared strip helper scrolls to (it derives the gutter from the
        computed paddingLeft). Without it the snap positions sat one
        gutter past the targets, the row settled at scrollLeft 40
        on load, and a landed click never matched its recorded target.
-       The 14px top padding is NOT spacing: it is the headroom the
-       corner status pill needs. The pill straddles the strip's top
-       border at top:-8px, and this row's overflow-x:auto clips
-       anything above its padding box, so a top padding under the
-       pill's protrusion (the 6px desktop tightening of 2026-12-17)
-       flat-tops the pill. Phone keeps the same 14px for the same
-       reason; never tighten the top value below 14px. */
+       The top padding used to be 14px of headroom for the corner
+       status pill, which straddled the strip's top border at top:-8px
+       and clipped against this row's overflow-x:auto. The pill is
+       inline in the strip's first row now (No Bar compact stack,
+       2026-12-24), so the headroom is gone: 6px is plain spacing. */
     scroll-padding-inline: 0 40px;
     overflow-x: auto;
     scroll-behavior: smooth;
@@ -46067,7 +46030,7 @@ button:disabled {
     }
 
     .rz-hero-cards-row {
-        padding: 14px 40px 6px 0;
+        padding: 6px 40px 6px 0;
         scroll-padding-inline: 0 40px;
     }
 }
@@ -46207,13 +46170,13 @@ button:disabled {
     background: var(--rz-card);
     border: 1px solid var(--rz-border);
     border-radius: var(--radius);
-    padding: 7px 12px;
+    padding: 6px 12px;
     cursor: pointer;
     user-select: none;
     scroll-snap-align: start;
-    /* Visible, not hidden: the corner status pill straddles the top
-       border. The name/league ellipsis lives on the inner spans (their
-       own overflow + min-width chain), so nothing else needs the clip. */
+    /* Visible, not hidden: the name/league ellipsis lives on the inner
+       spans (their own overflow + min-width chain), so nothing else
+       needs the clip. */
     overflow: visible;
     color: var(--rz-text);
 }
@@ -46267,16 +46230,14 @@ button:disabled {
     font-weight: 900;
     font-variant-numeric: tabular-nums;
 }
-/* Corner pill: the matchup status sits on the card's top-right border
-   instead of trailing team B's score in row 2, where it read as part of
-   that team's line. The strip is overflow:visible and the cards row
-   gives it 14px of top padding, so the -8px top offset straddles the
-   border while staying inside that padding (the scroller never clips
-   it). Radius is 99px, the near-pill shape this stylesheet allows. */
+/* Inline status pill: the matchup status sits at the end of team A's
+   row, right after its score (No Bar compact stack, 2026-12-24). It
+   used to straddle the card's top-right border, which forced 14px of
+   headroom padding on the whole carousel row; inline it needs none.
+   Radius is 99px, the near-pill shape this stylesheet allows. */
 .rz-mcs-pill {
-    position: absolute;
-    top: -8px;
-    right: 10px;
+    flex: 0 0 auto;
+    align-self: center;
     display: inline-flex;
     align-items: center;
     gap: 4px;
@@ -50373,7 +50334,9 @@ a.rz-demo-link:hover {
    Director / appearance controls. */
 .rz-ctrl-wrap {
     position: relative;
-    margin: 4px 14px 0;
+    /* Tightened 2026-12-24 (No Bar compact): with the hero row's 6px
+       bottom padding the control row now sits ~8px under the strips. */
+    margin: 2px 14px 0;
 }
 .rz-ctrl-row {
     display: flex;
@@ -51217,33 +51180,29 @@ table.rz-bs-table tr[data-pid]:not([data-pid=""]) td.rz-bs-pname { cursor: point
     .rz-nfl-board + .rz-dir-foot + .rz-boxscore-btn { width: calc(100% - 20px); margin-left: 10px; margin-right: 10px; }
     .rz-sticky-bar { width: calc(100vw - 50px); }
 
-    .rz-header {
-        padding: 11px 12px;
+    .rz-scope-row {
         gap: 8px;
-    }
-
-    .rz-brand {
-        gap: 7px;
-        min-width: 0;
-        flex: 1 1 auto;
-    }
-
-    .rz-brand-name {
-        font-size: 13px;
-        letter-spacing: .06em;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-        min-width: 0;
     }
 
     .rz-brand-week {
         padding: 2px 6px;
     }
 
-    .rz-header-right {
+    .rz-scope-meta {
         gap: 6px;
-        flex: 0 0 auto;
+        flex: 0 1 auto;
+    }
+
+    /* No Bar compact: on phones the Settings button is gear-only (its
+       text span hides; the button keeps its aria-label and its
+       inline-flex layout, so a badge inside it still shows). My Team /
+       Big Plays keep their text. Desktop keeps the Settings text. */
+    .rz-ctrl-actions .rz-settings-btn .rz-settings-label {
+        display: none;
+    }
+
+    .rz-ctrl-actions .rz-settings-btn {
+        padding: 4px 8px;
     }
 
     .rz-live-chip {
@@ -51808,7 +51767,7 @@ table.rz-bs-table tr[data-pid]:not([data-pid=""]) td.rz-bs-pname { cursor: point
     }
 
     /* Infinite live pulses: hold the resting frame under reduced motion. */
-    .rz-nav-dot, .rz-brand-dot.is-live, .rz-live-dot-sm, .rz-fh-dot,
+    .rz-nav-dot, .rz-live-dot-sm, .rz-fh-dot,
     .weekly-rz-cta-dot, .weekly-live-badge::before, .pm-live-dot,
     .rz-psb-live-dot, .rz-mnav-dot, .rz-nfl-live-dot, .rz-nfl-live-dot::after, .rz-fb-live-dot,
     .mb-m-dot, .live-dot::after,
@@ -68911,8 +68870,9 @@ html.theme-transition *, html.theme-transition *::before, html.theme-transition 
 }
 
 /* Change 5: condensed sticky bar, synced from the board's game object.
-   Fixed under the ScoreZone header (top = site nav + sticky header, the
-   header height measured into --rz-header-h by scorezone.js) and shown
+   Fixed directly under the site nav (the page has no ScoreZone header
+   bar since the No Bar layout, 2026-12-24, so there is no header
+   height in the offset) and shown
    ONLY while the hero field board is scrolled out of view: scorezone.js
    toggles .is-on from an IntersectionObserver on the field board. Its
    width matches the board card exactly (the 720px column minus the main
@@ -68921,7 +68881,7 @@ html.theme-transition *, html.theme-transition *::before, html.theme-transition 
    is the reused Matchups drive bar (mb-fld-* CSS above); .rz-sticky-drive
    only gives that bar's track room to stretch inside this row. */
 .rz-sticky-bar {
-    position: fixed; top: calc(var(--rz-nav-h, 56px) + var(--rz-header-h, 58px) + 6px);
+    position: fixed; top: calc(var(--rz-nav-h, 56px) + 6px);
     left: 50%; transform: translate(-50%, -8px);
     width: min(666px, calc(100vw - 54px));
     z-index: 40;

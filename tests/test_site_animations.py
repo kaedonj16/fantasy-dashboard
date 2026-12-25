@@ -357,7 +357,7 @@ def test_live_badges_get_breathing_dot():
 def test_reduced_motion_kills_live_pulses_and_tab_transitions():
     css = _css()
     assert ".br-tab-in-l, .br-tab-in-r" in css
-    for sel in (".rz-nav-dot", ".rz-brand-dot.is-live", ".rz-live-dot-sm", ".pm-live-dot",
+    for sel in (".rz-nav-dot", ".rz-live-dot-sm", ".pm-live-dot",
                 ".rz-psb-live-dot", ".rz-mnav-dot", ".rz-mc-state.live::before"):
         assert sel in css
     # The kill list lives inside a prefers-reduced-motion block.
