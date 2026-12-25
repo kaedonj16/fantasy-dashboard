@@ -940,12 +940,16 @@ def page_player_trade_value(slug: str):
             + (f"<meta name='twitter:image' content='{html.escape(_img)}'>" if _img else "")
         )
 
-        # AdSense Tier 2: player trade-value pages are templated per-player output
-        # (already excluded from the sitemap in Tier 1). Keep them out of the
-        # search index while leaving them fully usable for managers.
+        # AdSense Tier 2 kept these pages noindex and out of the sitemap
+        # as templated per-player output. Reversed 2026-12-25 (owner's
+        # call): the pages carry substantive per-player content (both
+        # formats' values, trend prose, FAQ, similar-player links), the
+        # value chart and rankings boards link to them, and the sitemap
+        # now submits them, so the served page is indexable. The 404 and
+        # 503 paths above keep their noindex.
         return render_page(title, None, "players", body,
                            description=description, og_tags=og_tags,
-                           lite_js=True, noindex=True)
+                           lite_js=True)
     except Exception:
         logger.exception("[player-page] render failed for slug=%s pid=%s", slug, pid)
         # This is an unavailable response, not indexable player content. A 503

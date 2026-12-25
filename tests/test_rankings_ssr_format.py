@@ -74,7 +74,8 @@ def test_ssr_value_mirrors_client_prgetvalue():
 def test_page_players_feeds_league_format_to_ssr():
     assert 'def _rankings_ssr_content(limit: int = 150, scoring_type: str = "dynasty",' in _APP
     assert ("_rankings_ssr_content(\n"
-            "        scoring_type=_ssr_st, is_sf=_ssr_sf, league_size=_ssr_size)") in _APP
+            "        scoring_type=_ssr_st, is_sf=_ssr_sf, league_size=_ssr_size,\n"
+            "        link_player_pages=(_canonical == \"/dynasty-trade-value-chart\"))") in _APP
     # Format derived from the league, before the SSR call.
     ssr_call = _APP.index("_rankings_ssr_content(\n        scoring_type=_ssr_st")
     derive = _APP.index('_ssr_st = "redraft" if _league_is_redraft(_ssr_ctx) else "dynasty"')

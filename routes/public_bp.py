@@ -226,13 +226,18 @@ def sitemap_xml():
     season = int(nfl_state.get("season") or datetime.now().year)
 
     # Static pages always indexed. The sitemap lists only substantive
-    # content pages: the per-player trade-value pages (hundreds of
-    # near-identical templated pages), the /players duplicate of the value
-    # chart, the /trade-intel redirect, and the JS-shell pages whose
+    # content pages: the /players duplicate of the value chart, the
+    # /trade-intel redirect, and the JS-shell pages whose
     # server-rendered body is a loading state (/nfl-teams, /breakouts,
     # /trade-database) are deliberately NOT listed -- they are
     # the bulk of what AdSense's "Low value content" finding pointed at.
     # Those pages stay live and reachable; they are just not submitted.
+    # The per-player trade-value pages left that exclusion on
+    # 2026-12-25 (owner's call): the pages carry substantive per-player
+    # content (values in both formats, trend prose, FAQ, similar-player
+    # links), the value chart and rankings boards link to them, and the
+    # Tier 2 noindex came off the served page, so the indexable set is
+    # submitted below like every other content page.
     # /prospects left this exclusion when its top 50 rows began
     # server-rendering: the served HTML now carries real names and
     # grades, so it is submitted like the other rankings boards.
@@ -275,6 +280,20 @@ def sitemap_xml():
     for _slug in _GUIDE_ORDER:
         _updated = (GUIDES.get(_slug) or {}).get("updated") or ""
         static_urls.append((f"/guides/{_slug}", "0.6", "monthly", _updated))
+
+    # Player trade-value pages: exactly the population the player-page
+    # route can serve. The slug index is built from the live value
+    # table (real players with a positive value; no picks, kickers or
+    # defenses, and slug collisions resolve to the higher-valued
+    # player), so every URL listed here resolves to a real page.
+    # Fail-soft: a slug-index failure skips this block rather than
+    # taking the whole sitemap down.
+    try:
+        from app import get_player_slug_index
+        for _slug in sorted(get_player_slug_index() or {}):
+            static_urls.append((f"/player/{_slug}/trade-value", "0.5", "weekly"))
+    except Exception:
+        pass
 
     import xml.etree.ElementTree as ET
     urlset = ET.Element("urlset", xmlns="http://www.sitemaps.org/schemas/sitemap/0.9")
