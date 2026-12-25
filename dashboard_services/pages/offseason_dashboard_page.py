@@ -451,9 +451,25 @@ def _offseason_generic_fill_script(platform, season, league_id) -> str:
 <script>
 (function() {{
   var qs = {_json.dumps(qs)};
+  var SECTIONS = ['hero', 'gm', 'review', 'os_playoff', 'os_shape',
+    'os_capital', 'os_trend', 'os_matches'];
   var pending = {{}};
   var flying = {{}};
   var startedAt = {{}};
+  var fillWaiters = [];
+  function anyPending() {{
+    return SECTIONS.some(function(s) {{ return !!pending[s]; }});
+  }}
+  function notifyFillWaiters() {{
+    if (anyPending()) return;
+    var w = fillWaiters.splice(0, fillWaiters.length);
+    w.forEach(function(fn) {{ fn(); }});
+  }}
+  function viewerSignedIn() {{
+    var m = document.querySelector('meta[name="br-viewer-state"]');
+    var c = m ? (m.getAttribute('content') || '') : '';
+    return c.indexOf('v1:1:') === 0;
+  }}
   function swapIn(section, mount, htmlText) {{
     if (!mount) return;
     if (!htmlText) {{
@@ -484,7 +500,7 @@ def _offseason_generic_fill_script(platform, season, league_id) -> str:
   function fill(section, attempt) {{
     var mount = document.querySelector(
       '[data-dash-section="' + section + '"]');
-    if (!mount) {{ pending[section] = false; return; }}
+    if (!mount) {{ pending[section] = false; notifyFillWaiters(); return; }}
     if (flying[section]) return;
     flying[section] = true;
     if (!startedAt[section]) startedAt[section] = Date.now();
@@ -493,8 +509,17 @@ def _offseason_generic_fill_script(platform, season, league_id) -> str:
       .then(function(d) {{
         flying[section] = false;
         if (d && d.ready) {{
+          if (section === 'hero' && !(d.html || '') && viewerSignedIn()) {{
+            // Same rule as the in-season fill: a per-request viewer
+            // miss must not make the generic hero terminal for a
+            // signed-in viewer. Keep it pending; past the attempt
+            // cap the chain stops and a rearm restarts it.
+            if (attempt < 6) retry(section, attempt);
+            return;
+          }}
           pending[section] = false;
           swapIn(section, mount, d.html || '');
+          notifyFillWaiters();
           return;
         }}
         retry(section, attempt);
@@ -513,12 +538,47 @@ def _offseason_generic_fill_script(platform, season, league_id) -> str:
     if (!document.hidden) rearm();
   }});
   window.addEventListener('focus', rearm);
-  ['hero', 'gm', 'review', 'os_playoff', 'os_shape', 'os_capital',
-   'os_trend', 'os_matches']
-    .forEach(function(section) {{
-      pending[section] = true;
-      fill(section, 0);
+  // Re-arm + in-place refresh surface for the refresh machinery
+  // (app.js), mirroring the in-season fill script's contract.
+  window.brRunDashboardFills = function() {{
+    SECTIONS.forEach(function(section) {{
+      var mount = document.querySelector(
+        '[data-dash-section="' + section + '"]');
+      if (mount && !pending[section]) {{
+        pending[section] = true;
+        startedAt[section] = 0;
+      }}
+      if (pending[section]) fill(section, 0);
     }});
+    if (!anyPending()) return Promise.resolve();
+    return new Promise(function(resolve) {{ fillWaiters.push(resolve); }});
+  }};
+  window.brRefreshDashboardSections = function(sections) {{
+    var list = (sections && sections.length ? sections : SECTIONS)
+      .filter(function(s) {{ return s === 'hero'; }});
+    return Promise.all(list.map(function(section) {{
+      var strip = document.querySelector('.os-hero-strip');
+      if (!strip || (strip.closest
+          && strip.closest('[data-dash-section]'))) {{
+        return Promise.resolve();
+      }}
+      return fetch('/api/dashboard-section?section=' + section + '&' + qs)
+        .then(function(r) {{ return r.json(); }})
+        .then(function(d) {{
+          if (!d || !d.ready || !d.html) return;
+          var el = document.querySelector('.os-hero-strip');
+          if (el && !(el.closest
+              && el.closest('[data-dash-section]'))) {{
+            swapIn(section, el, d.html);
+          }}
+        }})
+        .catch(function() {{}});
+    }}));
+  }};
+  SECTIONS.forEach(function(section) {{
+    pending[section] = true;
+    fill(section, 0);
+  }});
 }})();
 </script>"""
 
