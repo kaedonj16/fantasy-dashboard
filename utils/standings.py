@@ -736,6 +736,19 @@ def _winner_loser(left: dict, right: dict) -> tuple[Optional[int], Optional[int]
     return None, None
 
 
+def _round_length(value: Any) -> int:
+    """Weeks per playoff round: 2 only when explicitly confirmed as 2.
+
+    Anything else (missing, 1, unparseable, other lengths) fails closed
+    to the one-week rounds the derivation has always assumed, matching
+    ``playoff_round_week_spans`` in dashboard_services/service.py.
+    """
+    try:
+        return 2 if int(value) == 2 else 1
+    except (TypeError, ValueError):
+        return 1
+
+
 def derive_bracket_from_matchups(
     matchups_by_week: Dict[Any, Sequence[dict]],
     playoff_week_start: int,
@@ -743,10 +756,22 @@ def derive_bracket_from_matchups(
     kind: str = "winners",
     max_rounds: int = 4,
     seed_order: Optional[Sequence[Any]] = None,
+    weeks_per_round: int = 1,
 ) -> List[Dict[str, Any]]:
     """Build bracket rounds from playoff-week matchup rows.
 
     ``kind`` other than ``winners`` returns [] (consolation is not derived).
+
+    ``weeks_per_round`` is the league's round length (default 1, the
+    historical behavior: one week per round). When it is 2, consecutive
+    weeks are grouped into rounds: a pairing's scores aggregate across
+    both weeks of its round and the round crowns ONE winner, and only
+    once the round's second week carries scores for that pairing --
+    leading after leg 1 decides nothing (fail-closed, no winner from
+    leg 1 alone). The emitted rows keep the one-week shape (``r`` is
+    the round number, ``m``/``week`` come from the round's first leg;
+    match-score consumers key on ``m`` and span by ``r``, so the
+    aggregate is what their span sums reproduce).
     """
     if str(kind or "winners").lower() != "winners":
         return []
@@ -756,6 +781,7 @@ def derive_bracket_from_matchups(
         return []
     if start <= 0:
         return []
+    wpr = _round_length(weeks_per_round)
 
     weeks = []
     for raw in (matchups_by_week or {}):
@@ -763,27 +789,91 @@ def derive_bracket_from_matchups(
             week = int(raw)
         except (TypeError, ValueError):
             continue
-        if start <= week < start + max_rounds:
+        if start <= week < start + max_rounds * wpr:
             weeks.append(week)
     weeks = sorted(set(weeks))
 
-    out: List[Dict[str, Any]] = []
-    for i, week in enumerate(weeks):
+    if wpr == 1:
+        out: List[Dict[str, Any]] = []
+        for i, week in enumerate(weeks):
+            rows = matchups_by_week.get(week) or matchups_by_week.get(str(week)) or []
+            for mid, left, right in pair_matchup_sides(rows):
+                winner, loser = _winner_loser(left, right)
+                out.append({
+                    "r": i + 1,
+                    "m": mid,
+                    "t1": _rid(left),
+                    "t2": _rid(right),
+                    "t1_from": None,
+                    "t2_from": None,
+                    "w": winner,
+                    "l": loser,
+                    "derived": True,
+                    "week": week,
+                })
+        return _winners_bracket_only(out, seed_order=seed_order)
+
+    # Two-week rounds: group each round's consecutive weeks, aggregate
+    # each pairing's scores over the round, decide at most once.
+    grouped: Dict[tuple, Dict[str, Any]] = {}
+    order: List[tuple] = []
+    for week in weeks:
+        round_no = (week - start) // wpr + 1
+        round_start = start + (round_no - 1) * wpr
+        final_week = round_start + wpr - 1
         rows = matchups_by_week.get(week) or matchups_by_week.get(str(week)) or []
         for mid, left, right in pair_matchup_sides(rows):
-            winner, loser = _winner_loser(left, right)
-            out.append({
-                "r": i + 1,
-                "m": mid,
-                "t1": _rid(left),
-                "t2": _rid(right),
-                "t1_from": None,
-                "t2_from": None,
-                "w": winner,
-                "l": loser,
-                "derived": True,
-                "week": week,
-            })
+            t1, t2 = _rid(left), _rid(right)
+            if t1 is None or t2 is None:
+                continue
+            key = (round_no, frozenset((t1, t2)))
+            agg = grouped.get(key)
+            if agg is None:
+                agg = {
+                    "r": round_no,
+                    "m": mid,
+                    "t1": t1,
+                    "t2": t2,
+                    "totals": {},
+                    "final_pts": {},
+                    "week": round_start,
+                }
+                grouped[key] = agg
+                order.append(key)
+            for row in (left, right):
+                rid, pts = _rid(row), _pts(row)
+                if rid is None or pts is None:
+                    continue
+                agg["totals"][rid] = agg["totals"].get(rid, 0.0) + pts
+                if week == final_week:
+                    agg["final_pts"][rid] = pts
+    out = []
+    for key in order:
+        agg = grouped[key]
+        t1, t2 = agg["t1"], agg["t2"]
+        winner = loser = None
+        final_pts = agg["final_pts"]
+        # Decided only when the round's second week actually scored
+        # this pairing (both sides present, not an unplayed 0-0):
+        # a leg-1 lead is a lead, never a result.
+        if t1 in final_pts and t2 in final_pts \
+                and not (final_pts[t1] == 0 and final_pts[t2] == 0):
+            winner, loser = _winner_loser(
+                {"roster_id": t1, "points": agg["totals"].get(t1)},
+                {"roster_id": t2, "points": agg["totals"].get(t2)},
+            )
+        out.append({
+            "r": agg["r"],
+            "m": agg["m"],
+            "t1": t1,
+            "t2": t2,
+            "t1_from": None,
+            "t2_from": None,
+            "w": winner,
+            "l": loser,
+            "derived": True,
+            "week": agg["week"],
+        })
     return _winners_bracket_only(out, seed_order=seed_order)
 
 
@@ -1178,7 +1268,7 @@ def bracket_round_name(round_no, total_rounds) -> str:
     return f"Round {r}"
 
 
-def bracket_alive_rids(bracket) -> Optional[set]:
+def bracket_alive_rids(bracket, round_weeks=None, as_of_week=None) -> Optional[set]:
     """Roster ids still alive in a winners bracket, from the bracket alone.
 
     Participants are the direct ``t1``/``t2`` slots across every match;
@@ -1187,11 +1277,36 @@ def bracket_alive_rids(bracket) -> Optional[set]:
     Returns None when the bracket carries no participants at all, so
     callers fall back to their previous behaviour instead of treating
     every team as eliminated.
+
+    ``round_weeks`` ({round: (first_week, last_week)}, from
+    service.playoff_round_week_spans) plus ``as_of_week`` gate the
+    loser check the same way service.playoff_bracket gates its
+    rendering: a match whose round span ends after ``as_of_week`` is
+    a mid-round leg, so its recorded loser is NOT out yet -- the
+    aggregate can still flip in the remaining leg. Either argument
+    missing keeps the recorded w/l behaviour exactly as before, so
+    one-week leagues (span end == the round's only week) are
+    unchanged once their week has been played.
     """
     matches = [b for b in (bracket or []) if isinstance(b, dict)]
     participants: set = set()
     losers: set = set()
     for b in matches:
+        if round_weeks and as_of_week is not None:
+            try:
+                _span = (round_weeks or {}).get(b.get("r"))
+                if _span is None:
+                    _span = (round_weeks or {}).get(int(b.get("r")))
+                if _span is not None and int(as_of_week) < int(_span[1]):
+                    # Mid-round leg: participants still count, but no
+                    # loser is credited from this match yet.
+                    for side in ("t1", "t2"):
+                        _v = b.get(side)
+                        if _v is not None:
+                            participants.add(str(_v))
+                    continue
+            except (TypeError, ValueError):
+                pass
         direct = {}
         for side in ("t1", "t2"):
             v = b.get(side)
@@ -1759,6 +1874,7 @@ def derive_or_project_bracket(
     seed_roster_ids: Optional[Sequence[Any]] = None,
     playoff_teams: int = 6,
     kind: str = "winners",
+    weeks_per_round: int = 1,
 ) -> List[Dict[str, Any]]:
     """Prefer real playoff-week games; otherwise project the full bracket.
 
@@ -1767,10 +1883,14 @@ def derive_or_project_bracket(
     seeds from every match, so the Playoff Picture renderer counted only
     the first-round teams as the playoff field (a 6-team field read as
     "4 playoff teams") and labelled its lone round "Finals".
+
+    ``weeks_per_round`` (default 1) is forwarded to
+    ``derive_bracket_from_matchups``: at 2, real games are grouped into
+    two-week rounds with aggregate scoring and one winner per round.
     """
     actual = derive_bracket_from_matchups(
         matchups_by_week or {}, playoff_week_start, kind=kind,
-        seed_order=seed_roster_ids,
+        seed_order=seed_roster_ids, weeks_per_round=weeks_per_round,
     )
     if actual:
         # Providers schedule EVERY team during playoff weeks on some

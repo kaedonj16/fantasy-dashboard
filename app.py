@@ -13812,6 +13812,31 @@ def render_power_and_playoffs(
             match_scores = None
             losers_match_scores = None
 
+    # Round week spans + as-of week (mirrors history's
+    # _ctx_playoff_bracket, the one caller that already gated):
+    # without them the renderer trusts recorded w/l unconditionally
+    # mid-round and labels two-week rounds with a single week.
+    _po_spans = None
+    _po_as_of = None
+    try:
+        from dashboard_services.service import playoff_round_week_spans as _prws
+        _span_settings = dict(
+            ((bracket_league or {}).get("settings") or {}))
+        _po_spans = _prws(
+            playoff_week_start,
+            [m.get("r") for m in (wb or []) if isinstance(m, dict)],
+            _span_settings) or None
+        # Only a genuinely multi-week span changes the render: with
+        # one-week spans the renderer must stay byte-identical to the
+        # pre-gating call (no round_weeks / as_of_week at all).
+        if _po_spans and not any(
+                int(_e) > int(_s) for _s, _e in _po_spans.values()):
+            _po_spans, _po_as_of = None, None
+        if bracket_df_weekly is not None and not bracket_df_weekly.empty \
+                and "week" in bracket_df_weekly.columns:
+            _po_as_of = int(bracket_df_weekly["week"].max())
+    except Exception:
+        _po_spans, _po_as_of = None, None
     bracket_html = playoff_bracket(
         wb,
         roster_name_map=roster_map,
@@ -13822,6 +13847,8 @@ def render_power_and_playoffs(
         losers_match_scores=losers_match_scores,
         team_meta=team_meta,
         playoff_week_start=playoff_week_start,
+        round_weeks=_po_spans,
+        as_of_week=_po_as_of,
         # Sleeper records its losers bracket loser-advances (the recorded
         # "winner" is the points-loser who moves on toward last place).
         loser_advances=(platform == "sleeper"),
@@ -14932,7 +14959,26 @@ def _standings_panels(ctx: dict, power_rankings=None, prev_power_ranks=None) -> 
             _wb_st = get_bracket(
                 ctx["platform"], ctx.get("resolved_league_id", ctx["league_id"]),
                 "winners", ctx["season"]) or []
-            _po_alive_st = _bar_st(_wb_st)
+            _alive_spans = None
+            _alive_as_of = None
+            try:
+                from dashboard_services.service import (
+                    playoff_round_week_spans as _alive_prws,
+                )
+                _alive_spans = _alive_prws(
+                    _settings.get("playoff_week_start"),
+                    [m.get("r") for m in _wb_st if isinstance(m, dict)],
+                    _settings) or None
+                if df_weekly is not None and not df_weekly.empty \
+                        and "week" in df_weekly.columns:
+                    _alive_as_of = int(df_weekly["week"].max())
+            except Exception:
+                _alive_spans, _alive_as_of = None, None
+            if _alive_spans and not any(
+                    int(_e) > int(_s) for _s, _e in _alive_spans.values()):
+                _alive_spans, _alive_as_of = None, None
+            _po_alive_st = _bar_st(
+                _wb_st, round_weeks=_alive_spans, as_of_week=_alive_as_of)
         except Exception:
             logger.debug("[standings] playoff alive set skipped",
                          exc_info=True)
@@ -24619,6 +24665,31 @@ def _scorezone_collect(platform, league_id, season, week):
         platform, league_id, week, season, cache_ttl=_RZ_LIVE_CACHE_TTL,
     ) or []
     rosters = _pr(platform, league_id, season) or []
+    # Mid-round leg gate (two-week playoff rounds): when this week is
+    # a non-final leg, the client must not render the matchup "Final"
+    # or crown a winner -- it is only a cumulative lead. Computed from
+    # the league settings + provider bracket via the shared span
+    # helper; fail-closed to False on any missing signal, so one-week
+    # leagues collect exactly as before.
+    _sz_mid_leg = False
+    try:
+        from dashboard_services.platform_api import (
+            get_bracket as _sz_gb, get_league as _sz_gl,
+        )
+        _sz_lg = _sz_gl(platform, league_id, season) or {}
+        _sz_settings = _sz_lg.get("settings") or _sz_lg or {}
+        _sz_pws = int(_sz_settings.get("playoff_week_start") or 0)
+        if _sz_pws and int(week) >= _sz_pws:
+            _sz_rounds = set()
+            for _b in (_sz_gb(platform, league_id, "winners", season) or []):
+                if isinstance(_b, dict) and _b.get("r") is not None:
+                    _sz_rounds.add(int(_b["r"]))
+            if _sz_rounds:
+                from dashboard_services.service import week_is_mid_round_leg
+                _sz_mid_leg = bool(week_is_mid_round_leg(
+                    _sz_pws, sorted(_sz_rounds), _sz_settings, int(week)))
+    except Exception:
+        _sz_mid_leg = False
     users = _pu(platform, league_id, season) or []
 
     # Every provider canonicalizes its player ids to Sleeper ids in rosters /
@@ -25052,6 +25123,9 @@ def _scorezone_collect(platform, league_id, season, week):
     except Exception:
         logger.debug("[scorezone] scoring push trigger failed", exc_info=True)
 
+    if _sz_mid_leg:
+        for _m_out in matchups_out:
+            _m_out["mid_round_leg"] = True
     _rz_team_names = _rz_roster_team_names(rosters, users)
     out = {
         "matchups": matchups_out,
@@ -25071,6 +25145,8 @@ def _scorezone_collect(platform, league_id, season, week):
         "pbp_by_game": pbp_by_game,
         "games": games,
     }
+    if _sz_mid_leg:
+        out["mid_round_leg"] = True
     if espn_sb_status in ("stale", "failed"):
         # Surface ESPN scoreboard degradation to the client (the old silent
         # 403 → empty-scores failure mode). The frontend renders a "Scores
@@ -31271,7 +31347,21 @@ def _build_next_week_ctx(
     if is_playoff:
         playoff_teams = int(((ctx.get("league") or {}).get("settings") or {}).get("playoff_teams") or 6)
         rounds = max(1, math.ceil(math.log2(playoff_teams))) if playoff_teams > 1 else 1
+        # Round from the shared span resolver, not the week offset:
+        # in a two-week round the offset named the NEXT round in the
+        # round's second week (Week 15 of a 14+15 Round 1 read as the
+        # Championship in a 4-team league).
         round_idx = next_week - playoff_start
+        try:
+            from dashboard_services.service import playoff_round_for_week
+            _lg_settings = (ctx.get("league") or {}).get("settings") or {}
+            _ri = playoff_round_for_week(
+                playoff_start, list(range(1, rounds + 1)),
+                _lg_settings, next_week)
+            if _ri is not None:
+                round_idx = int(_ri["round"]) - 1
+        except Exception:
+            pass
         if round_idx >= rounds - 1:
             round_label = "Championship"
         elif round_idx == rounds - 2:

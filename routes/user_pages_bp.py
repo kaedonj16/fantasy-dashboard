@@ -5199,8 +5199,14 @@ def _live_matchup_lock(key):
         return lock
 
 
-def _matchup_status_label(status_by_pid: dict, pids: list) -> str:
-    """pre / in / final for the two teams' starters combined."""
+def _matchup_status_label(status_by_pid: dict, pids: list,
+                          mid_round_leg: bool = False) -> str:
+    """pre / in / final for the two teams' starters combined.
+
+    ``mid_round_leg`` (a non-final leg of a multi-week playoff round)
+    downgrades "final" to "in": the week's games are done but the
+    matchup itself is not decided, only its cumulative lead is.
+    """
     from dashboard_services.matchups import (
         STATUS_FINAL, STATUS_IN_PROGRESS, STATUS_NOT_STARTED,
     )
@@ -5211,10 +5217,41 @@ def _matchup_status_label(status_by_pid: dict, pids: list) -> str:
     if not seen:
         return "pre"
     if all(s == STATUS_FINAL for s in seen):
-        return "final"
+        return "in" if mid_round_leg else "final"
     if any(s in (STATUS_IN_PROGRESS, STATUS_FINAL) for s in seen):
         return "in"
     return "pre"
+
+
+def _mid_round_leg_for_week(ctx, platform, league_id, season, week) -> bool:
+    """True when ``week`` is a non-final leg of a multi-week playoff
+    round in this league, from the ctx settings + provider bracket
+    via service.playoff_round_week_spans. Fail-closed: any missing
+    signal (no playoff start, no bracket, one-week spans) is False,
+    so one-week leagues keep their exact previous behaviour.
+    """
+    try:
+        settings: dict = {}
+        settings.update(((ctx or {}).get("league") or {}).get("settings") or {})
+        settings.update((ctx or {}).get("league_settings") or {})
+        pws = int(settings.get("playoff_week_start") or 0)
+        if not pws or int(week) < pws:
+            return False
+        from dashboard_services.platform_api import get_bracket
+        rounds = set()
+        for _kind in ("winners", "losers"):
+            try:
+                for _b in (get_bracket(platform, league_id, _kind, season) or []):
+                    if isinstance(_b, dict) and _b.get("r") is not None:
+                        rounds.add(int(_b["r"]))
+            except Exception:
+                continue
+        if not rounds:
+            return False
+        from dashboard_services.service import week_is_mid_round_leg
+        return bool(week_is_mid_round_leg(pws, sorted(rounds), settings, week))
+    except Exception:
+        return False
 
 
 def _site_win_prob_left(left, right, status_by_pid, proj_map, *,
@@ -6745,6 +6782,9 @@ def api_portfolio_matchup():
 
     fantasy_final = finalized_week == week
 
+    _ls_mid_leg = _mid_round_leg_for_week(
+        ctx, platform, resolved_league_id, season, week)
+
     def _side(team):
         actual, proj = team_live_totals(
             team, status_by_pid, proj_map, frac_lookup=_frac_lookup,
@@ -6790,7 +6830,9 @@ def api_portfolio_matchup():
     pids = [p.get("pid") for p in (you.get("starters") or []) if p]
     if has_opp:
         pids += [p.get("pid") for p in (opp.get("starters") or []) if p]
-    status = "final" if fantasy_final else _matchup_status_label(status_by_pid, pids)
+    _mid_leg_card = _ls_mid_leg
+    status = "final" if fantasy_final and not _mid_leg_card else \
+        _matchup_status_label(status_by_pid, pids, mid_round_leg=_mid_leg_card)
 
     matchup_result, margin = None, None
     if has_opp and status == "final":
@@ -7003,6 +7045,14 @@ def api_matchup_league_scores():
     except Exception:
         _ls_seed_by_rid = None
 
+    # Mid-round leg gate for the status label below: a non-final leg
+    # of a multi-week playoff round must not read "final".
+    try:
+        _ls_mid_leg = _mid_round_leg_for_week(
+            ctx, platform, resolved_league_id, season, week)
+    except Exception:
+        _ls_mid_leg = False
+
     def _side(team):
         actual, proj = team_live_totals(
             team, status_by_pid, proj_map, frac_lookup=_frac_lookup,
@@ -7056,7 +7106,7 @@ def api_matchup_league_scores():
         pids = [p.get("pid") for p in (left.get("starters") or []) if p]
         if right_side:
             pids += [p.get("pid") for p in (right.get("starters") or []) if p]
-        status = _matchup_status_label(status_by_pid, pids)
+        status = _matchup_status_label(status_by_pid, pids, mid_round_leg=_ls_mid_leg)
         is_you = (str(left.get("roster_id") or "") == viewer_rid
                   or str(right.get("roster_id") or "") == viewer_rid)
         is_div_game = False

@@ -57,6 +57,7 @@ _RULE_FIELDS = (
     "playoff_teams",
     "playoff_week_start",
     "playoff_round_type",
+    "playoff_matchup_period_length",
     "playoff_reseed",
     "waiver_type",
     "waiver_process_time",
@@ -75,6 +76,7 @@ CREATE TABLE IF NOT EXISTS league_rules (
     playoff_teams      INTEGER,
     playoff_week_start INTEGER,
     playoff_round_type INTEGER,
+    playoff_matchup_period_length INTEGER,
     playoff_reseed     BOOLEAN,
     waiver_type        TEXT,
     waiver_process_time TIME,
@@ -193,6 +195,10 @@ def _ensure_table() -> bool:
                 "ALTER TABLE league_rules ADD COLUMN IF NOT EXISTS"
                 " waiver_process_derived BOOLEAN NOT NULL DEFAULT FALSE"
             )
+            conn.execute(
+                "ALTER TABLE league_rules ADD COLUMN IF NOT EXISTS"
+                " playoff_matchup_period_length INTEGER"
+            )
         _TABLE_READY = True
         return True
     except Exception:
@@ -208,6 +214,8 @@ def _row_to_record(row) -> dict:
     rec["playoff_teams"] = _as_int(rec["playoff_teams"])
     rec["playoff_week_start"] = _as_int(rec["playoff_week_start"])
     rec["playoff_round_type"] = _as_int(rec["playoff_round_type"])
+    rec["playoff_matchup_period_length"] = _as_int(
+        rec["playoff_matchup_period_length"])
     rec["max_keepers"] = _as_int(rec["max_keepers"])
     if rec["playoff_reseed"] is not None:
         rec["playoff_reseed"] = bool(rec["playoff_reseed"])
@@ -275,7 +283,8 @@ def _store_record(record) -> bool:
                 """
                 INSERT INTO league_rules (
                     platform, league_id, season, playoff_teams,
-                    playoff_week_start, playoff_round_type, playoff_reseed,
+                    playoff_week_start, playoff_round_type,
+                    playoff_matchup_period_length, playoff_reseed,
                     waiver_type, waiver_process_time, waiver_process_days,
                     waiver_process_tz, waiver_process_derived,
                     trade_deadline, max_keepers,
@@ -284,6 +293,7 @@ def _store_record(record) -> bool:
                 ) VALUES (
                     %(platform)s, %(league_id)s, %(season)s, %(playoff_teams)s,
                     %(playoff_week_start)s, %(playoff_round_type)s,
+                    %(playoff_matchup_period_length)s,
                     %(playoff_reseed)s, %(waiver_type)s,
                     %(waiver_process_time)s, %(waiver_process_days)s,
                     %(waiver_process_tz)s, %(waiver_process_derived)s,
@@ -295,6 +305,8 @@ def _store_record(record) -> bool:
                     playoff_teams = EXCLUDED.playoff_teams,
                     playoff_week_start = EXCLUDED.playoff_week_start,
                     playoff_round_type = EXCLUDED.playoff_round_type,
+                    playoff_matchup_period_length =
+                        EXCLUDED.playoff_matchup_period_length,
                     playoff_reseed = EXCLUDED.playoff_reseed,
                     waiver_type = EXCLUDED.waiver_type,
                     waiver_process_time = EXCLUDED.waiver_process_time,
@@ -317,6 +329,8 @@ def _store_record(record) -> bool:
                     "playoff_teams": record.get("playoff_teams"),
                     "playoff_week_start": record.get("playoff_week_start"),
                     "playoff_round_type": record.get("playoff_round_type"),
+                    "playoff_matchup_period_length": record.get(
+                        "playoff_matchup_period_length"),
                     "playoff_reseed": record.get("playoff_reseed"),
                     "waiver_type": record.get("waiver_type"),
                     "waiver_process_time": record.get("waiver_process_time"),
@@ -382,6 +396,9 @@ def _feed_values(platform, settings):
     round_type = _as_int(settings.get("playoff_round_type"))
     if round_type is not None:
         out["playoff_round_type"] = round_type
+    period_length = _as_int(settings.get("playoff_matchup_period_length"))
+    if period_length is not None:
+        out["playoff_matchup_period_length"] = period_length
     if settings.get("playoff_reseed") is not None:
         out["playoff_reseed"] = bool(settings["playoff_reseed"])
     for field in (
@@ -736,7 +753,10 @@ def resolved_playoff_format(platform, league_id, season,
     """Resolved playoff format for consumers that bypass the league ctx.
 
     Returns ``{"playoff_teams": int, "playoff_week_start": int | None}``
-    when the league's rules record carries a format from a trusted source
+    -- plus ``playoff_round_type`` / ``playoff_matchup_period_length``
+    entries when the record carries them, so round-length consumers
+    (two-week playoff rounds) can read them from the same trusted
+    record -- when the league's rules record carries a format from a trusted source
     (user_confirmed / feed / derived), else None. The projected Playoff
     Picture bracket is built by provider ``get_bracket`` methods, which
     never see the serve-time ctx overlay: without this they read the
@@ -764,10 +784,20 @@ def resolved_playoff_format(platform, league_id, season,
     teams = _as_int(record.get("playoff_teams"))
     if teams is None or teams < 2:
         return None
-    return {
+    out = {
         "playoff_teams": teams,
         "playoff_week_start": _as_int(record.get("playoff_week_start")),
     }
+    # Round-length info rides along only when the record actually
+    # carries it: existing callers compare / read the two base keys
+    # exactly as before for leagues with no round-length on record.
+    round_type = _as_int(record.get("playoff_round_type"))
+    if round_type is not None:
+        out["playoff_round_type"] = round_type
+    period_length = _as_int(record.get("playoff_matchup_period_length"))
+    if period_length is not None:
+        out["playoff_matchup_period_length"] = period_length
+    return out
 
 
 def confirm_league_rules(platform, league_id, season, *, playoff_teams=None,
