@@ -7,8 +7,13 @@ extends back over earlier played weeks to stay at 4 games. A return
 game is identified the same way the first-game-back absence count
 identifies a layoff: consecutive non-bye team games missed since the
 previous played week (bye weeks are on nobody's team calendar, so
-they never count). The exemption is the cap's alone -- the return
-game stays in every form window.
+they never count). The exemption began as the cap's alone (2026-12-17);
+since 2026-12-24 the form windows and the snap trend drop the return
+game the same way (see tests/test_start_sit_form_rampup.py) -- the
+Dec-17 version left the ramp game charged a second time through the
+form blend, the form/usage factors and the snap trend, which is what
+the Week 16 Higgins board (17.2 projection, 14.02 score, WR24) ran
+into after the cap side was already fixed.
 
 Why: Tee Higgins' Week 15 board line. His last-4-played window was
 W9/W10/W11/W14 -- half of it the injury-shortened W11 and the W14
@@ -111,10 +116,13 @@ def test_return_game_excluded_from_cap_window(tmp_path, monkeypatch):
     # ...where the un-exempted window [3, 4, 7, 8] (15.5) would have
     # capped it to 15.5 / 0.70.
     assert cap_projection(25.0, 15.5) == pytest.approx(15.5 / 0.70)
-    # The form window is NOT exempted: last-4 played [3, 4, 7, 8]
-    # still carries the 2.0-point return game.
-    assert out["100"]["last4_ppg"] == pytest.approx(
-        (11.0 + 11.0 + 2.0 + 11.0) / 4)
+    # Since 2026-12-24 the form windows are exempted too: last-4
+    # reads the non-return played weeks [2, 3, 4, 8], and the return
+    # game survives only in the season line (9.5, not 11.0).
+    assert out["100"]["last4_ppg"] == pytest.approx(11.0)
+    assert out["100"]["recent_ppg"] == pytest.approx(11.0)
+    assert out["100"]["season_ppg"] == pytest.approx(
+        (11.0 * 5 + 2.0) / 6)
 
 
 def test_cap_still_binds_without_return_in_window(tmp_path, monkeypatch):

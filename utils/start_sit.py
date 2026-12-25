@@ -524,7 +524,8 @@ def usage_value_from_stats(stats, position) -> Optional[float]:
     return total
 
 
-def form_usage_inputs(played_points, played_usage=None) -> dict:
+def form_usage_inputs(played_points, played_usage=None, *,
+                      window_points=None, window_usage=None) -> dict:
     """Derive the rating's form/usage inputs from PLAYED weeks only.
 
     ``played_points`` is the player's fantasy points for each played week,
@@ -533,6 +534,20 @@ def form_usage_inputs(played_points, played_usage=None) -> dict:
     of his unit, never a special-teams-only week; a no-production
     week enters as 0.0). ``played_usage`` is the aligned per-week usage metric (see
     :func:`usage_value_from_stats`); entries may be None.
+
+    ``window_points`` / ``window_usage`` are the aligned sublists the
+    RECENT windows read (recent PPG, last-4 PPG, the usage delta's
+    recent side); the season averages and the played-game count
+    always read the full lists. Callers pass them to keep a class of
+    played week out of the form windows while it stays in the season
+    line -- the derivation passes the played lists minus first-game-
+    back (ramp-up) weeks, the same exclusion the projection cap's
+    evidence window applies (see
+    ``data_building.start_score_bundle.derive_start_sit_inputs``):
+    a snap-limited return game is not form evidence either, and the
+    windows extend back over earlier played weeks to stay full-size.
+    Omitted (or an empty window list), the windows read the full
+    lists, exactly as before.
 
     Returns season PPG (all played weeks), recent PPG (last 3 played
     weeks, the form input the rating scores on), last-4 PPG (last 4
@@ -549,15 +564,19 @@ def form_usage_inputs(played_points, played_usage=None) -> dict:
            "usage_delta": None, "usage_season_avg": None, "played_games": n}
     if not n:
         return out
-    recent_pts = pts[-3:]
+    win_pts = ([float(p) for p in window_points]
+               if window_points else pts)
+    recent_pts = win_pts[-3:]
     out["season_ppg"] = sum(pts) / n
     out["recent_ppg"] = sum(recent_pts) / len(recent_pts)
-    last4_pts = pts[-4:]
+    last4_pts = win_pts[-4:]
     out["last4_ppg"] = sum(last4_pts) / len(last4_pts)
     usage = [u for u in (played_usage or []) if u is not None]
     if usage:
         season_avg = sum(usage) / len(usage)
-        recent_usage = usage[-3:]
+        win_usage = ([u for u in window_usage if u is not None]
+                     if window_usage else usage)
+        recent_usage = (win_usage or usage)[-3:]
         out["usage_season_avg"] = season_avg
         out["usage_delta"] = sum(recent_usage) / len(recent_usage) - season_avg
     return out
