@@ -37,6 +37,7 @@ function runRail(feed, opts) {
   let _feed = feed;
   let _openClipSurface = null;
   let _openClipKey = null;
+  let _momentsCollapsed = !!opts.collapsed;
   const _esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
   }[c]));
@@ -116,5 +117,21 @@ assert.equal(cardCount(html), 10, 'rail still caps at 10 cards, deduped by play 
 html = runRail([ordinary(Object.assign({}, CLIP, { pts: -1.0, desc: 'Robinson runs for 5 yards' }))]);
 assert.equal(cardCount(html), 1, 'negative-point clipped play reaches the rail');
 assert.ok(html.includes('-1.0'), 'rail card shows the real (negative) delta');
+
+// Collapsible section (Kaedon, 2026-12-24): expanded by default the
+// header is a toggle with aria-expanded=true and the rail renders;
+// collapsed the header stays (aria-expanded=false, count shown) and
+// no rail cards render at all.
+html = runRail([ordinary(CLIP)]);
+assert.ok(html.includes('data-moments-toggle'), 'expanded rail header is the toggle');
+assert.ok(html.includes('aria-expanded="true"'), 'expanded header reports aria-expanded=true');
+assert.ok(html.includes('rz-moments-rail-count">1<'), 'expanded header shows the moment count');
+html = runRail([ordinary(CLIP)], { collapsed: true });
+assert.ok(html.includes('data-moments-toggle'), 'collapsed rail still renders the header toggle');
+assert.ok(html.includes('aria-expanded="false"'), 'collapsed header reports aria-expanded=false');
+assert.ok(html.includes('is-collapsed'), 'collapsed wrap carries is-collapsed');
+assert.ok(html.includes('rz-moments-rail-count">1<'), 'collapsed header shows the moment count');
+assert.equal(cardCount(html), 0, 'collapsed rail renders no cards');
+assert.ok(!html.includes('rz-moments-rail has-grown') && !html.includes('<div class="rz-moments-rail">'), 'collapsed rail renders no rail row');
 
 console.log('moments any-clip harness: all assertions passed');

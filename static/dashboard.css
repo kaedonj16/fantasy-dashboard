@@ -68948,6 +68948,17 @@ html.theme-transition *, html.theme-transition *::before, html.theme-transition 
    adds almost none of its own. */
 .rz-moments-rail-wrap { margin: 2px 12px 0; }
 .rz-moments-rail-label { font-size: 11px; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; color: var(--rz-muted, var(--text-muted)); margin-bottom: 4px; }
+/* Collapsible Moments header (Kaedon, 2026-12-24): the label keeps
+   its own block box (full width, its 4px gap above the rail), the
+   count and chevron sit over its right end, so the section's measured
+   spacing is unchanged in both states. */
+.rz-moments-rail-head { position: relative; display: block; width: 100%; margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.rz-moments-rail-head .rz-moments-rail-label { display: block; }
+.rz-moments-rail-head:focus-visible { outline: 2px solid var(--rz-accent, var(--accent)); outline-offset: 2px; border-radius: var(--radius-sm); }
+.rz-moments-rail-count { position: absolute; right: 20px; top: 50%; transform: translateY(-50%); font-size: 11px; font-weight: 700; color: var(--rz-muted, var(--text-muted)); }
+.rz-moments-rail-chev { position: absolute; right: 0; top: 50%; display: inline-flex; transform: translateY(-50%); color: var(--rz-muted, var(--text-muted)); transition: transform .2s ease; }
+.rz-moments-rail-chev.is-open { transform: translateY(-50%) rotate(180deg); }
+.rz-moments-rail-wrap.is-collapsed .rz-moments-rail-label { margin-bottom: 0; }
 .rz-moments-rail { display: flex; gap: 8px; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 2px; }
 /* Grown state: snapping stops so it cannot fight the grow; the rail
    still scrolls, which is how the slid-away siblings are reached. */
@@ -69022,7 +69033,7 @@ html.theme-transition *, html.theme-transition *::before, html.theme-transition 
     .rz-event.rz-td-enter .rz-event-delta-pts { animation: none; }
     .rz-sticky-bar { transition: none; }
     .rz-sticky-bar .mb-fld-fill, .rz-sticky-bar .mb-fld-ball, .rz-sticky-bar .mb-fld-fd { transition: none; }
-    .rz-moment-card, .rz-moment-media, .rz-moment-card .rz-clip-panel.is-closing { transition: none; }
+    .rz-moment-card, .rz-moment-media, .rz-moment-card .rz-clip-panel.is-closing, .rz-moments-rail-chev { transition: none; }
 }
 
 /* ============================================================

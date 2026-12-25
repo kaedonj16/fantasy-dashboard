@@ -40,6 +40,7 @@
   var _filterOpen  = false;
   var _myTeamOnly  = false;
   var _bigPlaysOnly = false; // TD or >=4 fantasy pts
+  var _momentsCollapsed = false; // Moments rail starts expanded; the viewer can collapse it (persisted per league+scope)
   var _heroMid    = null;
   var _heroTouched = false; // true once the viewer explicitly picks/clears the hero matchup
   // Strip arrow-scroll targets, one per horizontal strip (hero matchups,
@@ -200,6 +201,9 @@
       var bp = localStorage.getItem(_prefsKey('big-only'));
       if (bp === '1') _bigPlaysOnly = true;
       if (bp === '0') _bigPlaysOnly = false;
+      var mc = localStorage.getItem(_prefsKey('moments-collapsed'));
+      if (mc === '1') _momentsCollapsed = true;
+      if (mc === '0') _momentsCollapsed = false;
     } catch (_) {}
   }
   function _savePrefs() {
@@ -211,6 +215,7 @@
       }
       localStorage.setItem(_prefsKey('my-team'), _myTeamOnly ? '1' : '0');
       localStorage.setItem(_prefsKey('big-only'), _bigPlaysOnly ? '1' : '0');
+      localStorage.setItem(_prefsKey('moments-collapsed'), _momentsCollapsed ? '1' : '0');
     } catch (_) {}
   }
 
@@ -239,6 +244,30 @@
     var clipBtn = target && target.closest ? target.closest('[data-clip-toggle]') : null;
     if (clipBtn && root.contains(clipBtn)) {
       _toggleClip(clipBtn);
+      e.stopPropagation();
+      return;
+    }
+    // Moments section toggle: the rail's header collapses/expands the
+    // rail in place. Only the moments wrap is rebuilt (from the state
+    // var, which the next poll re-render also reads); nothing else on
+    // the page is touched. Collapsing with a rail clip open closes
+    // that clip first so no grown card is stranded in a hidden rail.
+    var momentsToggle = target && target.closest ? target.closest('[data-moments-toggle]') : null;
+    if (momentsToggle && root.contains(momentsToggle)) {
+      _momentsCollapsed = !_momentsCollapsed;
+      _savePrefs();
+      if (_momentsCollapsed && _openClipSurface === 'rail') _closeRailClip();
+      var momentsWrap = momentsToggle.closest ? momentsToggle.closest('.rz-moments-rail-wrap') : null;
+      if (momentsWrap) {
+        var freshMoments = _momentsRailHtml();
+        if (freshMoments) {
+          var momentsHolder = document.createElement('div');
+          momentsHolder.innerHTML = freshMoments;
+          if (momentsHolder.firstChild) momentsWrap.replaceWith(momentsHolder.firstChild);
+        } else {
+          momentsWrap.remove();
+        }
+      }
       e.stopPropagation();
       return;
     }
@@ -4494,7 +4523,25 @@
         + '</button></div>'
         + '</div>';
     }).join('');
-    return '<div class="rz-moments-rail-wrap"><div class="rz-moments-rail-label">Moments</div>'
+    // Collapsible section (Kaedon, 2026-12-24): expanded by default,
+    // the header button toggles the rail and the choice persists via
+    // _savePrefs ('moments-collapsed'). Collapsed renders the header
+    // only -- no cards -- so a poll re-render keeps it collapsed.
+    // _momentsCollapsed is read defensively: the Moments harnesses
+    // extract this block and eval it without that var in scope.
+    var collapsed = (typeof _momentsCollapsed !== 'undefined' && _momentsCollapsed);
+    var head = '<button type="button" class="rz-moments-rail-head" data-moments-toggle'
+      + ' aria-expanded="' + (collapsed ? 'false' : 'true') + '"'
+      + ' aria-label="' + (collapsed ? 'Expand Moments' : 'Collapse Moments') + '">'
+      + '<span class="rz-moments-rail-label">Moments</span>'
+      + '<span class="rz-moments-rail-count">' + items.length + '</span>'
+      + '<span class="rz-moments-rail-chev' + (collapsed ? '' : ' is-open') + '">'
+      + '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>'
+      + '</span></button>';
+    if (collapsed) {
+      return '<div class="rz-moments-rail-wrap is-collapsed">' + head + '</div>';
+    }
+    return '<div class="rz-moments-rail-wrap">' + head
       + '<div class="rz-moments-rail' + (railOpenEv ? ' has-grown' : '') + '">' + cards + '</div></div>';
   }
 
