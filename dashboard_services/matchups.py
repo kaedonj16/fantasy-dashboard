@@ -1452,9 +1452,48 @@ def build_matchup_preview(
             # Brackets exist but malformed; fall back to regular season grouping
             is_playoff_week = False
         else:
-            week_offset = max(0, week - playoff_week_start)  # 0 for first playoff week
-            idx = min(week_offset, len(rounds_present) - 1)
-            current_round = rounds_present[idx]
+            # Week -> round via the shared span resolver: a round can
+            # span two weeks (ESPN playoff_matchup_period_length 2,
+            # Sleeper playoff_round_type 2 / two-week final), so the
+            # old rounds[week - start] offset showed the NEXT round in
+            # a round's second week. One-week leagues resolve exactly
+            # as before (fail-closed one-week spans).
+            _round_info = None
+            try:
+                from dashboard_services.service import playoff_round_for_week
+                _round_info = playoff_round_for_week(
+                    playoff_week_start, rounds_present, settings, week)
+            except Exception:
+                _round_info = None
+            if _round_info is not None:
+                current_round = _round_info["round"]
+                _round_span = _round_info["span"]
+                _round_is_final_leg = bool(_round_info["is_final_leg"])
+            else:
+                week_offset = max(0, week - playoff_week_start)
+                idx = min(week_offset, len(rounds_present) - 1)
+                current_round = rounds_present[idx]
+                _round_span = (week, week)
+                _round_is_final_leg = True
+
+            # Other legs of this round, for cumulative totals: fetch
+            # each other span week's rows once (provider reads are
+            # ttl-cached, and build_matchups_by_week's per-week builds
+            # share that cache). Only raw points/projections are summed
+            # from the other legs; starters stay this week's.
+            _leg_rows_by_rid: Dict[str, List[dict]] = {}
+            if _round_span[1] > _round_span[0]:
+                for _leg_week in range(_round_span[0], _round_span[1] + 1):
+                    if _leg_week == week:
+                        continue
+                    try:
+                        _leg_list = get_matchups(
+                            platform, league_id, _leg_week, season) or []
+                    except Exception:
+                        _leg_list = []
+                    for _leg_row in _leg_list:
+                        _leg_rows_by_rid.setdefault(
+                            str(_leg_row.get("roster_id")), []).append(_leg_row)
 
             def _build_round_matchups(bracket_list: List[dict], bracket_kind: str, bracket_total_rounds=None) -> List[dict]:
                 # Feeder results scoped to THIS bracket list: the winners
@@ -1519,6 +1558,33 @@ def build_matchup_preview(
                     left = _team_block_from_match_row(left_row) if left_row is not None else _team_block_tbd(t1_rid)
                     right = _team_block_from_match_row(right_row) if right_row is not None else _team_block_tbd(t2_rid)
 
+                    # Cumulative round totals: add the other legs'
+                    # points / projections onto this week's block, so
+                    # pts_total / proj_total (and everything derived
+                    # from them, including win odds) price the whole
+                    # round, not one leg. A leg with no recorded points
+                    # yet contributes nothing.
+                    if _leg_rows_by_rid:
+                        for _blk in (left, right):
+                            _extra_pts = 0.0
+                            _extra_proj = 0.0
+                            _saw_pts = False
+                            _saw_proj = False
+                            for _lr in _leg_rows_by_rid.get(
+                                    str(_blk.get("roster_id")), []):
+                                if isinstance(_lr.get("points"), (int, float)):
+                                    _extra_pts += float(_lr["points"])
+                                    _saw_pts = True
+                                if isinstance(_lr.get("projected_points"), (int, float)):
+                                    _extra_proj += float(_lr["projected_points"])
+                                    _saw_proj = True
+                            if _saw_pts:
+                                _blk["pts_total"] = (
+                                    float(_blk["pts_total"] or 0.0) + _extra_pts)
+                            if _saw_proj:
+                                _blk["proj_total"] = (
+                                    float(_blk["proj_total"] or 0.0) + _extra_proj)
+
                     out_matches.append({
                         "matchup_id": mid,
                         # Bracket provenance for tag rendering (League
@@ -1528,6 +1594,16 @@ def build_matchup_preview(
                         # placement games, e.g. 3rd/5th Place).
                         "bracket": bracket_kind,
                         "bracket_round": current_round,
+                        # Round span provenance for settlement gates
+                        # downstream: a result may settle only in the
+                        # span's final week; earlier legs are a
+                        # cumulative lead, never a win/loss.
+                        "round_span": list(_round_span),
+                        "round_is_final_leg": _round_is_final_leg,
+                        "round_cumulative": _round_span[1] > _round_span[0],
+                        "mid_round_leg": bool(
+                            _round_span[1] > _round_span[0]
+                            and not _round_is_final_leg),
                         # Confirmed total rounds for THIS bracket (None
                         # when the bracket does not positively identify
                         # its own final): the shared round-name helper
@@ -3326,6 +3402,90 @@ def _win_graph_component_html(
     )
 
 
+def matchup_mid_round_leg(matchup, week=None, explicit=None) -> bool:
+    """True when this matchup's week is a non-final leg of a multi-week
+    playoff round, so no win/loss may be credited for it yet.
+
+    Sources, in order: an explicit caller flag; flags a preview builder
+    stamped on the matchup dict itself (``mid_round_leg`` /
+    ``is_mid_round_leg`` / ``round_complete=False``); a span end stamped
+    on the dict (``round_span_end`` / ``span_end`` / ``round_span`` /
+    ``span`` / ``round_weeks[bracket_round]``) compared with ``week``.
+    Absent every signal the answer is False (fail-closed): one-week
+    rounds have span_end == week and are never mid-round.
+    """
+    if explicit is not None:
+        return bool(explicit)
+    if not isinstance(matchup, dict):
+        return False
+    if matchup.get("mid_round_leg") or matchup.get("is_mid_round_leg"):
+        return True
+    if matchup.get("round_complete") is False:
+        return True
+    if week is None:
+        return False
+    try:
+        wk = int(week)
+    except (TypeError, ValueError):
+        return False
+    end = matchup.get("round_span_end")
+    if end is None:
+        end = matchup.get("span_end")
+    if end is None:
+        for _k in ("round_span", "span"):
+            _sp = matchup.get(_k)
+            if isinstance(_sp, (list, tuple)) and len(_sp) >= 2:
+                end = _sp[1]
+                break
+    if end is None:
+        _rw = matchup.get("round_weeks")
+        if isinstance(_rw, dict):
+            _rnd = matchup.get("bracket_round")
+            _sp = _rw.get(_rnd)
+            if _sp is None and _rnd is not None:
+                _sp = _rw.get(str(_rnd))
+            if isinstance(_sp, (list, tuple)) and len(_sp) >= 2:
+                end = _sp[1]
+    if end is not None:
+        try:
+            return int(end) > wk
+        except (TypeError, ValueError):
+            return False
+    return False
+
+
+def _ambient_mid_round_leg(matchup, week, league_id=None, platform=None,
+                           season=None) -> bool:
+    """Best-effort mid-round check from ambient league settings + the
+    provider bracket, for slides whose matchup dict carries bracket
+    provenance but no stamped span. Any failure resolves to False:
+    surfaces degrade to their previous behaviour, never to a guess.
+    """
+    try:
+        if not isinstance(matchup, dict):
+            return False
+        if matchup.get("bracket_round") is None or not league_id or not platform:
+            return False
+        settings = get_league_settings() or {}
+        pws = int(settings.get("playoff_week_start") or 0)
+        if not pws:
+            return False
+        rounds = set()
+        for _kind in ("winners", "losers"):
+            try:
+                for _b in (get_bracket(platform, league_id, _kind, season) or []):
+                    if isinstance(_b, dict) and _b.get("r") is not None:
+                        rounds.add(int(_b["r"]))
+            except Exception:
+                continue
+        if not rounds:
+            return False
+        from dashboard_services.service import week_is_mid_round_leg
+        return bool(week_is_mid_round_leg(pws, sorted(rounds), settings, week))
+    except Exception:
+        return False
+
+
 def render_matchup_slide(
         season: str,
         m: dict,
@@ -3352,6 +3512,8 @@ def render_matchup_slide(
         win_prob_out: Optional[dict] = None,
         schedule_lookup: Optional[dict] = None,
         platform: Optional[str] = None,
+        mid_round_leg: Optional[bool] = None,
+        round_span_end=None,
 ) -> str:
     """One slide with rows like:
        [Left Name] [Left Pts/Proj] [Right Pts/Proj] [Right Name]
@@ -4595,8 +4757,20 @@ def render_matchup_slide(
     # Matchup-win moment: on a completed (non-projection) week, the winning side's
     # score pops with a green glow and its team column lifts when the slide first
     # scrolls into view. Skipped for live/projection weeks and for ties.
+    # Round-complete settlement gate: a non-final leg of a multi-week
+    # playoff round is only a cumulative lead, never a win, so the
+    # matchup-win moment / final-whistle confetti must not fire for it.
+    _mid_leg = matchup_mid_round_leg(m, w, explicit=mid_round_leg)
+    if not _mid_leg and round_span_end is not None:
+        try:
+            _mid_leg = int(round_span_end) > int(w)
+        except (TypeError, ValueError):
+            _mid_leg = False
+    if not _mid_leg:
+        _mid_leg = _ambient_mid_round_leg(
+            m, w, league_id=league_id, platform=platform, season=season)
     win_attr = ""
-    if not proj:
+    if not proj and not _mid_leg:
         _lp, _rp = m['left'].get('pts_total'), m['right'].get('pts_total')
         if isinstance(_lp, (int, float)) and isinstance(_rp, (int, float)) and _lp != _rp:
             _won = "left" if _lp > _rp else "right"
@@ -4997,7 +5171,7 @@ def league_scores_seed_map(rosters, div_by_rid=None, div_records=None):
     return {rid: int(seed) for rid, seed in zip(rids, seeds) if seed}
 
 
-def build_league_scores_list(matchups, viewer_rid, status_by_pid, proj_map, proj_lookup=None, frac_lookup=None, margin_lookup=None, league_id=None, season=None, week=None, gotw_flags=None, div_by_rid=None, seed_by_rid=None, injury_by_pid=None):
+def build_league_scores_list(matchups, viewer_rid, status_by_pid, proj_map, proj_lookup=None, frac_lookup=None, margin_lookup=None, league_id=None, season=None, week=None, gotw_flags=None, div_by_rid=None, seed_by_rid=None, injury_by_pid=None, mid_round_leg=None, round_span_end=None):
     """Build the League Scores payload from already-computed matchup data.
 
     The Weekly Hub carousel and the League Scores tab show the same numbers
@@ -5050,7 +5224,7 @@ def build_league_scores_list(matchups, viewer_rid, status_by_pid, proj_map, proj
             "seed": int(seed) if seed else None,
         }
 
-    def _status_label(pids):
+    def _status_label(pids, _matchup=None):
         seen = [
             status_by_pid.get(p) or status_by_pid.get(str(p)) or STATUS_NOT_STARTED
             for p in pids if p is not None
@@ -5058,7 +5232,17 @@ def build_league_scores_list(matchups, viewer_rid, status_by_pid, proj_map, proj
         if not seen:
             return "pre"
         if all(s == STATUS_FINAL for s in seen):
-            return "final"
+            # Mid-round leg: this week's NFL games are done but the
+            # playoff round is not -- the matchup is not final, only
+            # the leg is. Keep the existing live vocabulary ("in")
+            # rather than inventing a status clients do not know.
+            _mid = matchup_mid_round_leg(_matchup, week, explicit=mid_round_leg)
+            if not _mid and round_span_end is not None and week is not None:
+                try:
+                    _mid = int(round_span_end) > int(week)
+                except (TypeError, ValueError):
+                    _mid = False
+            return "in" if _mid else "final"
         if any(s in (STATUS_IN_PROGRESS, STATUS_FINAL) for s in seen):
             return "in"
         return "pre"
@@ -5122,7 +5306,7 @@ def build_league_scores_list(matchups, viewer_rid, status_by_pid, proj_map, proj
             "left": left_side,
             "right": right_side,
             "win_prob": win_prob,
-            "status": _status_label(pids),
+            "status": _status_label(pids, m),
             "is_you": is_you,
             "bracket_tag": _bracket_tag,
             "is_gotw": bool(gotw_flags[_idx]) if gotw_flags and _idx < len(gotw_flags) else False,

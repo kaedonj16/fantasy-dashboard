@@ -722,9 +722,22 @@ def _dashboard_matchup_state(ctx: dict, *, last_final_week: int) -> dict:
                 _nomatch_link_text = "View bracket"
                 _adv = "You advance straight to the next round."
                 if _dash_bye_enter_label:
+                    # Enter week = week after the feeding round's span
+                    # ends (a two-week feeding round ends a week later
+                    # than the old +1 assumed). The preview stamps the
+                    # span on each playoff match; fall back to +1.
+                    _enter_wk = int(matchup_week) + 1
+                    try:
+                        for _m_span in (_dash_matchups or []):
+                            _sp = _m_span.get("round_span")
+                            if _sp and len(_sp) == 2:
+                                _enter_wk = int(_sp[1]) + 1
+                                break
+                    except Exception:
+                        pass
                     _adv = (f"You advance straight to the "
                             f"{_dash_bye_enter_label} in Week "
-                            f"{int(matchup_week) + 1}.")
+                            f"{_enter_wk}.")
                 _nomatch_pre = (
                     _nm_line(_adv)
                     + _nm_line("The feeding game below decides who "
@@ -749,10 +762,31 @@ def _dashboard_matchup_state(ctx: dict, *, last_final_week: int) -> dict:
                 })
                 _info_nm = None
                 _cur_nm = None
+                _spans_nm = {}
                 if _rounds_nm:
-                    _off_nm = max(
-                        0, int(matchup_week or 0) - int(_pws_slide or 0))
-                    _cur_nm = _rounds_nm[min(_off_nm, len(_rounds_nm) - 1)]
+                    # Shared span resolver (two-week rounds): the old
+                    # week-offset mapping named the next round in a
+                    # round's second week, and enter-week math assumed
+                    # one week per round.
+                    try:
+                        from dashboard_services.service import (
+                            playoff_round_for_week as _prfw_nm,
+                            playoff_round_week_spans as _prws_nm,
+                        )
+                        _st_nm = ctx.get("league_settings") or {}
+                        _spans_nm = _prws_nm(
+                            _pws_slide, _rounds_nm, _st_nm) or {}
+                        _ri_nm = _prfw_nm(
+                            _pws_slide, _rounds_nm, _st_nm,
+                            int(matchup_week or 0))
+                    except Exception:
+                        _ri_nm = None
+                    if _ri_nm is not None:
+                        _cur_nm = _ri_nm["round"]
+                    else:
+                        _off_nm = max(
+                            0, int(matchup_week or 0) - int(_pws_slide or 0))
+                        _cur_nm = _rounds_nm[min(_off_nm, len(_rounds_nm) - 1)]
                     _info_nm = _pci_nm(
                         _wb_nm, _lb_nm, _dash_vid, _cur_nm)
 
@@ -774,8 +808,15 @@ def _dashboard_matchup_state(ctx: dict, *, last_final_week: int) -> dict:
                         _enter_nm = _plan_nm.get("enter_round")
                         _enter_week_nm = None
                         try:
-                            _enter_week_nm = int(matchup_week) + (
-                                int(_enter_nm) - int(_cur_nm))
+                            # Enter week = first week of the enter
+                            # round's span (two-week rounds shift it
+                            # past the old one-week-per-round math).
+                            if _spans_nm and int(_enter_nm) in _spans_nm:
+                                _enter_week_nm = int(
+                                    _spans_nm[int(_enter_nm)][0])
+                            else:
+                                _enter_week_nm = int(matchup_week) + (
+                                    int(_enter_nm) - int(_cur_nm))
                         except (TypeError, ValueError):
                             _enter_week_nm = None
                         _label_nm = _plan_nm.get("enter_round_label") or ""

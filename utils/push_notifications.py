@@ -3864,6 +3864,37 @@ def _recap_account_leagues(account_key, season):
     return out
 
 
+def _is_mid_round_leg(platform, league_id, season, week, league) -> bool:
+    """True when ``week`` is a non-final leg of a multi-week playoff
+    round for this league (service.playoff_round_week_spans over the
+    provider bracket). Fail-closed: no playoff start, no bracket, or
+    one-week spans all resolve to False, so regular-season and
+    one-week-playoff leagues keep their exact previous behaviour.
+    """
+    try:
+        settings = (league or {}).get("settings") or {}
+        pws = int(settings.get("playoff_week_start") or 0)
+        if not pws or int(week) < pws:
+            return False
+        from dashboard_services.platform_api import get_bracket
+        rounds = set()
+        for _kind in ("winners", "losers"):
+            try:
+                for _b in (get_bracket(platform, str(league_id), _kind,
+                                       int(season)) or []):
+                    if isinstance(_b, dict) and _b.get("r") is not None:
+                        rounds.add(int(_b["r"]))
+            except Exception:
+                continue
+        if not rounds:
+            return False
+        from dashboard_services.service import week_is_mid_round_leg
+        return bool(week_is_mid_round_leg(
+            pws, sorted(rounds), settings, int(week)))
+    except Exception:
+        return False
+
+
 def _recap_league_result(platform, league_id, season, week, roster_id):
     """One roster's completed-week result in one league, or None.
 
@@ -4063,6 +4094,30 @@ def _recap_league_result(platform, league_id, season, week, roster_id):
         except Exception:
             pass
 
+    # Mid-round leg gate: a non-final leg of a two-week playoff round
+    # is only a cumulative lead. No win/loss is decided and no season
+    # record is printed (the named-record gate below would otherwise
+    # manufacture an increment, e.g. "now 11-4", from a leg the
+    # provider has not credited). The copy builder renders the lead.
+    if _is_mid_round_leg(platform, league_id, season, week, league):
+        return {
+            "platform": platform,
+            "league_id": str(league_id),
+            "season": int(season),
+            "name": str(league.get("name") or "").strip(),
+            "wins": 0,
+            "losses": 0,
+            "ties": 0,
+            "h2h": None,
+            "mid_round_leg": True,
+            "my_pts": my_pts,
+            "opp_pts": opp_pts,
+            "opp_name": opp_name,
+            "season_wins": None,
+            "season_losses": None,
+            "season_ties": None,
+        }
+
     # Named-record gate (see docstring): reconcile the provider record
     # with the outcomes counted above, or suppress it. The counted
     # outcomes are this week's, so a record whose games total already
@@ -4120,6 +4175,27 @@ def _week_results_copy(results, week):
     """
     if len(results) == 1:
         r = results[0]
+        if r.get("mid_round_leg"):
+            _name = r.get("name") or "your league"
+            _my, _opp = r.get("my_pts"), r.get("opp_pts")
+            if _my is not None and _opp is not None and _my > _opp:
+                _lead = "You lead"
+            elif _my is not None and _opp is not None and _my < _opp:
+                _lead = "You trail"
+            else:
+                _lead = "Level"
+            _title = f"Week {week}: {_lead} in {_name}"
+            _parts = []
+            if _opp is not None and r.get("opp_name"):
+                _parts.append(
+                    f"{_fmt_points(_my)} to {_fmt_points(_opp)}"
+                    f" vs {r['opp_name']} so far.")
+            elif _my is not None:
+                _parts.append(f"You scored {_fmt_points(_my)} so far.")
+            _parts.append(
+                "This playoff round continues next week; "
+                "no result is final yet.")
+            return _title, " ".join(_parts), r
         outcome = r.get("h2h")
         if outcome is None:
             # No head-to-head row (median-only resolution): use the folded
@@ -4166,6 +4242,14 @@ def _week_results_copy(results, week):
         if named >= 2:
             break
         if not r.get("name"):
+            continue
+        if r.get("mid_round_leg"):
+            if r.get("my_pts") is not None and r.get("opp_pts") is not None:
+                parts.append(
+                    f"{r['name']} is mid-round: "
+                    f"{_fmt_points(r['my_pts'])} to "
+                    f"{_fmt_points(r['opp_pts'])} so far.")
+                named += 1
             continue
         if r.get("season_wins") is not None:
             parts.append(

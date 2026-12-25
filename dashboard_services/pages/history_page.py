@@ -876,11 +876,43 @@ def _get_history_bracket_html(history_ctx: dict) -> str:
     roster_name_map = dict(roster_map)
     match_scores = _build_match_scores(wb, df_weekly, league)
 
+    # Round week spans + as-of week, mirroring _ctx_playoff_bracket:
+    # without them the renderer trusts recorded w/l unconditionally
+    # and labels a two-week final with a single week. Settings merge
+    # the same way _ctx_playoff_bracket merges them.
+    _hist_settings: dict = {}
+    _hist_settings.update((league or {}).get("settings") or {})
+    _hist_settings.update(history_ctx.get("league_settings") or {})
+    _hist_league = dict(league or {})
+    _hist_league["settings"] = _hist_settings
+    _hist_spans = {}
+    _hist_as_of = None
+    try:
+        from dashboard_services.service import playoff_round_week_spans
+        _hist_spans = playoff_round_week_spans(
+            _playoff_start_week(_hist_league),
+            [m.get("r") for m in wb if isinstance(m, dict)],
+            _hist_settings)
+        if df_weekly is not None and not df_weekly.empty \
+                and "week" in df_weekly.columns:
+            _hist_as_of = int(df_weekly["week"].max())
+    except Exception:
+        _hist_spans, _hist_as_of = {}, None
+
+    # Only a genuinely multi-week span changes the render: one-week
+    # spans keep the renderer's previous behaviour byte-identical.
+    if _hist_spans and not any(
+            int(_e) > int(_s) for _s, _e in _hist_spans.values()):
+        _hist_spans, _hist_as_of = {}, None
     bracket_html = _render_playoff_bracket(
         wb,
         roster_name_map=roster_name_map,
         roster_avatar_map=roster_avatar_map,
         match_scores=match_scores,
+        playoff_week_start=(
+            _playoff_start_week(_hist_league) if _hist_spans else None),
+        round_weeks=_hist_spans or None,
+        as_of_week=_hist_as_of,
     )
 
     if bracket_html.strip().startswith("<div class='po-empty'>"):

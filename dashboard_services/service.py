@@ -2228,6 +2228,67 @@ def playoff_round_week_spans(playoff_week_start, rounds, settings=None):
     return spans
 
 
+def playoff_round_for_week(playoff_week_start, rounds, settings, week):
+    """Resolve a fantasy week to its playoff round via the span map.
+
+    The shared week-to-round resolver for every surface that used to
+    derive the round as ``rounds[week - playoff_week_start]`` (one week
+    per round). Returns None when the week is not in a known round's
+    span (pre-playoffs, or no span can be established); otherwise a
+    dict with:
+
+    - ``round``: the bracket round number containing ``week``
+    - ``span``: (first_week, last_week) of that round
+    - ``leg_index``: 0-based week index inside the span
+    - ``is_final_leg``: True only in the round's last week -- the only
+      week a result may settle
+    - ``round_complete``: same condition, named for settlement gates
+
+    Fail-closed: settings establishing no round length yield one-week
+    spans, so one-week leagues resolve exactly as the old offset did.
+    """
+    try:
+        wk = int(week)
+    except (TypeError, ValueError):
+        return None
+    spans = playoff_round_week_spans(playoff_week_start, rounds, settings)
+    for r in sorted(spans):
+        first, last = spans[r]
+        if first <= wk <= last:
+            return {
+                "round": r,
+                "span": (first, last),
+                "leg_index": wk - first,
+                "is_final_leg": wk >= last,
+                "round_complete": wk >= last,
+            }
+    return None
+
+
+def week_is_mid_round_leg(playoff_week_start, rounds, settings, week):
+    """True when ``week`` is a non-final leg of a multi-week round.
+
+    Computed from playoff_round_week_spans: the week lies inside a
+    round span whose end is after it. One-week rounds (the fail-closed
+    default when settings establish no round length) are never
+    mid-round, so regular leagues behave exactly as before. False
+    when no span covers the week or spans cannot be derived.
+    """
+    try:
+        wk = int(week)
+    except (TypeError, ValueError):
+        return False
+    spans = playoff_round_week_spans(playoff_week_start, rounds, settings)
+    for _r, span in (spans or {}).items():
+        try:
+            start, end = int(span[0]), int(span[1])
+        except (TypeError, ValueError, IndexError):
+            continue
+        if start <= wk <= end:
+            return wk < end
+    return False
+
+
 def playoff_bracket(
         winners_bracket,
         roster_name_map,

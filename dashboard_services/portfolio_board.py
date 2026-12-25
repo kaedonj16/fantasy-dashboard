@@ -752,8 +752,22 @@ def playoff_state_for_ctx(ctx: dict, platform: str, roster_id,
                 })
                 _cur_round = None
                 if _rounds and pws:
-                    _off = max(0, int(ctx.get("current_week") or 0) - int(pws))
-                    _cur_round = _rounds[min(_off, len(_rounds) - 1)]
+                    # Shared span resolver (two-week rounds): the old
+                    # week-offset mapping named the next round in a
+                    # round's second week.
+                    try:
+                        from dashboard_services.service import (
+                            playoff_round_for_week as _prfw,
+                        )
+                        _ri = _prfw(pws, _rounds, settings,
+                                    int(ctx.get("current_week") or 0))
+                    except Exception:
+                        _ri = None
+                    if _ri is not None:
+                        _cur_round = _ri["round"]
+                    else:
+                        _off = max(0, int(ctx.get("current_week") or 0) - int(pws))
+                        _cur_round = _rounds[min(_off, len(_rounds) - 1)]
                 _info = postseason_card_info(wb, lb, rid, _cur_round)
                 if _info:
                     out["postseason_kind"] = _info.get("kind")

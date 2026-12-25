@@ -917,8 +917,26 @@ class MFLProvider(ProviderAdapter):
             playoff_teams = _fmt["playoff_teams"]
             if _fmt.get("playoff_week_start"):
                 start = _fmt["playoff_week_start"]
+        # Round length (two-week rounds): only what a source actually
+        # publishes or confirms. The trusted league-rules record (_fmt)
+        # wins; raw settings are read in case a future payload carries
+        # the field. MFL publishes neither today, so this stays 1
+        # (fail-closed) until a record confirms a length.
+        # playoff_round_type 2 follows the spans helper's convention
+        # (two weeks per round); type 1 is a two-week final only, not a
+        # uniform round length, so it does not set this.
+        _len = None
+        if _fmt:
+            _len = _fmt.get("playoff_matchup_period_length")
+            if _len is None and _int(_fmt.get("playoff_round_type")) == 2:
+                _len = 2
+        if _len is None:
+            _len = settings.get("playoff_matchup_period_length")
+            if _len is None and _int(settings.get("playoff_round_type")) == 2:
+                _len = 2
+        weeks_per_round = 2 if _int(_len) == 2 else 1
         by_week: dict[int, list] = {}
-        for week in range(start, start + 4):
+        for week in range(start, start + 4 * weeks_per_round):
             try:
                 rows = self.get_matchups(league_id, season, week) or []
             except Exception:
@@ -931,6 +949,7 @@ class MFLProvider(ProviderAdapter):
             seed_roster_ids=self._playoff_seeds(league_id, season),
             playoff_teams=playoff_teams,
             kind=kind,
+            weeks_per_round=weeks_per_round,
         )
 
     @staticmethod

@@ -768,6 +768,12 @@
     else if (upcoming > 0) state = 'toplay';
     else if (total > 0 && unknown === 0) state = 'final';
     else state = 'unknown';
+    // Mid-round leg gate: the server stamps mid_round_leg on the
+    // collect / matchup rows when this week is a non-final leg of a
+    // multi-week playoff round -- the leg can be complete without
+    // the matchup being decided, so it must not read "Final".
+    if (state === 'final' && ((a && a.mid_round_leg)
+        || (b && b.mid_round_leg) || _state.mid_round_leg)) state = 'leg';
     return {
       state: state, a: ca, b: cb,
       toPlayA: ca.upcoming, toPlayB: cb.upcoming,
@@ -791,6 +797,7 @@
         + ms.toPlayA + ' to play · ' + ms.toPlayB + ' for them</div>';
     }
     if (ms.state === 'final') return '<div class="rz-mc-line">Final</div>';
+    if (ms.state === 'leg') return '<div class="rz-mc-line">Leg complete · round continues</div>';
     return '<div class="rz-mc-line">–</div>';
   }
 
@@ -810,6 +817,8 @@
       s += ', live: ' + ms.liveA + ' versus ' + ms.liveB + ' players in play';
     } else if (ms.state === 'final') {
       s += ', final';
+    } else if (ms.state === 'leg') {
+      s += ', leg complete, round continues';
     }
     return s;
   }
@@ -5017,6 +5026,7 @@
     // (e.g. My Leagues while leagues are still streaming/pending).
     var stripStatus = function(ms) {
       return ms.state === 'final' ? 'Final' : ms.state === 'live' ? 'Live'
+        : ms.state === 'leg' ? 'Leg'
         : ms.state === 'toplay' ? 'To play' : '–';
     };
     var stripItem = function(id, nameA, ptsA, ridA, nameB, ptsB, ridB, ms, selected, leagueName, isViewer) {
@@ -5031,6 +5041,7 @@
       // gets no pill.
       var pillCls = ms.state === 'live' ? ' is-live'
         : ms.state === 'final' ? ' is-final'
+        : ms.state === 'leg' ? ' is-toplay'
         : ms.state === 'toplay' ? ' is-toplay' : '';
       var pill = pillCls
         ? '<span class="rz-mcs-pill' + pillCls + '"><span class="rz-mcs-pill-dot"></span>' + stripStatus(ms) + '</span>'
@@ -5290,9 +5301,10 @@
       var projB = b.projected_pts != null ? parseFloat(b.projected_pts) : null;
       var ms = _matchupState(a, b);
       var isClose = ms.state === 'live' && Math.abs(ptsA - ptsB) < 5;
-      var cls = ms.state === 'live' ? 'live' : ms.state === 'final' ? 'final' : ms.state === 'toplay' ? 'toplay' : 'pre';
+      var cls = ms.state === 'live' ? 'live' : ms.state === 'final' ? 'final' : (ms.state === 'toplay' || ms.state === 'leg') ? 'toplay' : 'pre';
       var statusLabel = ms.state === 'live' ? 'LIVE'
         : ms.state === 'toplay' ? 'TO PLAY ' + ms.toPlayA + ' | ' + ms.toPlayB
+        : ms.state === 'leg' ? 'LEG · ROUND CONTINUES'
         : ms.state === 'final' ? 'FINAL' : '';
       var vA = _isMyRid(a.roster_id), vB = _isMyRid(b.roster_id);
       var lgHdr = a.league_name ? '<span class="rz-mc-league">' + a.league_name + '</span>' : '';
