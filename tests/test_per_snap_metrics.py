@@ -138,8 +138,29 @@ def test_compare_fallback_entries_in_app_js():
     assert "'first_down_rate': 0.7" in APP_JS
 
 
+class _AnyPlayerIndex(dict):
+    """Players-index stub where every fixture id resolves to a name.
+
+    Leaderboard reads drop rows whose player the index cannot resolve
+    (the 2026-12-25 "Unknown" snapshot fix), so fixture players must
+    resolve here or the boards under test come back empty.
+    """
+
+    def get(self, key, default=None):
+        return {"name": f"Fixture {key}", "team": "BUF"}
+
+    def __bool__(self):
+        # An empty dict is falsy and callers do `load_players_index() or {}`.
+        return True
+
+
+def _patch_index(monkeypatch):
+    monkeypatch.setattr("utils.utils.load_players_index", _AnyPlayerIndex)
+
+
 def _weekly_rows(monkeypatch, metric, value, vol):
     import data_building.advanced_metrics as metrics
+    _patch_index(monkeypatch)
 
     captured = {}
 
@@ -254,6 +275,7 @@ def test_season_pts_per_snap_board_aggregates_the_weekly_table(monkeypatch):
     SUM(snaps) gated on SUM(snaps) — and never issue SQL against
     player_advanced_metrics for this metric."""
     import data_building.advanced_metrics as metrics
+    _patch_index(monkeypatch)
 
     captured = []
 

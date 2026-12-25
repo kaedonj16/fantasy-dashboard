@@ -138,10 +138,27 @@ class _SemanticsConn:
         return False
 
 
+class _AnyPlayerIndex(dict):
+    """Players-index stub where every fixture id resolves to a name.
+
+    Leaderboard reads drop rows whose player the index cannot resolve
+    (the 2026-12-25 "Unknown" snapshot fix), so fixture players must
+    resolve here or the boards under test come back empty.
+    """
+
+    def get(self, key, default=None):
+        return {"name": f"Fixture {key}", "team": "BUF"}
+
+    def __bool__(self):
+        # An empty dict is falsy and callers do `load_players_index() or {}`.
+        return True
+
+
 @pytest.fixture()
 def lb_conn(monkeypatch):
     conn = _SemanticsConn(_lb_rows())
     monkeypatch.setattr(am, "get_conn", lambda: conn)
+    monkeypatch.setattr("utils.utils.load_players_index", _AnyPlayerIndex)
     am._METRIC_LEADERBOARD_CACHE.clear()
     yield conn
     am._METRIC_LEADERBOARD_CACHE.clear()

@@ -747,8 +747,10 @@ def page_advanced_metrics(platform: str = None, season: int = None, league_id: s
         _seo_season = None
         try:
             from data_building.advanced_metrics import get_metric_leaderboard
+            # Over-fetch: the read drops unresolved rows, so pull extra
+            # rows to leave the builder a full top 25 after filtering.
             _seo_rows = get_metric_leaderboard(
-                "expected_ppr_per_game", limit=25) or []
+                "expected_ppr_per_game", limit=50) or []
             for _r in _seo_rows:
                 if isinstance(_r, dict) and _r.get("season"):
                     _seo_season = int(_r["season"])
