@@ -656,11 +656,44 @@ def load_week_stats(season: int, week: int) -> Optional[Dict]:
     """Returns cached weekly stats or None."""
     return read_json(path_week_stats(season, week))
 
+def _schedule_for_season(schedule, season: int):
+    """Drop schedule rows that positively belong to another season.
+
+    A wrong-season schedule file (or a stale cache entry served under a
+    new season's key) otherwise labels every player with last year's
+    opponents -- the Dec 24 Lineup Lab case, where 2026 Week 16 rows
+    were priced against the 2025 Week 16 slate. Fail closed only on a
+    positive mismatch: rows without a season field pass through, and a
+    file with no positively-matching rows yields an empty schedule
+    (no opponent label) instead of a wrong one.
+    """
+    if not isinstance(schedule, list):
+        return schedule
+    try:
+        want = int(season)
+    except (TypeError, ValueError):
+        return schedule
+    out = []
+    for game in schedule:
+        if isinstance(game, dict):
+            raw = game.get("season")
+            if raw is not None and str(raw).strip() != "":
+                try:
+                    if int(raw) != want:
+                        continue
+                except (TypeError, ValueError):
+                    pass
+        out.append(game)
+    return out
+
+
 # --- utils/utils.py L584 ---
 def load_week_sched(season: int, week: int) -> Optional[Dict]:
     from utils.nfl import canonicalize_schedule
     """Returns cached weekly schedule or None."""
-    return canonicalize_schedule(read_json(path_week_schedule(season, week)))
+    return _schedule_for_season(
+        canonicalize_schedule(read_json(path_week_schedule(season, week))),
+        season)
 
 # --- utils/utils.py L589 ---
 def load_week_schedule(season: int, w: int):
@@ -690,7 +723,7 @@ def load_week_schedule(season: int, w: int):
     with open(week_path, "r", encoding="utf-8") as f:
         schedule = json.load(f)
 
-    result = canonicalize_schedule(schedule)
+    result = _schedule_for_season(canonicalize_schedule(schedule), season)
     sig = _file_sig(week_path)
     if sig is not None:
         key = (str(season), str(w), sig)

@@ -198,14 +198,18 @@ def test_team_stats_reads_fixed_df(monkeypatch):
     expected_riley_pa = sum(_reg_points(8, w) for w in range(1, 15))
     assert by_owner.loc[NAMES[7], "PA"] == pytest.approx(expected_riley_pa)
     assert by_owner.loc[NAMES[7], "G"] == 14
-    # Caleb's PA adds Make's real Week 15 points to his regular total.
+    # team_stats are REGULAR-SEASON numbers (Dec 24 batch, league
+    # 92916): the frame build_tables feeds finalize_team_stats stops
+    # at the playoff boundary, so Caleb's Week 15 bracket win lives in
+    # df_weekly / the results layer (pinned above) but never moves his
+    # standings record or PA. Before the cap, his line read 1 win in
+    # 15 games with Make's Week 15 points in his PA, while the
+    # provider's own standings said 0-14 -- the dashboard disagreement
+    # the batch fixed.
     expected_caleb_pa = sum(_reg_points(2, w) for w in range(1, 15))
-    assert by_owner.loc[NAMES[1], "PA"] == pytest.approx(
-        expected_caleb_pa + W15_POINTS[5])
-    # Caleb lost every regular week on this fixture (partner 2 outscores
-    # him weekly) and won the bracket game: exactly one win, 15 games.
-    assert by_owner.loc[NAMES[1], "Wins"] == 1
-    assert by_owner.loc[NAMES[1], "G"] == 15
+    assert by_owner.loc[NAMES[1], "PA"] == pytest.approx(expected_caleb_pa)
+    assert by_owner.loc[NAMES[1], "Wins"] == 0
+    assert by_owner.loc[NAMES[1], "G"] == 14
 
 
 def test_losers_bracket_games_pair(monkeypatch):

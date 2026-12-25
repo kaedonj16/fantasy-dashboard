@@ -960,8 +960,31 @@ def build_tables(
     except Exception:
         _bt_settings = {}
     from utils.standings import median_match_enabled
+    # Standings records/PF are REGULAR-SEASON numbers: the hero and every
+    # other surface present team_stats as the final regular-season line
+    # ("Playoff mode: the record and PF are final regular-season numbers").
+    # df_finalized includes finalized PLAYOFF weeks once they are played,
+    # so feeding it whole inflated records/PF with postseason games (the
+    # Dec 24 Fleaflicker 92916 case: feed 8-6 / PF 1,751.85 showed as
+    # 9-6 / PF 1,877 after the quarterfinal win was folded in). Cap the
+    # frame at the regular-season boundary resolved for this league.
+    try:
+        _reg_cap = (int(_pws) - 1) if _pws else int(regular_season_length())
+    except (TypeError, ValueError):
+        _reg_cap = 0
+    # Live season only: archived seasons keep their historical
+    # full-frame team_stats (pinned by the Batch-3 parity tests and
+    # consumed by history surfaces as built at the time).
+    if season != live_season:
+        _reg_cap = 0
+    _stats_frame = df_finalized
+    _stats_last_week = last_week
+    if _reg_cap and not df_finalized.empty and "week" in df_finalized.columns:
+        _stats_frame = df_finalized[df_finalized["week"] <= _reg_cap].copy()
+        _stats_last_week = min(last_week, _reg_cap)
     team_stats = finalize_team_stats(
-        df_finalized, owner_avatar, matchups_by_week, users, last_week,
+        _stats_frame, owner_avatar, matchups_by_week, users, _stats_last_week,
+        regular_season_weeks=(_reg_cap or None),
         median_match=median_match_enabled(_bt_settings),
     )
 

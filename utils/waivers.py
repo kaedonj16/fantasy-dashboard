@@ -3077,6 +3077,48 @@ def forward_coverage_protected_ids(roster_pids, positions_by_pid,
     return protected
 
 
+def scarce_position_starter_ids(roster_pids, positions_by_pid,
+                                weekly_pts) -> set:
+    """Best-projected rostered QB and TE across the supplied weeks.
+
+    QB and TE are the scarce one-starter/superflex positions: the top
+    projected player at each is a starter the drop engine must never
+    name for an add at a DIFFERENT position. forward_coverage only
+    protects a player when his removal breaks the starting count, so a
+    starter with a scrub backup behind him (Dec 24, league 92916:
+    Kincaid starting at TE with Taylor rostered behind him) read as
+    expendable and was proposed as the drop for every top add,
+    including TE adds graded a tenth of a point over him. Callers may
+    still drop one of these players when the add plays the SAME
+    position (a replacement in the same move). Pure; fail-soft to an
+    empty set on unusable input.
+    """
+    out: set = set()
+    try:
+        pids = [str(p) for p in (roster_pids or [])]
+        pos_of = {str(k): str(v or "").upper()
+                  for k, v in (positions_by_pid or {}).items()}
+        for week_map in weekly_pts or []:
+            if not isinstance(week_map, dict):
+                continue
+            for pos in ("QB", "TE"):
+                best_pid, best_pts = None, 0.0
+                for pid in pids:
+                    if pos_of.get(pid) != pos:
+                        continue
+                    try:
+                        pts = float(week_map.get(pid) or 0.0)
+                    except (TypeError, ValueError):
+                        pts = 0.0
+                    if pts > best_pts:
+                        best_pid, best_pts = pid, pts
+                if best_pid is not None:
+                    out.add(best_pid)
+    except Exception:
+        return set()
+    return out
+
+
 # ======================================================================
 # From utils/waiver_lineup.py
 # ======================================================================

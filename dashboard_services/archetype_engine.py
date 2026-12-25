@@ -2615,6 +2615,34 @@ def _acquire_sim_state(
             ppg_map, pos_map = _build_ppg_map(ctx)
         except Exception:
             logging.getLogger(__name__).debug("suppressed exception", exc_info=True)
+    # Playoff weeks: make-odds are settled, not simulated. Once the
+    # current week reaches playoff_week_start there are no regular-
+    # season games left for the base sim to run, and its output for a
+    # team that IS in the field came back 0.0 (Dec 24, league 92916:
+    # the Trade page header read "PO 0.0%" during a semifinal). A
+    # playoff seed inside the field made the playoffs: 100.0. Outside
+    # the field: 0.0. Only the settled read overrides the sim; an
+    # unresolvable seed leaves the sim value untouched.
+    try:
+        _po_settings = {}
+        for _src in ((ctx or {}).get("league_settings"),
+                     (ctx or {}).get("settings"),
+                     (ctx or {}).get("_league_rules")):
+            if isinstance(_src, dict):
+                _po_settings.update(_src)
+        _po_pws = int(_po_settings.get("playoff_week_start") or 0)
+        _po_cur = int((ctx or {}).get("current_week")
+                      or (ctx or {}).get("week") or 0)
+        if _po_pws and _po_cur >= _po_pws:
+            _po_teams = int(_po_settings.get("playoff_teams") or 6)
+            _po_seed = _seed(
+                (ctx or {}).get("standings_map") or {},
+                viewer_roster_id, 0)
+            if _po_seed:
+                current_playoff_pct = (
+                    100.0 if _po_seed <= _po_teams else 0.0)
+    except Exception:
+        pass
     return sim_state, base_odds, ppg_map, pos_map, roster_positions, current_playoff_pct
 
 
@@ -3388,6 +3416,8 @@ def _get_archetype_suggestions_impl(
     except Exception:
         _tp = None
 
+    _tp_players_meta = (ctx or {}).get("players") or {}
+
     def _tp_infos(pids) -> List[Dict[str, Any]]:
         out = []
         for _pid in pids or []:
@@ -3395,11 +3425,22 @@ def _get_archetype_suggestions_impl(
             _pos = str(_info.get("position") or "").upper()
             if _pos not in ("QB", "RB", "WR", "TE"):
                 continue
+            _meta = _tp_players_meta.get(str(_pid)) or {}
             out.append({
                 "id": str(_pid), "player_id": str(_pid),
                 "name": _info.get("name", ""), "position": _pos,
                 "value": _f(_info.get("value")), "age": _info.get("age"),
                 "team": _info.get("team", ""),
+                # Injury designation rides along so the shared
+                # startable definition can rule an OUT/IR player out
+                # of the partner's starter minimum (the Maye leg in
+                # trade_partner_checks.player_startable).
+                "injury_status": _info.get("injury_status")
+                or _meta.get("injury_status") or "",
+                "injury_severity": _info.get("injury_severity")
+                or _meta.get("injury_severity") or "",
+                "injury_type": _info.get("injury_type")
+                or _meta.get("injury_type") or "",
             })
         return out
 

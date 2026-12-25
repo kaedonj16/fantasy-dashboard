@@ -32,6 +32,7 @@ from utils.waivers import (
     deterministic_candidate_order as _deterministic_candidate_order,
     effective_roster_positions as _effective_roster_positions,
     forward_coverage_protected_ids as _forward_coverage_protected_ids,
+    scarce_position_starter_ids as _scarce_position_starter_ids,
     suggestion_why as _suggestion_why_wv,
 )
 from utils.waiver_score import (
@@ -815,6 +816,84 @@ def api_waiver_candidates():
     # players need a healthy-role season PPG. Precompute once; resolving season
     # PPG for the entire NFL player feed (thousands of ids) with custom ESPN
     # scoring routinely timed the waiver request out while Start/Sit still worked.
+    # Role-signal coverage for players with NO model value row
+    # (Dec 24, league 92916): the enumeration above iterates the model
+    # value table only, so the starting-role bypass could never admit
+    # a player the table does not carry at all -- a Superflex league
+    # in a playoff semifinal was shown no QB targets at any horizon
+    # because its one starting free-agent QB had no row to enumerate.
+    # The bypass ids already passed the role/projection test in
+    # _starting_role_signals; this pass only gives those players the
+    # candidate row the main loop could not. Admission still requires
+    # the role signal: a starter projection alone stays floored out
+    # (the Rattler rule pinned in test_waiver_role_override).
+    if _bypass_ids:
+        try:
+            _cand_ids_bp = {str(c.get("player_id") or "")
+                            for c in candidates}
+            _mvt_by_id_bp = {
+                str(r.get("id") or ""): r
+                for r in model_value_table if isinstance(r, dict)}
+            for _pid_bp in sorted(_bypass_ids):
+                _pid_bp = str(_pid_bp)
+                if not _pid_bp or _pid_bp in rostered_ids \
+                        or _pid_bp in _cand_ids_bp:
+                    continue
+                if _pid_bp in _rookie_sids_wv \
+                        and not _rookie_draft_done_wv:
+                    continue
+                _meta_bp = players_index.get(_pid_bp) or {}
+                _row_bp = _mvt_by_id_bp.get(_pid_bp) or {}
+                _pos_bp = str(
+                    _row_bp.get("position") or _row_bp.get("pos")
+                    or _meta_bp.get("pos")
+                    or _meta_bp.get("position") or "").upper()
+                if _pos_bp not in {"QB", "RB", "WR", "TE"}:
+                    continue
+                _team_bp = str(
+                    _row_bp.get("team") or _meta_bp.get("team")
+                    or "").strip().upper()
+                if _team_bp in ("", "FA", "FREE AGENT"):
+                    continue
+                try:
+                    _val_bp = float(
+                        _row_bp.get(_vf_wv) or _row_bp.get(_vfb_wv)
+                        or 0.0)
+                except Exception:
+                    _val_bp = 0.0
+                _val_bp = apply_te_premium(_val_bp, _pos_bp, _tep_wv)
+                candidates.append({
+                    "player_id": _pid_bp,
+                    "name": _row_bp.get("name")
+                    or _meta_bp.get("name")
+                    or f"Player {_pid_bp}",
+                    "position": _pos_bp,
+                    "team": _row_bp.get("team")
+                    or _meta_bp.get("team") or "",
+                    "value": _val_bp,
+                    "age": 0.0,
+                    "pos_rank_label": _row_bp.get(_rk_wv)
+                    or _row_bp.get("pos_rank_label") or "",
+                    "rank_change_7d": _row_bp.get("rank_change_7d"),
+                    "discovery": True,
+                    "dropped_at": _wv_dropped.get(_pid_bp),
+                    "waiver_process": (
+                        _waiver_process if _pid_bp in _wv_dropped
+                        else None),
+                    "starting_role": True,
+                    "signal_kind": (
+                        _role_signals.get(_pid_bp) or {}).get(
+                            "signal_kind"),
+                    "role_state": (
+                        _role_signals.get(_pid_bp) or {}).get("state"),
+                    "role_reason": (
+                        _role_signals.get(_pid_bp) or {}).get("reason"),
+                })
+                _cand_ids_bp.add(_pid_bp)
+        except Exception:
+            logger.debug("[waiver-candidates] bypass row pass skipped",
+                         exc_info=True)
+
     # Bounded enrichment pool: the top candidates by value plus every
     # discovery/signal candidate. The heavy depth-analysis + forward-projection
     # work below runs only for these; everyone else keeps no-signal defaults and
@@ -1397,12 +1476,22 @@ def api_waiver_candidates():
                                "value": _roster_val(pid)})
         _drop_pool.sort(key=lambda d: (d["value"], str(d["player_id"])))  # weakest first, deterministic
 
+    # Scarce-position starters (best-projected QB / TE): filled in after
+    # the per-week roster points are built below; _drop_for and
+    # _lineup_eval_for read it at call time. A scarce starter may only
+    # be dropped for an add at his OWN position (a replacement in the
+    # same move), never as the generic cut for an unrelated add.
+    _scarce_ids: set = set()
+
     def _drop_for(_c):
         if not _roster_full or not _drop_pool:
             return None
         add_val = _c.get("value") or 0.0
         add_pos = _c.get("position") or ""
         elig = [d for d in _drop_pool if d["value"] < add_val]
+        elig = [d for d in elig
+                if str(d["player_id"]) not in _scarce_ids
+                or d["position"] == add_pos]
         if not elig:
             return None  # everyone you'd cut is worth more than the add -- hold
         same_pos = [d for d in elig
@@ -1481,6 +1570,19 @@ def api_waiver_candidates():
             _drop_by_id.update(
                 {d["player_id"]: d for d in _drop_pool})
 
+    # Scarce-position starters (Dec 24, league 92916): the coverage rule
+    # above protects a starter only when his backup cannot start, so a
+    # starting TE with a scrub behind him (Kincaid / Taylor) stayed
+    # droppable and was named as the cut for every top add. The best-
+    # projected QB and TE are now marked scarce: _drop_for and
+    # _lineup_eval_for may only drop one for a same-position add.
+    if _weekly_roster_pts and _viewer_active:
+        try:
+            _scarce_ids = _scarce_position_starter_ids(
+                _viewer_active, _roster_pos, _weekly_roster_pts)
+        except Exception:
+            _scarce_ids = set()
+
     def _lineup_eval_for(_c, _bscore=0.0):
         """PickupEvaluation for the viewer's roster, or None if not evaluable."""
         if not _viewer_active or not _roster_pts:
@@ -1554,7 +1656,10 @@ def api_waiver_candidates():
             return _eval_pickup(
                 cid, _c.get("position"), _viewer_active,
                 _weekly or [{"pts_map": pm, "covered": True}], pos, _rp_wv,
-                droppable_pids=[d["player_id"] for d in _drop_pool],
+                droppable_pids=[
+                    d["player_id"] for d in _drop_pool
+                    if str(d["player_id"]) not in _scarce_ids
+                    or d["position"] == _c.get("position")],
                 locked_starter_pids=_locked_wv,
                 speculative_upside=_spec,
                 week0_score_map=_score_map_wv,
@@ -2035,11 +2140,16 @@ def _api_waiver_candidates_kdef(position, platform, league_id, season, ctx):
         viewer_pos = {pid: _kdef_roster_position(pid, players_index)
                       for pid in viewer_active}
 
-    # Forward projected ppg for candidates + the viewer's own K/DEF. Bounded:
-    # ~10 candidates and a couple of rostered players x 6 weeks.
+    # Forward projected ppg for candidates + the viewer's whole active
+    # roster. Bounded: ~10 candidates and ~20 rostered players x 6
+    # weeks. Fetching only the viewer's K/DEF (the old bound) left
+    # every skill player tied at 0.0 in the drop pool below, so the
+    # suggested drop for a D/ST add was decided by player-id tie-break
+    # among zeros -- arbitrary, not position-aware (Dec 24, league
+    # 92916: every top D/ST add named the starting TE as the drop).
     _entries = [(str(r.get("player_id")), r.get("team"), position) for r in srows]
     _entries += [(pid, None, viewer_pos.get(pid, ""))
-                 for pid in viewer_active if viewer_pos.get(pid) in ("K", "DEF")]
+                 for pid in viewer_active]
     fwd = _forward_ppg_map(season, raw_scoring, _entries)
 
     # True capacity (iteration 3, item 3): Fleaflicker roster_positions
@@ -2063,10 +2173,20 @@ def _api_waiver_candidates_kdef(position, platform, league_id, season, ctx):
                 "name": meta.get("name") or pid,
                 "position": viewer_pos.get(pid, "")}
 
+    # Scarce-position starters are never the drop for a K/D/ST add
+    # (the add is never a same-position replacement for a QB or TE).
+    try:
+        _scarce_kd = _scarce_position_starter_ids(
+            viewer_active, viewer_pos, [fwd])
+    except Exception:
+        _scarce_kd = set()
+
     def _drop_for_kd(cand_ppg, cand_pos):
         if not roster_full or not drop_pool or cand_ppg is None:
             return None
         elig = [d for d in drop_pool if (d["ppg"] or 0.0) < cand_ppg]
+        elig = [d for d in elig
+                if str(d["player_id"]) not in _scarce_kd]
         if not elig:
             return None  # everyone you'd cut projects better than the add
         pos_count = sum(1 for d in drop_pool if d["position"] == cand_pos)
