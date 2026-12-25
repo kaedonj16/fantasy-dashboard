@@ -451,3 +451,131 @@ def test_autopilot_email_uses_v3_shell_with_cta(sent, monkeypatch):
     # Plain-text part stays sensible and carries the page URL.
     assert "Autopilot page: https://brfantasyfootball.com/espn/2026/" \
         "887776065/autopilot" in mail["text"]
+
+
+# ── Account digest: one email + one push across leagues ────────────
+
+def test_two_leagues_flush_as_one_account_digest(sent):
+    notify.notify_execution(ACCOUNT, "espn", LEAGUE, SEASON, EXECUTED, PLAN)
+    notify.notify_execution(
+        ACCOUNT, "espn", OTHER_LEAGUE, SEASON, EXECUTED, PLAN)
+    assert sent["email"] == [] and len(sent["queue"]) == 2
+    summary = notify.flush_queued_notifications()
+    assert summary == {"groups": 1, "items": 2}
+    assert sent["queue"] == []
+    # Exactly one email, subject counts leagues, opener counts updates.
+    assert len(sent["email"]) == 1
+    mail = sent["email"][0]
+    assert mail["subject"] == "Autopilot update · 2 leagues"
+    assert "Autopilot made 2 updates across 2 leagues." in mail["text"]
+    # A section per league: name lead, then the league's own lines.
+    assert "Josh Allen's Twitter" in mail["text"]
+    assert "The Gridiron" in mail["text"]
+    assert "Autopilot set your lineup in Josh Allen's Twitter" in mail["text"]
+    assert "Autopilot set your lineup in The Gridiron" in mail["text"]
+    assert mail["text"].count("Start Player rb3 over Player rb1") == 2
+    # Exactly one push, bare title, first league's page as the URL.
+    assert len(sent["push"]) == 1
+    push = sent["push"][0]
+    assert push["title"] == "Autopilot"
+    assert push["body"].splitlines()[0] == (
+        "Autopilot made 2 updates across 2 leagues: "
+        "Josh Allen's Twitter, The Gridiron.")
+    assert "Josh Allen's Twitter:" in push["body"]
+    assert "The Gridiron:" in push["body"]
+    assert push["url"] == f"/espn/{SEASON}/{LEAGUE}/autopilot"
+    # Bell keeps one entry per league, each with its own page URL.
+    assert len(sent["inbox"]) == 2
+    by_league = {e["league_id"]: e for e in sent["inbox"]}
+    assert set(by_league) == {LEAGUE, OTHER_LEAGUE}
+    for league, entry in by_league.items():
+        assert entry["title"] == f"Autopilot · {NAMES[league]}"
+        assert entry["url"] == f"/espn/{SEASON}/{league}/autopilot"
+        assert entry["league_name"] == NAMES[league]
+        assert "Start Player rb3 over Player rb1" in entry["body"]
+
+
+def test_digest_email_excludes_league_with_email_off(sent, monkeypatch):
+    def _settings(account_id, platform, league_id, season):
+        if str(league_id) == LEAGUE:
+            return {"notify_push": True, "notify_email": False}
+        return {"notify_push": True, "notify_email": True}
+
+    monkeypatch.setattr(notify.store, "get_settings", _settings)
+    notify.notify_execution(ACCOUNT, "espn", LEAGUE, SEASON, EXECUTED, PLAN)
+    notify.notify_execution(
+        ACCOUNT, "espn", OTHER_LEAGUE, SEASON, EXECUTED, PLAN)
+    notify.flush_queued_notifications()
+    # Push still digests both leagues into one broadcast.
+    assert len(sent["push"]) == 1
+    assert sent["push"][0]["title"] == "Autopilot"
+    assert "Josh Allen's Twitter" in sent["push"][0]["body"]
+    assert "The Gridiron" in sent["push"][0]["body"]
+    # Email carries only the email-enabled league, in its own frame.
+    assert len(sent["email"]) == 1
+    mail = sent["email"][0]
+    assert mail["subject"] == "Autopilot set your lineup · The Gridiron"
+    assert "Josh Allen's Twitter" not in mail["text"]
+    # Both leagues still land in the bell inbox.
+    assert len(sent["inbox"]) == 2
+
+
+def test_digest_push_excludes_league_with_push_off(sent, monkeypatch):
+    def _settings(account_id, platform, league_id, season):
+        if str(league_id) == LEAGUE:
+            return {"notify_push": False, "notify_email": True}
+        return {"notify_push": True, "notify_email": True}
+
+    monkeypatch.setattr(notify.store, "get_settings", _settings)
+    notify.notify_execution(ACCOUNT, "espn", LEAGUE, SEASON, EXECUTED, PLAN)
+    notify.notify_execution(
+        ACCOUNT, "espn", OTHER_LEAGUE, SEASON, EXECUTED, PLAN)
+    notify.flush_queued_notifications()
+    # Email still digests both leagues into one message.
+    assert len(sent["email"]) == 1
+    mail = sent["email"][0]
+    assert mail["subject"] == "Autopilot update · 2 leagues"
+    assert "Josh Allen's Twitter" in mail["text"]
+    assert "The Gridiron" in mail["text"]
+    # Push carries only the push-enabled league, in its own frame.
+    assert len(sent["push"]) == 1
+    push = sent["push"][0]
+    assert push["title"] == "Autopilot · The Gridiron"
+    assert push["url"] == f"/espn/{SEASON}/{OTHER_LEAGUE}/autopilot"
+    assert len(sent["inbox"]) == 2
+
+
+def test_two_accounts_flush_as_two_separate_digests(sent):
+    notify.notify_execution(ACCOUNT, "espn", LEAGUE, SEASON, EXECUTED, PLAN)
+    notify.notify_execution(
+        ACCOUNT + 1, "espn", OTHER_LEAGUE, SEASON, EXECUTED, PLAN)
+    summary = notify.flush_queued_notifications()
+    assert summary == {"groups": 2, "items": 2}
+    assert len(sent["email"]) == 2 and len(sent["push"]) == 2
+    subjects = {mail["subject"] for mail in sent["email"]}
+    assert subjects == {
+        "Autopilot set your lineup · Josh Allen's Twitter",
+        "Autopilot set your lineup · The Gridiron",
+    }
+    assert len(sent["inbox"]) == 2
+    assert sent["queue"] == []
+
+
+def test_digest_compiles_multiple_items_per_league(sent):
+    notify.notify_execution(ACCOUNT, "espn", LEAGUE, SEASON, EXECUTED, PLAN)
+    notify.notify_cascade_event(
+        ACCOUNT, "espn", LEAGUE, SEASON, "added", week=13, slot="TE",
+        target_name="Pat Freiermuth", attempts=[], targets=TARGETS)
+    notify.notify_execution(
+        ACCOUNT, "espn", OTHER_LEAGUE, SEASON, EXECUTED, PLAN)
+    summary = notify.flush_queued_notifications()
+    assert summary == {"groups": 1, "items": 3}
+    assert len(sent["email"]) == 1 and len(sent["push"]) == 1
+    mail = sent["email"][0]
+    assert mail["subject"] == "Autopilot update · 2 leagues"
+    assert "Autopilot made 3 updates across 2 leagues." in mail["text"]
+    assert "Autopilot set your lineup in Josh Allen's Twitter" in mail["text"]
+    assert "Autopilot added Pat Freiermuth" in mail["text"]
+    assert "Autopilot set your lineup in The Gridiron" in mail["text"]
+    assert len(sent["inbox"]) == 2
+    assert sent["queue"] == []
