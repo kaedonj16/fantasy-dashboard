@@ -69,8 +69,28 @@ def build_metrics_seo_section(rows: list | None = None,
     when no rows are available the table is omitted entirely rather
     than rendered empty, and the prose still serves. Placed below the
     board by the route, never above it. No em dashes (site rule).
+
+    Defensive filter: a row whose player never resolved to a real name
+    (the leaderboard's unresolved rows used to render as "Unknown" and
+    topped this snapshot with impossible values on 2026-12-25), or
+    whose season does not match the snapshot's season, is dropped here
+    even if a caller passes one through.
     """
-    rows = [r for r in (rows or []) if isinstance(r, dict) and r.get("name")]
+    def _usable(r) -> bool:
+        if not isinstance(r, dict):
+            return False
+        name = str(r.get("name") or "").strip()
+        if not name or name.lower() == "unknown":
+            return False
+        if season is not None and r.get("season") is not None:
+            try:
+                if int(r["season"]) != int(season):
+                    return False
+            except (TypeError, ValueError):
+                return False
+        return True
+
+    rows = [r for r in (rows or []) if _usable(r)]
     table_html = ""
     if rows:
         trs = ""

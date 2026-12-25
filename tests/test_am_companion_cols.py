@@ -93,8 +93,29 @@ def test_category_fallback_samples_unchanged():
 
 # ── Job 1b: payloads carry snp/tch ─────────────────────────────────────
 
+class _AnyPlayerIndex(dict):
+    """Players-index stub where every fixture id resolves to a name.
+
+    Leaderboard reads drop rows whose player the index cannot resolve
+    (the 2026-12-25 "Unknown" snapshot fix), so fixture players must
+    resolve here or the boards under test come back empty.
+    """
+
+    def get(self, key, default=None):
+        return {"name": f"Fixture {key}", "team": "BUF"}
+
+    def __bool__(self):
+        # An empty dict is falsy and callers do `load_players_index() or {}`.
+        return True
+
+
+def _patch_index(monkeypatch):
+    monkeypatch.setattr("utils.utils.load_players_index", _AnyPlayerIndex)
+
+
 def _weekly_rows(monkeypatch, metric="targets_per_snap"):
     import data_building.advanced_metrics as metrics
+    _patch_index(monkeypatch)
 
     captured = {}
 
@@ -136,6 +157,7 @@ def test_weekly_payload_emits_snaps_and_touches(monkeypatch):
 
 def test_season_payload_emits_snaps_and_touches(monkeypatch):
     import data_building.advanced_metrics as metrics
+    _patch_index(monkeypatch)
 
     cols = ["games", "total_receptions", "total_targets", "total_carries",
             "total_pass_att", "total_snaps", "total_touches", "completion_pct"]

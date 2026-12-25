@@ -56,6 +56,11 @@ def test_derived_leaderboard_denominator_is_games_played(monkeypatch):
 
     monkeypatch.setattr(am, "get_conn", fake_conn)
     monkeypatch.setattr(am, "init_weekly_advanced_metrics_db", lambda: None)
+    # Leaderboard reads drop players the index cannot resolve (the
+    # 2026-12-25 "Unknown" snapshot fix); register the fixture player.
+    import utils.utils as uu
+    monkeypatch.setattr(uu, "load_players_index", lambda: {
+        "wr1": {"name": "Fixture WR", "team": "BUF"}})
 
     out = am.get_metric_leaderboard("expected_ppr_per_game", season=2026)
     assert len(out) == 1

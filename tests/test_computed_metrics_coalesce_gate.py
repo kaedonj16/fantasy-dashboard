@@ -226,9 +226,26 @@ class _LeaderboardFakeConn:
         return out
 
 
+class _AnyPlayerIndex(dict):
+    """Players-index stub where every fixture id resolves to a name.
+
+    Leaderboard reads drop rows whose player the index cannot resolve
+    (the 2026-12-25 "Unknown" snapshot fix), so fixture players must
+    resolve here or the boards under test come back empty.
+    """
+
+    def get(self, key, default=None):
+        return {"name": f"Fixture {key}", "team": "BUF"}
+
+    def __bool__(self):
+        # An empty dict is falsy and callers do `load_players_index() or {}`.
+        return True
+
+
 @pytest.fixture(autouse=True)
 def _no_player_index(monkeypatch):
     monkeypatch.setattr("utils.data_cache.load_players_index", lambda: {})
+    monkeypatch.setattr("utils.utils.load_players_index", _AnyPlayerIndex)
     cache = getattr(am, "_METRIC_LEADERBOARD_CACHE", None)
     if cache is not None:
         cache.clear()

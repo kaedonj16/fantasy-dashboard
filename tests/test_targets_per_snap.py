@@ -71,6 +71,22 @@ def test_compare_fallback_entries_in_app_js():
     assert "'targets_per_snap': 0.25" in APP_JS
 
 
+class _AnyPlayerIndex(dict):
+    """Players-index stub where every fixture id resolves to a name.
+
+    Leaderboard reads drop rows whose player the index cannot resolve
+    (the 2026-12-25 "Unknown" snapshot fix), so fixture players must
+    resolve here or the boards under test come back empty.
+    """
+
+    def get(self, key, default=None):
+        return {"name": f"Fixture {key}", "team": "BUF"}
+
+    def __bool__(self):
+        # An empty dict is falsy and callers do `load_players_index() or {}`.
+        return True
+
+
 def test_weekly_leaderboard_gates_on_snaps_not_targets(monkeypatch):
     """A default-scaled gate (50) must be applied to in-range snaps.
 
@@ -81,6 +97,7 @@ def test_weekly_leaderboard_gates_on_snaps_not_targets(monkeypatch):
     for that gate.
     """
     import data_building.advanced_metrics as metrics
+    monkeypatch.setattr("utils.utils.load_players_index", _AnyPlayerIndex)
 
     captured = {}
 

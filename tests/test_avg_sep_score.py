@@ -109,7 +109,8 @@ def test_range_leaderboard_scores(monkeypatch):
 
 def test_leaderboard_dispatch(monkeypatch):
     monkeypatch.setattr(am, "get_sep_score_leaderboard",
-                        lambda **kw: [{"player_id": "w1", "value": 90.0}])
+                        lambda **kw: [{"player_id": "w1", "name": "W1",
+                                       "value": 90.0}])
     rows = am.get_metric_leaderboard("ngs_avg_sep_score", season=2025)
     assert rows[0]["value"] == 90.0 and rows[0]["season"] == 2025
     monkeypatch.setattr(am, "get_sep_score_range_leaderboard",

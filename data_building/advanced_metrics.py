@@ -3473,9 +3473,12 @@ def get_weekly_range_leaderboard(
                 return int(v) if v is not None else None
             except (TypeError, ValueError):
                 return None
+        name = _resolved_leaderboard_name(meta)
+        if name is None:
+            continue
         out.append({
             "player_id": pid,
-            "name": meta.get("name") or "Unknown",
+            "name": name,
             "team": meta.get("team") or "",
             "position": rd["position"],
             "value": float(rd["value"]) if rd.get("value") is not None else None,
@@ -4012,6 +4015,10 @@ def _get_derived_per_game_leaderboard(
     """
     if metric not in LEADERBOARD_METRICS:
         return []
+    # An unscoped call means the latest season (get_metric_leaderboard's
+    # contract), never a career sum across every season in the table.
+    if season is None and last_n_games is None:
+        season = _latest_weekly_advanced_season()
     numerator_sql, coverage_pred = _ADV_WEEKLY_DERIVED_METRICS[metric]
     lower_better = bool(LEADERBOARD_METRICS[metric].get("lower_better"))
     pos = (position or "").upper().strip() or None
@@ -4105,9 +4112,12 @@ def _get_derived_per_game_leaderboard(
                 return int(v) if v is not None else None
             except (TypeError, ValueError):
                 return None
+        name = _resolved_leaderboard_name(meta)
+        if name is None:
+            continue
         out.append({
             "player_id": pid,
-            "name": meta.get("name") or "Unknown",
+            "name": name,
             "team": meta.get("team") or "",
             "position": rd["position"],
             "value": float(rd["value"]) if rd.get("value") is not None else None,
@@ -4161,6 +4171,10 @@ def get_adv_weekly_range_leaderboard(
     agg = _adv_weekly_agg_sql(metric)
     if not agg or metric not in LEADERBOARD_METRICS:
         return []
+    # An unscoped call means the latest season, never a career sum
+    # across every season in the table (see _get_derived_per_game_leaderboard).
+    if season is None and last_n_games is None:
+        season = _latest_weekly_advanced_season()
     value_sql, min_col = agg
     lower_better = bool(LEADERBOARD_METRICS[metric].get("lower_better"))
 
@@ -4245,9 +4259,12 @@ def get_adv_weekly_range_leaderboard(
                 return int(v) if v is not None else None
             except (TypeError, ValueError):
                 return None
+        name = _resolved_leaderboard_name(meta)
+        if name is None:
+            continue
         out.append({
             "player_id": pid,
-            "name": meta.get("name") or "Unknown",
+            "name": name,
             "team": meta.get("team") or "",
             "position": rd["position"],
             "value": float(rd["value"]) if rd.get("value") is not None else None,
@@ -4364,6 +4381,53 @@ def _stamp_season(rows: List[Dict[str, Any]], season: Optional[int]) -> List[Dic
     for row in rows:
         row.setdefault("season", year)
     return rows
+
+
+def _resolved_leaderboard_name(meta: dict) -> Optional[str]:
+    """The display name for a leaderboard row, or None when unresolved.
+
+    Weekly/advanced rows can exist for player ids the players index does
+    not know (provider placeholder or aggregate ids). Those rows used to
+    surface with the literal name "Unknown" and, because their totals are
+    not one real player's, could top a per-game board with impossible
+    values (the /metrics server-rendered snapshot served an "Unknown" at
+    211.59 expected FPTS/G on 2026-12-25). Leaderboard reads drop
+    unresolved rows instead of naming them.
+    """
+    name = (meta or {}).get("name")
+    if not name or str(name).strip().lower() == "unknown":
+        return None
+    return name
+
+
+def _drop_unresolved_rows(rows):
+    """Remove leaderboard rows whose player never resolved to a real name."""
+    return [r for r in (rows or [])
+            if str((r or {}).get("name") or "").strip().lower()
+            not in ("", "unknown")]
+
+
+def _latest_weekly_advanced_season() -> Optional[int]:
+    """Newest season present in player_weekly_advanced_metrics.
+
+    The weekly-derived leaderboard paths aggregate every season in the
+    table when called without a season, which reads as career totals on
+    a board labelled with the current season (Gibbs at 62 games on the
+    2026 /metrics snapshot). get_metric_leaderboard's documented
+    contract for an unscoped call is the latest snapshot with data, so
+    the weekly paths resolve to this season instead of summing careers.
+    """
+    try:
+        init_weekly_advanced_metrics_db()
+        with get_conn() as conn:
+            row = conn.execute(
+                "SELECT MAX(season) AS s FROM player_weekly_advanced_metrics"
+            ).fetchone()
+        if row is not None and row["s"] is not None:
+            return int(row["s"])
+    except Exception:
+        pass
+    return None
 
 
 # Season totals that should be added across years (not averaged). Integer-flagged
@@ -5532,59 +5596,62 @@ def get_metric_leaderboard(
     if not isinstance(season, int) and season is not None:
         years = parse_season_list(season)
         if len(years) > 1:
-            return _multi_season_leaderboard(
+            return _drop_unresolved_rows(_multi_season_leaderboard(
                 metric, position=position, limit=limit, seasons=years,
                 min_vol=min_vol, combine=bool(combine),
-            )
+            ))
         season = years[0] if years else None
     # Value metrics (VORP/WAR) are computed in Python, not from a DB column.
     if metric in VALUE_METRICS:
-        return _stamp_season(
+        return _drop_unresolved_rows(_stamp_season(
             get_value_leaderboard(metric, position=position, limit=limit, season=season),
             season,
-        )
+        ))
     # Situational usage metrics (RB goalline / short-yardage / etc. shares)
     # are computed in Python from nflverse play-by-play, not from a DB column.
     if metric in SITUATIONAL_METRICS:
-        return _stamp_season(
+        return _drop_unresolved_rows(_stamp_season(
             get_situational_leaderboard(
                 metric, position=position, limit=limit, season=season),
             season,
-        )
+        ))
     # Breakout Score is a Python composite of three component leaderboards.
     if metric == "breakout_trend_score":
-        return _stamp_season(
+        return _drop_unresolved_rows(_stamp_season(
             get_breakout_trend_leaderboard(
                 position=position, season=season, min_vol=min_vol, limit=limit),
             season,
-        )
+        ))
     # Avg Sep Score is a Python percentile of ngs_avg_separation over the
     # qualified same-position pool, not a DB column.
     if metric == "ngs_avg_sep_score":
-        return _stamp_season(
+        return _drop_unresolved_rows(_stamp_season(
             get_sep_score_leaderboard(
                 position=position, season=season, min_vol=min_vol, limit=limit),
             season,
-        )
+        ))
     if metric in _ADV_WEEKLY_DERIVED_METRICS:
-        return _stamp_season(
-            get_adv_weekly_range_leaderboard(
-                metric, position=position, season=season, min_vol=min_vol, limit=limit,
-            ),
-            season,
+        _derived_rows = get_adv_weekly_range_leaderboard(
+            metric, position=position, season=season, min_vol=min_vol, limit=limit,
         )
+        if season is None:
+            # The weekly path resolved the unscoped call to the latest
+            # season; stamp it so callers (the /metrics SSR snapshot) can
+            # label the rows with the season they actually cover.
+            season = _latest_weekly_advanced_season()
+        return _drop_unresolved_rows(_stamp_season(_derived_rows, season))
     # ppr_pts / ppr_pts_per_game / pts_per_snap have no column in
     # player_advanced_metrics — the fantasy points live in
     # player_weekly_metrics. In season mode (no week range) aggregate the
     # full season from the weekly table instead of querying a non-existent
     # column, which 500s (UndefinedColumn) in Postgres.
     if metric in _SEASON_FROM_WEEKLY:
-        return _stamp_season(
+        return _drop_unresolved_rows(_stamp_season(
             get_weekly_range_leaderboard(
                 metric, position=position, season=season, min_vol=min_vol, limit=limit,
             ),
             season,
-        )
+        ))
     pos = (position or "").upper().strip() or None
     _spec = LEADERBOARD_METRICS[metric]
     _computed_sql = _spec.get("computed_sql")
@@ -5907,9 +5974,12 @@ def get_metric_leaderboard(
             vol_val = int(rd["vol"]) if rd.get("vol") is not None else None
         else:
             vol_val = games_val
+        name = _resolved_leaderboard_name(meta)
+        if name is None:
+            continue
         out.append({
             "player_id": pid,
-            "name": meta.get("name") or "Unknown",
+            "name": name,
             "team": meta.get("team") or "",
             "position": rd["position"],
             "headshot": meta.get("espnHeadshot") or "",
