@@ -42,14 +42,20 @@ rather than blocking the notification.
 Batching (Kaedon's 2026-12-04 direction): routine reports are not
 sent one action at a time. A clean lineup execution and a filled
 coverage gap QUEUE in autopilot_store's notify queue and flush as one
-compiled summary per league at the end of an Autopilot cron pass
-(flush_queued_notifications). Only action-needed events dispatch
-immediately: failed moves, needs-attention runs, rejections and
-verification failures, an exhausted or stopped cascade, a missed
-scheduled run, and Approve moves-waiting (a request, not a report).
-Inside a cascade, intermediate steps never notify at all: a placed
-claim and a missed claim send nothing, and the one summary at
-resolution compiles every target tried and the one that landed.
+compiled summary at the end of an Autopilot cron pass
+(flush_queued_notifications). The flush compiles per account across
+all of the account's leagues (Kaedon, 2026-12-25): one email and one
+push per account per flush, with a section per league in the body,
+while the bell inbox still records one entry per league. A single
+league flushes exactly as before (a lone item keeps its original
+frame; several items compile under "Autopilot update · <League>").
+Only action-needed events dispatch immediately: failed moves,
+needs-attention runs, rejections and verification failures, an
+exhausted or stopped cascade, a missed scheduled run, and Approve
+moves-waiting (a request, not a report). Inside a cascade,
+intermediate steps never notify at all: a placed claim and a missed
+claim send nothing, and the one summary at resolution compiles every
+target tried and the one that landed.
 
 Nothing in here may fail an execution: every send is wrapped, failures
 are logged, and the functions return a small report instead of raising.
@@ -204,6 +210,118 @@ def _autopilot_alerts_enabled(account_id) -> bool:
         return True
 
 
+def _dispatch_push(account_id, push_title, push_lines, url,
+                   league_id, platform) -> bool:
+    """Send one account push broadcast. Never raises."""
+    try:
+        from utils.push_notifications import _broadcast_account
+
+        sent = _broadcast_account(
+            str(account_id), push_title, "\n".join(push_lines), url,
+            tag="autopilot", league_id=str(league_id),
+            platform=str(platform),
+        )
+        return bool(sent)
+    except Exception:
+        logger.warning("autopilot push failed", exc_info=True)
+        return False
+
+
+def _dispatch_email(account_id, platform, league_id, season,
+                    email_subject, email_opener, email_lines,
+                    league_name="") -> bool:
+    """Send one Autopilot email through email_shell. Never raises.
+
+    The CTA and the plain-text page link point at the given league's
+    Autopilot page; the digest sender passes its first league. The
+    headline drops a trailing " · <League>" from the subject (the
+    kicker already names the league); a digest subject naming a
+    league count keeps its full headline with league_name "".
+    """
+    try:
+        email = _account_email(account_id)
+        if not email:
+            return False
+        from utils.email import send_email
+
+        from utils.digest import email_shell
+
+        rows = "".join(
+            f'<tr><td class="em-row" style="padding:11px 8px 11px 0;'
+            f'font-size:14px;color:#122d4b;line-height:1.45;'
+            f'text-align:left;border-bottom:1px solid #e6ebf2;'
+            f'vertical-align:top;">{html.escape(line)}</td></tr>'
+            for line in email_lines
+        )
+        table = (
+            '<table role="presentation" width="100%" cellpadding="0" '
+            'cellspacing="0" style="border-collapse:collapse;'
+            f'margin-top:10px;">{rows}</table>'
+            if rows else ""
+        )
+        opener_html = (
+            f'<p class="em-t" style="margin:14px 0 0;font-size:15px;'
+            f'color:#122d4b;line-height:1.6;">'
+            f"{html.escape(email_opener)}</p>"
+            if email_opener else ""
+        )
+        inner = (
+            f"{opener_html}{table}"
+            f'<p class="em-t2" style="margin:14px 0 0;font-size:13px;'
+            f'color:#64748b;line-height:1.6;">Details and the full '
+            f"audit log are on your Autopilot page.</p>"
+        )
+        headline = email_subject
+        if league_name and headline.endswith(f" \u00b7 {league_name}"):
+            headline = headline[: -len(f" \u00b7 {league_name}")]
+        body_html = email_shell(
+            inner,
+            subtitle=email_subject,
+            headline=headline,
+            kicker=(
+                f"Autopilot \u00b7 {league_name}"
+                if league_name else "Autopilot"
+            ),
+            dash_url=_absolute_page_url(platform, season, league_id),
+            cta_label="Open Autopilot",
+            footer_kind="autopilot",
+            preheader=email_opener or email_subject,
+        )
+        text_parts = [email_subject]
+        if email_opener:
+            text_parts.append(email_opener)
+        text_parts.append("\n".join(email_lines))
+        text_parts.append(
+            "Autopilot page: "
+            + _absolute_page_url(platform, season, league_id))
+        result = send_email(
+            email,
+            email_subject,
+            body_html,
+            text="\n\n".join(text_parts),
+            tags=["autopilot"],
+        )
+        return bool(getattr(result, "ok", False))
+    except Exception:
+        logger.warning("autopilot email failed", exc_info=True)
+        return False
+
+
+def _record_bell(account_id, push_title, push_lines, url,
+                 league_id, league_name="") -> None:
+    """Record one bell inbox entry mirroring the push frame."""
+    try:
+        from utils.push_notifications import record_user_notification
+
+        record_user_notification(
+            str(account_id), "autopilot", push_title,
+            "\n".join(push_lines), url,
+            league_id=str(league_id), league_name=league_name,
+        )
+    except Exception:
+        logger.warning("autopilot inbox record failed", exc_info=True)
+
+
 def _send(account_id, platform, league_id, season, settings,
           push_title, push_lines, email_subject, email_opener,
           email_lines, league_name="") -> Dict[str, Any]:
@@ -222,94 +340,16 @@ def _send(account_id, platform, league_id, season, settings,
         return report
     url = _page_url(platform, season, league_id)
     if settings.get("notify_push", True):
-        try:
-            from utils.push_notifications import _broadcast_account
-
-            sent = _broadcast_account(
-                str(account_id), push_title, "\n".join(push_lines), url,
-                tag="autopilot", league_id=str(league_id),
-                platform=str(platform),
-            )
-            report["push"] = bool(sent)
-        except Exception:
-            logger.warning("autopilot push failed", exc_info=True)
+        report["push"] = _dispatch_push(
+            account_id, push_title, push_lines, url, league_id, platform)
     if settings.get("notify_email", True):
-        try:
-            email = _account_email(account_id)
-            if email:
-                from utils.email import send_email
-
-                from utils.digest import email_shell
-
-                rows = "".join(
-                    f'<tr><td class="em-row" style="padding:11px 8px 11px 0;'
-                    f'font-size:14px;color:#122d4b;line-height:1.45;'
-                    f'text-align:left;border-bottom:1px solid #e6ebf2;'
-                    f'vertical-align:top;">{html.escape(line)}</td></tr>'
-                    for line in email_lines
-                )
-                table = (
-                    '<table role="presentation" width="100%" cellpadding="0" '
-                    'cellspacing="0" style="border-collapse:collapse;'
-                    f'margin-top:10px;">{rows}</table>'
-                    if rows else ""
-                )
-                opener_html = (
-                    f'<p class="em-t" style="margin:14px 0 0;font-size:15px;'
-                    f'color:#122d4b;line-height:1.6;">'
-                    f"{html.escape(email_opener)}</p>"
-                    if email_opener else ""
-                )
-                inner = (
-                    f"{opener_html}{table}"
-                    f'<p class="em-t2" style="margin:14px 0 0;font-size:13px;'
-                    f'color:#64748b;line-height:1.6;">Details and the full '
-                    f"audit log are on your Autopilot page.</p>"
-                )
-                headline = email_subject
-                if league_name and headline.endswith(f" \u00b7 {league_name}"):
-                    headline = headline[: -len(f" \u00b7 {league_name}")]
-                body_html = email_shell(
-                    inner,
-                    subtitle=email_subject,
-                    headline=headline,
-                    kicker=(
-                        f"Autopilot \u00b7 {league_name}"
-                        if league_name else "Autopilot"
-                    ),
-                    dash_url=_absolute_page_url(platform, season, league_id),
-                    cta_label="Open Autopilot",
-                    footer_kind="autopilot",
-                    preheader=email_opener or email_subject,
-                )
-                text_parts = [email_subject]
-                if email_opener:
-                    text_parts.append(email_opener)
-                text_parts.append("\n".join(email_lines))
-                text_parts.append(
-                    "Autopilot page: "
-                    + _absolute_page_url(platform, season, league_id))
-                result = send_email(
-                    email,
-                    email_subject,
-                    body_html,
-                    text="\n\n".join(text_parts),
-                    tags=["autopilot"],
-                )
-                report["email"] = bool(getattr(result, "ok", False))
-        except Exception:
-            logger.warning("autopilot email failed", exc_info=True)
+        report["email"] = _dispatch_email(
+            account_id, platform, league_id, season, email_subject,
+            email_opener, email_lines, league_name=league_name)
     if settings.get("notify_push", True) or settings.get("notify_email", True):
-        try:
-            from utils.push_notifications import record_user_notification
-
-            record_user_notification(
-                str(account_id), "autopilot", push_title,
-                "\n".join(push_lines), url,
-                league_id=str(league_id), league_name=league_name,
-            )
-        except Exception:
-            logger.warning("autopilot inbox record failed", exc_info=True)
+        _record_bell(
+            account_id, push_title, push_lines, url, league_id,
+            league_name=league_name)
     return report
 
 
@@ -320,7 +360,9 @@ def _queue(account_id, platform, league_id, season, settings, kind,
 
     The stored payload is exactly the frame an immediate send would
     have used, so a lone queued item flushes with its original copy;
-    several items for one league compile into one summary message.
+    several items compile into the account's summary at flush time
+    (per league when the account queued one league, as one digest
+    across leagues when it queued several).
     When both channels are off in settings nothing is queued (and, as
     with _send, no inbox entry is recorded either).
     """
@@ -346,16 +388,165 @@ def _queue(account_id, platform, league_id, season, settings, kind,
     return report
 
 
-def flush_queued_notifications() -> Dict[str, Any]:
-    """Deliver every queued routine report, compiled per league.
+def _compile_league_frames(payloads, league_name):
+    """Compile one league's queued payloads into send frames.
 
-    Called at the end of each Autopilot cron pass. One queued item
-    flushes with its original frame; several items for the same league
+    Returns (push_title, push_lines, email_subject, email_opener,
+    email_lines). A lone payload keeps its original frame; several
     compile into one summary (subject "Autopilot update · <League>",
-    each item's lead as a section over its detail lines) across push,
-    email and the bell inbox, exactly as an immediate send would have
-    delivered them, just batched. Queue rows are deleted once their
-    group has been dispatched. Never raises.
+    each item's lead as a section over its detail lines), exactly the
+    frames the per-league flush has always produced.
+    """
+    first = payloads[0]
+    if len(payloads) == 1:
+        return (
+            first.get("push_title") or _push_title(league_name),
+            first.get("push_lines") or [],
+            first.get("email_subject") or "Autopilot update",
+            first.get("email_opener") or "",
+            first.get("email_lines") or [],
+        )
+    push_lines: List[str] = []
+    email_lines: List[str] = []
+    for payload in payloads:
+        lines = payload.get("push_lines") or []
+        if lines:
+            push_lines.append(lines[0])
+            push_lines.extend(f"  {line}" for line in lines[1:])
+        elines = payload.get("email_lines") or []
+        lead = (payload.get("email_opener")
+                or (lines[0] if lines else ""))
+        if lead:
+            email_lines.append(lead)
+        email_lines.extend(elines)
+    subject = (
+        f"Autopilot update · {league_name}"
+        if league_name else "Autopilot update")
+    opener = (
+        f"Autopilot made {len(payloads)} updates in {league_name}."
+        if league_name
+        else f"Autopilot made {len(payloads)} updates.")
+    return (_push_title(league_name), push_lines, subject, opener,
+            email_lines)
+
+
+def _section_lines(payloads) -> List[str]:
+    """One league's digest section body: each item's lead, then its
+    detail lines, in queue order."""
+    lines: List[str] = []
+    for payload in payloads:
+        push_lines = payload.get("push_lines") or []
+        lead = (payload.get("email_opener")
+                or (push_lines[0] if push_lines else ""))
+        if lead:
+            lines.append(lead)
+        lines.extend(payload.get("email_lines") or [])
+    return lines
+
+
+def _flush_account_digest(account_id, league_groups) -> None:
+    """Dispatch one account's multi-league queue as a single digest.
+
+    Exactly one push and one email per account, compiled from the
+    leagues whose per-league settings enable that channel (a league
+    with only one channel on still appears in that channel's digest
+    and, when a channel ends up with a single league, that channel
+    keeps the league's own compiled frame). The bell inbox still
+    records one entry per league, with that league's compiled push
+    lines and its own Autopilot page URL, so the per-league trace is
+    not lost. Never raises.
+    """
+    if not _autopilot_alerts_enabled(account_id):
+        return
+    entries = []
+    for (platform, league_id, season), items in league_groups.items():
+        settings = store.get_settings(
+            account_id, platform, league_id, season)
+        payloads = [it.get("payload") or {} for it in items]
+        league_name = payloads[0].get("league_name") or ""
+        frames = _compile_league_frames(payloads, league_name)
+        entries.append({
+            "platform": platform, "league_id": league_id,
+            "season": season, "settings": settings,
+            "payloads": payloads, "league_name": league_name,
+            "push_title": frames[0], "push_lines": frames[1],
+            "email_subject": frames[2], "email_opener": frames[3],
+            "email_lines": frames[4],
+            "section_lines": _section_lines(payloads),
+            "url": _page_url(platform, season, league_id),
+        })
+    for entry in entries:
+        settings = entry["settings"]
+        if settings.get("notify_push", True) \
+                or settings.get("notify_email", True):
+            _record_bell(
+                account_id, _push_title(entry["league_name"]),
+                entry["push_lines"], entry["url"], entry["league_id"],
+                league_name=entry["league_name"])
+    push_entries = [
+        e for e in entries if e["settings"].get("notify_push", True)]
+    if len(push_entries) == 1:
+        entry = push_entries[0]
+        _dispatch_push(
+            account_id, entry["push_title"], entry["push_lines"],
+            entry["url"], entry["league_id"], entry["platform"])
+    elif len(push_entries) > 1:
+        total = sum(len(e["payloads"]) for e in push_entries)
+        names = [e["league_name"] for e in push_entries
+                 if e["league_name"]]
+        lead = (
+            f"Autopilot made {total} updates across "
+            f"{len(push_entries)} leagues")
+        lead += f": {', '.join(names)}." if names else "."
+        body_lines = [lead]
+        for entry in push_entries:
+            body_lines.append(
+                f"{entry['league_name']}:" if entry["league_name"]
+                else "League:")
+            body_lines.extend(
+                f"  {line}" for line in entry["push_lines"])
+        first = push_entries[0]
+        _dispatch_push(
+            account_id, "Autopilot", body_lines, first["url"],
+            first["league_id"], first["platform"])
+    email_entries = [
+        e for e in entries if e["settings"].get("notify_email", True)]
+    if len(email_entries) == 1:
+        entry = email_entries[0]
+        _dispatch_email(
+            account_id, entry["platform"], entry["league_id"],
+            entry["season"], entry["email_subject"],
+            entry["email_opener"], entry["email_lines"],
+            league_name=entry["league_name"])
+    elif len(email_entries) > 1:
+        total = sum(len(e["payloads"]) for e in email_entries)
+        subject = f"Autopilot update · {len(email_entries)} leagues"
+        opener = (
+            f"Autopilot made {total} updates across "
+            f"{len(email_entries)} leagues.")
+        email_lines: List[str] = []
+        for entry in email_entries:
+            email_lines.append(
+                entry["league_name"] or "Another league")
+            email_lines.extend(entry["section_lines"])
+        first = email_entries[0]
+        _dispatch_email(
+            account_id, first["platform"], first["league_id"],
+            first["season"], subject, opener, email_lines,
+            league_name="")
+
+
+def flush_queued_notifications() -> Dict[str, Any]:
+    """Deliver every queued routine report, compiled per account.
+
+    Called at the end of each Autopilot cron pass. Accounts with a
+    single queued league flush exactly as an immediate send would
+    have delivered them, just batched (see _compile_league_frames).
+    Accounts with several queued leagues get the account digest (see
+    _flush_account_digest): one email and one push across all their
+    leagues, with the bell inbox still recording one entry per
+    league. Queue rows are deleted once their account group has been
+    dispatched. Never raises.
     """
     summary = {"groups": 0, "items": 0}
     try:
@@ -364,60 +555,35 @@ def flush_queued_notifications() -> Dict[str, Any]:
         logger.warning("autopilot notify flush: queue read failed",
                        exc_info=True)
         return summary
-    groups: Dict[Any, List[Dict[str, Any]]] = {}
+    accounts: Dict[Any, List[Dict[str, Any]]] = {}
     for row in rows or []:
-        key = (row.get("account_id"), row.get("platform"),
-               row.get("league_id"), row.get("season"))
-        groups.setdefault(key, []).append(row)
-    for (account_id, platform, league_id, season), items in groups.items():
+        accounts.setdefault(row.get("account_id"), []).append(row)
+    for account_id, account_rows in accounts.items():
         try:
-            settings = store.get_settings(
-                account_id, platform, league_id, season)
-            payloads = [it.get("payload") or {} for it in items]
-            first = payloads[0]
-            league_name = first.get("league_name") or ""
-            if len(payloads) == 1:
+            league_groups: Dict[Any, List[Dict[str, Any]]] = {}
+            for row in account_rows:
+                key = (row.get("platform"), row.get("league_id"),
+                       row.get("season"))
+                league_groups.setdefault(key, []).append(row)
+            if len(league_groups) == 1:
+                (platform, league_id, season), items = next(
+                    iter(league_groups.items()))
+                settings = store.get_settings(
+                    account_id, platform, league_id, season)
+                payloads = [it.get("payload") or {} for it in items]
+                league_name = payloads[0].get("league_name") or ""
+                frames = _compile_league_frames(payloads, league_name)
                 _send(
                     account_id, platform, league_id, season, settings,
-                    first.get("push_title") or _push_title(league_name),
-                    first.get("push_lines") or [],
-                    first.get("email_subject") or "Autopilot update",
-                    first.get("email_opener") or "",
-                    first.get("email_lines") or [],
-                    league_name=league_name,
+                    frames[0], frames[1], frames[2], frames[3],
+                    frames[4], league_name=league_name,
                 )
             else:
-                push_lines: List[str] = []
-                email_lines: List[str] = []
-                for payload in payloads:
-                    lines = payload.get("push_lines") or []
-                    if lines:
-                        push_lines.append(lines[0])
-                        push_lines.extend(
-                            f"  {line}" for line in lines[1:])
-                    elines = payload.get("email_lines") or []
-                    lead = (payload.get("email_opener")
-                            or (lines[0] if lines else ""))
-                    if lead:
-                        email_lines.append(lead)
-                    email_lines.extend(elines)
-                subject = (
-                    f"Autopilot update · {league_name}"
-                    if league_name else "Autopilot update")
-                opener = (
-                    f"Autopilot made {len(payloads)} updates in "
-                    f"{league_name}."
-                    if league_name
-                    else f"Autopilot made {len(payloads)} updates.")
-                _send(
-                    account_id, platform, league_id, season, settings,
-                    _push_title(league_name), push_lines, subject,
-                    opener, email_lines, league_name=league_name,
-                )
+                _flush_account_digest(account_id, league_groups)
             store.delete_queued_notifications(
-                [it.get("id") for it in items])
+                [it.get("id") for it in account_rows])
             summary["groups"] += 1
-            summary["items"] += len(items)
+            summary["items"] += len(account_rows)
         except Exception:
             logger.warning("autopilot notify flush: group failed",
                            exc_info=True)
@@ -548,7 +714,7 @@ def notify_execution(account_id, platform, league_id, season,
                 and not needs_attention and not gap_lines:
             # Routine report: a fully clean lineup set is not worth
             # an instant email per run (Kaedon, 2026-12-04). Queue it
-            # for the compiled per-league summary at the next cron
+            # for the compiled account summary at the next cron
             # flush. Anything partial (even an informational lock
             # skip) still sends immediately, like every other
             # action-needed frame.
@@ -670,7 +836,7 @@ def notify_cascade_event(account_id, platform, league_id, season, event, *,
     its own, and a "we missed Darren Waller" email is pointless.
 
     - "won" / "added" (the gap is filled): a routine report, queued
-      for the compiled per-league summary. When earlier targets were
+      for the compiled account summary. When earlier targets were
       tried first, the summary compiles them: every target tried, in
       order, and the one who landed.
     - "exhausted" / "stopped": the cascade needs the owner, so these
