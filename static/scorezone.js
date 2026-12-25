@@ -3862,13 +3862,20 @@
   // also has a slim standalone row above the matchup strip; both render
   // from _scope and stay in sync through _render().
   function _dirControlHtml() {
+    // A filter set inside the closed Settings popover is invisible from
+    // the row (Kaedon, 2026-12-24: his play log looked out of sync and
+    // nothing showed a filter was on), so the Settings button carries
+    // the same count the popover's Filter toggle shows.
+    var filterCount = _activeFilterCount();
+    var filterBadge = filterCount
+      ? '<span class="rz-tab-badge rz-filter-badge" aria-hidden="true">' + filterCount + '</span>' : '';
     return '<div class="rz-ctrl-wrap">'
       + '<div class="rz-ctrl-row">'
       + '<div class="rz-ctrl-dir"><span class="rz-dir-title">Director</span>'
       + '<button type="button" class="rz-dir-switch' + (_dir.on ? ' is-on' : '') + '" id="rz-dir-toggle" role="switch" aria-checked="' + (_dir.on ? 'true' : 'false') + '" aria-label="Director"><span class="rz-dir-knob"></span></button>'
       + '</div>'
       + '<div class="rz-ctrl-actions">' + _quickToggleBtnsHtml()
-      + '<button type="button" class="rz-settings-btn" id="rz-settings-btn" aria-haspopup="true" aria-expanded="' + (_settingsOpen ? 'true' : 'false') + '">' + _DIR_ICONS.gear + '<span>Settings</span></button>'
+      + '<button type="button" class="rz-settings-btn" id="rz-settings-btn" aria-haspopup="true" aria-expanded="' + (_settingsOpen ? 'true' : 'false') + '"' + (filterCount ? ' aria-label="Settings, ' + filterCount + (filterCount === 1 ? ' filter' : ' filters') + ' active"' : '') + '>' + _DIR_ICONS.gear + '<span>Settings</span>' + filterBadge + '</button>'
       + '</div>'
       + '</div>'
       + (_settingsOpen ? _settingsPopoverHtml() : '')
@@ -4754,8 +4761,17 @@
       + '</div></div>';
   }
 
+  // The one filter-count definition: rostered / pos / stat set away from
+  // 'all'. The game filter (nfl) is visible on the board, and My Team /
+  // Big Plays show their own active state beside Settings, so none of
+  // those count here. Both the popover's Filter toggle and the closed
+  // Settings button's badge read this helper, so they can never disagree.
+  function _activeFilterCount() {
+    return ['rostered','pos','stat'].filter(function(k) { return _filters[k] !== 'all'; }).length;
+  }
+
   function _renderFilterChips() {
-    var activeCount = ['rostered','pos','stat'].filter(function(k) { return _filters[k] !== 'all'; }).length;
+    var activeCount = _activeFilterCount();
     var chips = '';
     if (_heroMid) chips += '<span class="rz-active-chip rz-hero-chip" data-clear-hero="1">&#9654; ' + _heroLabel() + ' ×</span>';
     // No My Team / Big Plays chips: both are toggle buttons in this same
