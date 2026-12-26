@@ -39,6 +39,21 @@ The per-move detail lines are unchanged and follow the lead line.
 When the name cannot be resolved the frames drop the league name
 rather than blocking the notification.
 
+Digest board (Kaedon's 2026-12-25 direction): the queued routine
+emails render as a substitution board instead of plain text rows.
+Queue payloads carry structured board items built at notify time
+(swap groups from the plan, cascade fills from the cascade's target
+list); each swap is one card with the IN player's ESPN headshot,
+name, position and team on the left, a swap badge in the middle,
+and the OUT player, dimmed, on the right. A league section carries
+a change-count chip, and the executed-and-verified line appears
+exactly once per email. Headshots derive only from the site's own
+data (the entry's ESPN athlete id, cross-checked against
+players_index by canon id; a name-only player needs a unique exact
+index match), and any player who cannot be resolved with certainty
+renders as initials, never a guessed photo. Immediate
+action-needed sends keep the plain row rendering.
+
 Batching (Kaedon's 2026-12-04 direction): routine reports are not
 sent one action at a time. A clean lineup execution and a filled
 coverage gap QUEUE in autopilot_store's notify queue and flush as one
@@ -103,6 +118,139 @@ def _group_label(plan: Dict[str, Any], index: int) -> str:
     if outs:
         return f"Bench {outs}"
     return "Lineup move"
+
+
+_PLAYERS_INDEX_CACHE: Optional[Dict[str, Any]] = None
+
+
+def _players_index() -> Dict[str, Any]:
+    """The site's players_index (canon id -> name/team/pos/espnID),
+    loaded once per process. Never raises: no index just means every
+    board player falls back to initials."""
+    global _PLAYERS_INDEX_CACHE
+    if _PLAYERS_INDEX_CACHE is None:
+        try:
+            from utils.utils import load_players_index
+
+            _PLAYERS_INDEX_CACHE = load_players_index() or {}
+        except Exception:
+            logger.debug("autopilot notify: players index load failed",
+                         exc_info=True)
+            _PLAYERS_INDEX_CACHE = {}
+    return _PLAYERS_INDEX_CACHE
+
+
+def _headshot_url(espn_id) -> str:
+    """ESPN combiner headshot for an ESPN athlete id, the derivation
+    the rest of the site uses (_stamp_espn_headshot builds the raw
+    URL from the same id; the combiner crop at w=180 is the site
+    standard for row-sized photos, ~3x the 52px email display)."""
+    try:
+        pid = int(espn_id)
+    except (TypeError, ValueError):
+        return ""
+    if pid <= 0:
+        return ""
+    return (
+        "https://a.espncdn.com/combiner/i?img=/i/headshots/nfl/players/"
+        f"full/{pid}.png&w=180&scale=crop&cquality=100"
+    )
+
+
+def _initials(name: str) -> str:
+    parts = [p for p in str(name or "").split() if p]
+    if not parts:
+        return "?"
+    if len(parts) == 1:
+        return parts[0][:2].upper()
+    return (parts[0][0] + parts[-1][0]).upper()
+
+
+def _board_player(name=None, espn_id=None, canon_id=None, pos=None,
+                  team=None) -> Dict[str, Any]:
+    """Resolve one board player: photo, team and position, from the
+    site's own data only.
+
+    The photo id comes from the plan/cascade entry itself (an ESPN
+    athlete id read off the league's own roster or the free-agent
+    pool) or from players_index. When a canon id resolves in the
+    index AND the entry carries its own ESPN id, the two must agree:
+    a disagreement is a data conflict, and the row falls back to
+    initials rather than risk showing the wrong player's photo.
+    A name-only player resolves by unique exact name match in the
+    index; anything ambiguous or missing falls back to initials.
+    """
+    index = _players_index()
+    meta: Dict[str, Any] = {}
+    if canon_id is not None:
+        meta = index.get(str(canon_id)) or {}
+    entry_espn = str(espn_id).strip() if espn_id is not None else ""
+    if not entry_espn:
+        entry_espn = ""
+    meta_espn = str(meta.get("espnID") or "").strip()
+    conflict = bool(entry_espn and meta_espn and entry_espn != meta_espn)
+    photo_id = ""
+    if not conflict:
+        photo_id = meta_espn or entry_espn
+    if not meta and photo_id:
+        # Reverse lookup: team/pos for an ESPN id the index knows.
+        for entry in index.values():
+            if str((entry or {}).get("espnID") or "") == photo_id:
+                meta = entry or {}
+                break
+    resolved_name = str(name or meta.get("name") or "A player")
+    if not photo_id and not meta:
+        matches = [
+            entry for entry in index.values()
+            if str((entry or {}).get("name") or "") == resolved_name
+            and str((entry or {}).get("espnID") or "").strip()
+        ]
+        if len(matches) == 1:
+            meta = matches[0]
+            photo_id = str(meta.get("espnID") or "").strip()
+    return {
+        "name": resolved_name,
+        "pos": str(pos or meta.get("pos") or "").strip(),
+        "team": str(team or meta.get("team") or "").strip(),
+        "img": _headshot_url(photo_id) if photo_id and not conflict else "",
+        "initials": _initials(resolved_name),
+    }
+
+
+def _entry_board_player(entry: Dict[str, Any]) -> Dict[str, Any]:
+    """Board player from a plan swap / cascade target entry."""
+    entry = entry or {}
+    return _board_player(
+        name=entry.get("name"),
+        espn_id=entry.get("player_id"),
+        canon_id=entry.get("canon_id"),
+        pos=entry.get("pos"),
+        team=entry.get("team"),
+    )
+
+
+def _swap_board_items(group: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Board rows for one swap group: ins paired with outs in order;
+    an unpaired in is an IN-only row, an unpaired out an OUT-only
+    row. IR groups are not swaps and return no rows (the caller
+    keeps their plain line as a note)."""
+    if (group or {}).get("kind") == "ir":
+        return []
+    ins = (group or {}).get("in") or []
+    outs = (group or {}).get("out") or []
+    items: List[Dict[str, Any]] = []
+    for i in range(max(len(ins), len(outs))):
+        in_entry = ins[i] if i < len(ins) else None
+        out_entry = outs[i] if i < len(outs) else None
+        kind = "swap" if in_entry and out_entry else (
+            "add" if in_entry else "drop")
+        items.append({
+            "kind": kind,
+            "in": _entry_board_player(in_entry) if in_entry else None,
+            "out": _entry_board_player(out_entry) if out_entry else None,
+            "note": "",
+        })
+    return items
 
 
 def _league_name(account_id, platform, league_id) -> str:
@@ -210,6 +358,221 @@ def _autopilot_alerts_enabled(account_id) -> bool:
         return True
 
 
+def _board_avatar_html(player: Dict[str, Any], side: str) -> str:
+    """One player's photo cell: the ESPN headshot in a circle when it
+    resolved, the initials monogram from the mock when it did not.
+    The OUT side is quieter (dimmed photo, light ring)."""
+    name = html.escape(str(player.get("name") or "A player"), quote=True)
+    if player.get("img"):
+        ring = "#122d4b" if side == "in" else "#dbe3ee"
+        # Clients that honor filter (Apple Mail) gray the OUT photo
+        # like the mock; the rest still get the dimmed opacity.
+        opacity = "" if side == "in" else "opacity:.75;filter:grayscale(60%);"
+        return (
+            f'<td width="60" valign="top">'
+            f'<img src="{html.escape(player["img"], quote=True)}" '
+            f'width="52" height="52" alt="{name}" '
+            f'style="display:block;border-radius:50%;'
+            f"border:2px solid {ring};background:#eef2f7;{opacity}"
+            f'object-fit:cover;"></td>'
+        )
+    if side == "in":
+        bg, fg, ring = "#122d4b", "#ffffff", "#122d4b"
+    else:
+        bg, fg, ring = "#eef2f7", "#64748b", "#dbe3ee"
+    return (
+        f'<td width="60" valign="top">'
+        f'<table role="presentation" cellpadding="0" cellspacing="0">'
+        f'<tr><td width="52" height="52" align="center" '
+        f'style="border-radius:50%;background:{bg};color:{fg};'
+        f"border:2px solid {ring};font-size:16px;font-weight:800;"
+        f'line-height:52px;">{html.escape(player.get("initials") or "?")}'
+        f"</td></tr></table></td>"
+    )
+
+
+def _board_side_html(player: Optional[Dict[str, Any]], side: str) -> str:
+    """One side of a swap row (photo + marker + name + pos/team). An
+    empty side (the open half of an add/drop row) renders blank."""
+    if not player:
+        return '<td width="45%"></td>'
+    if side == "in":
+        marker = (
+            '<div style="font-size:11px;font-weight:800;'
+            'letter-spacing:.08em;color:#16a34a;">&#9650; IN</div>')
+        name_color, name_weight = "#122d4b", "700"
+    else:
+        marker = (
+            '<div style="font-size:11px;font-weight:800;'
+            'letter-spacing:.08em;color:#dc2626;">&#9660; OUT</div>')
+        name_color, name_weight = "#64748b", "600"
+    meta_bits = [b for b in (player.get("pos"), player.get("team")) if b]
+    meta_text = html.escape(" \u00b7 ".join(meta_bits))
+    meta = (
+        f'<div style="font-size:12px;color:#64748b;line-height:1.4;">'
+        f'{meta_text}</div>'
+        if meta_bits else "")
+    return (
+        f'<td width="45%" valign="top">'
+        f'<table role="presentation" cellpadding="0" cellspacing="0">'
+        f"<tr>{_board_avatar_html(player, side)}"
+        f'<td valign="top">{marker}'
+        f'<div style="font-size:15px;font-weight:{name_weight};'
+        f'color:{name_color};line-height:1.3;">'
+        f'{html.escape(str(player.get("name") or "A player"))}</div>'
+        f"{meta}</td></tr></table></td>"
+    )
+
+
+def _board_row_html(item: Dict[str, Any]) -> str:
+    """One board card: a swap (IN, badge, OUT), an add (IN only) or a
+    drop (OUT only), on the mock's shared template. Table-based with
+    inline styles; without border-radius or shadow support it still
+    reads IN left, badge center, OUT right."""
+    kind = item.get("kind") or "swap"
+    badge = {"swap": "&#8644;", "add": "&#43;", "drop": "&#8722;"}.get(
+        kind, "&#8644;")
+    return (
+        '<table role="presentation" width="100%" cellpadding="0" '
+        'cellspacing="0" style="border-collapse:separate;'
+        'margin:0 0 10px;">'
+        '<tr><td class="em-card" style="background:#ffffff;'
+        'border:1px solid #e6ebf2;border-radius:12px;'
+        'padding:12px 14px;">'
+        '<table role="presentation" width="100%" cellpadding="0" '
+        'cellspacing="0"><tr>'
+        f'{_board_side_html(item.get("in"), "in")}'
+        '<td width="40" align="center" valign="middle">'
+        '<table role="presentation" cellpadding="0" cellspacing="0">'
+        '<tr><td width="30" height="30" align="center" '
+        'style="border-radius:50%;background:#122d4b;color:#ffffff;'
+        f'font-size:14px;line-height:30px;">{badge}</td></tr></table>'
+        "</td>"
+        f'{_board_side_html(item.get("out"), "out")}'
+        "</tr></table></td></tr></table>"
+    )
+
+
+def _board_note_html(note: str) -> str:
+    """A digest line that has no board structure keeps its plain
+    hairline row inside the board, so nothing is dropped."""
+    return (
+        '<table role="presentation" width="100%" cellpadding="0" '
+        'cellspacing="0" style="border-collapse:collapse;">'
+        f'<tr><td class="em-row" style="padding:11px 8px 11px 0;'
+        f'font-size:14px;color:#122d4b;line-height:1.45;text-align:left;'
+        f'border-bottom:1px solid #e6ebf2;vertical-align:top;">'
+        f"{html.escape(note)}</td></tr></table>"
+    )
+
+
+def _board_sections_html(sections, opener: str,
+                         verified_line: str) -> str:
+    """The substitution board body for a routine digest email: the
+    change-count headline, the opener as its subline, one headed
+    block per league (name, navy rule, change-count chip), the swap
+    cards, and the verified line exactly once at the end."""
+    total = sum(
+        1 for section in sections for item in section.get("items") or []
+        if item.get("kind") in ("swap", "add", "drop"))
+    parts: List[str] = []
+    if total:
+        word = "change" if total == 1 else "changes"
+        parts.append(
+            f'<div style="font-size:26px;font-weight:800;'
+            f'color:#122d4b;line-height:1.2;margin-top:16px;">'
+            f"{total} lineup {word}</div>")
+    if opener:
+        parts.append(
+            f'<p class="em-t" style="margin:6px 0 0;font-size:15px;'
+            f'color:#122d4b;line-height:1.6;">{html.escape(opener)}</p>')
+    for section in sections:
+        items = section.get("items") or []
+        if not items:
+            continue
+        count = sum(
+            1 for item in items
+            if item.get("kind") in ("swap", "add", "drop"))
+        chip = ""
+        if count:
+            chip_word = "CHANGE" if count == 1 else "CHANGES"
+            chip = (
+                f'<td align="right" valign="middle">'
+                f'<span style="font-size:11px;font-weight:800;'
+                f'letter-spacing:.08em;color:#122d4b;background:#eef2f7;'
+                f'padding:4px 8px;border-radius:6px;">'
+                f"{count} {chip_word}</span></td>")
+        league_name = str(section.get("league_name") or "")
+        if league_name:
+            parts.append(
+                '<table role="presentation" width="100%" cellpadding="0" '
+                'cellspacing="0" style="margin-top:18px;'
+                'border-bottom:2px solid #122d4b;">'
+                f'<tr><td style="font-size:16px;font-weight:800;'
+                f'color:#122d4b;padding:0 0 8px;">'
+                f"{html.escape(league_name)}</td>{chip}</tr></table>")
+        for item in items:
+            if item.get("kind") in ("swap", "add", "drop"):
+                parts.append(_board_row_html(item))
+            elif item.get("note"):
+                parts.append(_board_note_html(str(item["note"])))
+    if verified_line:
+        parts.append(
+            '<table role="presentation" width="100%" cellpadding="0" '
+            'cellspacing="0" style="border-collapse:collapse;'
+            'margin-top:4px;">'
+            '<tr><td class="em-row" style="padding:12px 0 2px;'
+            'font-size:13px;color:#64748b;line-height:1.6;'
+            'border-top:1px solid #e6ebf2;">'
+            '<span style="color:#16a34a;font-weight:800;">&#10003;'
+            f"</span> {html.escape(verified_line)}</td></tr></table>")
+    return "".join(parts)
+
+
+def _section_board_items(payloads) -> List[Dict[str, Any]]:
+    """One league's board items from its queued payloads, in queue
+    order. Payloads that carry structured board items contribute
+    them; a payload without any (queued before the board existed)
+    contributes its email lines as plain notes, so its content still
+    renders inside the board instead of vanishing."""
+    items: List[Dict[str, Any]] = []
+    for payload in payloads or []:
+        board_items = (payload or {}).get("board_items")
+        if board_items is not None:
+            items.extend(board_items)
+        else:
+            for line in (payload or {}).get("email_lines") or []:
+                items.append({"kind": "note", "note": line})
+    return items
+
+
+def _verified_line(sections, league_count: int) -> str:
+    """The board's single verified line, or "" when it would not be
+    true: it is only claimed when the email carries at least one
+    board row and nothing but board rows and cascade attempt notes
+    (every queued routine item was executed or filled and verified
+    by re-reading the roster)."""
+    has_row = False
+    for section in sections or []:
+        for item in section.get("items") or []:
+            if item.get("kind") in ("swap", "add", "drop"):
+                has_row = True
+            elif item.get("kind") == "note" and str(
+                    item.get("note") or "").startswith("Tried "):
+                continue
+            else:
+                return ""
+    if not has_row:
+        return ""
+    if league_count and league_count > 2:
+        return ("Executed and verified by re-reading your roster "
+                f"in all {league_count} leagues.")
+    if league_count == 2:
+        return ("Executed and verified by re-reading your roster "
+                "in both leagues.")
+    return "Executed and verified by re-reading your roster."
+
+
 def _dispatch_push(account_id, push_title, push_lines, url,
                    league_id, platform) -> bool:
     """Send one account push broadcast. Never raises."""
@@ -229,7 +592,8 @@ def _dispatch_push(account_id, push_title, push_lines, url,
 
 def _dispatch_email(account_id, platform, league_id, season,
                     email_subject, email_opener, email_lines,
-                    league_name="") -> bool:
+                    league_name="", board_sections=None,
+                    verified_line="") -> bool:
     """Send one Autopilot email through email_shell. Never raises.
 
     The CTA and the plain-text page link point at the given league's
@@ -237,6 +601,11 @@ def _dispatch_email(account_id, platform, league_id, season,
     headline drops a trailing " · <League>" from the subject (the
     kicker already names the league); a digest subject naming a
     league count keeps its full headline with league_name "".
+
+    ``board_sections`` (routine queued reports only) renders the
+    substitution board instead of the plain hairline rows: a list of
+    {"league_name", "items"} sections built by the flush. Immediate
+    action-needed sends pass none and keep the plain rendering.
     """
     try:
         email = _account_email(account_id)
@@ -246,31 +615,38 @@ def _dispatch_email(account_id, platform, league_id, season,
 
         from utils.digest import email_shell
 
-        rows = "".join(
-            f'<tr><td class="em-row" style="padding:11px 8px 11px 0;'
-            f'font-size:14px;color:#122d4b;line-height:1.45;'
-            f'text-align:left;border-bottom:1px solid #e6ebf2;'
-            f'vertical-align:top;">{html.escape(line)}</td></tr>'
-            for line in email_lines
-        )
-        table = (
-            '<table role="presentation" width="100%" cellpadding="0" '
-            'cellspacing="0" style="border-collapse:collapse;'
-            f'margin-top:10px;">{rows}</table>'
-            if rows else ""
-        )
-        opener_html = (
-            f'<p class="em-t" style="margin:14px 0 0;font-size:15px;'
-            f'color:#122d4b;line-height:1.6;">'
-            f"{html.escape(email_opener)}</p>"
-            if email_opener else ""
-        )
-        inner = (
-            f"{opener_html}{table}"
+        details_html = (
             f'<p class="em-t2" style="margin:14px 0 0;font-size:13px;'
             f'color:#64748b;line-height:1.6;">Details and the full '
             f"audit log are on your Autopilot page.</p>"
         )
+        if board_sections:
+            inner = (
+                _board_sections_html(
+                    board_sections, email_opener, verified_line)
+                + details_html
+            )
+        else:
+            rows = "".join(
+                f'<tr><td class="em-row" style="padding:11px 8px 11px 0;'
+                f'font-size:14px;color:#122d4b;line-height:1.45;'
+                f'text-align:left;border-bottom:1px solid #e6ebf2;'
+                f'vertical-align:top;">{html.escape(line)}</td></tr>'
+                for line in email_lines
+            )
+            table = (
+                '<table role="presentation" width="100%" cellpadding="0" '
+                'cellspacing="0" style="border-collapse:collapse;'
+                f'margin-top:10px;">{rows}</table>'
+                if rows else ""
+            )
+            opener_html = (
+                f'<p class="em-t" style="margin:14px 0 0;font-size:15px;'
+                f'color:#122d4b;line-height:1.6;">'
+                f"{html.escape(email_opener)}</p>"
+                if email_opener else ""
+            )
+            inner = f"{opener_html}{table}{details_html}"
         headline = email_subject
         if league_name and headline.endswith(f" \u00b7 {league_name}"):
             headline = headline[: -len(f" \u00b7 {league_name}")]
@@ -324,7 +700,8 @@ def _record_bell(account_id, push_title, push_lines, url,
 
 def _send(account_id, platform, league_id, season, settings,
           push_title, push_lines, email_subject, email_opener,
-          email_lines, league_name="") -> Dict[str, Any]:
+          email_lines, league_name="", board_sections=None,
+          verified_line="") -> Dict[str, Any]:
     """Dispatch one notification over the enabled channels. Never raises.
 
     Push and email carry different frames (see module docstring): the
@@ -345,7 +722,8 @@ def _send(account_id, platform, league_id, season, settings,
     if settings.get("notify_email", True):
         report["email"] = _dispatch_email(
             account_id, platform, league_id, season, email_subject,
-            email_opener, email_lines, league_name=league_name)
+            email_opener, email_lines, league_name=league_name,
+            board_sections=board_sections, verified_line=verified_line)
     if settings.get("notify_push", True) or settings.get("notify_email", True):
         _record_bell(
             account_id, push_title, push_lines, url, league_id,
@@ -355,7 +733,7 @@ def _send(account_id, platform, league_id, season, settings,
 
 def _queue(account_id, platform, league_id, season, settings, kind,
            push_title, push_lines, email_subject, email_opener,
-           email_lines, league_name="") -> Dict[str, Any]:
+           email_lines, league_name="", board_items=None) -> Dict[str, Any]:
     """Queue one routine report for the compiled summary. Never raises.
 
     The stored payload is exactly the frame an immediate send would
@@ -381,6 +759,8 @@ def _queue(account_id, platform, league_id, season, settings, kind,
                 "email_opener": email_opener,
                 "email_lines": list(email_lines),
                 "league_name": league_name,
+                "board_items": list(board_items)
+                if board_items is not None else None,
             })
         report["queued"] = True
     except Exception:
@@ -473,6 +853,7 @@ def _flush_account_digest(account_id, league_groups) -> None:
             "email_subject": frames[2], "email_opener": frames[3],
             "email_lines": frames[4],
             "section_lines": _section_lines(payloads),
+            "section_items": _section_board_items(payloads),
             "url": _page_url(platform, season, league_id),
         })
     for entry in entries:
@@ -511,13 +892,28 @@ def _flush_account_digest(account_id, league_groups) -> None:
             first["league_id"], first["platform"])
     email_entries = [
         e for e in entries if e["settings"].get("notify_email", True)]
+
+    def _entry_sections(entry_list):
+        sections = [{
+            "league_name": e["league_name"],
+            "items": e["section_items"],
+        } for e in entry_list]
+        has_board = any(
+            item.get("kind") in ("swap", "add", "drop")
+            for section in sections for item in section["items"])
+        return sections if has_board else None
+
     if len(email_entries) == 1:
         entry = email_entries[0]
+        sections = _entry_sections(email_entries)
         _dispatch_email(
             account_id, entry["platform"], entry["league_id"],
             entry["season"], entry["email_subject"],
             entry["email_opener"], entry["email_lines"],
-            league_name=entry["league_name"])
+            league_name=entry["league_name"],
+            board_sections=sections,
+            verified_line=(
+                _verified_line(sections, 1) if sections else ""))
     elif len(email_entries) > 1:
         total = sum(len(e["payloads"]) for e in email_entries)
         subject = f"Autopilot update · {len(email_entries)} leagues"
@@ -530,10 +926,14 @@ def _flush_account_digest(account_id, league_groups) -> None:
                 entry["league_name"] or "Another league")
             email_lines.extend(entry["section_lines"])
         first = email_entries[0]
+        sections = _entry_sections(email_entries)
         _dispatch_email(
             account_id, first["platform"], first["league_id"],
             first["season"], subject, opener, email_lines,
-            league_name="")
+            league_name="", board_sections=sections,
+            verified_line=(
+                _verified_line(sections, len(email_entries))
+                if sections else ""))
 
 
 def flush_queued_notifications() -> Dict[str, Any]:
@@ -573,10 +973,20 @@ def flush_queued_notifications() -> Dict[str, Any]:
                 payloads = [it.get("payload") or {} for it in items]
                 league_name = payloads[0].get("league_name") or ""
                 frames = _compile_league_frames(payloads, league_name)
+                sections = [{
+                    "league_name": league_name,
+                    "items": _section_board_items(payloads),
+                }]
+                has_board = any(
+                    item.get("kind") in ("swap", "add", "drop")
+                    for item in sections[0]["items"])
                 _send(
                     account_id, platform, league_id, season, settings,
                     frames[0], frames[1], frames[2], frames[3],
                     frames[4], league_name=league_name,
+                    board_sections=sections if has_board else None,
+                    verified_line=(
+                        _verified_line(sections, 1) if has_board else ""),
                 )
             else:
                 _flush_account_digest(account_id, league_groups)
@@ -636,23 +1046,49 @@ def notify_execution(account_id, platform, league_id, season,
         settings = store.get_settings(account_id, platform, league_id, season)
         plan = plan or {}
         lines: List[str] = []
+        # Board items mirror the lines for the queued digest email:
+        # swap groups become board rows, everything else (IR moves,
+        # skips, failures, gaps) keeps its exact line as a note.
+        board_items: List[Dict[str, Any]] = []
+
+        def _board_for(g, line):
+            swaps = plan.get("swaps") or []
+            idx = g.get("index")
+            group = swaps[idx] if idx is not None and idx < len(swaps) \
+                else {}
+            rows = _swap_board_items(group)
+            if rows:
+                board_items.extend(rows)
+            else:
+                board_items.append({"kind": "note", "note": line})
+
         for g in executed:
-            lines.append(
+            line = (
                 f"{_group_label(plan, g.get('index'))}. "
                 "Executed and verified by re-reading your roster."
             )
+            lines.append(line)
+            _board_for(g, line)
         for g in applied:
-            lines.append(
+            line = (
                 f"{_group_label(plan, g.get('index'))}. "
                 "Already in place; no write was needed."
             )
+            lines.append(line)
+            _board_for(g, line)
         for g in info_skips:
             detail = g.get("detail") or "The move no longer applies."
-            lines.append(f"{_group_label(plan, g.get('index'))}. Not applied: {detail}")
+            line = f"{_group_label(plan, g.get('index'))}. Not applied: {detail}"
+            lines.append(line)
+            board_items.append({"kind": "note", "note": line})
         for g in failed:
             detail = g.get("detail") or "The move failed."
-            lines.append(f"{_group_label(plan, g.get('index'))}. Failed: {detail}")
+            line = f"{_group_label(plan, g.get('index'))}. Failed: {detail}"
+            lines.append(line)
+            board_items.append({"kind": "note", "note": line})
         lines.extend(gap_lines)
+        for line in gap_lines:
+            board_items.append({"kind": "note", "note": line})
         if status == "rejected" and not failed and result.get("detail"):
             lines.append(f"ESPN rejected the lineup write: {result['detail']}")
         if status == "verification_failed":
@@ -722,6 +1158,7 @@ def notify_execution(account_id, platform, league_id, season,
                 account_id, platform, league_id, season, settings,
                 "execution", _push_title(league_name), push_lines,
                 subject, opener, lines, league_name=league_name,
+                board_items=board_items,
             )
             report["sent"] = bool(report.get("queued"))
             return report
@@ -851,6 +1288,32 @@ def notify_cascade_event(account_id, platform, league_id, season, event, *,
         league_name = _league_name(account_id, platform, league_id)
         slot_label = slot or "coverage"
         tried = _attempt_lines(attempts, targets, got_name=target_name)
+
+        def _fill_board_items():
+            """Board rows for a filled cascade: the landed target as
+            the IN side (resolved through the cascade's own target
+            list, which carries its ESPN player id and canon id),
+            the drop as the OUT side when there was one (resolved by
+            unique exact name match), tried targets as notes."""
+            target_entry = next(
+                (t for t in targets or []
+                 if t.get("name") == target_name), {})
+            in_player = _board_player(
+                name=target_name,
+                espn_id=target_entry.get("player_id"),
+                canon_id=target_entry.get("canon_id"),
+                pos=target_entry.get("pos"))
+            out_player = _board_player(name=drop_name) \
+                if drop_name else None
+            kind = "swap" if out_player else "add"
+            items = [{
+                "kind": kind, "in": in_player, "out": out_player,
+                "note": "",
+            }]
+            items.extend(
+                {"kind": "note", "note": line} for line in tried)
+            return items
+
         if event == "won":
             lead = (
                 f"Autopilot's waiver claim won {target_name} for your "
@@ -868,6 +1331,7 @@ def notify_cascade_event(account_id, platform, league_id, season, event, *,
                 account_id, platform, league_id, season, settings,
                 "cascade_filled", _push_title(league_name), [lead] + lines,
                 subject, lead, lines, league_name=league_name,
+                board_items=_fill_board_items(),
             ) | {"sent": False}
         if event == "added":
             lead = (
@@ -886,6 +1350,7 @@ def notify_cascade_event(account_id, platform, league_id, season, event, *,
                 account_id, platform, league_id, season, settings,
                 "cascade_filled", _push_title(league_name), [lead] + lines,
                 subject, lead, lines, league_name=league_name,
+                board_items=_fill_board_items(),
             ) | {"sent": False}
         if event == "exhausted":
             lead = (
