@@ -167,6 +167,55 @@ def build_daily_model_values():
         raise
 
 
+# Pick history guard (2026-12-26): columns this module's calibrated
+# snapshot writes for a pick, mapped to the same-named history column
+# the previous snapshot stored. A pick's written value may not move
+# more than _PICK_HISTORY_DAILY_CAP vs its own previous snapshot in
+# any column. This writer prices picks off player_values, which had
+# no band/clamp equivalent to the WLS pick file's (#3808) — after the
+# Dec 8-18 history restate, pick history compounded again from
+# Dec 19 (2027 1st Late `value`: flat 330.7 through Dec 18, then
+# 396.4 -> 543.7 -> 706.4 -> 985.6 -> 1219.9 by Dec 26; value_12 and
+# sf_value_12 inflated too, sf_value stayed ~flat). Genuine pick
+# repricing is a few percent a day; capping the history write means
+# the compounding signature can never accumulate in the series.
+_PICK_HISTORY_COLS = ["value", "value_sf", "value_8", "value_12",
+                      "value_14", "sf_value_8", "sf_value_12",
+                      "sf_value_14"]
+_PICK_HISTORY_DAILY_CAP = 0.10
+
+
+def _is_pick_history_row(row) -> bool:
+    import re
+
+    if str(row.get("position") or "").strip().upper() == "PICK":
+        return True
+    return re.match(r"^[0-9]{4}_[0-9]+($|_)",
+                    str(row.get("player_id") or "")) is not None
+
+
+def _clamp_pick_snapshot_rows(rows, prev_by_pid, cap=_PICK_HISTORY_DAILY_CAP):
+    """Return rows with pick values clamped to ±cap vs the previous
+    snapshot's values for the same pick/column. Player rows and picks
+    with no usable previous value pass through unchanged. Pure: rows
+    are copied, never mutated."""
+    out = []
+    for r in rows:
+        row = dict(r)
+        if _is_pick_history_row(row):
+            prev = prev_by_pid.get(str(row.get("player_id") or ""))
+            if prev:
+                for col in _PICK_HISTORY_COLS:
+                    pv = prev.get(col)
+                    if pv is None or float(pv) <= 0 or row.get(col) is None:
+                        continue
+                    pv = float(pv)
+                    lo, hi = pv * (1.0 - cap), pv * (1.0 + cap)
+                    row[col] = round(min(max(float(row[col]), lo), hi), 2)
+        out.append(row)
+    return out
+
+
 def record_calibrated_history_snapshot() -> int:
     """
     Write today's player_value_history snapshot using COALESCE(calibrated, raw)
@@ -292,6 +341,36 @@ def record_calibrated_history_snapshot() -> int:
                 WHERE COALESCE(calibrated_value_1qb, value_1qb) > 0
                 """
             ).fetchall()
+
+    # Pick guard (see _clamp_pick_snapshot_rows): clamp pick rows to
+    # ±10% vs their own previous history snapshot before writing, so a
+    # drifting player_values pick row cannot compound in history.
+    try:
+        _pick_ids = [str(r["player_id"]) for r in rows
+                     if _is_pick_history_row(r)]
+        if _pick_ids:
+            with get_conn() as conn:
+                _prev_rows = conn.execute(
+                    """
+                    SELECT DISTINCT ON (player_id)
+                        player_id, value, value_sf,
+                        value_8, value_12, value_14,
+                        sf_value_8, sf_value_12, sf_value_14
+                    FROM player_value_history
+                    WHERE source = 'model'
+                      AND player_id = ANY(%s)
+                      AND as_of_date < %s
+                    ORDER BY player_id, as_of_date DESC
+                    """,
+                    (_pick_ids, today),
+                ).fetchall()
+            _prev_by_pid = {str(r["player_id"]): r for r in _prev_rows}
+            if _prev_by_pid:
+                rows = _clamp_pick_snapshot_rows(rows, _prev_by_pid)
+    except Exception:
+        logging.getLogger(__name__).debug(
+            "[record_calibrated_history_snapshot] pick clamp skipped",
+            exc_info=True)
 
     if not rows:
         print("[record_calibrated_history_snapshot] No rows in player_values - skipping")

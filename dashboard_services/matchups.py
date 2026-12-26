@@ -874,9 +874,17 @@ def _proj_value_for_pid(
 # whole set repeated on every weekly-week poll). Build them once per
 # (season, week, source-file state) and share: the memo is keyed on the
 # teams-index and schedule file signatures, so a refreshed data file
-# rebuilds exactly once, and on the builder functions' identities, so a
+# rebuilds exactly once, and on the builder functions themselves, so a
 # swapped loader (tests monkeypatch these module functions) never reads a
-# stale entry. Bounded LRU; every consumer treats the values as read-only
+# stale entry. The key must hold the function objects, not id()s: an id is
+# just an address, and once a swapped-out builder is garbage-collected a
+# new builder can be allocated at the same address, resurrecting the stale
+# entry under a different loader (flaky CI failure of
+# test_bye_metadata_still_applies_when_no_game_and_no_points, 2026-12-26:
+# the slide read the previous test's schedule lookup, resolved a game for
+# a bye player, and the BYE badge vanished). Holding the references keeps
+# each builder alive while its entry lives, so its identity cannot be
+# reused. Bounded LRU; every consumer treats the values as read-only
 # (rank/lookup .get() calls only).
 _SLIDE_LOOKUPS_MAX = 8
 _SLIDE_LOOKUPS: "OrderedDict[tuple, tuple]" = OrderedDict()
@@ -904,8 +912,8 @@ def slide_shared_lookups(season, w):
         return (
             str(season), str(w),
             _slide_source_sig(teams_path), _slide_source_sig(sched_path),
-            id(load_teams_index), id(build_offense_rankings),
-            id(load_week_schedule), id(build_team_schedule_lookup),
+            load_teams_index, build_offense_rankings,
+            load_week_schedule, build_team_schedule_lookup,
         )
 
     with _SLIDE_LOOKUPS_LOCK:

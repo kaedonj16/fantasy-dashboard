@@ -166,6 +166,68 @@ def test_slide_shared_lookups_match_direct_builds(counting_slide_env):
     assert sched_lookup == matchups_mod.build_team_schedule_lookup(load_week_schedule(2026, 8))
 
 
+def test_slide_lookups_rebuild_when_builders_swapped(monkeypatch):
+    """A swapped builder set must never read the previous set's entry.
+
+    Regression (flaky CI, 2026-12-26): the memo keyed builders by id().
+    id() is an address, so once a monkeypatched builder set was torn down
+    and garbage-collected, the next test's builders could be allocated at
+    the same addresses and resurrect the stale entry — a matchup slide
+    then rendered with the previous test's schedule lookup (a bye player
+    resolved a game and lost his BYE badge). The key now holds the builder
+    objects themselves; this pins both halves of that contract.
+    """
+    import gc
+
+    import dashboard_services.matchups as matchups_mod
+
+    matchups_mod._SLIDE_LOOKUPS.clear()
+    calls = {"first": 0, "second": 0}
+
+    def _builders(tag, sentinel):
+        def _teams(*a, **k):
+            calls[tag] += 1
+            return {}
+
+        def _ranks(*a, **k):
+            return {}
+
+        def _sched(*a, **k):
+            return []
+
+        def _lookup(*a, **k):
+            return sentinel
+
+        return _teams, _ranks, _sched, _lookup
+
+    first = _builders("first", {"ARI": {"home": "DAL", "away": "ARI"}})
+    for name, fn in zip(
+        ("load_teams_index", "build_offense_rankings",
+         "load_week_schedule", "build_team_schedule_lookup"), first):
+        monkeypatch.setattr(matchups_mod, name, fn)
+    got_first = matchups_mod.slide_shared_lookups(2026, 8)
+    assert got_first[2] == {"ARI": {"home": "DAL", "away": "ARI"}}
+    # The cache key holds the builder objects, not their id()s.
+    key = next(iter(matchups_mod._SLIDE_LOOKUPS))
+    assert first[0] in key and first[3] in key
+    assert not any(isinstance(part, int) and part == id(first[0])
+                   for part in key)
+
+    # Swap in a new builder set and drop every reference to the old one,
+    # so its addresses are free for the allocator to reuse.
+    second = _builders("second", {})
+    for name, fn in zip(
+        ("load_teams_index", "build_offense_rankings",
+         "load_week_schedule", "build_team_schedule_lookup"), second):
+        monkeypatch.setattr(matchups_mod, name, fn)
+    del first
+    gc.collect()
+    got_second = matchups_mod.slide_shared_lookups(2026, 8)
+    assert got_second[2] == {}
+    assert calls == {"first": 1, "second": 1}
+    matchups_mod._SLIDE_LOOKUPS.clear()
+
+
 def test_file_loaders_are_memoized_per_file_state():
     from utils import data_cache
 

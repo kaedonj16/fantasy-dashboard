@@ -56,6 +56,10 @@ _PLAYER_HISTORY_MAX = 512  # bounded: ~365 rows/entry; evict oldest past this
 
 _PICK_ID_RE = re.compile(r'^(\d{4})_(\d+)(?:_(.+))?$')
 
+# Max day-over-day move a pick's history snapshot may take, per column.
+# Mirrors DAILY_MOVE_CAP in trade_value_model (the pick file write cap).
+_PICK_DAILY_MOVE_CAP = 0.10
+
 def _live_snapshot_rows(player_list: list[dict], cutoff_year: int) -> list[dict]:
     """Snapshot rows minus dead picks.
 
@@ -70,6 +74,24 @@ def _drop_dead_pick_movers(movers: list[dict], cutoff_year: int) -> list[dict]:
     """Movers rows minus dead picks (see _live_snapshot_rows)."""
     return [m for m in movers
             if not is_dead_pick(str(m.get("player_id") or ""), cutoff_year)]
+
+
+def _is_pick_mover_row(player_id: str, position) -> bool:
+    """True for draft-pick rows, which are never movers.
+
+    Picks are assets, not players, and their history series is the one
+    that inflated in December 2026 (see restate_pick_value_history):
+    keeping them in the movers pool let a handful of pick rows with
+    +300..+900 deltas consume every riser slot on the small-limit
+    surfaces (/api/value-movers limit=5, /api/top-movers limit=10),
+    while the /top-movers page only looked fine because it filters
+    picks at render. Movers are players only, on every surface, so
+    the exclusion lives here in the shared reader — in the SQL below
+    and again in the row loop, both before the limit slice.
+    """
+    if str(position or "").strip().upper() == "PICK":
+        return True
+    return _PICK_ID_RE.match(str(player_id or "")) is not None
 
 
 def _format_pick_id(pid: str) -> str | None:
@@ -368,6 +390,30 @@ def record_model_value_snapshot(
             else:
                 blended[col] = round(new_val, 2)
                 changed = True
+
+        # Pick guard (2026-12-26): a pick's snapshot value may not move
+        # more than _PICK_DAILY_MOVE_CAP vs its own previous snapshot,
+        # per column. The WLS pick FILE is banded to its external prior
+        # at its write boundary (#3808), but this history writer and
+        # record_calibrated_history_snapshot price picks off
+        # player_values, which had no equivalent guard — so after the
+        # Dec 8-18 history restate, pick history compounded again from
+        # Dec 19 (2027 1st Late, `value`: 330.7 flat Dec 1-18, then
+        # 396.4 -> 543.7 -> 706.4 -> 985.6 -> 1219.9 by Dec 26). A
+        # genuine pick repricing moves a few percent a day; anything
+        # bigger in one day is the compounding signature, and capping
+        # it here means it can never accumulate in the history series
+        # whatever the upstream table does.
+        if prev is not None and _is_pick_mover_row(pid, p.get("position")):
+            for col in _VALUE_COLS:
+                old_val = prev.get(col, 0.0)
+                if old_val > 0:
+                    lo = old_val * (1.0 - _PICK_DAILY_MOVE_CAP)
+                    hi = old_val * (1.0 + _PICK_DAILY_MOVE_CAP)
+                    clamped = min(max(blended[col], lo), hi)
+                    if clamped != blended[col]:
+                        blended[col] = round(clamped, 2)
+                        changed = True
 
         if not changed:
             continue
@@ -720,9 +766,9 @@ def _get_top_movers_uncached(
             FantasyCalc/DynastyProcess-zeroed, i.e. what shows everywhere else on
             the site). Supplied by the caller because that lives at the app layer
             (get_model_value_table_cached). Used together with min_current_value.
-            Draft picks aren't in the map, so future picks bypass this floor
-            and are kept; picks from completed drafts are dropped by the
-            dead-pick cutoff below regardless.
+            Draft picks aren't in the map, and are excluded from movers
+            entirely (see _is_pick_mover_row), so this floor only ever
+            applies to players.
     """
     init_value_history_db()
 
@@ -853,6 +899,8 @@ def _get_top_movers_uncached(
                     FROM player_value_history
                     WHERE source = %s
                       AND as_of_date = %s
+                      AND (position IS NULL OR position <> 'PICK')
+                      AND player_id !~ '^[0-9]{{4}}_[0-9]+($|_)'
                     ORDER BY player_id, as_of_date DESC
                 ),
                 baseline_rows AS (
@@ -863,6 +911,7 @@ def _get_top_movers_uncached(
                     FROM player_value_history
                     WHERE source = %s
                       AND as_of_date = %s
+                      AND player_id !~ '^[0-9]{{4}}_[0-9]+($|_)'
                     ORDER BY player_id, as_of_date DESC
                 )
                 SELECT
@@ -910,33 +959,29 @@ def _get_top_movers_uncached(
         row_dict = dict(row)
         player_id = str(row_dict["player_id"])
 
+        # Picks are never movers (see _is_pick_mover_row): excluded
+        # here in the row loop as well as in the SQL above, both before
+        # the limit slice, so a pick can never consume a mover slot on
+        # any surface, whatever its history delta.
+        if _is_pick_mover_row(player_id, row_dict.get("position")):
+            continue
+
         # Suppress players the market values at ~nothing today. Their raw
         # model-history value (new_value/old_value here) can be inflated while an
         # anchor correction unwinds, but the DISPLAYED value - calibrated AND
         # FantasyCalc/DynastyProcess-zeroed, exactly what shows everywhere else -
         # is the truth. current_values is that displayed-value map, supplied by
-        # the caller (which has get_model_value_table_cached). Draft picks aren't
-        # in it, so picks bypass this floor (dead-year picks are dropped
-        # later by the cutoff, not here).
+        # the caller (which has get_model_value_table_cached).
         if min_current_value > 0 and current_values is not None:
-            pos_u = str(row_dict.get("position") or "").upper()
-            is_pick = pos_u == "PICK" or ("_" in player_id)
-            if not is_pick:
-                dv = current_values.get(player_id)
-                if dv is None or dv < min_current_value:
-                    continue
+            dv = current_values.get(player_id)
+            if dv is None or dv < min_current_value:
+                continue
 
         resolved = name_map.get(player_id)
         if resolved:
             row_dict["name"] = resolved
         elif not row_dict.get("name") or row_dict["name"] == "Unknown":
-            pick_label = _format_pick_id(player_id)
-            row_dict["name"] = pick_label if pick_label else f"Player {player_id}"
-        else:
-            # Name came from DB but might be a raw pick ID (e.g. "2027_1")
-            pick_label = _format_pick_id(str(row_dict["name"]))
-            if pick_label:
-                row_dict["name"] = pick_label
+            row_dict["name"] = f"Player {player_id}"
 
         # Filter out brand-new players (e.g. just-drafted rookies who went from
         # ~0 to a real value).  Require old_value >= new_value * min_baseline_ratio
@@ -964,11 +1009,9 @@ def _get_top_movers_uncached(
 
         movers.append(row_dict)
 
-    # Dead-pick cutoff: a pick from the current season or earlier belongs
-    # to a completed draft, so it is not a mover whatever its stale
-    # history says. Future picks are kept (they are real, tradable
-    # assets). Applied before the limit slice so dead picks never
-    # consume board slots.
+    # Dead-pick cutoff, kept as a backstop: every pick is already
+    # excluded above, so this only guards rows whose pick shape the
+    # _is_pick_mover_row check somehow missed.
     movers = _drop_dead_pick_movers(movers, current_pick_cutoff_year())
 
     # Re-sort by the (possibly rescaled) delta so ordering matches the shown values.
