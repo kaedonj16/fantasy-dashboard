@@ -453,6 +453,210 @@ def test_autopilot_email_uses_v3_shell_with_cta(sent, monkeypatch):
         "887776065/autopilot" in mail["text"]
 
 
+# ── Substitution board: the queued digest email renders rows ──────
+
+BOARD_INDEX = {
+    "12492": {"name": "Pat Bryant", "team": "DEN", "pos": "WR",
+              "espnID": "4600981"},
+    "11632": {"name": "Malik Nabers", "team": "NYG", "pos": "WR",
+              "espnID": "4595348"},
+    "3294": {"name": "Dak Prescott", "team": "DAL", "pos": "QB",
+             "espnID": "2577417"},
+    "11560": {"name": "Caleb Williams", "team": "CHI", "pos": "QB",
+              "espnID": "4431611"},
+    "12517": {"name": "Colston Loveland", "team": "CHI", "pos": "TE",
+              "espnID": "4723086"},
+    "10229": {"name": "Rashee Rice", "team": "KC", "pos": "WR",
+              "espnID": "4428331"},
+    "555": {"name": "Solo Drop", "team": "MIA", "pos": "RB",
+            "espnID": "999555"},
+}
+
+
+@pytest.fixture
+def board_index(monkeypatch):
+    monkeypatch.setattr(notify, "_players_index", lambda: BOARD_INDEX)
+    return BOARD_INDEX
+
+
+def _entry(name, pid, canon, pos):
+    return {"name": name, "player_id": pid, "canon_id": canon, "pos": pos}
+
+
+BOARD_PLAN = {
+    "scoring_period": 16,
+    "swaps": [
+        {"in": [_entry("Pat Bryant", 4600981, "12492", "WR")],
+         "out": [_entry("Malik Nabers", 4595348, "11632", "WR")],
+         "delta": 3.1},
+        {"in": [_entry("Dak Prescott", 2577417, "3294", "QB")],
+         "out": [_entry("Caleb Williams", 4431611, "11560", "QB")],
+         "delta": 2.2},
+    ],
+}
+BOARD_EXEC = {
+    "status": "executed",
+    "groups": [{"index": 0, "outcome": "executed"},
+               {"index": 1, "outcome": "executed"}],
+}
+
+
+def test_board_renders_swap_rows_with_headshots(sent, board_index):
+    notify.notify_execution(
+        ACCOUNT, "espn", LEAGUE, SEASON, BOARD_EXEC, BOARD_PLAN)
+    notify.flush_queued_notifications()
+    body = sent["email"][0]["html"]
+    # Count headline + league chip from the board structure.
+    assert "2 lineup changes" in body
+    assert "2 CHANGES" in body
+    # One combiner headshot per player, ids from the plan's own ESPN
+    # player ids cross-checked against the index by canon id.
+    for espn_id in ("4600981", "4595348", "2577417", "4431611"):
+        assert (
+            f"/i/headshots/nfl/players/full/{espn_id}.png" in body)
+    assert body.count("a.espncdn.com/combiner") == 4
+    # IN/OUT markers and pos/team meta on the rows.
+    assert body.count("&#9650; IN") == 2
+    assert body.count("&#9660; OUT") == 2
+    assert "WR \u00b7 DEN" in body and "QB \u00b7 CHI" in body
+    # The verified line appears exactly once in the HTML, and the
+    # per-move verified sentences are gone from the HTML (the plain
+    # text part keeps them).
+    assert body.count("Executed and verified by re-reading your roster.") == 1
+    mail = sent["email"][0]
+    assert mail["text"].count(
+        "Executed and verified by re-reading your roster.") == 2
+    # No banned radius, no em dash in the board copy.
+    assert "999px" not in body
+
+
+def test_board_unresolvable_player_falls_back_to_initials(
+        sent, board_index):
+    plan = {
+        "scoring_period": 16,
+        "swaps": [{
+            "in": [{"name": "Ghost Player"}],
+            "out": [_entry("Pat Bryant", 4600981, "12492", "WR")],
+            "delta": 1.0,
+        }],
+    }
+    result = {"status": "executed",
+              "groups": [{"index": 0, "outcome": "executed"}]}
+    notify.notify_execution(ACCOUNT, "espn", LEAGUE, SEASON, result, plan)
+    notify.flush_queued_notifications()
+    body = sent["email"][0]["html"]
+    # The resolvable side still gets its photo; the ghost gets the
+    # initials monogram and no invented photo.
+    assert "/i/headshots/nfl/players/full/4600981.png" in body
+    assert body.count("a.espncdn.com/combiner") == 1
+    assert ">GP<" in body
+    assert "Ghost Player" in body
+
+
+def test_board_conflicting_ids_never_show_a_photo(sent, board_index):
+    # The entry's ESPN id disagrees with the index entry for its
+    # canon id: a wrong-player risk, so initials win over any photo.
+    plan = {
+        "scoring_period": 16,
+        "swaps": [{
+            "in": [_entry("Pat Bryant", 4431611, "12492", "WR")],
+            "out": [{"name": "Ghost Player"}],
+            "delta": 1.0,
+        }],
+    }
+    result = {"status": "executed",
+              "groups": [{"index": 0, "outcome": "executed"}]}
+    notify.notify_execution(ACCOUNT, "espn", LEAGUE, SEASON, result, plan)
+    notify.flush_queued_notifications()
+    body = sent["email"][0]["html"]
+    assert "a.espncdn.com/combiner" not in body
+    assert ">PB<" in body
+
+
+def test_board_two_league_digest_groups_by_league(sent, board_index):
+    other_plan = {
+        "scoring_period": 16,
+        "swaps": [{
+            "in": [_entry("Colston Loveland", 4723086, "12517", "TE")],
+            "out": [_entry("Rashee Rice", 4428331, "10229", "WR")],
+            "delta": 1.4,
+        }],
+    }
+    one = {"status": "executed",
+           "groups": [{"index": 0, "outcome": "executed"}]}
+    notify.notify_execution(
+        ACCOUNT, "espn", OTHER_LEAGUE, SEASON, BOARD_EXEC, BOARD_PLAN)
+    notify.notify_execution(ACCOUNT, "espn", LEAGUE, SEASON, one, other_plan)
+    notify.flush_queued_notifications()
+    assert len(sent["email"]) == 1
+    body = sent["email"][0]["html"]
+    assert "3 lineup changes" in body
+    assert "2 CHANGES" in body and "1 CHANGE" in body
+    # League sections keep their own players.
+    gridiron = body.split("The Gridiron")[1].split("Josh Allen")[0]
+    assert "Pat Bryant" in gridiron and "Colston Loveland" not in gridiron
+    # Verified once, worded for two leagues.
+    assert body.count(
+        "Executed and verified by re-reading your roster "
+        "in both leagues.") == 1
+    assert body.count("a.espncdn.com/combiner") == 6
+
+
+def test_board_cascade_add_and_drop_rows_render(sent, board_index):
+    targets = [
+        {"player_id": 4600981, "canon_id": "12492",
+         "name": "Pat Bryant", "pos": "WR"},
+    ]
+    notify.notify_cascade_event(
+        ACCOUNT, "espn", LEAGUE, SEASON, "added", week=16, slot="WR",
+        target_name="Pat Bryant", drop_name="Solo Drop",
+        attempts=[], targets=targets)
+    notify.flush_queued_notifications()
+    body = sent["email"][0]["html"]
+    # The add + drop compile into one swap-style board row: target
+    # photo from the cascade target's own ids, drop photo from its
+    # unique exact name match in the index.
+    assert "/i/headshots/nfl/players/full/4600981.png" in body
+    assert "/i/headshots/nfl/players/full/999555.png" in body
+    assert "Pat Bryant" in body and "Solo Drop" in body
+    assert "1 lineup change" in body
+    # The text part keeps the original lines.
+    text = sent["email"][0]["text"]
+    assert "Autopilot added Pat Bryant" in text
+    assert "Dropped Solo Drop to make room." in text
+
+
+def test_board_cascade_add_without_drop_is_an_add_row(sent, board_index):
+    targets = [
+        {"player_id": 4600981, "canon_id": "12492",
+         "name": "Pat Bryant", "pos": "WR"},
+    ]
+    notify.notify_cascade_event(
+        ACCOUNT, "espn", LEAGUE, SEASON, "added", week=16, slot="WR",
+        target_name="Pat Bryant", attempts=[], targets=targets)
+    notify.flush_queued_notifications()
+    body = sent["email"][0]["html"]
+    assert body.count("a.espncdn.com/combiner") == 1
+    assert "&#9650; IN" in body and "&#9660; OUT" not in body
+
+
+def test_immediate_attention_email_keeps_plain_rendering(
+        sent, board_index):
+    # Action-needed sends never get the board, even with a fully
+    # resolvable plan: urgency copy and rendering stay untouched.
+    failed = {
+        "status": "partial",
+        "groups": [{"index": 0, "outcome": "failed",
+                    "detail": "ESPN said no."}],
+    }
+    notify.notify_execution(
+        ACCOUNT, "espn", LEAGUE, SEASON, failed, BOARD_PLAN)
+    body = sent["email"][0]["html"]
+    assert "a.espncdn.com/combiner" not in body
+    assert "lineup changes" not in body
+    assert 'class="em-row"' in body
+
+
 # ── Account digest: one email + one push across leagues ────────────
 
 def test_two_leagues_flush_as_one_account_digest(sent):
