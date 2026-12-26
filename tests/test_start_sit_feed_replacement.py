@@ -214,6 +214,10 @@ def export_env(monkeypatch):
     monkeypatch.setattr(
         bundle_mod, "load_start_score_bundles",
         lambda season, week, variant, pids: dict(state["bundles"]))
+    # The export gates on bundle existence before loading (2026-12-26);
+    # the fake layer answers it from the same fake bundle set.
+    monkeypatch.setattr(bundle_mod, "start_score_bundles_exist",
+                        lambda season, week, variant: bool(state["bundles"]))
     monkeypatch.setattr(score_mod, "compute_start_score",
                         _fake_compute_start_score)
     _fake_compute_start_score.seen = []
@@ -226,9 +230,11 @@ def export_env(monkeypatch):
             {"NO": 20}, 32, {}, False))
     appmod._SS_EXPORT_CACHE.clear()
     appmod._SS_EXPORT_CACHE_TS.clear()
+    appmod._SS_EXPORT_MISS_CACHE_TS.clear()
     yield state
     appmod._SS_EXPORT_CACHE.clear()
     appmod._SS_EXPORT_CACHE_TS.clear()
+    appmod._SS_EXPORT_MISS_CACHE_TS.clear()
 
 
 def _backup_seen():
@@ -285,6 +291,58 @@ def test_export_guard_part_share_backup_stays_filtered(export_env):
     assert seen["last4_ppg"] == 4.3
 
 
+def test_export_no_bundles_short_circuits_before_index_load(
+        export_env, monkeypatch):
+    """A bundle-less week (the next week before its batch exists) must
+    503 off the existence probe alone: the players index and the live
+    injury map -- whose load can trigger the locked ~38MB Sleeper
+    players fetch -- are never touched, and the miss is negative-cached
+    so a repeat poll inside the TTL does not even re-probe."""
+    import app as appmod
+    import data_building.start_score_bundle as bundle_mod
+
+    probes = []
+
+    def _no_bundles(season, week, variant):
+        probes.append((season, week, variant))
+        return False
+
+    monkeypatch.setattr(bundle_mod, "start_score_bundles_exist", _no_bundles)
+
+    def _boom():
+        raise AssertionError(
+            "index / injury load must not run for a bundle-less week")
+
+    monkeypatch.setattr(appmod, "get_players_index_global", _boom)
+    monkeypatch.setattr(appmod, "_live_injury_status_map", _boom)
+    appmod._SS_EXPORT_MISS_CACHE_TS.clear()
+    try:
+        assert appmod.build_start_sit_pool_export(2026, 17) is None
+        assert probes == [(2026, 17, "ppr")]
+        # Negative cache: the repeat request answers from the miss
+        # cache, no second probe, still no index load.
+        assert appmod.build_start_sit_pool_export(2026, 17) is None
+        assert probes == [(2026, 17, "ppr")]
+    finally:
+        appmod._SS_EXPORT_MISS_CACHE_TS.clear()
+
+
+def test_export_inconclusive_probe_falls_through_to_the_load(
+        export_env, monkeypatch):
+    """Probe None (DB unreachable) is not "no bundles": the export
+    proceeds down the normal load path, which decides on its own
+    result exactly as it did before the gate existed."""
+    import app as appmod
+    import data_building.start_score_bundle as bundle_mod
+
+    monkeypatch.setattr(bundle_mod, "start_score_bundles_exist",
+                        lambda season, week, variant: None)
+    export_env["bundles"] = _room_bundles(lead_proj=17.5)
+    out = appmod.build_start_sit_pool_export(2026, 15)
+    assert out is not None
+    assert {r["pid"] for r in out["RB"]} == {"1", "2"}
+
+
 @pytest.fixture()
 def parity_env(monkeypatch):
     import app as appmod
@@ -296,6 +354,8 @@ def parity_env(monkeypatch):
     monkeypatch.setattr(
         bundle_mod, "load_start_score_bundles",
         lambda season, week, variant, pids: dict(state["bundles"]))
+    monkeypatch.setattr(bundle_mod, "start_score_bundles_exist",
+                        lambda season, week, variant: bool(state["bundles"]))
     monkeypatch.setattr(
         bundle_mod, "load_start_score_bundles_for_scoring",
         lambda season, week, scoring, pids: dict(state["bundles"]))
@@ -309,11 +369,13 @@ def parity_env(monkeypatch):
     monkeypatch.setattr(appmod, "_SS_POOL_MIN_BUNDLES", 1)
     appmod._SS_EXPORT_CACHE.clear()
     appmod._SS_EXPORT_CACHE_TS.clear()
+    appmod._SS_EXPORT_MISS_CACHE_TS.clear()
     appmod._SS_POOL_CACHE.clear()
     appmod._SS_POOL_CACHE_TS.clear()
     yield state
     appmod._SS_EXPORT_CACHE.clear()
     appmod._SS_EXPORT_CACHE_TS.clear()
+    appmod._SS_EXPORT_MISS_CACHE_TS.clear()
     appmod._SS_POOL_CACHE.clear()
     appmod._SS_POOL_CACHE_TS.clear()
 

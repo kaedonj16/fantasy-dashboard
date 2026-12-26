@@ -1447,7 +1447,9 @@ print(f"team_play_volume season={{res['season']}} teams={{teams}} "
         # page becomes a DB lookup + live injury overlay + pure scoring,      #
         # instead of re-reading stat files and rebuilding the usage map per   #
         # request. Needs projections (step 2), usage (4a), o-line (4c) and    #
-        # play volume (4d) above.                                            #
+        # play volume (4d) above. Builds the current week AND the next week   #
+        # (2026-12-26) so next-week pools work before the Tuesday flip; the   #
+        # timeout covers both builds.                                        #
         # ------------------------------------------------------------------ #
         _run_step(f"""
 from dotenv import load_dotenv; load_dotenv()
@@ -1456,7 +1458,7 @@ summary = build_start_score_bundles({season!r}, {week!r})
 print(f"[cron] Start-score bundles: {{summary}}")
 if not summary.get("ok"):
     raise RuntimeError(f"start-score bundles failed: {{summary.get('error')}}")
-""", "build_start_score_bundles", timeout=1800)
+""", "build_start_score_bundles", timeout=3600)
 
         # ------------------------------------------------------------------ #
         # Step 4f: Grade Start/Sit snapshots from completed weeks.            #

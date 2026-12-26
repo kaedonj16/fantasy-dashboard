@@ -127,6 +127,10 @@ def export_env(monkeypatch):
 
     monkeypatch.setattr(bundle_mod, "variant_for_exact_scoring", fake_variant)
     monkeypatch.setattr(bundle_mod, "load_start_score_bundles", fake_load)
+    # The export gates on bundle existence before loading (2026-12-26);
+    # the fake layer answers it from the same fake bundle set.
+    monkeypatch.setattr(bundle_mod, "start_score_bundles_exist",
+                        lambda season, week, variant: bool(state["bundles"]))
     monkeypatch.setattr(score_mod, "compute_start_score",
                         _fake_compute_start_score)
     _fake_compute_start_score.seen = []
@@ -143,9 +147,11 @@ def export_env(monkeypatch):
             {"DAL": 32, "NE": 20, "SF": 4}, 32, {}, False))
     appmod._SS_EXPORT_CACHE.clear()
     appmod._SS_EXPORT_CACHE_TS.clear()
+    appmod._SS_EXPORT_MISS_CACHE_TS.clear()
     yield calls, state
     appmod._SS_EXPORT_CACHE.clear()
     appmod._SS_EXPORT_CACHE_TS.clear()
+    appmod._SS_EXPORT_MISS_CACHE_TS.clear()
 
 
 # ── (a) Builder shaping / ranking / index ──────────────────────────────────
@@ -449,6 +455,8 @@ def parity_env(monkeypatch):
 
     monkeypatch.setattr(bundle_mod, "variant_for_exact_scoring",
                         lambda scoring: "ppr")
+    monkeypatch.setattr(bundle_mod, "start_score_bundles_exist",
+                        lambda season, week, variant: True)
     monkeypatch.setattr(
         bundle_mod, "load_start_score_bundles",
         lambda season, week, variant, pids: dict(PARITY_BUNDLES))
@@ -467,11 +475,13 @@ def parity_env(monkeypatch):
     monkeypatch.setattr(appmod, "_SS_POOL_MIN_BUNDLES", 1)
     appmod._SS_EXPORT_CACHE.clear()
     appmod._SS_EXPORT_CACHE_TS.clear()
+    appmod._SS_EXPORT_MISS_CACHE_TS.clear()
     appmod._SS_POOL_CACHE.clear()
     appmod._SS_POOL_CACHE_TS.clear()
     yield
     appmod._SS_EXPORT_CACHE.clear()
     appmod._SS_EXPORT_CACHE_TS.clear()
+    appmod._SS_EXPORT_MISS_CACHE_TS.clear()
     appmod._SS_POOL_CACHE.clear()
     appmod._SS_POOL_CACHE_TS.clear()
 
