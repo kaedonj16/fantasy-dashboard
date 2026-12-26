@@ -47,10 +47,31 @@ have no executemany).
 
 Dry-run by default; pass --apply to write.
 
+December 26 follow-up — baseline mode
+--------------------------------------
+The Dec 8-18 window was restated flat at the corrected values when
+PR #3808 landed, but the rows from Dec 19 onward were never restated
+(the Dec 18 note flagged exactly this cleanup as owed once the fixed
+cron redeployed), and the calibrated snapshot writer kept writing
+pick rows from player_values into the history table in the meantime.
+By Dec 26 the 1QB bucket picks again topped the movers feed
+(2027 1st Late: 396.4 -> 1219.9 in the 7 days to Dec 26, in the
+``value`` column; ``value_12`` and ``sf_value_12`` inflated the same
+way, while the SF 10-team columns stayed clean: the same pick's
+``sf_value`` moved 429.3 -> 463.2). For that residue no external
+values file is needed: the last clean snapshot (2026-12-18, the day
+the earlier restate landed) IS the corrected level, so baseline mode
+restates every later pick row flat at its 2026-12-18 values, per pick
+per column:
+
+    python data_building/restate_pick_value_history.py --baseline-date 2026-12-18
+    python data_building/restate_pick_value_history.py --baseline-date 2026-12-18 --apply
+
 Usage (Render shell, repo root):
     python data_building/restate_pick_value_history.py --values-json corrected_picks.json
     python data_building/restate_pick_value_history.py --values-json corrected_picks.json --apply
     python data_building/restate_pick_value_history.py --values-json corrected_picks.json --through-date 2026-12-07 --apply
+    python data_building/restate_pick_value_history.py --baseline-date 2026-12-18 [--apply]
 """
 from __future__ import annotations
 
@@ -233,24 +254,216 @@ def restate_pick_history(*, values: dict,
             "skipped_no_value": sorted(skipped_no_value)}
 
 
+# ---------------------------------------------------------------------------
+# Baseline mode (December 26 follow-up): restate a later window flat at
+# one clean snapshot's own values, no external values file needed.
+# ---------------------------------------------------------------------------
+
+_PICK_ID_SHAPE = None  # compiled lazily in _is_pick_id (keeps import light)
+
+
+def _is_pick_id(player_id) -> bool:
+    global _PICK_ID_SHAPE
+    if _PICK_ID_SHAPE is None:
+        import re
+
+        _PICK_ID_SHAPE = re.compile(r"^[0-9]{4}_[0-9]+($|_)")
+    return _PICK_ID_SHAPE.match(str(player_id or "")) is not None
+
+
+def plan_baseline_restatement(baseline_rows, window_rows) -> dict:
+    """Pure planner for baseline mode. No DB, no writes.
+
+    baseline_rows: the clean snapshot's rows ({player_id, <VALUE_COLS>}).
+    window_rows: rows after the baseline ({as_of_date, player_id,
+    <VALUE_COLS>}).
+
+    Returns {"updates": [...], "skipped_no_baseline": [...],
+    "column_changes": {col: n}, "dates": [...]}. Each update carries
+    the full replacement row (window values with every column the
+    baseline prices replaced by the baseline value) plus the list of
+    columns that actually change. A column the baseline leaves NULL is
+    never fabricated: it keeps the window row's own value. Non-pick
+    rows are ignored entirely; pick rows with no baseline row are
+    skipped and reported.
+    """
+    baseline: dict[str, dict] = {}
+    for r in baseline_rows:
+        pid = str(r["player_id"])
+        if _is_pick_id(pid):
+            baseline[pid] = r
+
+    updates: list[dict] = []
+    skipped: set[str] = set()
+    column_changes: dict[str, int] = {col: 0 for col in VALUE_COLS}
+    dates: set = set()
+    for r in window_rows:
+        pid = str(r["player_id"])
+        if not _is_pick_id(pid):
+            continue
+        base = baseline.get(pid)
+        if base is None:
+            skipped.add(pid)
+            continue
+        new_vals: dict[str, float | None] = {}
+        changed: list[str] = []
+        for col in VALUE_COLS:
+            bv = base.get(col)
+            if bv is None:
+                new_vals[col] = r.get(col)
+                continue
+            new_vals[col] = float(bv)
+            if r.get(col) is None or float(r[col]) != float(bv):
+                changed.append(col)
+                column_changes[col] += 1
+        if changed:
+            updates.append({
+                "player_id": pid,
+                "as_of_date": r["as_of_date"],
+                "changed_columns": changed,
+                "values": new_vals,
+            })
+            dates.add(r["as_of_date"])
+    return {
+        "updates": updates,
+        "skipped_no_baseline": sorted(skipped),
+        "column_changes": {c: n for c, n in column_changes.items() if n},
+        "dates": sorted(dates),
+    }
+
+
+def _load_baseline_rows(conn, baseline_date: date) -> list:
+    return conn.execute(
+        """
+        SELECT player_id, value, sf_value,
+               value_8, value_12, value_14,
+               sf_value_8, sf_value_12, sf_value_14
+        FROM player_value_history
+        WHERE source = %s AND as_of_date = %s
+          AND player_id ~ '^[0-9]{4}_[0-9]+($|_)'
+        ORDER BY player_id
+        """,
+        (SOURCE, baseline_date),
+    ).fetchall()
+
+
+def restate_pick_history_from_baseline(*, baseline_date: date,
+                                       window_start: date | None = None,
+                                       through_date: date | None = None,
+                                       apply: bool = False) -> dict:
+    """Restate pick rows after ``baseline_date`` flat at that date's
+    values (per pick, per column). Dry-run unless ``apply``."""
+    from datetime import timedelta
+
+    from dashboard_services.db import get_conn
+
+    if window_start is None:
+        window_start = baseline_date + timedelta(days=1)
+    logger.info("[restate-picks] baseline=%s window=[%s, %s] apply=%s",
+                baseline_date, window_start, through_date or "latest",
+                apply)
+
+    with get_conn() as conn:
+        _set_session_timeout(conn)
+        baseline_rows = _load_baseline_rows(conn, baseline_date)
+        window_ids = _window_pick_ids(conn, window_start, through_date)
+        window_rows: list = []
+        for day in _window_dates(conn, window_start, through_date):
+            window_rows.extend(_load_window_day(conn, day, window_ids))
+
+    plan = plan_baseline_restatement(baseline_rows, window_rows)
+    updates = plan["updates"]
+    touched_picks = sorted({u["player_id"] for u in updates})
+    logger.info("[restate-picks] %d pick rows in window, %d would restate "
+                "across %d picks on %d dates",
+                len(window_rows), len(updates), len(touched_picks),
+                len(plan["dates"]))
+    logger.info("[restate-picks] dates: %s",
+                ", ".join(str(d) for d in plan["dates"]) or "none")
+    logger.info("[restate-picks] column changes: %s",
+                plan["column_changes"] or "none")
+    for pid in touched_picks:
+        cols = sorted({c for u in updates if u["player_id"] == pid
+                       for c in u["changed_columns"]})
+        n = sum(1 for u in updates if u["player_id"] == pid)
+        logger.info("[restate-picks]   %s: %d rows, columns %s",
+                    pid, n, ",".join(cols))
+    for pid in plan["skipped_no_baseline"]:
+        logger.info("[restate-picks] skip %s: in window but no baseline row",
+                    pid)
+
+    if not apply:
+        logger.info("[restate-picks] Dry run — no changes written.")
+        return {"rows_in_window": len(window_rows),
+                "rows_restated": 0,
+                "would_restate": len(updates),
+                "picks_restated": len(touched_picks),
+                "dates": [str(d) for d in plan["dates"]],
+                "column_changes": plan["column_changes"],
+                "skipped_no_baseline": plan["skipped_no_baseline"],
+                "dry_run": True}
+
+    with get_conn() as conn:
+        _set_session_timeout(conn)
+        with conn.cursor() as cur:
+            for i in range(0, len(updates), WRITE_BATCH_SIZE):
+                cur.executemany(
+                    _UPDATE_SQL,
+                    [
+                        {**u["values"], "as_of_date": u["as_of_date"],
+                         "player_id": u["player_id"], "source": SOURCE}
+                        for u in updates[i:i + WRITE_BATCH_SIZE]
+                    ],
+                )
+    logger.info("[restate-picks] Done. %d rows restated.", len(updates))
+    return {"rows_in_window": len(window_rows),
+            "rows_restated": len(updates),
+            "picks_restated": len(touched_picks),
+            "dates": [str(d) for d in plan["dates"]],
+            "column_changes": plan["column_changes"],
+            "skipped_no_baseline": plan["skipped_no_baseline"],
+            "dry_run": False}
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--values-json", required=True,
+    ap.add_argument("--values-json", default=None,
                     help="Path to {player_id: {column: corrected_value}} "
-                         "from the post-fix pick table.")
+                         "from the post-fix pick table. Required unless "
+                         "--baseline-date is given.")
+    ap.add_argument("--baseline-date", default=None,
+                    help="Restate the window after this clean snapshot "
+                         "flat at that snapshot's own pick values "
+                         "(baseline mode; no --values-json needed).")
     ap.add_argument("--apply", action="store_true",
                     help="Write the restatement (default is dry-run).")
-    ap.add_argument("--window-start", default=DEFAULT_WINDOW_START.isoformat(),
-                    help="First inflated snapshot date (default %(default)s).")
+    ap.add_argument("--window-start", default=None,
+                    help="First inflated snapshot date (values-json mode "
+                         "default: 2026-12-01; baseline mode default: "
+                         "the day after --baseline-date).")
     ap.add_argument("--through-date", default=None,
                     help="Last snapshot date to restate (default: latest).")
     args = ap.parse_args()
+    through = (date.fromisoformat(args.through_date)
+               if args.through_date else None)
+    if args.baseline_date:
+        result = restate_pick_history_from_baseline(
+            baseline_date=date.fromisoformat(args.baseline_date),
+            window_start=(date.fromisoformat(args.window_start)
+                          if args.window_start else None),
+            through_date=through,
+            apply=args.apply,
+        )
+        print(result)
+        return 0
+    if not args.values_json:
+        ap.error("--values-json is required unless --baseline-date is given")
     values = load_values_json(args.values_json)
     result = restate_pick_history(
         values=values,
-        window_start=date.fromisoformat(args.window_start),
-        through_date=(date.fromisoformat(args.through_date)
-                      if args.through_date else None),
+        window_start=(date.fromisoformat(args.window_start)
+                      if args.window_start else DEFAULT_WINDOW_START),
+        through_date=through,
         apply=args.apply,
     )
     print(result)

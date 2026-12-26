@@ -462,8 +462,13 @@ def _get_top_movers_from_db(
         if row_dict.get("delta") is None or row_dict.get("new_value") is None:
             continue
         player_id = str(row_dict["player_id"])
-        # Skip picks - they're not players and their value swings are data noise
-        if _pick_re.match(player_id):
+        # Skip picks - they're not players and their value swings are
+        # data noise. Mirrors the canonical reader
+        # (data_building.player_value_history._is_pick_mover_row):
+        # pick-shaped ids AND any row labelled PICK are excluded,
+        # before the limit slice below.
+        if _pick_re.match(player_id) or \
+                str(row_dict.get("position") or "").strip().upper() == "PICK":
             continue
         # Trust the name column from the DB; fall back to players_index then a placeholder
         if not row_dict.get("name") or row_dict["name"] == "Unknown":
