@@ -501,6 +501,155 @@ def test_build_never_raises_without_db(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
+# Next-week build + two-week prune (2026-12-26)
+# ---------------------------------------------------------------------------
+
+class _ParamConn(_FakeConn):
+    """_FakeConn that also records execute() params."""
+
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.calls = []
+
+    def execute(self, sql, params=None):
+        self.calls.append((sql, params))
+        return super().execute(sql, params)
+
+
+def _install_param_conns(monkeypatch):
+    conns = []
+
+    def _fake_get_conn(*a, **k):
+        from contextlib import contextmanager
+
+        @contextmanager
+        def _cm():
+            c = _ParamConn()
+            conns.append(c)
+            yield c
+        return _cm()
+
+    monkeypatch.setattr("dashboard_services.db.get_conn", _fake_get_conn)
+    return conns
+
+
+def test_build_also_builds_next_week_and_prune_keeps_both(
+        tmp_path, monkeypatch):
+    """State week 4 with a Week 5 schedule: one daily build writes
+    bundles for BOTH weeks, and every prune keeps both (season, week)
+    pairs -- the table holds current + next, nothing older."""
+    _patch_build_deps(monkeypatch, tmp_path)
+    conns = _install_param_conns(monkeypatch)
+
+    summary = ssb.build_start_score_bundles()
+    assert summary["ok"], summary
+    assert summary["week"] == 4
+    assert summary["next_week"] is not None
+    assert summary["next_week"]["ok"], summary["next_week"]
+    assert summary["next_week"]["week"] == 5
+
+    written_weeks = {r[1] for c in conns for r in c.written}
+    assert written_weeks == {4, 5}
+    deletes = [(sql, params) for c in conns for (sql, params) in c.calls
+               if "DELETE FROM start_score_bundle" in sql]
+    assert deletes
+    for sql, params in deletes:
+        # Two kept pairs in the clause, both weeks in the params.
+        assert sql.count("(season = %s AND week = %s)") == 2
+        assert list(params) == [2026, 4, 2026, 5]
+
+
+def test_build_skips_next_week_at_week_18(tmp_path, monkeypatch):
+    """Week 18 is the last regular-season week: no Week 19 build, and
+    the prune keeps only Week 18."""
+    _patch_build_deps(monkeypatch, tmp_path)
+    monkeypatch.setattr("dashboard_services.api.get_nfl_state",
+                        lambda: {"season": 2026, "week": 18})
+    conns = _install_param_conns(monkeypatch)
+
+    summary = ssb.build_start_score_bundles()
+    assert summary["ok"], summary
+    assert summary["week"] == 18
+    assert summary["next_week"] is None
+    assert {r[1] for c in conns for r in c.written} == {18}
+
+
+def test_build_skips_next_week_without_schedule(tmp_path, monkeypatch):
+    """No games scheduled for week + 1 (e.g. the schedule file has not
+    rolled over): only the current week is built."""
+    _patch_build_deps(monkeypatch, tmp_path)
+    import utils.utils as uu
+    monkeypatch.setattr(uu, "load_week_sched", lambda s, w: (
+        [{"home": "DET", "away": "GB", "gameDate": "2026-09-27"}]
+        if w == 4 else []))
+    conns = _install_param_conns(monkeypatch)
+
+    summary = ssb.build_start_score_bundles()
+    assert summary["ok"], summary
+    assert summary["next_week"] is None
+    assert {r[1] for c in conns for r in c.written} == {4}
+
+
+# ---------------------------------------------------------------------------
+# Bundle-existence probe
+# ---------------------------------------------------------------------------
+
+class _ProbeResult:
+    def __init__(self, row):
+        self._row = row
+
+    def fetchone(self):
+        return self._row
+
+
+class _ProbeConn:
+    def __init__(self, row):
+        self._row = row
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def execute(self, sql, params=None):
+        return _ProbeResult(self._row)
+
+
+def _install_probe_conn(monkeypatch, row):
+    def _fake_get_conn(*a, **k):
+        from contextlib import contextmanager
+
+        @contextmanager
+        def _cm():
+            yield _ProbeConn(row)
+        return _cm()
+
+    monkeypatch.setattr("dashboard_services.db.get_conn", _fake_get_conn)
+
+
+def test_bundles_exist_true_when_a_row_is_present(monkeypatch):
+    _install_probe_conn(monkeypatch, {"x": 1})
+    assert ssb.start_score_bundles_exist(2026, 17, "ppr") is True
+
+
+def test_bundles_exist_false_when_no_rows(monkeypatch):
+    _install_probe_conn(monkeypatch, None)
+    assert ssb.start_score_bundles_exist(2026, 17, "ppr") is False
+
+
+def test_bundles_exist_none_when_the_check_itself_fails(monkeypatch):
+    def _boom(*a, **k):
+        raise RuntimeError("no db")
+
+    monkeypatch.setattr("dashboard_services.db.get_conn", _boom)
+    # Inconclusive is NOT "absent": callers must fall back to their
+    # normal load path, not treat a dead DB as an empty table.
+    assert ssb.start_score_bundles_exist(2026, 17, "ppr") is None
+    assert ssb.start_score_bundles_exist(2026, 17, "") is None
+
+
+# ---------------------------------------------------------------------------
 # Read path
 # ---------------------------------------------------------------------------
 

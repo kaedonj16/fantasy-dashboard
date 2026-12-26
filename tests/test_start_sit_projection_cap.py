@@ -289,6 +289,8 @@ def export_env(monkeypatch):
     monkeypatch.setattr(
         bundle_mod, "load_start_score_bundles",
         lambda season, week, variant, pids: dict(state["bundles"]))
+    monkeypatch.setattr(bundle_mod, "start_score_bundles_exist",
+                        lambda season, week, variant: bool(state["bundles"]))
     monkeypatch.setattr(score_mod, "compute_start_score",
                         _fake_compute_start_score)
     _fake_compute_start_score.seen = []
@@ -302,9 +304,11 @@ def export_env(monkeypatch):
             {"DAL": 32, "NE": 20, "SF": 4}, 32, {}, False))
     appmod._SS_EXPORT_CACHE.clear()
     appmod._SS_EXPORT_CACHE_TS.clear()
+    appmod._SS_EXPORT_MISS_CACHE_TS.clear()
     yield state
     appmod._SS_EXPORT_CACHE.clear()
     appmod._SS_EXPORT_CACHE_TS.clear()
+    appmod._SS_EXPORT_MISS_CACHE_TS.clear()
 
 
 def _cap_bundles():
@@ -361,6 +365,8 @@ def parity_env(monkeypatch):
     monkeypatch.setattr(
         bundle_mod, "load_start_score_bundles",
         lambda season, week, variant, pids: dict(PARITY_BUNDLES))
+    monkeypatch.setattr(bundle_mod, "start_score_bundles_exist",
+                        lambda season, week, variant: True)
     monkeypatch.setattr(
         bundle_mod, "load_start_score_bundles_for_scoring",
         lambda season, week, scoring, pids: dict(PARITY_BUNDLES))
@@ -374,11 +380,13 @@ def parity_env(monkeypatch):
     monkeypatch.setattr(appmod, "_SS_POOL_MIN_BUNDLES", 1)
     appmod._SS_EXPORT_CACHE.clear()
     appmod._SS_EXPORT_CACHE_TS.clear()
+    appmod._SS_EXPORT_MISS_CACHE_TS.clear()
     appmod._SS_POOL_CACHE.clear()
     appmod._SS_POOL_CACHE_TS.clear()
     yield
     appmod._SS_EXPORT_CACHE.clear()
     appmod._SS_EXPORT_CACHE_TS.clear()
+    appmod._SS_EXPORT_MISS_CACHE_TS.clear()
     appmod._SS_POOL_CACHE.clear()
     appmod._SS_POOL_CACHE_TS.clear()
 

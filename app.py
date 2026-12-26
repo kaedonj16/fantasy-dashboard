@@ -4991,6 +4991,17 @@ _SS_EXPORT_CACHE: dict = {}
 _SS_EXPORT_CACHE_TS: dict = {}
 _SS_EXPORT_LOCK = threading.Lock()
 _SS_EXPORT_TTL_SEC = 10 * 60
+# Negative cache for bundle-less weeks: a definitive "no bundles"
+# answer is remembered briefly so repeated next-week export polls
+# (a guaranteed 503) stay at one cheap probe per window instead of
+# re-running the full load path every time.
+_SS_EXPORT_MISS_CACHE_TS: dict = {}
+_SS_EXPORT_MISS_TTL_SEC = 60
+
+
+def _ss_export_remember_miss(key):
+    with _SS_EXPORT_LOCK:
+        _SS_EXPORT_MISS_CACHE_TS[key] = time.monotonic()
 
 
 def build_start_sit_pool_export(season, week):
@@ -5029,7 +5040,11 @@ def build_start_sit_pool_export(season, week):
     Returns None when no bundles exist for the week (batch not run / DB
     unreachable): an export with no pool behind it must never be served
     as if it were real. Successful builds are cached per (season, week)
-    for _SS_EXPORT_TTL_SEC.
+    for _SS_EXPORT_TTL_SEC. A bundle-less week short-circuits on the
+    bundle-existence probe BEFORE the players index / live injury map
+    load (the index load can trigger the locked ~38MB Sleeper players
+    fetch, so a guaranteed-503 request must not pay for it), and the
+    miss is negative-cached for _SS_EXPORT_MISS_TTL_SEC.
     """
     try:
         season = int(season)
@@ -5045,8 +5060,13 @@ def build_start_sit_pool_export(season, week):
                 and time.monotonic() - _SS_EXPORT_CACHE_TS.get(key, 0)
                 < _SS_EXPORT_TTL_SEC):
             return cached
+        miss_ts = _SS_EXPORT_MISS_CACHE_TS.get(key)
+        if (miss_ts is not None
+                and time.monotonic() - miss_ts < _SS_EXPORT_MISS_TTL_SEC):
+            return None
     from data_building.start_score_bundle import (
         load_start_score_bundles,
+        start_score_bundles_exist,
         variant_for_exact_scoring,
     )
     from utils.start_sit_score import (
@@ -5060,6 +5080,19 @@ def build_start_sit_pool_export(season, week):
     )
 
     variant = variant_for_exact_scoring(dict(_SS_EXPORT_SCORING))
+    # Bundle-existence gate (2026-12-26): a week with no bundles (the
+    # next week before its batch exists, batch not run) returns None
+    # from here -- BEFORE the players index and live injury map load,
+    # because the index load can trigger the locked ~38MB Sleeper
+    # players fetch, so a guaranteed-503 request used to do expensive
+    # work whose answer was already known (and once hung the export
+    # into an edge timeout while the current week answered in under a
+    # second). An inconclusive probe (None: DB unreachable) falls
+    # through to the normal load, which returns None on its own empty
+    # result exactly as before.
+    if start_score_bundles_exist(season, week, variant) is False:
+        _ss_export_remember_miss(key)
+        return None
     index = get_players_index_global() or {}
     # Live status comes from the Sleeper feed map, NOT the slim index
     # (which has no injury_status field -- see _live_injury_status_map).
@@ -5067,6 +5100,7 @@ def build_start_sit_pool_export(season, week):
     bundles = load_start_score_bundles(
         season, week, variant, list(index.keys())) or {}
     if not bundles:
+        _ss_export_remember_miss(key)
         return None
     # Matchup tiebreaker, identical to start_score_pool_scores: rank maps
     # from the same _matchup_rank_table the page's chips use (rank 1 =
@@ -5225,6 +5259,7 @@ def build_start_sit_pool_export(season, week):
     with _SS_EXPORT_LOCK:
         _SS_EXPORT_CACHE[key] = out
         _SS_EXPORT_CACHE_TS[key] = time.monotonic()
+        _SS_EXPORT_MISS_CACHE_TS.pop(key, None)
     return out
 
 

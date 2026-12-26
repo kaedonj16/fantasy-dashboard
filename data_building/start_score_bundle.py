@@ -1128,15 +1128,79 @@ def _load_oline_ratings(season: int) -> dict:
 # Batch build
 # ---------------------------------------------------------------------------
 
+#: Last week of the NFL regular season. There is no Week 19 bundle
+#: build: playoff weeks carry no league-wide start/sit pool, so the
+#: next-week build below stops here.
+_LAST_BUNDLE_WEEK = 18
+
+
+def _next_bundle_week(season: int, week: int) -> Optional[int]:
+    """Week after (season, week) when it exists as a buildable week.
+
+    Exists means: inside the regular season (week + 1 <= 18) AND the
+    schedule actually has games for it. Fail-soft: any schedule read
+    failure means no next-week build, never a crash.
+    """
+    nxt = int(week) + 1
+    if nxt > _LAST_BUNDLE_WEEK:
+        return None
+    try:
+        from utils.utils import load_week_sched
+        games = load_week_sched(int(season), nxt) or []
+    except Exception:
+        logger.debug("next bundle week schedule check failed", exc_info=True)
+        return None
+    return nxt if games else None
+
+
 def build_start_score_bundles(season: int = None, week: int = None) -> dict:
-    """Build one input bundle per (player, variant) for the current week.
+    """Build the start-score bundles for the current week AND the next.
+
+    The daily cron's entry point (runs after the weekly projections
+    step). The next week's bundles are built ahead (2026-12-26) so
+    next-week start/sit surfaces -- the pool export behind the board
+    pipeline, championship-week reply prep -- work before Sleeper
+    flips the current week on Tuesday; projections for both weeks
+    already fetch daily. The prune keeps exactly the built weeks, so
+    the table holds current + next and nothing older. Current-week
+    behavior is unchanged; the returned summary is the current week's,
+    with the next week's summary (or None when there is no next week)
+    under ``next_week``. Never raises; returns a summary.
+    """
+    summary: dict = {"ok": False, "season": season, "week": week}
+    try:
+        from dashboard_services.api import get_nfl_state
+        state = get_nfl_state() or {}
+        season = int(season or state.get("season") or 0)
+        week = int(week or state.get("week") or 0)
+    except Exception as exc:
+        summary["error"] = str(exc)[:200]
+        return summary
+    if not season or not week:
+        summary["error"] = "no season/week"
+        return summary
+    keep = {(season, week)}
+    next_week = _next_bundle_week(season, week)
+    if next_week is not None:
+        keep.add((season, next_week))
+    summary = _build_start_score_bundles_for_week(season, week, keep)
+    summary["next_week"] = (
+        _build_start_score_bundles_for_week(season, next_week, keep)
+        if next_week is not None else None
+    )
+    return summary
+
+
+def _build_start_score_bundles_for_week(season: int, week: int,
+                                        keep_pairs) -> dict:
+    """Build one input bundle per (player, variant) for (season, week).
 
     Gathers every ``compute_start_score`` input the Start/Sit page uses, once,
-    and upserts it into ``start_score_bundle``. Runs in the daily cron after
-    the weekly projections step. Prunes bundles for older (season, week) so the
-    table only ever holds the current week. Never raises; returns a summary.
+    and upserts it into ``start_score_bundle``. Prunes every (season, week)
+    outside ``keep_pairs`` (the current + next week pair the public entry
+    point is building), so the table only ever holds the kept weeks. Never
+    raises; returns a summary.
     """
-    from dashboard_services.api import get_nfl_state
     from dashboard_services.db import get_conn
     from dashboard_services.team_play_volume import load_team_play_volume
     from data_building.fetch_projections import PROJ_VARIANTS
@@ -1152,13 +1216,9 @@ def build_start_score_bundles(season: int = None, week: int = None) -> dict:
     t0 = time.time()
     summary: dict = {"ok": False, "season": season, "week": week}
     try:
-        state = get_nfl_state() or {}
-        season = int(season or state.get("season") or 0)
-        week = int(week or state.get("week") or 0)
         if not season or not week:
             summary["error"] = "no season/week"
             return summary
-        summary["season"], summary["week"] = season, week
 
         players_index = load_players_index() or {}
 
@@ -1410,10 +1470,15 @@ def build_start_score_bundles(season: int = None, week: int = None) -> dict:
 
         init_start_score_db()
         with get_conn() as conn:
-            # Prune older weeks first so the table only holds the current one.
+            # Prune to the kept weeks first (current + next): anything
+            # older leaves the table, both kept weeks stay.
+            keep = sorted(keep_pairs)
+            keep_clause = " OR ".join(
+                "(season = %s AND week = %s)" for _ in keep)
+            keep_params = [v for pair in keep for v in pair]
             conn.execute(
-                "DELETE FROM start_score_bundle WHERE NOT (season = %s AND week = %s)",
-                (season, week),
+                f"DELETE FROM start_score_bundle WHERE NOT ({keep_clause})",
+                keep_params,
             )
             # psycopg3 only exposes executemany on cursors, not connections.
             with conn.cursor() as cur:
@@ -1825,3 +1890,34 @@ def start_score_bundles_ready(season: int, week: int, variant: str,
     except Exception:
         logger.debug("start_score_bundles_ready check failed", exc_info=True)
         return False
+
+
+def start_score_bundles_exist(season: int, week: int,
+                              variant: str) -> Optional[bool]:
+    """Whether ANY bundle rows exist for (season, week, variant).
+
+    Tri-state on purpose: True/False are definitive answers from the
+    table; None means the check itself failed (DB unreachable) and the
+    caller should fall back to its normal load path rather than treat
+    "unknown" as "absent". One indexed probe row and no player ids
+    needed -- the pool export gates on this BEFORE loading the players
+    index, whose load can trigger the locked ~38MB Sleeper players
+    fetch, so a guaranteed-503 request never pays for it.
+    """
+    if not variant:
+        return None
+    try:
+        from dashboard_services.db import get_conn
+        with get_conn() as conn:
+            row = conn.execute(
+                """
+                SELECT 1 AS x FROM start_score_bundle
+                WHERE season = %s AND week = %s AND variant = %s
+                LIMIT 1
+                """,
+                (int(season), int(week), str(variant)),
+            ).fetchone()
+        return row is not None
+    except Exception:
+        logger.debug("start_score_bundles_exist check failed", exc_info=True)
+        return None
