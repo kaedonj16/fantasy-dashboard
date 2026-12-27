@@ -800,6 +800,33 @@ def run_scheduled_runs(
                 summary["details"].append(
                     {"league_id": league_id, "outcome": "already_served"})
                 continue
+            # Atomic claim before running: the served check above is
+            # check-then-act, and two cron firings that land in the
+            # same minute (autopilot-sun and autopilot-slate-weekend
+            # both fire Sunday 16:30 UTC) run in different gunicorn
+            # workers, where the endpoint's process-local lock cannot
+            # exclude them. Both read "unserved", both executed and
+            # both emailed the owner the identical lineup report on
+            # 2026-12-27. The store claim is one atomic insert, so
+            # exactly one pass serves the window; the loser counts as
+            # already served. A claim failure fails open, like the
+            # served check: a broken store must not stop lineups.
+            claimed = False
+            try:
+                claimed = store.claim_window(
+                    account_id, platform, league_id, season,
+                    int(window["week"]), window["start"])
+            except Exception:
+                logger.debug(
+                    "autopilot schedule: window claim failed",
+                    exc_info=True)
+                claimed = True
+            if not claimed:
+                summary["already_served"] += 1
+                summary["skipped"] += 1
+                summary["details"].append(
+                    {"league_id": league_id, "outcome": "already_served"})
+                continue
         transport = None
         if transport_factory is not None:
             transport = transport_factory(account_id, league_id, season)
@@ -807,6 +834,21 @@ def run_scheduled_runs(
             account_id, platform, league_id, season, transport=transport
         )
         o = outcome.get("outcome")
+        if rows and o not in ("executed", "queued", "no_moves"):
+            # The pass did not serve the window (error, a gate refusal
+            # such as paused / kill switch / no access, or an
+            # in-process already_running whose own run is doing the
+            # serving): hand the claim back so the next firing in this
+            # window can retry. When rows is empty there is no window
+            # and nothing was claimed.
+            try:
+                store.release_window_claim(
+                    account_id, platform, league_id, season,
+                    int(window["week"]), window["start"])
+            except Exception:
+                logger.debug(
+                    "autopilot schedule: window claim release failed",
+                    exc_info=True)
         detail: Dict[str, Any] = {"league_id": league_id, "outcome": o}
         if outcome.get("result_status") is not None:
             detail["result_status"] = outcome["result_status"]

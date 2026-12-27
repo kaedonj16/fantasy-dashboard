@@ -284,6 +284,68 @@ def test_gate_fails_open_without_slate(gate, monkeypatch):
     assert summary["executed"] == 1
 
 
+@pytest.fixture
+def claim_gate(gate, monkeypatch):
+    """The gate fixture plus a set-backed fake of the store's atomic
+    window claim, mirroring the real claim's semantics: the first
+    claim for a (league, window) wins, later claims lose, and a
+    release frees the window again."""
+    claimed = set()
+
+    def fake_claim(account_id, platform, league_id, season, period, start):
+        key = (account_id, platform, league_id, season, period, start)
+        if key in claimed:
+            return False
+        claimed.add(key)
+        return True
+
+    def fake_release(account_id, platform, league_id, season, period, start):
+        claimed.discard(
+            (account_id, platform, league_id, season, period, start))
+
+    monkeypatch.setattr(store, "claim_window", fake_claim)
+    monkeypatch.setattr(store, "release_window_claim", fake_release)
+    gate["claimed"] = claimed
+    return gate
+
+
+def test_gate_concurrent_duplicate_firing_serves_window_once(claim_gate):
+    # Regression (2026-12-27): autopilot-sun and autopilot-slate-weekend
+    # both fire the cron hook Sunday 16:30 UTC, in different gunicorn
+    # workers where the endpoint lock cannot exclude them. The served
+    # check reads unserved for both (plan_created_at stays None here,
+    # so the check NEVER turns true), yet the atomic claim must let
+    # exactly one pass run: the second firing counts as already
+    # served instead of executing and emailing the owner a second,
+    # identical lineup report.
+    first = sched.run_scheduled_runs(now=_utc(2026, 11, 26, 17, 5))
+    second = sched.run_scheduled_runs(now=_utc(2026, 11, 26, 17, 5))
+    assert claim_gate["passes"] == [LEAGUE]
+    assert first["executed"] == 1
+    assert second["executed"] == 0
+    assert second["already_served"] == 1
+    assert second["details"][0]["outcome"] == "already_served"
+
+
+def test_gate_errored_pass_releases_claim_for_retry(claim_gate, monkeypatch):
+    # A pass that errors did not serve the window: its claim is handed
+    # back, so the next firing in the same window retries rather than
+    # the claim suppressing the league until the window closes.
+    outcomes = iter(["error", "executed"])
+
+    def flaky_pass(account_id, platform, league_id, season, *,
+                   transport=None):
+        claim_gate["passes"].append(league_id)
+        return {"outcome": next(outcomes), "league_id": str(league_id)}
+
+    monkeypatch.setattr(sched, "run_league_pass", flaky_pass)
+    first = sched.run_scheduled_runs(now=_utc(2026, 11, 26, 17, 5))
+    second = sched.run_scheduled_runs(now=_utc(2026, 11, 26, 17, 5))
+    assert first["errors"] == 1
+    assert claim_gate["passes"] == [LEAGUE, LEAGUE]
+    assert second["executed"] == 1
+
+
 # ── Store: plan_exists_since ───────────────────────────────────────────
 
 class _Cursor:
@@ -328,6 +390,37 @@ def test_plan_exists_since_sql_shape(monkeypatch):
     assert "status IN (%s, %s)" in sql
     assert params[4] == 12 and params[5] == since
     assert params[6:] == ["executed", "partial"]
+
+
+def test_window_claim_sql_shape(monkeypatch):
+    # The claim must be ONE atomic insert against the unique
+    # (league, window) constraint: ON CONFLICT DO NOTHING decides the
+    # winner, never a read-then-write pair (that pair is the race).
+    calls = []
+
+    class Conn:
+        def execute(self, sql, params=None):
+            calls.append((" ".join(str(sql).split()), list(params or [])))
+            return _Cursor(one={"id": 7})
+
+        def commit(self):
+            pass
+
+    monkeypatch.setattr(store, "init_autopilot_tables", lambda: None)
+    monkeypatch.setattr(store, "_conn", lambda: _Ctx(Conn()))
+    start = _et(2026, 11, 26, 12, 0)
+    assert store.claim_window(
+        ACCOUNT, "espn", LEAGUE, SEASON, 12, start) is True
+    sql, params = calls[0]
+    assert "INSERT INTO autopilot_window_claims" in sql
+    assert "ON CONFLICT" in sql and "DO NOTHING" in sql
+    assert params[4] == 12 and params[5] == start
+
+    calls.clear()
+    store.release_window_claim(ACCOUNT, "espn", LEAGUE, SEASON, 12, start)
+    sql, params = calls[0]
+    assert "DELETE FROM autopilot_window_claims" in sql
+    assert params[4] == 12 and params[5] == start
 
 
 # ── Plan builder: schedule locks ───────────────────────────────────────

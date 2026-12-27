@@ -241,6 +241,22 @@ def init_autopilot_tables() -> None:
             )
             conn.execute(
                 """
+                CREATE TABLE IF NOT EXISTS autopilot_window_claims (
+                    id              SERIAL PRIMARY KEY,
+                    account_id      INTEGER NOT NULL,
+                    platform        TEXT NOT NULL,
+                    league_id       TEXT NOT NULL,
+                    season          INTEGER NOT NULL,
+                    scoring_period  INTEGER NOT NULL,
+                    window_start    TIMESTAMPTZ NOT NULL,
+                    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+                    UNIQUE (account_id, platform, league_id, season,
+                            scoring_period, window_start)
+                )
+                """
+            )
+            conn.execute(
+                """
                 CREATE TABLE IF NOT EXISTS autopilot_waiver_cascades (
                     id              SERIAL PRIMARY KEY,
                     account_id      INTEGER NOT NULL,
@@ -838,6 +854,58 @@ def claim_watchdog_notice(account_id, platform, league_id, season,
         ).fetchone()
         conn.commit()
     return row is not None
+
+
+def claim_window(account_id, platform, league_id, season,
+                 scoring_period, window_start) -> bool:
+    """Claim the right to SERVE a scheduled window for a league.
+
+    Same atomic append-only insert as claim_watchdog_notice: the
+    table's unique constraint means exactly one caller ever wins the
+    claim for a given (league, window), across every process and
+    container that fires the cron hook. The scheduler claims before
+    running a league pass (the plan-based served check alone races:
+    two concurrent passes both read "unserved" before either has a
+    plan to show for it, both execute, and both notify, which is how
+    identical Autopilot emails went out twice on 2026-12-27). Returns
+    True when this caller claimed the window and must run the pass,
+    False when another pass already claimed it."""
+    init_autopilot_tables()
+    with _conn() as conn:
+        row = conn.execute(
+            """INSERT INTO autopilot_window_claims
+                   (account_id, platform, league_id, season,
+                    scoring_period, window_start)
+               VALUES (%s, %s, %s, %s, %s, %s)
+               ON CONFLICT (account_id, platform, league_id, season,
+                            scoring_period, window_start)
+               DO NOTHING
+               RETURNING id""",
+            (int(account_id), str(platform), str(league_id), int(season),
+             int(scoring_period), window_start),
+        ).fetchone()
+        conn.commit()
+    return row is not None
+
+
+def release_window_claim(account_id, platform, league_id, season,
+                         scoring_period, window_start) -> None:
+    """Give a window claim back when the claiming pass did not serve
+    the window (it errored, or a gate refused it), so the next firing
+    in the same window can retry instead of the claim suppressing the
+    league until the window closes. A pass that ran (executed, queued
+    or no-moves) keeps its claim."""
+    init_autopilot_tables()
+    with _conn() as conn:
+        conn.execute(
+            """DELETE FROM autopilot_window_claims
+               WHERE account_id = %s AND platform = %s
+                 AND league_id = %s AND season = %s
+                 AND scoring_period = %s AND window_start = %s""",
+            (int(account_id), str(platform), str(league_id), int(season),
+             int(scoring_period), window_start),
+        )
+        conn.commit()
 
 
 # ---------------------------------------------------------------------------
