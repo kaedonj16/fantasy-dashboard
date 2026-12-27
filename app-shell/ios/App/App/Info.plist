@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  HAND-WRITTEN PLACEHOLDER - NOT a CLI-generated project file.
+
+  The Capacitor CLI could not be run in the scaffolding environment, so
+  `npx cap add ios` has not generated the real iOS project yet. When it is
+  run (see README.md), merge the CFBundleURLTypes entry below into the
+  generated ios/App/App/Info.plist instead of replacing the whole file.
+  No signing identity, team ID, or certificate belongs in this file.
+-->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDisplayName</key>
+	<string>BR Fantasy</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLName</key>
+			<string>com.brfantasy.app</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<!-- Custom URL scheme used for the native auth callback:
+				     brfantasy://auth/callback?code=<one-time code> -->
+				<string>brfantasy</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>

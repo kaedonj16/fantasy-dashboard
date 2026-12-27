@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  HAND-WRITTEN entitlements file for Universal Links.
+
+  The generated iOS project did not exist when this was scaffolded, so this
+  file is not yet wired into an Xcode project. After `npx cap add ios` is
+  run, add this file to the App target and set CODE_SIGN_ENTITLEMENTS to
+  App/App.entitlements (or merge its keys into the generated entitlements
+  file). No team ID or signing identity belongs in this file.
+
+  Server side (not in this repo folder): the site must serve
+  https://www.brfantasyfootball.com/.well-known/apple-app-site-association
+  listing this app for paths under /auth/native/ before Universal Links
+  will open the app.
+-->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>com.apple.developer.associated-domains</key>
+	<array>
+		<string>applinks:www.brfantasyfootball.com</string>
+	</array>
+</dict>
+</plist>
