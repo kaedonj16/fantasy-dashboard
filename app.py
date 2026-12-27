@@ -1498,6 +1498,21 @@ def _ensure_minified_css() -> str:
 
 
 _WEEK_RANGE_JS_V = _static_hash("week_range.js")
+# Native app shell bridge: loaded only for Capacitor-shell requests (the
+# shell appends a BRFantasyApp UA marker). It intercepts OAuth into the
+# system browser and renders the Sign in with Apple button; web browsers
+# never receive the tag. See static/native-bridge.js.
+_NATIVE_BRIDGE_JS_TAG = '<script src="/static/native-bridge.js?v=1" defer></script>'
+
+
+def _native_bridge_js_tag() -> str:
+    try:
+        ua = request.headers.get("User-Agent") or ""
+    except Exception:
+        return ""
+    return _NATIVE_BRIDGE_JS_TAG if "BRFantasyApp" in ua else ""
+
+
 _APP_JS_FILE = _ensure_minified_appjs()
 _APP_JS_V = _static_hash(_APP_JS_FILE)
 _PUBLIC_JS_FILE = _ensure_public_js()
@@ -3438,6 +3453,7 @@ BASE_HTML = """
          (often large) body HTML, instead of after footer. defer = parse-order,
          run after document parse, same as the old bottom-of-body tags. -->
     <script src="/static/week_range.js?v={week_range_v}"></script>
+    {native_bridge_js}
     <script src="/static/{app_js_file}?v={app_js_v}" defer></script>
     <script src="/static/{paywall_js_file}?v={paywall_js_v}" defer></script>
     <script>
@@ -9328,6 +9344,7 @@ def render_page(
         plotly_loader="" if _soft_nav else _PLOTLY_LOADER,
         app_js_v=_page_js_v,
         week_range_v=_WEEK_RANGE_JS_V,
+        native_bridge_js="" if _soft_nav else _native_bridge_js_tag(),
         paywall_js_file=_PAYWALL_JS_FILE,
         paywall_js_v=_PAYWALL_JS_V,
         paywall_css_file=_PAYWALL_CSS_FILE,

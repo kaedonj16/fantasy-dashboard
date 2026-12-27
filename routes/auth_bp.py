@@ -431,6 +431,48 @@ def _google_configured() -> bool:
     )
 
 
+def _is_native_shell_request() -> bool:
+    """True when the request comes from the Capacitor app shell's webview.
+
+    The shell appends ``BRFantasyApp/<version>`` to its User-Agent
+    (``appendUserAgent`` in app-shell/capacitor.config.ts). Web browsers
+    never carry the marker, so app-only affordances (Sign in with Apple,
+    native OAuth handoff) key off it without affecting the web experience.
+    """
+    return "BRFantasyApp" in (request.headers.get("User-Agent") or "")
+
+
+def _native_scheme_redirect(
+    *,
+    provider: str,
+    next_url: str = "/",
+    account_id=None,
+    email: str | None = None,
+    first_name: str | None = None,
+    session_extras: dict | None = None,
+):
+    """Mint a one-time code and bounce to the app shell's custom scheme.
+
+    Used at the end of an OAuth flow that ran in the system browser: the
+    session cookie set there is invisible to the app webview, so the sign-in
+    payload travels via ``dashboard_services.native_auth`` and the webview
+    replays it through ``/auth/native/exchange``.
+    """
+    from dashboard_services.native_auth import (
+        NATIVE_CALLBACK_SCHEME, issue_native_auth_code,
+    )
+
+    code = issue_native_auth_code(
+        provider=provider,
+        account_id=account_id,
+        email=email,
+        first_name=first_name,
+        next_url=next_url,
+        session_extras=session_extras,
+    )
+    return redirect(f"{NATIVE_CALLBACK_SCHEME}?code={code}")
+
+
 @auth_bp.route("/auth/google")
 def google_auth_start():
     """Begin Google OAuth; redirect to the consent page."""
@@ -462,6 +504,11 @@ def google_auth_start():
     session["google_oauth_nonce"] = nonce
     session["google_pkce_verifier"] = verifier
     session["google_auth_intent"] = "onboarding" if request.args.get("intent") == "onboarding" else "login"
+    # Native shell: this flow is running in the system browser (Google blocks
+    # OAuth in webviews), so the callback must hand the session back to the
+    # app webview via a one-time code instead of a plain redirect.
+    if request.args.get("native") == "1" or _is_native_shell_request():
+        session["native_auth_provider"] = "google"
     from utils.safe_url import safe_local_url
     session["google_oauth_next"] = safe_local_url(request.args.get("next"), "/")
     params = {
@@ -583,6 +630,20 @@ def google_auth_callback():
             )
         except Exception:
             logger.warning("[google_auth] signup welcome email failed", exc_info=True)
+
+    # Native shell handoff: the session above lives in the system browser's
+    # cookie jar, not the app webview's. Send a one-time code to the shell
+    # instead; the webview exchanges it for its own session. (The pending
+    # provider/league attach flows below are web-only in Phase 1; in-app
+    # users connect leagues after sign-in from inside the app.)
+    if session.pop("native_auth_provider", None) == "google":
+        return _native_scheme_redirect(
+            provider="google",
+            account_id=account_id,
+            email=email,
+            first_name=info.get("given_name") or "",
+            next_url=next_url,
+        )
 
     # Private provider onboarding is validated and encrypted before Google sign-in.
     # The browser session carries only an opaque one-time token; consume it now
@@ -853,6 +914,9 @@ def yahoo_auth_start():
         "league_id": league_id,
         "next":      next_url,
         "team_name": team_name,
+        # Native shell: flow ran in the system browser; the callback hands
+        # the Yahoo identity back to the app webview via a one-time code.
+        "native":    request.args.get("native") == "1" or _is_native_shell_request(),
     }
 
     auth_url = get_authorization_url(state=state, force_login=force_login)
@@ -888,6 +952,7 @@ def yahoo_auth_callback():
         return redirect("/?yahoo_error=state_mismatch")
 
     ctx_data  = session.pop("yahoo_oauth_ctx", {}) or {}
+    native_auth = bool(ctx_data.get("native"))
     league_id = ctx_data.get("league_id") or ""
     pending_link_league = session.pop("yahoo_link_league_id", None)
     from utils.safe_url import safe_local_url
@@ -997,14 +1062,27 @@ def yahoo_auth_callback():
             # account (the guid-based clear in save_tokens no-ops under a
             # synthetic ytok_ guid).
             _clear_yahoo_reconnect_state(session["account_id"])
+        dest = f"/yahoo/{season}/{league_id}/dashboard"
         try:
             from routes.billing_bp import pending_checkout_resume_path
             resume = pending_checkout_resume_path()
             if resume:
-                return redirect(resume)
+                dest = resume
         except Exception:
             logger.debug("[yahoo_auth] pending checkout check failed", exc_info=True)
-        return redirect(f"/yahoo/{season}/{league_id}/dashboard")
+        if native_auth:
+            return _native_scheme_redirect(
+                provider="yahoo",
+                account_id=session.get("account_id"),
+                next_url=dest,
+                session_extras={
+                    "yahoo_guid": guid,
+                    "viewer_username": team_name or guid,
+                    "yahoo_league_id": str(league_id),
+                    "yahoo_season": season,
+                },
+            )
+        return redirect(dest)
 
     # Link-modal resume when OAuth started without league_id in the URL.
     if pending_link_league and session.get("account_id"):
@@ -1034,18 +1112,42 @@ def yahoo_auth_callback():
         except Exception:
             logger.warning("[yahoo_auth] account league attach failed", exc_info=True)
         _clear_yahoo_reconnect_state(session["account_id"])
+        dest = f"/yahoo/{season}/{resume_id}/dashboard"
         try:
             from routes.billing_bp import pending_checkout_resume_path
             resume = pending_checkout_resume_path()
             if resume:
-                return redirect(resume)
+                dest = resume
         except Exception:
             logger.debug("[yahoo_auth] pending checkout check failed", exc_info=True)
-        return redirect(f"/yahoo/{season}/{resume_id}/dashboard")
+        if native_auth:
+            return _native_scheme_redirect(
+                provider="yahoo",
+                account_id=session.get("account_id"),
+                next_url=dest,
+                session_extras={
+                    "yahoo_guid": guid,
+                    "viewer_username": team_name or guid,
+                    "yahoo_league_id": str(resume_id),
+                    "yahoo_season": season,
+                },
+            )
+        return redirect(dest)
 
     if pending_link_league:
         from urllib.parse import quote
-        return redirect(f"/portfolio?link_yahoo={quote(str(pending_link_league))}")
+        dest = f"/portfolio?link_yahoo={quote(str(pending_link_league))}"
+        if native_auth:
+            return _native_scheme_redirect(
+                provider="yahoo",
+                account_id=session.get("account_id"),
+                next_url=dest,
+                session_extras={
+                    "yahoo_guid": guid,
+                    "viewer_username": team_name or guid,
+                },
+            )
+        return redirect(dest)
 
     # Reconnect started without a league context (e.g. from My Leagues):
     # tokens are saved, so a signed-in account's reauth flag and cached
@@ -1053,6 +1155,16 @@ def yahoo_auth_callback():
     if session.get("account_id"):
         _clear_yahoo_reconnect_state(session["account_id"])
 
+    if native_auth:
+        return _native_scheme_redirect(
+            provider="yahoo",
+            account_id=session.get("account_id"),
+            next_url=next_url,
+            session_extras={
+                "yahoo_guid": guid,
+                "viewer_username": team_name or guid,
+            },
+        )
     return redirect(next_url)
 
 
@@ -1187,3 +1299,188 @@ def api_yahoo_debug():
         (os.environ.get("YAHOO_API_DEBUG") or "").strip().lower() in ("1", "true", "yes", "on")
     )
     return jsonify(report)
+
+
+# ────────────────────────────────────────────────────────────────────────────
+# Native app shell (Capacitor) auth: one-time-code exchange, Sign in with
+# Apple, and the app-link association files. See
+# app-shell/AUTH_HANDOFF.md for the full flow.
+# ────────────────────────────────────────────────────────────────────────────
+
+#: Session keys the exchange endpoint may restore from a code's extras.
+#: Allowlisted so a code payload can never write arbitrary session state.
+_NATIVE_EXTRA_SESSION_KEYS = ("yahoo_guid", "viewer_username")
+
+
+@auth_bp.route("/auth/native/exchange")
+@limiter.limit("30 per minute")
+def native_auth_exchange():
+    """Replay a native handoff code into this (webview) session.
+
+    The shell loads this URL inside the webview after the system-browser
+    OAuth flow redirects to ``brfantasy://auth/callback?code=...``, so the
+    session cookie set by this response is the webview's own.
+    """
+    from dashboard_services.native_auth import consume_native_auth_code
+
+    payload = consume_native_auth_code(request.args.get("code") or "")
+    if not payload:
+        return redirect("/?native_error=invalid_or_expired_code")
+
+    if payload.get("account_id"):
+        session["account_id"] = payload["account_id"]
+        session["account_email"] = payload.get("email")
+        session["account_first_name"] = payload.get("first_name") or ""
+
+    extras = payload.get("session_extras") or {}
+    for key in _NATIVE_EXTRA_SESSION_KEYS:
+        if extras.get(key):
+            session[key] = extras[key]
+    session.permanent = True
+
+    # Yahoo handoff: if the webview session is signed in and the code carries
+    # a Yahoo league, attach it now (the system-browser session that ran the
+    # OAuth flow could not see the webview's account). Fail-soft: the Yahoo
+    # tokens and league-owner mapping were already saved by the callback.
+    if (
+        payload.get("provider") == "yahoo"
+        and session.get("account_id")
+        and extras.get("yahoo_guid")
+    ):
+        try:
+            from dashboard_services.accounts import add_user_league, link_platform_identity
+
+            link_platform_identity(
+                session["account_id"], "yahoo", str(extras["yahoo_guid"]),
+                extras.get("viewer_username"),
+            )
+            if extras.get("yahoo_league_id"):
+                add_user_league(
+                    session["account_id"], "yahoo", str(extras["yahoo_league_id"]),
+                    season=extras.get("yahoo_season"),
+                )
+        except Exception:
+            logger.warning("[native_auth] yahoo exchange attach failed", exc_info=True)
+
+    from utils.safe_url import safe_local_url
+    return redirect(safe_local_url(payload.get("next_url"), "/"))
+
+
+@auth_bp.route("/auth/apple/native", methods=["POST"])
+@limiter.limit("30 per minute")
+def apple_native_auth():
+    """Sign in with Apple: verify the plugin's identity token, start a session.
+
+    Called from the app webview by static/native-bridge.js after the native
+    plugin returns, so the session cookie set here lands in the webview
+    directly -- no one-time code needed for this flow.
+    """
+    from dashboard_services.apple_auth import (
+        AppleAuthError, apple_configured, verify_apple_identity_token,
+    )
+
+    if not apple_configured():
+        return jsonify({"ok": False, "error": "apple_not_configured"}), 503
+    body = request.get_json(silent=True) or {}
+    identity_token = str(body.get("identity_token") or "")
+    if not identity_token:
+        return jsonify({"ok": False, "error": "missing_token"}), 400
+    try:
+        claims = verify_apple_identity_token(identity_token)
+    except AppleAuthError:
+        logger.warning("[apple_auth] identity token verification failed")
+        return jsonify({"ok": False, "error": "invalid_token"}), 401
+
+    sub = claims.get("sub")
+    email = claims.get("email")
+    # Apple only returns the user's name to the native plugin, and only on
+    # the first authorization; the bridge forwards it when present.
+    first_name = str(body.get("first_name") or "").strip() or None
+
+    from dashboard_services.accounts import upsert_apple_account
+    account_id, account_created = upsert_apple_account(sub, email, first_name)
+    if not account_id:
+        return jsonify({"ok": False, "error": "account_error"}), 500
+
+    session["account_id"] = account_id
+    session["account_email"] = email
+    session["account_first_name"] = first_name or ""
+    session.permanent = True
+
+    try:
+        from dashboard_services import analytics as _analytics
+        _analytics.track_event(
+            _analytics.EVENT_SIGNUP if account_created else _analytics.EVENT_LOGIN,
+            account_id=int(account_id),
+            path="/auth/apple/native",
+        )
+    except Exception:
+        logger.debug("[apple_auth] analytics failed", exc_info=True)
+    if account_created and email:
+        try:
+            from utils.welcome_email import send_signup_welcome
+            send_signup_welcome(
+                int(account_id), email=email, first_name=first_name or "",
+            )
+        except Exception:
+            logger.warning("[apple_auth] signup welcome email failed", exc_info=True)
+
+    destination = None
+    try:
+        from dashboard_services.accounts import get_post_login_destination
+        destination = get_post_login_destination(account_id)
+    except Exception:
+        logger.warning("[apple_auth] saved league destination unavailable", exc_info=True)
+    return jsonify({"ok": True, "redirect": destination or "/"})
+
+
+@auth_bp.route("/.well-known/apple-app-site-association")
+def apple_app_site_association():
+    """Universal-links association file for the native shell.
+
+    ``APPLE_TEAM_ID`` and ``APPLE_BUNDLE_ID`` come from the Apple Developer
+    enrollment (Kaedon's step); until they are set the file serves explicit
+    placeholders so the route exists but matches no real app.
+    """
+    team_id = os.environ.get("APPLE_TEAM_ID") or "TEAMID_PLACEHOLDER"
+    bundle_id = os.environ.get("APPLE_BUNDLE_ID") or "com.brfantasy.app"
+    resp = make_response(jsonify({
+        "applinks": {
+            "apps": [],
+            "details": [
+                {
+                    "appID": f"{team_id}.{bundle_id}",
+                    "paths": ["/auth/native/*"],
+                }
+            ],
+        }
+    }))
+    resp.headers["Content-Type"] = "application/json"
+    return resp
+
+
+@auth_bp.route("/.well-known/assetlinks.json")
+def android_asset_links():
+    """Android App Links association file for the native shell.
+
+    ``ANDROID_CERT_SHA256`` is the Play/App-signing certificate fingerprint,
+    available only after Play Console setup; a placeholder is served until
+    then so the route exists but verifies no real app.
+    """
+    fingerprint = (
+        os.environ.get("ANDROID_CERT_SHA256")
+        or "REPLACE_WITH_PLAY_SIGNING_SHA256_FINGERPRINT"
+    )
+    package_name = os.environ.get("ANDROID_PACKAGE_NAME") or "com.brfantasy.app"
+    resp = make_response(jsonify([
+        {
+            "relation": ["delegate_permission/common.handle_all_urls"],
+            "target": {
+                "namespace": "android_app",
+                "package_name": package_name,
+                "sha256_cert_fingerprints": [fingerprint],
+            },
+        }
+    ]))
+    resp.headers["Content-Type"] = "application/json"
+    return resp

@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  HAND-WRITTEN PLACEHOLDER - NOT a CLI-generated project file.
+
+  The Capacitor CLI could not be run in the scaffolding environment, so
+  `npx cap add android` has not generated the real Android project yet.
+  When it is run (see README.md), merge the two intent-filters below into
+  the generated MainActivity entry in
+  android/app/src/main/AndroidManifest.xml instead of replacing the whole
+  file.
+
+  Server side (not in this repo folder): App Links verification requires
+  the site to serve https://www.brfantasyfootball.com/.well-known/assetlinks.json
+  with this app's package name and signing certificate fingerprint.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <activity android:name=".MainActivity" android:exported="true">
+
+            <!-- Custom URL scheme: brfantasy://auth/callback?code=<one-time code> -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="brfantasy" />
+            </intent-filter>
+
+            <!-- App Links (verified): https://www.brfantasyfootball.com/auth/native/... -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:host="www.brfantasyfootball.com" />
+                <data android:pathPrefix="/auth/native/" />
+            </intent-filter>
+
+        </activity>
+    </application>
+
+</manifest>

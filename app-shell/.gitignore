@@ -1,0 +1,36 @@
+# Dependencies
+node_modules/
+
+# iOS build artifacts (the generated ios/ source project itself stays committable)
+ios/App/Pods/
+ios/App/build/
+ios/App/output/
+ios/App/App/public/
+ios/App/App/capacitor.config.json
+ios/App/App/config.xml
+*.xcworkspace/xcuserdata/
+xcuserdata/
+
+# Android build artifacts (the generated android/ source project itself stays committable)
+android/build/
+android/app/build/
+android/.gradle/
+android/local.properties
+android/app/src/main/assets/public/
+android/app/src/main/assets/capacitor.config.json
+android/app/src/main/assets/capacitor.plugins.json
+android/capacitor-cordova-android-plugins/
+capacitor-cordova-android-plugins/
+capacitor-cordova-ios-plugins/
+
+# General build artifacts
+dist/
+build/
+*.apk
+*.aab
+*.ipa
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/

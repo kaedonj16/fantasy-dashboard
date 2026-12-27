@@ -838,6 +838,83 @@ def _upsert_google_account_once(
         return acct_id, created
 
 
+def upsert_apple_account(
+    apple_sub: str, email: Optional[str], first_name: Optional[str] = None,
+) -> tuple[Optional[int], bool]:
+    """Resolve an Apple subject to exactly one canonical application account.
+
+    Mirrors :func:`upsert_google_account` (including its single retry on a
+    transient DB failure): identity row first, then the legacy ``apple_sub``
+    column, then an email match only when that account has no Apple identity
+    yet -- so an Apple sign-in can never hijack a Google-only account by
+    email alone, and vice versa. Note Apple may supply a private-relay email
+    or no email at all on later sign-ins; ``sub`` is the durable key.
+
+    Returns ``(account_id, created)``.
+    """
+    if not apple_sub:
+        return None, False
+    last_err: Exception | None = None
+    for attempt in range(2):
+        try:
+            return _upsert_apple_account_once(apple_sub, email, first_name)
+        except OperationalError as e:
+            last_err = e
+            logger.warning(
+                "[accounts] upsert_apple_account OperationalError (attempt %d/2): %s",
+                attempt + 1, e,
+            )
+            time.sleep(1)
+    raise last_err  # type: ignore[misc]
+
+
+def _upsert_apple_account_once(
+    apple_sub: str, email: Optional[str], first_name: Optional[str] = None,
+) -> tuple[Optional[int], bool]:
+    apple_sub = str(apple_sub).strip()
+    email = (str(email).strip().lower() or None) if email else None
+    first_name = (str(first_name).strip() or None) if first_name else None
+    init_accounts_tables()
+    from dashboard_services.db import get_conn
+    with get_conn() as conn:
+        row = conn.execute(
+            """SELECT a.id FROM accounts a JOIN account_auth_identities i ON i.account_id=a.id
+               WHERE i.auth_provider='apple' AND i.auth_provider_subject=%s""",
+            (apple_sub,),
+        ).fetchone()
+        if not row:
+            row = conn.execute("SELECT id FROM accounts WHERE apple_sub=%s", (apple_sub,)).fetchone()
+        if not row and email:
+            row = conn.execute(
+                """SELECT a.id FROM accounts a WHERE a.email=%s AND NOT EXISTS (
+                   SELECT 1 FROM account_auth_identities i
+                   WHERE i.account_id=a.id AND i.auth_provider='apple')""",
+                (email,),
+            ).fetchone()
+        created = False
+        if row:
+            acct_id = row["id"]
+            conn.execute(
+                """UPDATE accounts SET last_login_at=now(), apple_sub=COALESCE(apple_sub,%s),
+                   email=COALESCE(email,%s), first_name=COALESCE(%s,first_name) WHERE id=%s""",
+                (apple_sub, email, first_name, acct_id),
+            )
+        else:
+            acct_id = conn.execute(
+                "INSERT INTO accounts (email,apple_sub,first_name) VALUES (%s,%s,%s) RETURNING id",
+                (email, apple_sub, first_name),
+            ).fetchone()["id"]
+            created = True
+        conn.execute(
+            """INSERT INTO account_auth_identities
+               (account_id,auth_provider,auth_provider_subject) VALUES (%s,'apple',%s)
+               ON CONFLICT (auth_provider,auth_provider_subject) DO NOTHING""",
+            (acct_id, apple_sub),
+        )
+        conn.commit()
+        return acct_id, created
+
+
 def link_platform_identity(
     account_id: int, platform: str, platform_user_id: str, handle: Optional[str] = None
 ) -> str:
