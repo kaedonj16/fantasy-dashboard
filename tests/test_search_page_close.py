@@ -39,16 +39,18 @@ def test_search_screen_closes_on_page_result_tap():
     )
 
 
-def test_more_sheet_closes_on_page_result_tap():
-    # Inline search inside the More sheet: a page result tap closes both the
-    # inline search and the sheet itself.
+def test_more_sheet_search_row_opens_the_full_screen_search():
+    # Unified search (Kaedon, 2026-12-27): there is no separate in-sheet
+    # search any more. The More sheet's Search row closes the sheet and
+    # opens the SAME full-screen search the top-bar button opens
+    # (window.brOpenSearch / openSearch), so a result tap is handled by
+    # the search-screen path above, never by a second sheet search.
+    assert "closeInlineSearch" not in APP_JS
+    assert "openInlineSearch" not in APP_JS
+    assert "brSheetSearchExpand" not in APP_JS
     assert (
-        "if (e.target.closest('.nav-search-result, .nav-search-cmd')) "
-        "{ closeInlineSearch(); setOpen(false); return; }" in APP_JS
-    )
-    assert (
-        "if (e.target.closest('.br-sheet-link, .nav-search-result, .nav-search-cmd')) "
-        "setOpen(false);" in APP_JS
+        "if (e.target.closest('#brSheetSearchRow')) "
+        "{ setOpen(false); openSearch(); return; }" in APP_JS
     )
 
 
