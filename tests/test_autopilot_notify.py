@@ -75,6 +75,13 @@ def sent(monkeypatch):
         lambda: list(captured["queue"]))
     monkeypatch.setattr(
         notify.store, "delete_queued_notifications", _delete_queued)
+    captured["cascades"] = []
+    monkeypatch.setattr(
+        notify.store, "list_cascades",
+        lambda *a, **kw: [
+            c for c in captured["cascades"]
+            if kw.get("scoring_period") is None
+            or c.get("scoring_period") == kw.get("scoring_period")])
     monkeypatch.setattr(notify, "_account_email", lambda account_id: "owner@example.com")
     monkeypatch.setattr(
         "utils.push_notifications._broadcast_account",
@@ -249,10 +256,171 @@ def test_coverage_gap_run_records_one_inbox_entry(sent):
     result = {"status": "executed", "groups": []}
     report = notify.notify_execution(
         ACCOUNT, "espn", LEAGUE, SEASON, result, plan)
-    assert report["sent"]
+    # The gap alarm is held for the pass-end re-check: nothing sends
+    # and no inbox entry lands until the flush resolves it.
+    assert report["held"] and not report["sent"]
+    assert sent["push"] == [] and sent["email"] == []
+    assert sent["inbox"] == []
+    assert len(sent["queue"]) == 1
+    assert sent["queue"][0]["kind"] == "gap_alarm"
+    # Still open at pass end (no filled cascade): the alarm
+    # dispatches at flush and records the one inbox entry.
+    notify.flush_queued_notifications()
     entry = _assert_one_inbox_entry(sent)
     assert "Coverage gap at WR: Player wr1 is on bye" in entry["body"]
     assert "Top pickup targets: Player fa1 (12.3)." in entry["body"]
+
+
+# ── Held gap alarms: filled mid-pass vs still open at pass end ─────
+
+GAP_PLAN_RB = {
+    "mode": "auto",
+    "scoring_period": 17,
+    "swaps": [],
+    "coverage_gaps": [{
+        "slot": "RB", "slot_id": 2, "reason": "empty",
+        "targets": [{"name": "Brian Robinson Jr.", "score": 11.4}],
+    }],
+}
+
+
+def test_gap_filled_during_pass_suppresses_alarm(sent):
+    # The Dec 26 incident: the execution reported an empty RB slot,
+    # then the same pass's cascade added the top target for it. The
+    # alarm must never send; the fill folds into the one digest.
+    report = notify.notify_execution(
+        ACCOUNT, "espn", LEAGUE, SEASON,
+        {"status": "no_moves", "groups": []}, GAP_PLAN_RB)
+    assert report["held"] and not report["sent"]
+    assert sent["push"] == [] and sent["email"] == []
+    notify.notify_cascade_event(
+        ACCOUNT, "espn", LEAGUE, SEASON, "added", week=17, slot="RB",
+        target_name="Brian Robinson Jr.", drop_name="Brian Thomas Jr.",
+        attempts=[], targets=[
+            {"player_id": 555, "name": "Brian Robinson Jr.",
+             "pos": "RB"}])
+    sent["cascades"].append({
+        "scoring_period": 17, "gap_slot": "RB", "gap_slot_id": 2,
+        "status": "filled"})
+    notify.flush_queued_notifications()
+    # One email, one push, one inbox entry: the digest only.
+    assert len(sent["email"]) == 1 and len(sent["push"]) == 1
+    assert len(sent["inbox"]) == 1
+    mail = sent["email"][0]
+    assert "needs your attention" not in mail["subject"]
+    assert mail["subject"] == "Autopilot update · Josh Allen's Twitter"
+    assert "Autopilot added Brian Robinson Jr." in mail["text"]
+    assert "Coverage gap at RB was filled during this pass." \
+        in mail["text"]
+    assert "the slot is empty" not in mail["text"]
+    assert "the slot is empty" not in sent["push"][0]["body"]
+    assert sent["queue"] == []
+
+
+def test_gap_still_open_at_pass_end_sends_the_alarm_unchanged(sent):
+    # A placed claim does not fill the slot: the cascade is still
+    # active at pass end, so the held alarm dispatches with its
+    # original needs-attention frame and content.
+    notify.notify_execution(
+        ACCOUNT, "espn", LEAGUE, SEASON,
+        {"status": "no_moves", "groups": []}, GAP_PLAN_RB)
+    sent["cascades"].append({
+        "scoring_period": 17, "gap_slot": "RB", "gap_slot_id": 2,
+        "status": "awaiting_processing"})
+    notify.flush_queued_notifications()
+    assert len(sent["email"]) == 1 and len(sent["push"]) == 1
+    assert len(sent["inbox"]) == 1
+    mail = sent["email"][0]
+    assert mail["subject"] == (
+        "Autopilot needs your attention · Josh Allen's Twitter")
+    assert "Coverage gap at RB: the slot is empty" in mail["text"]
+    assert "Top pickup targets: Brian Robinson Jr. (11.4)." \
+        in mail["text"]
+    push = sent["push"][0]
+    assert push["body"].splitlines()[0] == "A move needs your attention."
+    assert sent["queue"] == []
+
+
+def test_partially_filled_gaps_split_alarm_and_digest(sent):
+    plan = {
+        "mode": "auto",
+        "scoring_period": 17,
+        "swaps": [],
+        "coverage_gaps": [
+            {"slot": "RB", "slot_id": 2, "reason": "empty",
+             "targets": [{"name": "Brian Robinson Jr.", "score": 11.4}]},
+            {"slot": "TE", "slot_id": 6, "reason": "bye",
+             "starter_name": "Player te1",
+             "targets": [{"name": "Player fte2", "score": 9.1}]},
+        ],
+    }
+    notify.notify_execution(
+        ACCOUNT, "espn", LEAGUE, SEASON,
+        {"status": "no_moves", "groups": []}, plan)
+    sent["cascades"].append({
+        "scoring_period": 17, "gap_slot": "RB", "gap_slot_id": 2,
+        "status": "filled"})
+    notify.flush_queued_notifications()
+    # Two emails: the alarm (TE only) and the digest (RB resolved).
+    assert len(sent["email"]) == 2
+    alarm = next(m for m in sent["email"]
+                 if "needs your attention" in m["subject"])
+    assert "Coverage gap at TE: Player te1 is on bye" in alarm["text"]
+    assert "Coverage gap at RB" not in alarm["text"]
+    digest = next(m for m in sent["email"]
+                  if "needs your attention" not in m["subject"])
+    assert "Coverage gap at RB was filled during this pass." \
+        in digest["text"]
+    assert sent["queue"] == []
+
+
+def test_filled_gap_folds_into_multi_league_digest(sent):
+    # League one fills its gap mid-pass; league two has a clean
+    # execution. The account still gets exactly one digest email,
+    # the resolved gap rides inside it, and no alarm sends.
+    notify.notify_execution(
+        ACCOUNT, "espn", LEAGUE, SEASON,
+        {"status": "no_moves", "groups": []}, GAP_PLAN_RB)
+    notify.notify_cascade_event(
+        ACCOUNT, "espn", LEAGUE, SEASON, "added", week=17, slot="RB",
+        target_name="Brian Robinson Jr.", attempts=[], targets=[
+            {"player_id": 555, "name": "Brian Robinson Jr.",
+             "pos": "RB"}])
+    sent["cascades"].append({
+        "scoring_period": 17, "gap_slot": "RB", "gap_slot_id": 2,
+        "status": "filled"})
+    notify.notify_execution(
+        ACCOUNT, "espn", OTHER_LEAGUE, SEASON, EXECUTED, PLAN)
+    notify.flush_queued_notifications()
+    assert len(sent["email"]) == 1 and len(sent["push"]) == 1
+    mail = sent["email"][0]
+    assert mail["subject"] == "Autopilot update · 2 leagues"
+    assert "needs your attention" not in mail["subject"]
+    assert "Coverage gap at RB was filled during this pass." \
+        in mail["text"]
+    # The bell still records one entry per league.
+    assert len(sent["inbox"]) == 2
+    assert sent["queue"] == []
+
+
+def test_open_gap_alarm_stays_out_of_multi_league_digest(sent):
+    # League one's gap is still open at pass end: its alarm sends on
+    # its own, and the digest covers only the other league.
+    notify.notify_execution(
+        ACCOUNT, "espn", LEAGUE, SEASON,
+        {"status": "no_moves", "groups": []}, GAP_PLAN_RB)
+    notify.notify_execution(
+        ACCOUNT, "espn", OTHER_LEAGUE, SEASON, EXECUTED, PLAN)
+    notify.flush_queued_notifications()
+    subjects = [m["subject"] for m in sent["email"]]
+    assert len(sent["email"]) == 2
+    assert (
+        "Autopilot needs your attention · Josh Allen's Twitter"
+        in subjects)
+    digest = next(m for m in sent["email"]
+                  if "needs your attention" not in m["subject"])
+    assert "Coverage gap at RB" not in digest["text"]
+    assert sent["queue"] == []
 
 
 def test_no_inbox_entry_when_both_channels_off(sent, monkeypatch):

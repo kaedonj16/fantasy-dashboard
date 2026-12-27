@@ -72,6 +72,21 @@ intermediate steps never notify at all: a placed claim and a missed
 claim send nothing, and the one summary at resolution compiles every
 target tried and the one that landed.
 
+Coverage-gap alarms are the one action-needed frame that does NOT
+dispatch the moment it is raised (Kaedon, 2026-12-26): an execution
+reports its gaps before the same pass's cascade step has had its
+chance to fill them, so an instant alarm can announce an empty slot
+that the pass itself fills seconds later. A gap alarm instead waits
+in the notify queue as a held "gap_alarm" item carrying its full
+needs-attention frame. At flush time (the end of the pass) each held
+gap is re-checked against the league's cascade rows: a gap the pass
+filled is suppressed as an alarm and folds into the digest as a
+resolved note beside the fill's own board row, and only a gap still
+open at pass end dispatches, with its original frame unchanged.
+Other action-needed content on the same run (failures, the
+executor's needs-attention flag, rejections) still dispatches
+immediately, with the gap lines held out of it.
+
 Nothing in here may fail an execution: every send is wrapped, failures
 are logged, and the functions return a small report instead of raising.
 """
@@ -733,14 +748,17 @@ def _send(account_id, platform, league_id, season, settings,
 
 def _queue(account_id, platform, league_id, season, settings, kind,
            push_title, push_lines, email_subject, email_opener,
-           email_lines, league_name="", board_items=None) -> Dict[str, Any]:
+           email_lines, league_name="", board_items=None,
+           payload_extra=None) -> Dict[str, Any]:
     """Queue one routine report for the compiled summary. Never raises.
 
     The stored payload is exactly the frame an immediate send would
     have used, so a lone queued item flushes with its original copy;
     several items compile into the account's summary at flush time
     (per league when the account queued one league, as one digest
-    across leagues when it queued several).
+    across leagues when it queued several). ``payload_extra`` merges
+    caller metadata into the stored payload (the held gap alarm's
+    per-gap re-check entries ride there).
     When both channels are off in settings nothing is queued (and, as
     with _send, no inbox entry is recorded either).
     """
@@ -751,17 +769,20 @@ def _queue(account_id, platform, league_id, season, settings, kind,
             or settings.get("notify_email", True)):
         return report
     try:
+        payload = {
+            "push_title": push_title,
+            "push_lines": list(push_lines),
+            "email_subject": email_subject,
+            "email_opener": email_opener,
+            "email_lines": list(email_lines),
+            "league_name": league_name,
+            "board_items": list(board_items)
+            if board_items is not None else None,
+        }
+        if payload_extra:
+            payload.update(payload_extra)
         store.queue_notification(
-            account_id, platform, league_id, season, kind, {
-                "push_title": push_title,
-                "push_lines": list(push_lines),
-                "email_subject": email_subject,
-                "email_opener": email_opener,
-                "email_lines": list(email_lines),
-                "league_name": league_name,
-                "board_items": list(board_items)
-                if board_items is not None else None,
-            })
+            account_id, platform, league_id, season, kind, payload)
         report["queued"] = True
     except Exception:
         logger.warning("autopilot notify queue failed", exc_info=True)
@@ -936,6 +957,127 @@ def _flush_account_digest(account_id, league_groups) -> None:
                 if sections else ""))
 
 
+def _gap_filled(account_id, platform, league_id, season,
+                gap: Dict[str, Any]) -> bool:
+    """Pass-end re-check for one held coverage gap: did the pass fill it?
+
+    The pass's own fill mechanism is the waiver cascade, so the
+    cascade rows for the gap's week are the record: a row in "filled"
+    status for the same slot (slot id when both sides carry one, else
+    the slot name) means the slot is no longer empty. Any read
+    failure answers False: dispatching an alarm that turns out
+    unnecessary is the pre-hold behavior, while silently swallowing
+    a real alarm is worse. Never raises.
+    """
+    try:
+        week = gap.get("week")
+        if week is None:
+            return False
+        cascades = store.list_cascades(
+            account_id, platform, league_id, season,
+            scoring_period=int(week))
+        slot_id = gap.get("slot_id")
+        slot = str(gap.get("slot") or "")
+        for cascade in cascades or []:
+            if cascade.get("status") != "filled":
+                continue
+            cascade_slot_id = cascade.get("gap_slot_id")
+            if slot_id is not None and cascade_slot_id is not None:
+                try:
+                    if int(cascade_slot_id) == int(slot_id):
+                        return True
+                    continue
+                except (TypeError, ValueError):
+                    pass
+            if slot and str(cascade.get("gap_slot") or "") == slot:
+                return True
+        return False
+    except Exception:
+        logger.warning("autopilot notify: gap re-check failed",
+                       exc_info=True)
+        return False
+
+
+def _resolve_held_gap_alarm(account_id, platform, league_id, season,
+                            settings, payload) -> List[Dict[str, Any]]:
+    """Resolve one held gap alarm at flush time. Never raises.
+
+    Each gap on the held item is re-checked (see _gap_filled). A gap
+    still open dispatches the alarm: the stored frame verbatim when
+    every gap is open, or the same frame carrying only the open
+    gaps' lines when the pass filled some of them. Filled gaps come
+    back as one resolved payload for the league's digest, one note
+    line per filled gap, so the digest shows the gap as resolved
+    beside the fill's own board row. A held item with no re-check
+    entries (queued before they existed) can be neither confirmed
+    nor cleared, so it dispatches as stored.
+    """
+    league_name = (payload or {}).get("league_name") or ""
+    gaps = (payload or {}).get("gaps") or []
+    if not gaps:
+        _send(
+            account_id, platform, league_id, season, settings,
+            (payload or {}).get("push_title")
+            or _push_title(league_name),
+            (payload or {}).get("push_lines") or [],
+            (payload or {}).get("email_subject")
+            or "Autopilot needs your attention",
+            (payload or {}).get("email_opener") or "",
+            (payload or {}).get("email_lines") or [],
+            league_name=league_name,
+        )
+        return []
+    filled: List[Dict[str, Any]] = []
+    open_gaps: List[Dict[str, Any]] = []
+    for gap in gaps:
+        if _gap_filled(account_id, platform, league_id, season, gap):
+            filled.append(gap)
+        else:
+            open_gaps.append(gap)
+    if open_gaps:
+        if len(open_gaps) == len(gaps):
+            push_lines = (payload or {}).get("push_lines") or []
+            email_lines = (payload or {}).get("email_lines") or []
+        else:
+            stored_push = (payload or {}).get("push_lines") or []
+            open_lines = [g.get("line") or "" for g in open_gaps]
+            push_lines = stored_push[:1] + open_lines
+            email_lines = open_lines
+        _send(
+            account_id, platform, league_id, season, settings,
+            (payload or {}).get("push_title")
+            or _push_title(league_name),
+            push_lines,
+            (payload or {}).get("email_subject")
+            or "Autopilot needs your attention",
+            (payload or {}).get("email_opener") or "",
+            email_lines,
+            league_name=league_name,
+        )
+    if not filled:
+        return []
+    resolved_lines = [
+        f"Coverage gap at {g.get('slot') or 'a slot'} was filled "
+        "during this pass."
+        for g in filled
+    ]
+    subject = (
+        f"Autopilot update · {league_name}"
+        if league_name else "Autopilot update")
+    return [{
+        "push_title": (payload or {}).get("push_title")
+        or _push_title(league_name),
+        "push_lines": resolved_lines,
+        "email_subject": subject,
+        "email_opener": resolved_lines[0],
+        "email_lines": resolved_lines[1:],
+        "league_name": league_name,
+        "board_items": [
+            {"kind": "note", "note": line} for line in resolved_lines
+        ],
+    }]
+
+
 def flush_queued_notifications() -> Dict[str, Any]:
     """Deliver every queued routine report, compiled per account.
 
@@ -945,8 +1087,13 @@ def flush_queued_notifications() -> Dict[str, Any]:
     Accounts with several queued leagues get the account digest (see
     _flush_account_digest): one email and one push across all their
     leagues, with the bell inbox still recording one entry per
-    league. Queue rows are deleted once their account group has been
-    dispatched. Never raises.
+    league. Held gap alarms resolve first, league by league (see
+    _resolve_held_gap_alarm): a filled gap folds into the league's
+    digest payloads as a resolved note, a still-open gap dispatches
+    its alarm outside the digest, and a league left with no routine
+    payloads takes no part in the digest at all. Queue rows are
+    deleted once their account group has been dispatched. Never
+    raises.
     """
     summary = {"groups": 0, "items": 0}
     try:
@@ -965,12 +1112,30 @@ def flush_queued_notifications() -> Dict[str, Any]:
                 key = (row.get("platform"), row.get("league_id"),
                        row.get("season"))
                 league_groups.setdefault(key, []).append(row)
-            if len(league_groups) == 1:
-                (platform, league_id, season), items = next(
-                    iter(league_groups.items()))
+            # Resolve held gap alarms before compiling: filled gaps
+            # become resolved digest payloads, still-open gaps
+            # dispatch their alarm here and contribute nothing.
+            resolved: Dict[Any, List[Dict[str, Any]]] = {}
+            for (platform, league_id, season), items in \
+                    league_groups.items():
                 settings = store.get_settings(
                     account_id, platform, league_id, season)
-                payloads = [it.get("payload") or {} for it in items]
+                payloads: List[Dict[str, Any]] = []
+                for it in items:
+                    payload = it.get("payload") or {}
+                    if it.get("kind") == "gap_alarm":
+                        payloads.extend(_resolve_held_gap_alarm(
+                            account_id, platform, league_id, season,
+                            settings, payload))
+                    else:
+                        payloads.append(payload)
+                if payloads:
+                    resolved[(platform, league_id, season)] = payloads
+            if len(resolved) == 1:
+                (platform, league_id, season), payloads = next(
+                    iter(resolved.items()))
+                settings = store.get_settings(
+                    account_id, platform, league_id, season)
                 league_name = payloads[0].get("league_name") or ""
                 frames = _compile_league_frames(payloads, league_name)
                 sections = [{
@@ -988,8 +1153,12 @@ def flush_queued_notifications() -> Dict[str, Any]:
                     verified_line=(
                         _verified_line(sections, 1) if has_board else ""),
                 )
-            else:
-                _flush_account_digest(account_id, league_groups)
+            elif resolved:
+                _flush_account_digest(
+                    account_id,
+                    {key: [{"payload": payload}
+                            for payload in payloads]
+                     for key, payloads in resolved.items()})
             store.delete_queued_notifications(
                 [it.get("id") for it in account_rows])
             summary["groups"] += 1
@@ -1001,6 +1170,52 @@ def flush_queued_notifications() -> Dict[str, Any]:
 
 
 
+def _hold_gap_alarm(account_id, platform, league_id, season, settings,
+                    league_name, gap_entries) -> Dict[str, Any]:
+    """Hold a run's coverage-gap alarm in the notify queue. Never raises.
+
+    The alarm frame is exactly the needs-attention frame an
+    unfilled-gap send has always used; it is stored whole so the
+    flush can dispatch it unchanged if the gap is still open at pass
+    end, and the per-gap re-check entries ride in the payload (see
+    _resolve_held_gap_alarm). When the queue refuses the hold for a
+    reason other than the channel gates (which _send re-checks
+    itself), the alarm falls back to the immediate send rather than
+    being lost. Returns a report fragment for notify_execution.
+    """
+    gap_lines = [entry["line"] for entry in gap_entries]
+    subject = (
+        f"Autopilot needs your attention · {league_name}"
+        if league_name else "Autopilot needs your attention"
+    )
+    opener = (
+        f"Autopilot hit a problem in {league_name}."
+        if league_name
+        else "Autopilot hit a problem during a lineup run."
+    )
+    push_lines = ["A move needs your attention."] + gap_lines
+    held = _queue(
+        account_id, platform, league_id, season, settings, "gap_alarm",
+        _push_title(league_name), push_lines, subject, opener, gap_lines,
+        league_name=league_name, payload_extra={"gaps": gap_entries},
+    )
+    if held.get("queued"):
+        return {"queued": True, "held": True}
+    if not _autopilot_alerts_enabled(account_id) or not (
+            settings.get("notify_push", True)
+            or settings.get("notify_email", True)):
+        # Refused by the gates: an immediate send would no-op too.
+        return {"held": False}
+    sent_now = _send(
+        account_id, platform, league_id, season, settings,
+        _push_title(league_name), push_lines, subject, opener, gap_lines,
+        league_name=league_name,
+    )
+    return {"push": bool(sent_now.get("push")),
+            "email": bool(sent_now.get("email")),
+            "sent": True, "held": False}
+
+
 def notify_execution(account_id, platform, league_id, season,
                      result: Dict[str, Any], plan: Optional[Dict[str, Any]] = None
                      ) -> Dict[str, Any]:
@@ -1009,7 +1224,9 @@ def notify_execution(account_id, platform, league_id, season,
     Silent when nothing executed, nothing failed, and nothing needs
     attention. Coverage gaps on an Auto-mode plan (a starting slot no
     rostered player can fill) always report too, with their ranked
-    pickup targets, even when the run had no moves at all. Informational skips (a move overtaken by a kickoff or a
+    pickup targets, even when the run had no moves at all: the gap
+    alarm is held for the pass-end re-check (see _hold_gap_alarm), so
+    a gap the same pass's cascade fills never alarms. Informational skips (a move overtaken by a kickoff or a
     status change: outcomes "skipped_locked" / "skipped_status") are
     never failures: on their own they send nothing at all, and when a
     run also executed moves they appear as plain "Not applied" lines
@@ -1033,11 +1250,20 @@ def notify_execution(account_id, platform, league_id, season,
         # player can fill is reported with its ranked pickup targets
         # instead of the run silently starting a zero. Approve-mode
         # plans carry the same gaps, but there they render in the
-        # page queue and never force a notification.
-        gap_lines: List[str] = []
+        # page queue and never force a notification. The gap alarm
+        # does not dispatch from here: it is held for the pass-end
+        # re-check (see _hold_gap_alarm), so each entry keeps the
+        # slot identity the flush re-checks alongside its line.
+        gap_entries: List[Dict[str, Any]] = []
         if (plan or {}).get("mode") == "auto":
             for gap in (plan or {}).get("coverage_gaps") or []:
-                gap_lines.append(_gap_line(gap))
+                gap_entries.append({
+                    "slot": str(gap.get("slot") or ""),
+                    "slot_id": gap.get("slot_id"),
+                    "week": _week(plan),
+                    "line": _gap_line(gap),
+                })
+        gap_lines = [entry["line"] for entry in gap_entries]
         if not executed and not failed and not needs_attention \
                 and not gap_lines and status not in (
                     "rejected", "verification_failed",
@@ -1048,7 +1274,7 @@ def notify_execution(account_id, platform, league_id, season,
         lines: List[str] = []
         # Board items mirror the lines for the queued digest email:
         # swap groups become board rows, everything else (IR moves,
-        # skips, failures, gaps) keeps its exact line as a note.
+        # skips, failures) keeps its exact line as a note.
         board_items: List[Dict[str, Any]] = []
 
         def _board_for(g, line):
@@ -1086,9 +1312,10 @@ def notify_execution(account_id, platform, league_id, season,
             line = f"{_group_label(plan, g.get('index'))}. Failed: {detail}"
             lines.append(line)
             board_items.append({"kind": "note", "note": line})
-        lines.extend(gap_lines)
-        for line in gap_lines:
-            board_items.append({"kind": "note", "note": line})
+        # Gap lines deliberately stay out of `lines` and the board:
+        # they ride the held gap alarm instead (see _hold_gap_alarm),
+        # so an immediate send on this run never announces a slot
+        # the same pass may still fill.
         if status == "rejected" and not failed and result.get("detail"):
             lines.append(f"ESPN rejected the lineup write: {result['detail']}")
         if status == "verification_failed":
@@ -1146,28 +1373,50 @@ def notify_execution(account_id, platform, league_id, season,
                 if league_name
                 else "Autopilot hit a problem during a lineup run."
             )
-        if status == "executed" and made and not failed \
-                and not needs_attention and not gap_lines:
-            # Routine report: a fully clean lineup set is not worth
-            # an instant email per run (Kaedon, 2026-12-04). Queue it
-            # for the compiled account summary at the next cron
-            # flush. Anything partial (even an informational lock
-            # skip) still sends immediately, like every other
-            # action-needed frame.
-            report = _queue(
+        report: Dict[str, Any] = {
+            "push": False, "email": False, "sent": False}
+        # Everything except the gaps dispatches exactly as it always
+        # has; the gaps ride the held alarm below instead.
+        base_trigger = bool(
+            executed or applied or failed or needs_attention
+        ) or status in ("rejected", "verification_failed")
+        if base_trigger:
+            if status == "executed" and made and not failed \
+                    and not needs_attention:
+                # Routine report: a fully clean lineup set is not
+                # worth an instant email per run (Kaedon, 2026-12-04).
+                # Queue it for the compiled account summary at the
+                # next cron flush. Anything partial (even an
+                # informational lock skip) still sends immediately,
+                # like every other action-needed frame.
+                queued = _queue(
+                    account_id, platform, league_id, season, settings,
+                    "execution", _push_title(league_name), push_lines,
+                    subject, opener, lines, league_name=league_name,
+                    board_items=board_items,
+                )
+                report["queued"] = bool(queued.get("queued"))
+            else:
+                sent_now = _send(
+                    account_id, platform, league_id, season, settings,
+                    _push_title(league_name), push_lines, subject,
+                    opener, lines, league_name=league_name,
+                )
+                report["push"] = bool(sent_now.get("push"))
+                report["email"] = bool(sent_now.get("email"))
+                report["sent"] = True
+        if gap_entries:
+            held = _hold_gap_alarm(
                 account_id, platform, league_id, season, settings,
-                "execution", _push_title(league_name), push_lines,
-                subject, opener, lines, league_name=league_name,
-                board_items=board_items,
-            )
-            report["sent"] = bool(report.get("queued"))
-            return report
-        report = _send(
-            account_id, platform, league_id, season, settings,
-            _push_title(league_name), push_lines, subject, opener, lines,
-            league_name=league_name,
-        )
-        report["sent"] = True
+                league_name, gap_entries)
+            if held.get("queued"):
+                report["queued"] = True
+            if held.get("sent"):
+                report["push"] = report["push"] or bool(held.get("push"))
+                report["email"] = (
+                    report["email"] or bool(held.get("email")))
+                report["sent"] = True
+            report["held"] = bool(held.get("held"))
         return report
     except Exception:
         logger.warning("autopilot notify_execution failed", exc_info=True)

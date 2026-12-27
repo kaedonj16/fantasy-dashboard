@@ -629,10 +629,41 @@ class _EmailResult:
 
 @pytest.fixture
 def sent(monkeypatch):
-    captured = {"push": [], "email": []}
+    captured = {"push": [], "email": [], "queue": [], "cascades": []}
+
+    def _queue_notification(account_id, platform, league_id, season,
+                            kind, payload):
+        row = {
+            "id": len(captured["queue"]) + 1,
+            "account_id": account_id, "platform": platform,
+            "league_id": league_id, "season": season, "kind": kind,
+            "payload": payload,
+        }
+        captured["queue"].append(row)
+        return row["id"]
+
+    def _delete_queued(ids):
+        ids = set(ids or [])
+        captured["queue"][:] = [
+            r for r in captured["queue"] if r["id"] not in ids]
+        return len(ids)
+
     monkeypatch.setattr(
         notify_mod.store, "get_settings",
         lambda *a: {"notify_push": True, "notify_email": True})
+    monkeypatch.setattr(
+        notify_mod.store, "queue_notification", _queue_notification)
+    monkeypatch.setattr(
+        notify_mod.store, "list_queued_notifications",
+        lambda: list(captured["queue"]))
+    monkeypatch.setattr(
+        notify_mod.store, "delete_queued_notifications", _delete_queued)
+    monkeypatch.setattr(
+        notify_mod.store, "list_cascades",
+        lambda *a, **kw: [
+            c for c in captured["cascades"]
+            if kw.get("scoring_period") is None
+            or c.get("scoring_period") == kw.get("scoring_period")])
     monkeypatch.setattr(
         notify_mod, "_account_email", lambda account_id: "owner@example.com")
     monkeypatch.setattr(
@@ -650,13 +681,21 @@ def sent(monkeypatch):
     return captured
 
 
-def test_auto_gap_notified_even_with_no_moves(sent):
+def test_auto_gap_alarm_held_until_pass_end(sent):
     plan = {"mode": "auto", "scoring_period": 13, "swaps": [],
             "coverage_gaps": [GAP]}
     report = notify_mod.notify_execution(
         ACCOUNT, "espn", LEAGUE, SEASON,
         {"status": "no_moves", "groups": []}, plan)
-    assert report["sent"]
+    # Held, not sent: the same pass's cascade step may still fill
+    # the gap, so the alarm waits for the pass-end re-check.
+    assert report["held"] and not report["sent"]
+    assert sent["push"] == [] and sent["email"] == []
+    assert len(sent["queue"]) == 1
+    assert sent["queue"][0]["kind"] == "gap_alarm"
+    # Still open at pass end: the flush dispatches the alarm with
+    # its original frame and content.
+    notify_mod.flush_queued_notifications()
     push = sent["push"][0]
     assert push["title"] == "Autopilot · Josh Allen's Twitter"
     assert "Coverage gap at TE: Player te1 is on bye" in push["body"]
@@ -687,10 +726,15 @@ def test_auto_gap_rides_alongside_an_executed_move(sent):
               "groups": [{"index": 0, "outcome": "executed"}]}
     report = notify_mod.notify_execution(
         ACCOUNT, "espn", LEAGUE, SEASON, result, plan)
-    assert report["sent"]
-    body = sent["push"][0]["body"]
-    assert "Lineup set for Week 13" in body
-    assert "Coverage gap at TE" in body
+    # Nothing sends on the spot: the clean execution queues as a
+    # routine report and the gap alarm is held beside it.
+    assert not report["sent"] and report["held"]
+    assert sent["push"] == [] and sent["email"] == []
+    assert len(sent["queue"]) == 2
+    notify_mod.flush_queued_notifications()
+    bodies = [p["body"] for p in sent["push"]]
+    assert any("Lineup set for Week 13" in b for b in bodies)
+    assert any("Coverage gap at TE" in b for b in bodies)
 
 
 def test_ir_group_label_in_plan_waiting(sent):
