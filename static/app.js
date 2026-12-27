@@ -1838,12 +1838,9 @@ window.brHaptic = function (pattern) {
     var changelog   = document.getElementById('changelogDropdown');
     remember(search); remember(settings); remember(changelog);
     if (mq.matches) {
-      var sheetMount = document.getElementById('brSheetSearchMount');
-      var expand = document.getElementById('brSheetSearchExpand');
-      if (search && expand && !expand.hidden && sheetMount) {
-        // Inline search is expanded: the widget stays in the sheet.
-        if (search.parentNode !== sheetMount) sheetMount.appendChild(search);
-      } else if (search && searchMount && search.parentNode !== searchMount) searchMount.appendChild(search);
+      // One search only: the widget always lives in the full-screen search
+      // mount, whether it was opened from the top bar or the More sheet.
+      if (search && searchMount && search.parentNode !== searchMount) searchMount.appendChild(search);
       if (settings && acctMount && settings.parentNode !== acctMount) acctMount.appendChild(settings);
       if (changelog && topNav && changelog.parentNode !== topNav) topNav.appendChild(changelog);
     } else {
@@ -1962,43 +1959,11 @@ window.brHaptic = function (pattern) {
       setTimeout(function () { if (popup.parentNode) popup.remove(); }, 400);
     });
   }
-  // Inline player search: the Search row expands the real nav-search widget
-  // in place inside the Find group instead of opening the full-screen search.
-  function inlineSearchOpen() {
-    var ex = document.getElementById('brSheetSearchExpand');
-    return !!(ex && !ex.hidden);
-  }
-  function openInlineSearch() {
-    var ex = document.getElementById('brSheetSearchExpand');
-    var mount = document.getElementById('brSheetSearchMount');
-    if (!ex || !mount) return;
-    if (typeof ensureFeatures === 'function') ensureFeatures();
-    var search = document.getElementById('navSearchWrapper');
-    if (search && search.parentNode !== mount) mount.appendChild(search);
-    ex.hidden = false;
-    ex.classList.remove('expanding');
-    void ex.offsetWidth;
-    ex.classList.add('expanding');
-    setTimeout(function () { var i = document.getElementById('navPlayerSearch'); if (i) i.focus(); }, 300);
-  }
-  function closeInlineSearch() {
-    var ex = document.getElementById('brSheetSearchExpand');
-    if (!ex || ex.hidden) return;
-    ex.hidden = true;
-    ex.classList.remove('expanding');
-    var i = document.getElementById('navPlayerSearch'); if (i) i.blur();
-    // Park the widget back in the full-screen mount; relocate() re-homes it
-    // on the next setup pass if the inline search reopens first.
-    var search = document.getElementById('navSearchWrapper');
-    var screenMount = document.getElementById('brSearchMount');
-    if (search && screenMount && search.parentNode !== screenMount) screenMount.appendChild(search);
-  }
   function setOpen(o) {
     var sheet = document.getElementById('brMoreSheet');
     var scrim = document.getElementById('brSheetScrim');
     var tab   = document.getElementById('brMoreTab');
     if (!sheet) return;
-    if (!o) closeInlineSearch();
     sheet.classList.toggle('open', o);
     if (scrim) scrim.classList.toggle('open', o);
     sheet.setAttribute('aria-hidden', o ? 'false' : 'true');
@@ -2019,7 +1984,6 @@ window.brHaptic = function (pattern) {
   // before opening -- open sheet z-index beats --z-modal and would cover them.
   window.brCloseMoreSheet = function () { setOpen(false); };
   function openSearch() {
-    closeInlineSearch();
     var ss = document.getElementById('brSearchScreen'); if (!ss) return;
     // On lite pages the nav-search wiring (initNavSearch) lives in the lazy
     // feature bundle -- pull it in so typing actually returns results.
@@ -2094,9 +2058,6 @@ window.brHaptic = function (pattern) {
     if (searchScreen) searchScreen.addEventListener('click', function (e) {
       if (e.target.closest('.nav-search-result, .nav-search-cmd')) closeSearch();
     });
-    var inlineCancel = document.getElementById('brSheetSearchCancel');
-    if (inlineCancel) inlineCancel.addEventListener('click', closeInlineSearch);
-
     sheet.addEventListener('click', function (e) {
       var category = e.target.closest('[data-br-sheet-target]');
       if (category) { showSheetPanel(category.dataset.brSheetTarget, false, category); return; }
@@ -2106,9 +2067,7 @@ window.brHaptic = function (pattern) {
         setAcctOpen(!(t && t.getAttribute('aria-expanded') === 'true'));
         return;
       }
-      if (e.target.closest('#brSheetSearchRow')) { openInlineSearch(); return; }
-      if (e.target.closest('#brSheetSearchCancel')) { closeInlineSearch(); return; }
-      if (e.target.closest('.nav-search-result, .nav-search-cmd')) { closeInlineSearch(); setOpen(false); return; }
+      if (e.target.closest('#brSheetSearchRow')) { setOpen(false); openSearch(); return; }
       var action = e.target.closest('[data-br-action]');
       if (action) {
         // The changelog's document-level outside-click handler sees this same
@@ -2131,7 +2090,7 @@ window.brHaptic = function (pattern) {
         }
         return;
       }
-      if (e.target.closest('.br-sheet-link, .nav-search-result, .nav-search-cmd')) setOpen(false);
+      if (e.target.closest('.br-sheet-link')) setOpen(false);
     });
 
     // Swipe down to dismiss.
@@ -2186,7 +2145,6 @@ window.brHaptic = function (pattern) {
         var ss = document.getElementById('brSearchScreen');
         if (e.key === 'Escape') {
           if (ss && ss.classList.contains('open')) { closeSearch(); return; }
-          if (sheetOpen() && inlineSearchOpen()) { closeInlineSearch(); return; }
           if (sheetOpen()) {
             var openSheet = document.getElementById('brMoreSheet');
             if (openSheet && openSheet.dataset.brSheetLevel && openSheet.dataset.brSheetLevel !== 'root') showSheetPanel('root', true);

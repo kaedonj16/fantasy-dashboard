@@ -201,7 +201,7 @@ def test_more_information_architecture_and_shared_utilities(offline_client):
 def test_more_sheet_aplus_structure_and_motion(offline_client):
     """A+ Full More sheet: locked height, two-line categories with the
     current page leading the sublabel, a Quick group, a pinned Account
-    footer, in-place search, and the solid morphing More icon."""
+    footer, unified search, and the solid morphing More icon."""
     html = _html(offline_client, GRAPHS)
     root = html.split("data-br-sheet-panel='root'", 1)[1].split("</section>", 1)[0]
     # Quick group sits between Find and Navigate with direct page rows.
@@ -220,10 +220,13 @@ def test_more_sheet_aplus_structure_and_motion(offline_client):
     # Pinned Account footer: gear button, the account dot id exactly once.
     assert "br-sheet-foot-acct" in html
     assert html.count("id='brSheetAcctDot'") == 1
-    # Search expands in place: expand container + mount + cancel in the root.
-    assert "id='brSheetSearchExpand'" in root
-    assert "id='brSheetSearchMount'" in root
-    assert "id='brSheetSearchCancel'" in root
+    # One search only (Kaedon, 2026-12-27): the More sheet's Search row
+    # opens the same full-screen search as the top-bar button; there is
+    # no separate in-sheet expand/mount/cancel anywhere in the sheet.
+    assert "id='brSheetSearchRow'" in root
+    assert "brSheetSearchExpand" not in html
+    assert "brSheetSearchMount" not in html
+    assert "brSheetSearchCancel" not in html
     # Solid More dots inside the morph wrapper (dots + chevron).
     assert "br-more-ic" in html and "br-more-dots" in html and "br-more-chev" in html
     assert "fill='currentColor' stroke='none'" in html
@@ -233,18 +236,20 @@ def test_more_sheet_aplus_structure_and_motion(offline_client):
     assert "height: 86dvh" in css
     assert "transition: transform .46s var(--ease-soft), visibility .46s" in css
     assert ".br-sheet-panel { height: 100%; overflow-y: auto" in css
-    assert "brSheetSearchMount" in js and "openInlineSearch" in js
+    assert "openInlineSearch" not in js and "closeInlineSearch" not in js
+    assert "if (e.target.closest('#brSheetSearchRow')) { setOpen(false); openSearch(); return; }" in js
+    assert "window.brOpenSearch = openSearch;" in js
     assert "}, 370);" in js  # panel timer matches the 360ms drill
     assert "br-more-open" in js
     # Guest sheet gets the same structure (icons + sublabels, Quick, footer,
-    # inline search), with its own Learn sublabel.
+    # unified search), with its own Learn sublabel.
     import app
     with app.app.test_request_context("/players"):
         guest = app._mobile_nav_guest("players")
     assert "br-sheet-h'>Quick<" in guest
     assert "Guides, Glossary, FAQ" in guest
     assert "<span class='br-sheet-cat-current'>Player Rankings</span>" in guest
-    assert "br-sheet-foot-acct" in guest and "id='brSheetSearchExpand'" in guest
+    assert "br-sheet-foot-acct" in guest and "brSheetSearchExpand" not in guest
     assert guest.count("id='brSheetAcctDot'") == 1
 
 

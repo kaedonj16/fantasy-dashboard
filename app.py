@@ -6184,9 +6184,9 @@ def _mobile_nav(active: str, league_id, platform, season) -> str:
             f"<div class='br-sheet-group'>{''.join(rows)}</div></section>"
         )
 
-    # Search is a row like the others; tapping it expands the real search
-    # widget in place inside the Find group (app.js moves #navSearchWrapper
-    # into the expand mount). Watchlist is a plain link to the full page.
+    # Search is a row like the others; tapping it opens the SAME full-screen
+    # search as the top-bar search button (app.js brOpenSearch) -- there is
+    # no separate in-sheet search. Watchlist is a plain link to the full page.
     find_html = (
         "<h3 class='br-sheet-h'>Find</h3>"
         "<div class='br-sheet-group'>"
@@ -6195,9 +6195,6 @@ def _mobile_nav(active: str, league_id, platform, season) -> str:
         "<a class='br-sheet-link' href='/watchlist'>"
         "<i class='fa-solid fa-star br-sheet-fa' aria-hidden='true'></i>"
         "<span>Watchlist</span></a>"
-        "<div class='br-sheet-search-expand' id='brSheetSearchExpand' hidden>"
-        "<div class='br-sheet-search-mount' id='brSheetSearchMount'></div>"
-        "<button type='button' class='br-sheet-search-cancel' id='brSheetSearchCancel'>Cancel</button></div>"
         "</div>"
     )
 
@@ -6605,9 +6602,6 @@ def _mobile_nav_guest(active: str) -> str:
         "<a class='br-sheet-link' href='/watchlist'>"
         "<i class='fa-solid fa-star br-sheet-fa' aria-hidden='true'></i>"
         "<span>Watchlist</span></a>"
-        "<div class='br-sheet-search-expand' id='brSheetSearchExpand' hidden>"
-        "<div class='br-sheet-search-mount' id='brSheetSearchMount'></div>"
-        "<button type='button' class='br-sheet-search-cancel' id='brSheetSearchCancel'>Cancel</button></div>"
         "</div>"
     )
 
