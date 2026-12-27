@@ -83,6 +83,53 @@ def test_season_service_matches_shared_lineup_analysis_and_recovers(monkeypatch,
     assert second["completed_weeks"] == [7]
 
 
+def test_season_efficiency_unknown_bench_player_every_week(monkeypatch, tmp_path):
+    """Regression (League of Greatness, Dec 2026): one roster carried a bench
+    player missing from the players index (no position) all 14 weeks and got
+    eff=None / optimal=0 for the season. The unknown bench player never
+    started, so every week must now analyze from the known players only."""
+    import dashboard_services.season_efficiency as service
+    import app
+    import dashboard_services.platform_api as api
+
+    players = {
+        "kqb": {"pos": "QB"}, "krb": {"pos": "RB"}, "kwr": {"pos": "WR"},
+        "krb2": {"pos": "RB"},
+        "aqb": {"pos": "QB"}, "arb": {"pos": "RB"}, "awr": {"pos": "WR"},
+        # "ghost" deliberately absent: no position can be resolved for him.
+    }
+    rows = [
+        {"roster_id": 2, "players": ["kqb", "krb", "kwr", "krb2", "ghost"],
+         "starters": ["kqb", "krb", "kwr"],
+         "players_points": {"kqb": 20, "krb": 12, "kwr": 10, "krb2": 15,
+                            "ghost": 30},
+         "points": 42},
+        {"roster_id": 1, "players": ["aqb", "arb", "awr"],
+         "starters": ["aqb", "arb", "awr"],
+         "players_points": {"aqb": 18, "arb": 11, "awr": 9},
+         "points": 38},
+    ]
+    monkeypatch.setattr(app, "get_players_index_global", lambda: players)
+    monkeypatch.setattr(api, "get_matchups", lambda *args: rows)
+    service._CACHE.clear()
+    monkeypatch.setattr(service, "_DISK_CACHE_FILE", tmp_path / "eff_cache.json")
+    df = pd.DataFrame([{"week": w, "finalized": True} for w in range(1, 15)])
+    ctx = {"platform": "sleeper", "season": 2026, "league_id": "kirk",
+           "df_weekly": df, "roster_positions": ["QB", "RB", "WR"],
+           "rosters": [{"roster_id": 2}, {"roster_id": 1}],
+           "optimal_matchups_by_week": {}}
+    result = service.compute_league_season_efficiency(ctx)
+    assert result["state"] == "complete"
+    assert result["incomplete"] == {}
+    kirk = result["by_rid"]["2"]
+    assert len(kirk["weeks"]) == 14
+    # Ghost's 30 is excluded (no position): optimal seats krb2 (15) instead.
+    assert kirk["actual"] == 42 * 14
+    assert kirk["optimal"] == 45 * 14
+    assert kirk["eff"] == pytest.approx(42 / 45 * 100)
+    assert result["by_rid"]["1"]["eff"] == pytest.approx(100.0)
+
+
 def _preview(team_b="Bravo", wp=75):
     return {"next_week": 8, "game_of_the_week": {
         "matchup_id": 3, "roster_id_a": "1", "roster_id_b": "2",

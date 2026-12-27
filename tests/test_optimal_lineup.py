@@ -92,6 +92,46 @@ def test_complete_actual_is_optimizer_candidate_and_adjustment_is_separate():
     assert sum(group["gain"] for group in result["groups"]) == result["missed"]
 
 
+def test_unknown_position_bench_player_does_not_block_week():
+    # Real case (League of Greatness, Dec 2026): a depth RB missing from the
+    # players index sat on one roster's bench all season; his unknown
+    # position zeroed that team's EFF / Max PF even though he never started.
+    scores = {"qb": 20.0, "rb1": 12.0, "rb2": 9.0, "ghost": 30.0}
+    pos = {"qb": "QB", "rb1": "RB", "rb2": "RB"}  # ghost has no position
+    result = analyze_lineup(scores, pos, ["QB", "RB"], list(scores), ["qb", "rb1"])
+    assert result["complete"] is True
+    assert result["unknown_positions"] == ["ghost"]
+    assert result["unknown_nonstarters"] == ["ghost"]
+    assert result["unknown_starters"] == []
+    # Optimal is computed from known players only: ghost's 30 cannot slot.
+    assert result["actual"] == 32.0
+    assert result["optimal"] == 32.0
+    assert "ghost" not in result["optimal_assignment"]
+
+
+def test_unknown_position_starter_still_blocks_week():
+    scores = {"qb": 20.0, "ghost": 12.0, "rb1": 9.0}
+    pos = {"qb": "QB", "rb1": "RB"}  # ghost started but has no position
+    result = analyze_lineup(scores, pos, ["QB", "RB"], list(scores), ["qb", "ghost"])
+    assert result["complete"] is False
+    assert result["unknown_starters"] == ["ghost"]
+    assert result["unknown_nonstarters"] == []
+
+
+def test_team_week_with_unknown_bench_player_completes():
+    from utils.optimal_lineup import analyze_team_week
+
+    rows = [{"roster_id": 2, "players": ["qb", "rb1", "ghost"],
+             "starters": ["qb", "rb1"],
+             "players_points": {"qb": 20.0, "rb1": 12.0, "ghost": 30.0},
+             "points": 32.0}]
+    players = {"qb": {"pos": "QB", "name": "Q"}, "rb1": {"pos": "RB", "name": "R"}}
+    out = analyze_team_week(rows, 2, players, ["QB", "RB"], week=3)
+    assert out["complete"] is True
+    assert out["actual"] == out["optimal"] == 32.0
+    assert out["unknown_nonstarters"] == ["ghost"]
+
+
 def test_missing_score_is_unknown_but_zero_is_complete():
     missing = analyze_lineup({"a": 0.0}, {"a": "RB", "b": "RB"}, ["RB"], ["a", "b"], ["a"])
     assert missing["complete"] is False

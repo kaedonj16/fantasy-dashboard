@@ -12614,8 +12614,14 @@ def render_standings(team_stats, length, all_play: dict = None,
             _eff = "–"
         # Max PF: the same optimal-lineup season total EFF divides by, so it
         # is already computed wherever EFF is; dash when it never arrived.
+        # A 0 total only happens when no week was analyzable (EFF is None
+        # then too): that is missing data, not a real total, so dash it like
+        # EFF instead of printing a bogus "0.0".
         _maxpf_raw = (max_pf or {}).get(str(_rid)) if _rid is not None else None
-        _dmaxpf = _dnum(_maxpf_raw, 1)
+        try:
+            _dmaxpf = _dnum(_maxpf_raw, 1) if float(_maxpf_raw) > 0 else "–"
+        except (TypeError, ValueError):
+            _dmaxpf = "–"
         _davg = _dnum(row.get("AVG"), 2)
         _dstd = _dnum(row.get("STD"), 2)
         _dbest = _dnum(_best_wk.get(owner), 2)

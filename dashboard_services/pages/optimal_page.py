@@ -147,7 +147,7 @@ def _build_optimal_history(ctx):
         reason = d.get("reason") or "one or more player scores or positions are unavailable"
         details = []
         for field, label in (("missing_scores", "missing score"),
-                             ("unknown_positions", "missing position")):
+                             ("unknown_starters", "missing position")):
             for pid in d.get(field) or []:
                 name = (players.get(str(pid)) or {}).get("name") or str(pid)
                 details.append(f"{name}: {label}")
