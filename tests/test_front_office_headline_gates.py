@@ -396,3 +396,84 @@ def test_alt_deal_why_comes_from_alt_gives(monkeypatch):
     # The main deal's gives are a WR, which is not a partner need, and
     # the viewer gains value: no motive is invented for it either.
     assert out[0]["why_they_say_yes"] == "No clear need match on their side."
+
+
+# ── Dec 11 examples, verbatim (audit follow-up 2026-12-28) ─────────────
+# The two headline failures on record: the Nico-for-Allen Long shot
+# that headlined the Blackedraw report, and a kicker bye headlining
+# a board over real moves.
+
+def _allen_long_shot():
+    """The Dec 11 screenshot deal: offer Nico Collins (467.9) for
+    Josh Allen (529.7), partner Trustfund QBs, labeled Long shot,
+    pitched as fixing a QB room ranked 3 of 10."""
+    t = _deal("Josh Allen", "QB", label="Long shot", rate=15, value=529.7)
+    t["gets"] = [{"id": "g-allen", "name": "Josh Allen", "position": "QB",
+                  "value": 529.7, "injury": ""}]
+    t["gives"] = [{"id": "give-nico", "name": "Nico Collins",
+                   "position": "WR", "value": 467.9}]
+    t["partner"] = "Trustfund QBs"
+    return t
+
+
+def test_dec11_allen_long_shot_never_headlines_top_moves():
+    eligible = _deal("Real RB", "RB", label="Possible", rate=55)
+    moves = _top([_allen_long_shot(), eligible], grades=_GRADES_TOP)
+    trades = [m for m in moves if m["type"] == "Trade"]
+    assert trades, "the eligible deal should still headline"
+    assert "Josh Allen" not in trades[0]["line"]
+    assert "Real RB" in trades[0]["line"]
+
+
+def test_dec11_allen_long_shot_alone_produces_no_headline():
+    moves = _top([_allen_long_shot()], grades=_GRADES_TOP)
+    assert not [m for m in moves if m["type"] == "Trade"]
+    board = _board([_allen_long_shot()], grades=_GRADES_TOP)
+    assert not [m for m in board if m["kind"] in ("trade", "potential")]
+
+
+def test_dec11_allen_long_shot_not_on_decision_board():
+    eligible = _deal("Real RB", "RB", label="Likely to accept", rate=70)
+    board = _board([_allen_long_shot(), eligible], grades=_GRADES_TOP)
+    trade = [m for m in board if m["kind"] == "trade"]
+    assert len(trade) == 1
+    assert "Real RB" in trade[0]["line"]
+    assert trade[0]["plan_b_index"] is None
+
+
+def test_strength_room_trade_gets_no_headline_preference():
+    # QB is the raw worst room at 3 of 10 (_GRADES_TOP) but a strength,
+    # so a QB deal earns no preference: the first eligible deal in
+    # list order headlines instead.
+    wr_deal = _deal("Real WR", "WR", label="Possible", rate=55)
+    qb_deal = _deal("Their QB", "QB", label="Possible", rate=55)
+    moves = _top([wr_deal, qb_deal], grades=_GRADES_TOP)
+    trades = [m for m in moves if m["type"] == "Trade"]
+    assert trades[0]["line"] == "Trade for Real WR (WR)"
+
+
+def _bye_issue(name, pos):
+    return [{"kind": "bye", "position": pos, "player": name,
+             "player_id": "bye1", "reason": "lineup", "severity": 2,
+             "detail": f"{name} is on bye"}]
+
+
+def test_kicker_bye_does_not_headline_over_real_trade():
+    deal = _deal("Real WR", "WR", label="Possible", rate=55)
+    moves = _top([deal], lineup_issues=_bye_issue("Ka'imi Fairbairn", "K"))
+    assert moves[0]["type"] == "Trade"
+    assert "Fairbairn" not in moves[0]["line"]
+
+
+def test_def_bye_does_not_headline_over_real_trade():
+    deal = _deal("Real WR", "WR", label="Possible", rate=55)
+    moves = _top([deal], lineup_issues=_bye_issue("Denver Broncos", "DEF"))
+    assert moves[0]["type"] == "Trade"
+
+
+def test_skill_bye_still_outranks_plain_trade():
+    # Design intent preserved: a starting WR on bye with no cover is
+    # a real lineup problem and still leads a non-room-fixing trade.
+    deal = _deal("Real WR", "WR", label="Possible", rate=55)
+    moves = _top([deal], lineup_issues=_bye_issue("Star WR", "WR"))
+    assert moves[0]["type"] == "Lineup"
