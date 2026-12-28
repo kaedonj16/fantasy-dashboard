@@ -110,6 +110,9 @@ def parse_filters(args) -> dict:
     sort = _s("sort", "recent")
     if sort not in SORTS:
         sort = "recent"
+    br_take = _s("br_take")
+    if br_take not in ("fade", "buy", "upside"):
+        br_take = "all"
     return {
         "q": (args.get("q") or "").strip(),
         "season": season,
@@ -118,6 +121,7 @@ def parse_filters(args) -> dict:
         "league_type": league_type,
         "num_teams": num_teams,
         "sort": sort,
+        "br_take": br_take,
         "page": page,
         "limit": limit,
     }
@@ -637,6 +641,7 @@ def _build_board(draft_id: str):
     _coherent_grade so an old at-draft letter can never sit next to a
     contradicting verdict)."""
     from dashboard_services.db import get_conn
+    tag_at_pick: dict = {}
     with get_conn() as conn:
         d = conn.execute(
             "SELECT * FROM draft_adp_drafts WHERE draft_id = %s",
@@ -649,6 +654,17 @@ def _build_board(draft_id: str):
             "FROM draft_adp_picks WHERE draft_id = %s ORDER BY pick_no",
             (draft_id,),
         ).fetchall()
+        # Frozen BR tags for this draft's segment (tag_at_pick). Only
+        # drafts held while an edition was live for their season have
+        # any; older drafts return {} and render no chips, ever.
+        try:
+            from utils.draft_snapshot import load_tag_at_pick
+            tag_at_pick = load_tag_at_pick(
+                conn, season=d["season"], draft_type=d["draft_type"],
+                is_superflex=bool(d["is_superflex"]),
+                num_teams=int(d["num_teams"] or 12))
+        except Exception:
+            tag_at_pick = {}
     players_map = _players_map()
     summary = _as_json(d.get("grade_summary")) or {}
     summary = _refreshed_summary(d, picks, summary, players_map)
@@ -708,7 +724,7 @@ def _build_board(draft_id: str):
             continue
         info = _player_out(p["player_id"], players_map)
         grades = per_pick.get(str(p["player_id"])) or {}
-        rounds_map.setdefault(rnd, {})[rid] = {
+        cell = {
             "pick_no": p["pick_no"],
             "round": rnd,
             "pick_in_round": p.get("pick_in_round"),
@@ -720,6 +736,18 @@ def _build_board(draft_id: str):
             "verdict": grades.get("verdict"),
             "is_you": False,
         }
+        frozen_tag = tag_at_pick.get(str(p["player_id"]))
+        if frozen_tag:
+            cell["tag_at_pick"] = frozen_tag
+            # The loop closes on the board: the frozen call graded
+            # against this pick's actual cost on the recap's own
+            # verdict bands (utils/br_tag_grading). No verdict yet
+            # means the call is still pending, never a miss.
+            from utils.br_tag_grading import grade_tag_at_pick
+            cell["tag_grade"] = grade_tag_at_pick(
+                frozen_tag.get("verb"), grades.get("verdict"),
+                delta=grades.get("delta_pick"))
+        rounds_map.setdefault(rnd, {})[rid] = cell
     rounds = []
     for rnd in sorted(rounds_map):
         row_cells = [rounds_map[rnd].get(rid) for rid in columns]
@@ -864,6 +892,18 @@ def api_draft_database_adp():
             rows = adp_service.fetch_crawler_adp_segment(
                 season, is_sf, draft_type, num_teams=num_teams)
         players_map = _players_map()
+        # BR tags ride the ADP explorer for redraft segments of the
+        # live edition's season only (v1 scope): BR's opinion next to
+        # the market's price. Display only; ADP order never changes.
+        tag_map = {}
+        if draft_type == "redraft":
+            try:
+                from dashboard_services import br_tags as _br_tags
+                _stamp = _br_tags.live_edition_stamp()
+                if _stamp and int(_stamp.get("season") or 0) == int(season):
+                    tag_map = _br_tags.live_tag_map()
+            except Exception:
+                tag_map = {}
         items = []
         for r in rows:
             pid = str(r.get("player_id"))
@@ -872,6 +912,8 @@ def api_draft_database_adp():
                 # player_id as a name on this view.
                 continue
             info = _player_out(pid, players_map)
+            if tag_map.get(pid):
+                info["br_tag"] = tag_map[pid]
             items.append({
                 **info,
                 "adp": r.get("adp"),
@@ -882,6 +924,11 @@ def api_draft_database_adp():
                 "drafts": int(r.get("drafts") or seg_drafts),
                 "sample_size": int(r.get("sample_size") or 0),
             })
+        if f.get("br_take") not in (None, "all"):
+            _verb = {"fade": "Fade", "buy": "Buy",
+                     "upside": "Upside Shot"}[f["br_take"]]
+            items = [it for it in items
+                     if (it.get("br_tag") or {}).get("verb") == _verb]
         seg = _segment_label({**f, "draft_type": draft_type,
                               "season": season, "num_teams": num_teams,
                               "league_type": "sf" if is_sf else "1qb"})

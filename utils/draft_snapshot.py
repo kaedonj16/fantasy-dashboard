@@ -56,6 +56,26 @@ _SELECT_SQL = (
     "AND num_teams = %s"
 )
 
+#: BR tag columns (migration 092): the tag that was live for the
+#: segment's draft season, frozen first-write-wins with the rest of
+#: the row (tag_at_pick). Writers pass them only when an edition was
+#: live; the extended INSERT is attempted first and falls back to the
+#: base INSERT when the columns are not migrated yet, so a snapshot
+#: write can never fail on the tag layer.
+_INSERT_SQL_TAGGED = (
+    f"INSERT INTO {SNAPSHOT_TABLE} (season, draft_type, is_superflex, "
+    "num_teams, player_id, position, projected_ppg, model_value, tier, "
+    "adp_mean, adp_std, adp_sample_size, source, br_tag_verb, "
+    "br_tag_confidence, br_tag_edition) VALUES "
+    "(%(season)s, %(draft_type)s, %(is_superflex)s, %(num_teams)s, "
+    "%(player_id)s, %(position)s, %(projected_ppg)s, %(model_value)s, "
+    "%(tier)s, %(adp_mean)s, %(adp_std)s, %(adp_sample_size)s, "
+    "%(source)s, %(br_tag_verb)s, %(br_tag_confidence)s, "
+    "%(br_tag_edition)s) "
+    "ON CONFLICT (season, draft_type, is_superflex, num_teams, player_id) "
+    "DO NOTHING"
+)
+
 
 def _num(value):
     """float(value) or None -- unresolved inputs stay NULL."""
@@ -79,6 +99,7 @@ def build_snapshot_rows(*, season, draft_type, is_superflex, num_teams,
                         projected_ppg: Optional[Dict[str, float]] = None,
                         tiers: Optional[Dict[str, int]] = None,
                         positions: Optional[Dict[str, str]] = None,
+                        br_tags: Optional[Dict[str, dict]] = None,
                         source: str = SOURCE_CRAWLER) -> List[dict]:
     """Assemble snapshot rows for one segment from already-resolved inputs.
 
@@ -94,10 +115,12 @@ def build_snapshot_rows(*, season, draft_type, is_superflex, num_teams,
     projected_ppg = projected_ppg or {}
     tiers = tiers or {}
     positions = positions or {}
+    br_tags = br_tags or {}
     rows: List[dict] = []
     for pid in player_ids:
         pid = str(pid)
         stats = adp_stats.get(pid) or {}
+        tag = br_tags.get(pid) or {}
         rows.append({
             "season": int(season),
             "draft_type": str(draft_type),
@@ -113,6 +136,9 @@ def build_snapshot_rows(*, season, draft_type, is_superflex, num_teams,
             "adp_std": _num(stats.get("std")),
             "adp_sample_size": _int(stats.get("sample_size")),
             "source": source,
+            "br_tag_verb": tag.get("verb"),
+            "br_tag_confidence": tag.get("confidence"),
+            "br_tag_edition": tag.get("edition"),
         })
     return rows
 
@@ -129,13 +155,26 @@ def write_snapshot_rows(conn, rows: List[dict]) -> int:
     """
     if not rows:
         return 0
+    tagged = any(r.get("br_tag_verb") for r in rows)
+    sql = _INSERT_SQL_TAGGED if tagged else _INSERT_SQL
+    try:
+        return _insert_rows(conn, rows, sql)
+    except Exception:
+        if not tagged:
+            raise
+        # Tag columns not migrated yet: the freeze must not fail on
+        # the tag layer, so retry with the base column set.
+        return _insert_rows(conn, rows, _INSERT_SQL)
+
+
+def _insert_rows(conn, rows: List[dict], sql: str) -> int:
     if len(rows) == 1:
-        cur = conn.execute(_INSERT_SQL, rows[0])
+        cur = conn.execute(sql, rows[0])
         return int(getattr(cur, "rowcount", 0) or 0)
     inserted = 0
     with conn.cursor() as cur:
         # rowcount after executemany is the batch total on psycopg3.
-        cur.executemany(_INSERT_SQL, rows)
+        cur.executemany(sql, rows)
         inserted = int(getattr(cur, "rowcount", 0) or 0)
     return inserted
 
@@ -164,6 +203,33 @@ def load_snapshot(conn, *, season, draft_type, is_superflex,
             "adp_sample_size": _int(r.get("adp_sample_size")),
             "source": r.get("source"),
             "captured_at": r.get("captured_at"),
+        }
+    return out
+
+
+def load_tag_at_pick(conn, *, season, draft_type, is_superflex,
+                     num_teams) -> Dict[str, dict]:
+    """{player_id: {verb, confidence, edition}} frozen on the segment's
+    snapshot rows (tag_at_pick). {} when no tags were captured or the
+    tag columns are not migrated yet: historical boards simply render
+    no chips, never an error and never a retroactive tag."""
+    try:
+        rows = conn.execute(
+            f"SELECT player_id, br_tag_verb, br_tag_confidence, "
+            f"br_tag_edition FROM {SNAPSHOT_TABLE} "
+            "WHERE season = %s AND draft_type = %s AND is_superflex = %s "
+            "AND num_teams = %s AND br_tag_verb IS NOT NULL",
+            (int(season), str(draft_type), bool(is_superflex),
+             int(num_teams or 12)),
+        ).fetchall()
+    except Exception:
+        return {}
+    out: Dict[str, dict] = {}
+    for r in rows:
+        out[str(r["player_id"])] = {
+            "verb": r.get("br_tag_verb"),
+            "confidence": r.get("br_tag_confidence"),
+            "edition": r.get("br_tag_edition"),
         }
     return out
 

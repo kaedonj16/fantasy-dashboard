@@ -435,6 +435,20 @@ def _store_draft_era_snapshot(conn, d, pick_rows, model_values,
 
         pids = [r["player_id"] for r in pick_rows]
         adp_stats = _segment_adp_stats(conn, d, pids)
+        # BR tag freeze: only for redraft segments of the live
+        # edition's own season (v1 scope). The edition is frozen, so
+        # the tag captured here is the tag that was live at pick time
+        # for any draft held while the edition is live; segments of
+        # other seasons or formats capture nothing (NULL, never a
+        # retroactive tag).
+        br_tags = {}
+        if str(d["draft_type"] or "") == "redraft":
+            try:
+                from dashboard_services import br_tags as _br_tags
+                br_tags = _br_tags.edition_tag_map_for_season(
+                    int(d["season"]))
+            except Exception:
+                br_tags = {}
         rows = build_snapshot_rows(
             season=d["season"],
             draft_type=str(d["draft_type"] or ""),
@@ -444,6 +458,7 @@ def _store_draft_era_snapshot(conn, d, pick_rows, model_values,
             adp_stats=adp_stats,
             model_values=model_values,
             positions=positions,
+            br_tags=br_tags,
         )
         write_snapshot_rows(conn, rows)
     except Exception:
