@@ -619,6 +619,163 @@
    "status": "published",
    "grade": null,
    "grade_reason": null
+  },
+  {
+   "edition": "2027-preseason",
+   "season": 2027,
+   "player_id": "9224",
+   "name": "Chase Brown",
+   "verb": "Fade",
+   "confidence": "High",
+   "evidence": [
+    "Receiving drove 60% of his PPR production; the rushing profile does not support the price",
+    "rushing efficiency below the RB median (4.0 yards per carry)",
+    "over half his fantasy production came as a receiver (60%)"
+   ],
+   "trigger": "Changes if his rushing role or efficiency jumps in camp, or the receiving share falls while production holds",
+   "cost": {
+    "adp": 13.8,
+    "cost_rank": 8
+   },
+   "asOf": "2026-12-28",
+   "expiry": "2027-09-09",
+   "status": "published",
+   "grade": null,
+   "grade_reason": null
+  },
+  {
+   "edition": "2027-preseason",
+   "season": 2027,
+   "player_id": "5892",
+   "name": "David Montgomery",
+   "verb": "Fade",
+   "confidence": "High",
+   "evidence": [
+    "Receiving drove 46% of his PPR production; the rushing profile does not support the price",
+    "rushing efficiency below the RB median (3.0 yards per carry)",
+    "age 30 season for a receiving-led back"
+   ],
+   "trigger": "Changes if his rushing role or efficiency jumps in camp, or the receiving share falls while production holds",
+   "cost": {
+    "adp": 46.9,
+    "cost_rank": 20
+   },
+   "asOf": "2026-12-28",
+   "expiry": "2027-09-09",
+   "status": "published",
+   "grade": null,
+   "grade_reason": null
+  },
+  {
+   "edition": "2027-preseason",
+   "season": 2027,
+   "player_id": "11564",
+   "name": "Drake Maye",
+   "verb": "Fade",
+   "confidence": "High",
+   "evidence": [
+    "Touchdowns ran +4.8 over expectation, top-decile at his position",
+    "Production was TD-led on a flat or shrinking role",
+    "Healthy-sample PPG already down 20% on the same role"
+   ],
+   "trigger": "Changes if his role expands to a career-high share in camp, or the TD rate normalizes while PPG holds over the first 4 weeks",
+   "cost": null,
+   "asOf": "2026-12-28",
+   "expiry": "2027-09-09",
+   "status": "published",
+   "grade": null,
+   "grade_reason": null
+  },
+  {
+   "edition": "2027-preseason",
+   "season": 2027,
+   "player_id": "13287",
+   "name": "Jeremiyah Love",
+   "verb": "Fade",
+   "confidence": "Medium",
+   "evidence": [
+    "Receiving drove 41% of his PPR production; the rushing profile does not support the price",
+    "rushing efficiency below the RB median (3.8 yards per carry)",
+    "only 27% of his team's RB carries"
+   ],
+   "trigger": "Changes if his rushing role or efficiency jumps in camp, or the receiving share falls while production holds",
+   "cost": {
+    "adp": 27.7,
+    "cost_rank": 14
+   },
+   "asOf": "2026-12-28",
+   "expiry": "2027-09-09",
+   "status": "published",
+   "grade": null,
+   "grade_reason": null
+  },
+  {
+   "edition": "2027-preseason",
+   "season": 2027,
+   "player_id": "5850",
+   "name": "Josh Jacobs",
+   "verb": "Fade",
+   "confidence": "High",
+   "evidence": [
+    "Receiving drove 46% of his PPR production; the rushing profile does not support the price",
+    "rushing efficiency below the RB median (3.0 yards per carry)",
+    "age 30 season for a receiving-led back"
+   ],
+   "trigger": "Changes if his rushing role or efficiency jumps in camp, or the receiving share falls while production holds",
+   "cost": {
+    "adp": 51.4,
+    "cost_rank": 22
+   },
+   "asOf": "2026-12-28",
+   "expiry": "2027-09-09",
+   "status": "published",
+   "grade": null,
+   "grade_reason": null
+  },
+  {
+   "edition": "2027-preseason",
+   "season": 2027,
+   "player_id": "8150",
+   "name": "Kyren Williams",
+   "verb": "Fade",
+   "confidence": "Medium",
+   "evidence": [
+    "Receiving drove 46% of his PPR production; the rushing profile does not support the price",
+    "age 27 season for a receiving-led back",
+    "only 43% of his team's RB carries"
+   ],
+   "trigger": "Changes if his rushing role or efficiency jumps in camp, or the receiving share falls while production holds",
+   "cost": {
+    "adp": 26.7,
+    "cost_rank": 13
+   },
+   "asOf": "2026-12-28",
+   "expiry": "2027-09-09",
+   "status": "published",
+   "grade": null,
+   "grade_reason": null
+  },
+  {
+   "edition": "2027-preseason",
+   "season": 2027,
+   "player_id": "12501",
+   "name": "Matthew Golden",
+   "verb": "Upside Shot",
+   "confidence": "Speculative",
+   "evidence": [
+    "Costs almost nothing: redraft ADP 125, round 10 or later",
+    "Already flashed it: a 6-week window at 19.7 PPG, starter level at WR",
+    "His room opened up this offseason (tracked departures ahead of him)"
+   ],
+   "trigger": "Changes if the path closes (the team drafts or signs over him) or his cost rises out of the late band",
+   "cost": {
+    "adp": 125.0
+   },
+   "asOf": "2026-12-28",
+   "expiry": "2027-09-09",
+   "status": "published",
+   "grade": null,
+   "grade_reason": null
   }
  ]
 }
