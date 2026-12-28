@@ -7,6 +7,7 @@ the tracker-inheritance Buy gate on the real frozen Tracker feed
 snapshot freeze (tag_at_pick, with the pre-migration fallback).
 """
 import json
+import os
 
 import pytest
 
@@ -97,6 +98,37 @@ def test_slim_board_player_carries_tag(monkeypatch):
     assert "br_tag" not in row2
     drow = lpb.slim_draft_player(player)
     assert drow["br_tag"]["verb"] == "Fade"
+
+
+def test_td_fade_requires_plausible_decay_corroboration():
+    import dashboard_services.br_tag_edition as gen
+    base = {"name": "Star", "position": "RB", "team": "T",
+            "prod_traits": ["TD-Propped"], "primary": "Volume Play",
+            "ppg_rank": 8, "snap_last4_h": 60.0, "snap_h": 61.0,
+            "td_oe": 3.0, "tdoe_pct": 0.95}
+    # A -1653% "decline" is a ratio artifact, not corroboration.
+    notes = []
+    assert gen._fade_from_traits(
+        {"p1": {**base, "ppg_decay_h": -16.53}}, notes) == []
+    assert any("no corroboration" in n for n in notes)
+    # A sane fractional decline corroborates.
+    calls = gen._fade_from_traits(
+        {"p1": {**base, "ppg_decay_h": -0.20}}, [])
+    assert len(calls) == 1 and "down 20%" in calls[0]["evidence"][2]
+
+
+def test_store_lives_inside_the_package_not_repo_data():
+    # In the deployed containers /app/data is a runtime volume that
+    # shadows committed files; an edition stored under repo-root
+    # data/ never reaches the running app (proven in the jobs
+    # container, 2026-12-28: data/br_tags absent, API returned
+    # nulls). The store must ship inside the package, like the
+    # Impact Tracker's data.
+    from dashboard_services import br_tags
+    pkg = os.path.join(os.path.dirname(
+        os.path.abspath(br_tags.__file__)), "br_tags_data")
+    assert os.path.abspath(br_tags.DATA_DIR) == pkg
+    assert os.path.exists(br_tags.CURRENT_PATH)
 
 
 # ── Tracker inheritance Buy gate (the Golden case) ───────────────────

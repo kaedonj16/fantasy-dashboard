@@ -2,10 +2,16 @@
 
 One tag per player per edition, computed once by
 ``dashboard_services.br_tag_edition`` and frozen into a snapshot file
-(``data/br_tags/editions/<edition>.json``), with
-``data/br_tags/current_edition.json`` naming the live edition and
-``data/br_tags/ledger.json`` the append-only record of every call ever
-published (revisions and withdrawals are new entries, never edits).
+(``dashboard_services/br_tags_data/editions/<edition>.json``), with
+``dashboard_services/br_tags_data/current_edition.json`` naming the
+live edition and ``dashboard_services/br_tags_data/ledger.json`` the
+append-only record of every call ever published (revisions and
+withdrawals are new entries, never edits). The store lives inside
+the package, not the repo-root ``data/`` dir: in the deployed
+containers ``/app/data`` is a runtime volume that shadows committed
+files, so a repo-root edition would never reach the running app
+(the Impact Tracker's data ships inside its package for the same
+reason).
 
 The tag is DISPLAY ONLY. It is never an input to Pick Score, VOR,
 replacement levels, recommendation ranks, cheat-sheet sort, or draft
@@ -29,7 +35,8 @@ from datetime import date
 from typing import Any, Mapping, Optional
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DATA_DIR = os.path.join(BASE_DIR, "data", "br_tags")
+DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        "br_tags_data")
 EDITIONS_DIR = os.path.join(DATA_DIR, "editions")
 CURRENT_PATH = os.path.join(DATA_DIR, "current_edition.json")
 LEDGER_PATH = os.path.join(DATA_DIR, "ledger.json")
