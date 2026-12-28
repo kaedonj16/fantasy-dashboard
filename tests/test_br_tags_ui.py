@@ -1,0 +1,98 @@
+"""BR tag UI surfaces: static contract tests.
+
+Pins the shared chip component, the evidence popover pattern, the
+minimized pick-feed callout, and the cheat sheet no-wrap guarantee
+(Kaedon: the chip stays inline on the name line, the name truncates,
+the chip never drops to a second line).
+"""
+import os
+import re
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def _read(*parts):
+    with open(os.path.join(ROOT, *parts), encoding="utf-8") as fh:
+        return fh.read()
+
+
+def test_shared_chip_component_in_core():
+    core = _read("static", "draft_board_core.js")
+    assert "function brTagChipHtml(tag)" in core
+    assert "brTagChipHtml: brTagChipHtml" in core
+    assert "data-tip" in core  # evidence popover rides the chip
+
+
+def test_chip_css_on_every_surface_no_pill_radius():
+    surfaces = [
+        _read("dashboard_services", "pages", "cheat_sheet_page.py"),
+        _read("static", "draft_room.css"),
+        _read("routes", "draft_db_bp.py"),
+    ]
+    for src in surfaces:
+        assert ".br-tag-chip" in src
+        start = src.index(".br-tag-chip { position")
+        block = src[start:start + 500]
+        assert "white-space:nowrap" in block.replace(" ", "")
+        assert "999px" not in block
+        # Popover: the site's data-tip pattern on hover / tap-focus.
+        assert ".br-tag-chip::after" in src
+        assert "attr(data-tip)" in src
+
+
+def test_cheat_sheet_chip_never_wraps():
+    page = _read("dashboard_services", "pages", "cheat_sheet_page.py")
+    # The no-wrap guarantee: single nowrap flex line for name + chips,
+    # chip is inflexible, so tight space truncates the name instead.
+    assert re.search(r"\.cs-pcell\s*\{\s*flex-wrap:\s*nowrap", page)
+    assert ".cs-pcell .br-tag-chip" in page
+    js = _read("static", "cheat_sheet.js")
+    # Chip renders in the name cell slot, redraft only.
+    assert "brChip" in js and "C.brTagChipHtml(x.brTag)" in js
+    # Filter narrows through visiblePlayer, never re-ranks.
+    assert "state.tagFilter" in js
+    assert "x.brTag.verb !== state.tagFilter" in js
+    # Filter group exists in the page chrome.
+    assert 'id="csTagF"' in page
+    assert 'data-tag="Upside Shot"' in page
+    # Edition stamp is surfaced from the board payload.
+    assert "br_tag_edition" in js and "BR takes:" in js
+
+
+def test_draft_room_chip_callout_and_recap():
+    js = _read("static", "draft_room.js")
+    assert "function brChipFor(p)" in js
+    assert "state.type !== 'redraft'" in js  # v1 redraft gate
+    # Best Available rows carry the chip on the name line.
+    assert "esc(p.name) + brChipFor(p)" in js
+    # Team detail rows carry the chip beside Pick Score.
+    assert js.count("brChipFor(p)") >= 2
+    # Callout is one compact line: verb, name, at most 6 evidence words.
+    assert "function _brCalloutsHtml(allTeams)" in js
+    assert "slice(0, 6)" in js
+    assert "function _brCallsHtml(allTeams)" in js
+    assert "BR calls in this draft" in js
+    css = _read("static", "draft_room.css")
+    callout = css[css.index(".dr-br-callout"):]
+    callout = callout[:callout.index("}")]
+    assert "font-size:11px" in callout.replace(" ", "")
+    assert "white-space:nowrap" in callout.replace(" ", "")
+
+
+def test_draft_db_chip_and_filter():
+    bp = _read("routes", "draft_db_bp.py")
+    assert "function brTagChipHtml(tag)" in bp
+    assert "brTagChipHtml(it.br_tag)" in bp          # ADP explorer rows
+    assert "brTagChipHtml(c.tag_at_pick)" in bp     # historical board cells
+    assert "ddb-bt" in bp and "'br_take'" in bp      # filter group wired
+    assert "BR called it" in _read(
+        "dashboard_services", "pages", "draft_recap_page.py")
+
+
+def test_player_modal_strip():
+    js = _read("static", "player_modal.js")
+    assert 'id="pmBrTagStrip"' in js
+    assert "/api/br-tag/" in js
+    assert "What would change this:" in js
+    css = _read("static", "dashboard.css")
+    assert ".br-tag-strip" in css

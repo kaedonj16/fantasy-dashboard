@@ -4817,6 +4817,22 @@ if (typeof window !== 'undefined') {
   }
 
   // opts: { reason, sub, wait, availAt: {pn, prob}, top3, tierBand }
+  // BR tag chip (Buy / Fade / Upside Shot): the shared component from
+  // draft_board_core, redraft rooms only in v1, display only. It is
+  // never read by Pick Score, survival %, or recommendation ranks.
+  function brChipFor(p){
+    if (!p || !state || state.type !== 'redraft') return '';
+    var full = playersById[String(p.id)] || p;
+    var tag = full && full.br_tag;
+    if (!tag || !window.DraftBoardCore || !DraftBoardCore.brTagChipHtml) return '';
+    return DraftBoardCore.brTagChipHtml(tag);
+  }
+  function brTagOf(p){
+    if (!p || !state || state.type !== 'redraft') return null;
+    var full = playersById[String(p.id)] || p;
+    return (full && full.br_tag) || null;
+  }
+
   function playerRowHtml(p, opts){
     opts = opts || {};
     var adp = adpOf(p);
@@ -4897,7 +4913,7 @@ if (typeof window !== 'undefined') {
     return '<div class="dr-ba-row' + availClass + (opts.top3 ? ' dr-top3' : '')
       + (opts.tierBand ? ' dr-tier-band' : '') + '" data-id="' + esc(String(p.id)) + '">'
       + drHsHtml(p, 'dr-hs-lg')
-      + '<div class="dr-ba-body"><div class="dr-ba-name">' + esc(p.name) + '</div>'
+      + '<div class="dr-ba-body"><div class="dr-ba-name">' + esc(p.name) + brChipFor(p) + '</div>'
       + '<div class="dr-ba-meta"><span class="dr-posbadge" style="background:' + posColor(p.position) + '">' + esc(p.position) + '</span>' + esc(p.team || '') + tierBadge(p) + ppgPart + byeFlag + '</div>'
       + reasonLine + waitLine + availLine + '</div>'
       + '<div class="dr-ba-right-col">'
@@ -6160,6 +6176,52 @@ if (typeof window !== 'undefined') {
       + '<p class="dr-recap-h dr-recap-nums-h">' + _RECAP_IC.bars + 'By the numbers</p>' + numsHtml;
   }
 
+  // Tagged picks across the room, in pick order: [{tag, name, pos,
+  // team, pn}]. Mock picks included for display (never graded).
+  function _brTaggedPicks(allTeams){
+    var out = [];
+    (allTeams || []).forEach(function(t){
+      (t.picks || []).forEach(function(pk){
+        if (!pk || !pk.p) return;
+        var tag = brTagOf(pk.p);
+        if (tag) out.push({ tag: tag, name: pk.p.name, pos: (pk.p.position || '').toUpperCase(), team: t.name, pn: pk.pn || 0 });
+      });
+    });
+    out.sort(function(a, b){ return a.pn - b.pn; });
+    return out;
+  }
+  // The pick-moment callout, kept deliberately small: ONE compact
+  // line per tagged pick, quieter than a normal feed entry. Verb,
+  // player, and a few words of evidence; the full case lives in the
+  // player modal, never in the feed.
+  function _brCalloutsHtml(allTeams){
+    var tagged = _brTaggedPicks(allTeams);
+    if (!tagged.length) return '';
+    return tagged.map(function(x){
+      var ev = String((x.tag.evidence || [])[0] || '').split(/[.,;]/)[0];
+      var words = ev.split(/\s+/).filter(Boolean).slice(0, 6).join(' ');
+      return '<div class="dr-br-callout">BR ' + esc(x.tag.verb) + ' &middot; <b>' + esc(x.name) + '</b>'
+        + (words ? ' &middot; ' + esc(words) : '') + '</div>';
+    }).join('');
+  }
+  // Post-draft recap section: every tagged pick in this draft, in the
+  // recap's own row grammar. State is Pending until the Draft
+  // Database's post-Week-18 pass grades the frozen calls.
+  function _brCallsHtml(allTeams){
+    var tagged = _brTaggedPicks(allTeams);
+    if (!tagged.length) return '';
+    function rx(pn){ var teams = state.teams || 12; var rd = Math.ceil(pn / teams); var pp = pn - (rd - 1) * teams; return rd + '.' + (pp < 10 ? '0' + pp : pp); }
+    var rows = tagged.map(function(x){
+      return '<div class="dr-recap-row">'
+        + '<span class="dr-recap-pos" style="background:' + slotColor(x.pos) + '">' + esc(x.pos || '-') + '</span>'
+        + '<span class="dr-recap-main"><span class="dr-recap-name">' + esc(x.name) + '</span>'
+        + '<span class="dr-recap-sub">' + esc(x.team) + ' &middot; ' + rx(x.pn) + ' &middot; BR ' + esc(x.tag.verb) + ' (' + esc(x.tag.confidence || 'Medium') + ')</span></span>'
+        + '<span class="dr-recap-ps" style="color:var(--text-muted)">Pending</span>'
+        + '</div>';
+    }).join('');
+    return '<div class="dr-recap-sec"><p class="dr-recap-h">BR calls in this draft</p>' + rows + '</div>';
+  }
+
   function renderLeague(){
     if (isAuctionMode()){
       listInto(emptyNote('Auction draft grades aren’t available yet',
@@ -6179,7 +6241,8 @@ if (typeof window !== 'undefined') {
     // Projected playoff odds per team - only once the draft is complete.
     var _leagueDone = _draftComplete();
     var _poOdds = _leagueDone ? playoffOddsSource(allTeams) : {};
-    var html = '<div class="dr-league-body">' + _draftRecapHtml(allTeams)
+    var html = '<div class="dr-league-body">' + _brCalloutsHtml(allTeams) + _draftRecapHtml(allTeams)
+      + _brCallsHtml(allTeams)
       + '<p class="dr-recap-h dr-recap-grades-h">' + _RECAP_IC.trophy + 'Draft grades</p><div class="dr-sum-league">';
     allTeams.forEach(function(t, i){
       var w = t.grade.window;
@@ -6250,6 +6313,7 @@ if (typeof window !== 'undefined') {
               + '<span class="dr-sum-ldtl-slot" style="background:' + slotColor(slotLabel) + '">' + esc(slotLabel) + '</span>'
               + drHsHtml(p, 'dr-hs-sm')
               + '<span class="dr-sum-ldtl-name">' + esc(p.name) + '</span>'
+              + brChipFor(p)
               + (pickRx ? '<span class="dr-sum-ldtl-pick">' + pickRx + '</span>' : '')
               + psRx + '</div>';
           }
