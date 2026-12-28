@@ -524,3 +524,210 @@ def record_panic_grades(season: int, week: int, grades: List[dict]) -> bool:
     except Exception:
         logger.debug("claims_history: panic grades failed", exc_info=True)
         return False
+
+# ---------------------------------------------------------------------------
+# Luck index (audit follow-up 2026-12-28)
+#
+# luck_index shipped years ago with a full schema and no writer: luck and
+# lineup efficiency were compute-only on every surface, so no luck claim
+# could ever be graded. The live luck model is the all-play read in
+# utils/standings.py (expected wins vs actual wins); record_luck_index
+# stores exactly those as-computed values, per league-week, from the
+# standings render that already computes them. Two stores:
+#
+# * luck_index itself (its original season-cumulative shape, one row per
+#   league/season/roster, refreshed on every compute) gains the live
+#   model's columns. The retired model's columns (schedule_luck_score,
+#   close-game splits, overall_luck_score) stay NULL: the live model
+#   does not produce them and the writer must not fabricate them.
+# * luck_index_snapshots keeps the per-week history (one row per
+#   league/season/week/roster, payload verbatim) so a luck read can be
+#   graded against the week it was made for.
+# ---------------------------------------------------------------------------
+
+_LUCK_TABLES_READY = False
+
+_LUCK_INDEX_DDL = """
+CREATE TABLE IF NOT EXISTS luck_index (
+    league_id TEXT NOT NULL,
+    season INTEGER NOT NULL,
+    roster_id TEXT NOT NULL,
+    team_name TEXT,
+    avg_opponent_score NUMERIC(10,2),
+    league_avg_opponent_score NUMERIC(10,2),
+    schedule_luck_score NUMERIC(6,2),
+    close_game_wins INTEGER DEFAULT 0,
+    close_game_losses INTEGER DEFAULT 0,
+    close_game_luck_score NUMERIC(6,2),
+    actual_points NUMERIC(10,2),
+    optimal_points NUMERIC(10,2),
+    lineup_efficiency NUMERIC(5,4),
+    overall_luck_score NUMERIC(5,2),
+    luck_tier TEXT,
+    weeks_analyzed INTEGER DEFAULT 0,
+    calculated_at TIMESTAMPTZ DEFAULT NOW(),
+    PRIMARY KEY (league_id, season, roster_id)
+)
+"""
+
+_LUCK_INDEX_ALTERS = (
+    "ALTER TABLE luck_index ADD COLUMN IF NOT EXISTS platform TEXT",
+    "ALTER TABLE luck_index ADD COLUMN IF NOT EXISTS week INTEGER",
+    "ALTER TABLE luck_index ADD COLUMN IF NOT EXISTS expected_wins NUMERIC(8,3)",
+    "ALTER TABLE luck_index ADD COLUMN IF NOT EXISTS actual_wins INTEGER",
+    "ALTER TABLE luck_index ADD COLUMN IF NOT EXISTS luck_delta NUMERIC(8,3)",
+    "ALTER TABLE luck_index ADD COLUMN IF NOT EXISTS all_play_pct NUMERIC(6,4)",
+    "ALTER TABLE luck_index ADD COLUMN IF NOT EXISTS all_play_wins NUMERIC(8,2)",
+    "ALTER TABLE luck_index ADD COLUMN IF NOT EXISTS all_play_losses NUMERIC(8,2)",
+    "ALTER TABLE luck_index ADD COLUMN IF NOT EXISTS expected_seed INTEGER",
+    "ALTER TABLE luck_index ADD COLUMN IF NOT EXISTS actual_rank INTEGER",
+)
+
+_LUCK_SNAPSHOTS_DDL = """
+CREATE TABLE IF NOT EXISTS luck_index_snapshots (
+    platform     TEXT NOT NULL DEFAULT '',
+    league_id    TEXT NOT NULL,
+    season       INT  NOT NULL,
+    week         INT  NOT NULL,
+    roster_id    TEXT NOT NULL,
+    payload      JSONB NOT NULL,
+    recorded_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (league_id, season, week, roster_id)
+)
+"""
+
+
+def _ensure_luck_tables() -> bool:
+    global _LUCK_TABLES_READY
+    if _LUCK_TABLES_READY:
+        return True
+    try:
+        with _get_conn() as conn:
+            conn.execute(_LUCK_INDEX_DDL)
+            for stmt in _LUCK_INDEX_ALTERS:
+                conn.execute(stmt)
+            conn.execute(_LUCK_SNAPSHOTS_DDL)
+            conn.commit()
+        _LUCK_TABLES_READY = True
+        return True
+    except Exception:
+        logger.debug("claims_history: luck tables unavailable", exc_info=True)
+        return False
+
+
+def _luck_num(value):
+    try:
+        if value is None:
+            return None
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _luck_int(value):
+    num = _luck_num(value)
+    return int(num) if num is not None else None
+
+
+def record_luck_index(platform, league_id, season, week, entries) -> bool:
+    """Store one league-week of all-play luck reads, as computed.
+
+    ``entries`` is a list of per-team dicts carrying the live model's
+    outputs (roster_id, team_name, all_play_wins / losses / pct, games,
+    expected_wins, actual_wins, luck_delta, expected_seed, actual_rank,
+    luck_tier, and optionally lineup_efficiency / optimal_points /
+    actual_points). Values are stored verbatim; nothing is recomputed
+    or re-derived here. Best-effort: returns False, never raises.
+    """
+    try:
+        league_id = str(league_id or "")
+        season = int(season or 0)
+        week = int(week or 0)
+        rows = []
+        for entry in entries or []:
+            if not isinstance(entry, dict):
+                continue
+            roster_id = str(entry.get("roster_id") or "")
+            if not roster_id:
+                continue
+            rows.append((roster_id, entry))
+        if not league_id or not season or not week or not rows:
+            return False
+        if not _ensure_luck_tables():
+            return False
+        index_rows = []
+        snapshot_rows = []
+        for roster_id, entry in rows:
+            index_rows.append((
+                league_id, season, roster_id,
+                str(entry.get("team_name") or "") or None,
+                str(platform or "") or None, week,
+                _luck_num(entry.get("actual_points")),
+                _luck_num(entry.get("optimal_points")),
+                _luck_num(entry.get("lineup_efficiency")),
+                str(entry.get("luck_tier") or "") or None,
+                _luck_int(entry.get("games")) or 0,
+                _luck_num(entry.get("expected_wins")),
+                _luck_int(entry.get("actual_wins")),
+                _luck_num(entry.get("luck_delta")),
+                _luck_num(entry.get("all_play_pct")),
+                _luck_num(entry.get("all_play_wins")),
+                _luck_num(entry.get("all_play_losses")),
+                _luck_int(entry.get("expected_seed")),
+                _luck_int(entry.get("actual_rank")),
+            ))
+            snapshot_rows.append((
+                str(platform or ""), league_id, season, week, roster_id,
+                _dumps(entry),
+            ))
+        with _get_conn() as conn:
+            with conn.cursor() as cur:
+                cur.executemany(
+                    """
+                    INSERT INTO luck_index
+                        (league_id, season, roster_id, team_name, platform,
+                         week, actual_points, optimal_points,
+                         lineup_efficiency, luck_tier, weeks_analyzed,
+                         expected_wins, actual_wins, luck_delta,
+                         all_play_pct, all_play_wins, all_play_losses,
+                         expected_seed, actual_rank, calculated_at)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                            %s, %s, %s, %s, %s, %s, %s, %s, NOW())
+                    ON CONFLICT (league_id, season, roster_id) DO UPDATE SET
+                        team_name = EXCLUDED.team_name,
+                        platform = EXCLUDED.platform,
+                        week = EXCLUDED.week,
+                        actual_points = EXCLUDED.actual_points,
+                        optimal_points = EXCLUDED.optimal_points,
+                        lineup_efficiency = EXCLUDED.lineup_efficiency,
+                        luck_tier = EXCLUDED.luck_tier,
+                        weeks_analyzed = EXCLUDED.weeks_analyzed,
+                        expected_wins = EXCLUDED.expected_wins,
+                        actual_wins = EXCLUDED.actual_wins,
+                        luck_delta = EXCLUDED.luck_delta,
+                        all_play_pct = EXCLUDED.all_play_pct,
+                        all_play_wins = EXCLUDED.all_play_wins,
+                        all_play_losses = EXCLUDED.all_play_losses,
+                        expected_seed = EXCLUDED.expected_seed,
+                        actual_rank = EXCLUDED.actual_rank,
+                        calculated_at = NOW()
+                    """,
+                    index_rows,
+                )
+                cur.executemany(
+                    """
+                    INSERT INTO luck_index_snapshots
+                        (platform, league_id, season, week, roster_id, payload)
+                    VALUES (%s, %s, %s, %s, %s, %s::jsonb)
+                    ON CONFLICT (league_id, season, week, roster_id)
+                    DO UPDATE SET platform = EXCLUDED.platform,
+                                  payload = EXCLUDED.payload,
+                                  recorded_at = NOW()
+                    """,
+                    snapshot_rows,
+                )
+            conn.commit()
+        return True
+    except Exception:
+        logger.debug("claims_history: luck index write failed", exc_info=True)
+        return False
