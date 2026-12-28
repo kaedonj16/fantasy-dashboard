@@ -947,18 +947,28 @@
             .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     }
 
+    // Display verb (Kaedon, 2026-12-28): in DRAFT surfaces the
+    // positive call reads "Target", not "Buy" (drafting isn't
+    // buying). The data verb stays "Buy" everywhere (one call type;
+    // trade/roster surfaces render it as Buy). This component is
+    // draft-only code, so the mapping lives here exactly once.
+    function brTagDisplayVerb(verb) {
+        return verb === 'Buy' ? 'Target' : verb;
+    }
+
     function brTagChipHtml(tag) {
         if (!tag || !tag.verb) return '';
         var verbCls = tag.verb === 'Fade' ? 'br-tag-fade'
             : tag.verb === 'Buy' ? 'br-tag-buy' : 'br-tag-upside';
         var conf = String(tag.confidence || 'Medium');
         var dotCls = 'br-tag-dot-' + conf.toLowerCase();
-        var tip = 'BR ' + tag.verb + ' (' + conf + ' confidence)';
+        var dverb = brTagDisplayVerb(tag.verb);
+        var tip = 'BR ' + dverb + ' (' + conf + ' confidence)';
         var ev = (tag.evidence || []).filter(Boolean);
         if (ev.length) tip += ': ' + ev.join(' ');
         return '<span class="br-tag-chip ' + verbCls + '" tabindex="0" role="button"'
             + ' aria-label="' + brTagEsc(tip) + '" data-tip="' + brTagEsc(tip) + '">'
-            + brTagEsc(tag.verb)
+            + brTagEsc(dverb)
             + '<span class="br-tag-dot ' + dotCls + '" title="' + brTagEsc(conf) + ' confidence"></span>'
             + '</span>';
     }
@@ -1630,7 +1640,7 @@
         draftPhase: draftPhase, lateRoundUtility: lateRoundUtility,
         lateRoundUpsideBonus: lateRoundUpsideBonus,
         lateRoundPathEvidence: lateRoundPathEvidence,
-        brTagChipHtml: brTagChipHtml,
+        brTagChipHtml: brTagChipHtml, brTagDisplayVerb: brTagDisplayVerb,
         summarizeHistoricalAlternatives: summarizeHistoricalAlternatives,
         takenBeforePick: takenBeforePick,
         historicalDecisionContext: historicalDecisionContext,

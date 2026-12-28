@@ -1276,11 +1276,13 @@ _PAGE_JS = """
         if (!tag || !tag.verb) return '';
         const cls = tag.verb === 'Fade' ? 'br-tag-fade' : tag.verb === 'Buy' ? 'br-tag-buy' : 'br-tag-upside';
         const conf = String(tag.confidence || 'Medium');
-        let tip = 'BR ' + tag.verb + ' (' + conf + ' confidence)';
+        // Draft-surface display verb: data "Buy" reads "Target".
+        const dverb = tag.verb === 'Buy' ? 'Target' : tag.verb;
+        let tip = 'BR ' + dverb + ' (' + conf + ' confidence)';
         const ev = (tag.evidence || []).filter(Boolean);
         if (ev.length) tip += ': ' + ev.join(' ');
         return '<span class="br-tag-chip ' + cls + '" tabindex="0" role="button" aria-label="' + esc(tip) + '" data-tip="' + esc(tip) + '">'
-          + esc(tag.verb) + '<span class="br-tag-dot br-tag-dot-' + conf.toLowerCase() + '" title="' + esc(conf) + ' confidence"></span></span>';
+          + esc(dverb) + '<span class="br-tag-dot br-tag-dot-' + conf.toLowerCase() + '" title="' + esc(conf) + ' confidence"></span></span>';
       }
       function scoreLabel(s) { return ({ ppr: 'PPR', half: 'Half PPR', std: 'Standard' })[String(s || '').toLowerCase()] || ''; }
       function cap(s) { return s ? s.charAt(0).toUpperCase() + s.slice(1) : ''; }
@@ -1620,7 +1622,7 @@ _PAGE_JS = """
         if (state.format !== 'all') out.push(['format', cap(state.format)]);
         if (state.league_type !== 'all') out.push(['league_type', state.league_type === 'sf' ? 'SF' : '1QB']);
         if (state.num_teams) out.push(['num_teams', state.num_teams + ' teams']);
-        if (state.br_take !== 'all') out.push(['br_take', 'BR: ' + ({ fade: 'Fade', buy: 'Buy', upside: 'Upside Shot' })[state.br_take]]);
+        if (state.br_take !== 'all') out.push(['br_take', 'BR: ' + ({ fade: 'Fade', buy: 'Target', upside: 'Upside Shot' })[state.br_take]]);
         return out;
       }
       function refreshFilterChrome() {
@@ -1816,7 +1818,7 @@ def page_draft_database(platform: str, season: int, league_id: str):
                 <div class="ddb-chip-row">
                   <button class="otc-day-filter ddb-bt active" data-v="all">All</button>
                   <button class="otc-day-filter ddb-bt" data-v="fade">Fade</button>
-                  <button class="otc-day-filter ddb-bt" data-v="buy">Buy</button>
+                  <button class="otc-day-filter ddb-bt" data-v="buy">Target</button>
                   <button class="otc-day-filter ddb-bt" data-v="upside">Upside Shot</button>
                 </div>
               </div>

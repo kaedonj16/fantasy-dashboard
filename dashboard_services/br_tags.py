@@ -60,8 +60,9 @@ def load_current_edition() -> Optional[dict]:
 
     Shape: {"edition", "season", "asOf", "expiry", "calls": [call, ...]}
     where each call carries player_id, name, position, team, verb,
-    confidence, evidence[], trigger, and (Buy/Upside) a cost stamp.
-    Cached on the current_edition.json mtime.
+    confidence, evidence[], trigger, and a current cost stamp
+    (every verb, price-anchored at generation). Cached on the
+    current_edition.json mtime.
     """
     try:
         mtime = os.path.getmtime(CURRENT_PATH)
@@ -111,7 +112,9 @@ def _call_index(edition: Mapping[str, Any]) -> dict:
 
 
 def slim_tag(call: Mapping[str, Any], edition: Mapping[str, Any]) -> dict:
-    """The payload form of a tag, exactly the spec's field shape."""
+    """The payload form of a tag, exactly the spec's field shape.
+    The cost stamp rides along: every call is price-anchored, and
+    surfaces/modal can show the price the call was made against."""
     return {
         "verb": call.get("verb"),
         "confidence": call.get("confidence"),
@@ -120,6 +123,7 @@ def slim_tag(call: Mapping[str, Any], edition: Mapping[str, Any]) -> dict:
         "evidence": list(call.get("evidence") or []),
         "trigger": call.get("trigger"),
         "expiry": edition.get("expiry"),
+        "cost": call.get("cost"),
     }
 
 
