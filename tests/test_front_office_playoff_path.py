@@ -196,12 +196,13 @@ _AI = {"verdict": "HOLD", "headline": "Alive and in control.",
 def test_render_fallback_layout_section_before_since_last_week():
     out = fmod.render_front_office_report_html(_data(), _AI)
     assert "id='forPlayoffPath'" in out
-    assert "Playoff Path" in out
+    assert "id='forPlayoff'" in out
+    assert "Playoff picture" in out
     assert "Magic number 1" in out
     assert "Win and you" in out  # summary verbatim (apostrophe escaped)
     assert "This week" in out and "vs Fire" in out
     assert "Root for" in out and "Veiny" in out
-    assert out.index("id='forPlayoffPath'") < out.index("Since last week")
+    assert out.index("id='forPlayoffPath'") < out.index("id='forLastWeek'")
 
 
 def test_render_board_layout_section_and_jump_button():
@@ -210,11 +211,11 @@ def test_render_board_layout_section_and_jump_button():
          "why": "", "after": "", "dep": ""},
     ])
     out = fmod.render_front_office_report_html(data, _AI)
-    assert "data-for-jump='forPlayoffPath'" in out
-    assert out.index("id='forBoard'") < out.index("id='forPlayoffPath'")
+    assert "data-for-jump='forPlayoff'" in out
+    assert out.index("id='forTopMove'") < out.index("id='forPlayoffPath'")
     assert out.index("id='forPlayoffPath'") < out.index("id='forLastWeek'")
     # The jump button order follows the section order on the page.
-    assert out.index("data-for-jump='forPlayoffPath'") < \
+    assert out.index("data-for-jump='forPlayoff'") < \
         out.index("data-for-jump='forLastWeek'")
 
 
@@ -249,4 +250,4 @@ def test_prompt_payload_omits_path_out_of_window():
 
 
 def test_cache_version_bumped_for_new_section():
-    assert fmod.CACHE_VERSION == "v9"
+    assert fmod.CACHE_VERSION == "v10"

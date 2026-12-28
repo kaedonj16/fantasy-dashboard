@@ -55,12 +55,14 @@ from utils.roster_strength import STARTER_THRESHOLD
 
 logger = logging.getLogger(__name__)
 
-# v9: reports gain the Playoff Path section (in-window only); v8 cached
-# reports predate the section and must not hit. v8: report prose runs
-# through the tier-language scrub (exact ranks collapse out of
-# spaced/tier role forms); v7 reports can still carry an exact rank as
-# role language ("RB18 type") and must not hit.
-CACHE_VERSION = "v9"
+# v10: Front Office League Report redesign (compact rows, rooms strip,
+# Roster Intel, unified modal layout); v9 reports carry the old layout
+# and must not hit. v9: reports gain the Playoff Path section
+# (in-window only); v8 cached reports predate the section and must not
+# hit. v8: report prose runs through the tier-language scrub (exact
+# ranks collapse out of spaced/tier role forms); v7 reports can still
+# carry an exact rank as role language ("RB18 type") and must not hit.
+CACHE_VERSION = "v10"
 _SKILL_POS = ("QB", "RB", "WR", "TE")
 
 
@@ -4409,6 +4411,395 @@ def _verdict_stamp(verdict: str | None, size: str = "md") -> str:
     )
 
 
+def _fo_row(title, sub="", tag="", side="", side_small="", note="") -> str:
+    """ONE shared compact row for the redesigned report: title bold with
+    an inline muted sub/tag, a right-aligned bold side with its small
+    detail inline, and an optional full-width muted note under it."""
+    sub_html = (
+        f" <span class='for-muted for-drow-sub'>{html.escape(str(sub))}</span>"
+        if sub else ""
+    )
+    tag_html = (
+        f" <span class='for-drow-tag'>{html.escape(str(tag))}</span>"
+        if tag else ""
+    )
+    side_small_html = (
+        f" <span class='for-drow-side-small'>{html.escape(str(side_small))}</span>"
+        if side_small else ""
+    )
+    side_html = (
+        f"<div class='for-drow-side'>{html.escape(str(side))}{side_small_html}</div>"
+        if (side or side_small) else ""
+    )
+    note_html = (
+        f"<div class='for-drow-note'>{html.escape(str(note))}</div>"
+        if note else ""
+    )
+    return (
+        "<div class='for-drow'>"
+        f"<div class='for-drow-main'><span class='for-drow-title'>"
+        f"{html.escape(str(title or ''))}</span>{sub_html}{tag_html}</div>"
+        f"{side_html}{note_html}</div>"
+    )
+
+
+def _posture_chip(verdict, light: bool = False) -> str:
+    """Inline posture chip (no rotation, no stamp): verdict color at
+    12% tint with the verdict color as text."""
+    if not verdict:
+        return ""
+    color, label = _VERDICT_STYLE.get(
+        str(verdict).upper(), ("#334155", str(verdict).upper()))
+    cls = "for-posture-chip for-posture-chip-light" if light else "for-posture-chip"
+    return (
+        f"<span class='{cls}' style='background:{color}1f;color:{color}'>"
+        f"{html.escape(label.title() if len(label) > 10 else label)}</span>"
+    )
+
+
+def _overall_grade(grades: list[dict]) -> str:
+    if not grades:
+        return ""
+    pcts = []
+    for g in grades:
+        try:
+            of, rank = int(g.get("of") or 0), int(g.get("rank") or 0)
+        except (TypeError, ValueError):
+            continue
+        pcts.append(100.0 * (of - rank) / (of - 1) if of > 1 else 50.0)
+    if not pcts:
+        return ""
+    return _grade_for_percentile(sum(pcts) / len(pcts))
+
+
+def _room_action(pos: str, grade_row: dict, data: dict) -> str:
+    pos = str(pos or "").upper()
+    qb = data.get("qb_context") or {}
+    weakest = [str(w or "").upper() for w in (data.get("weakest_positions") or [])]
+    urgent_pos = {
+        str(u.get("position") or "").upper() for u in (data.get("urgent_needs") or [])
+    }
+    inj_rows = data.get("injury_rows") or []
+    starter_inj_pos = {
+        str(r.get("position") or "").upper()
+        for r in inj_rows if r.get("is_starter")
+    }
+    q_starter_pos = {
+        str(r.get("position") or "").upper()
+        for r in inj_rows
+        if r.get("is_starter")
+        and _inj_canonical(str(r.get("injury") or "")) == "QUESTIONABLE"
+    }
+    if pos == "QB":
+        if qb.get("excess"):
+            return "Trade chip"
+        if "QB" in urgent_pos or ("QB" in weakest and not qb.get("covered")):
+            return "Needs cover"
+        if qb.get("covered"):
+            return "Set"
+        return "Hold"
+    if weakest and pos == weakest[0] and (
+            pos in urgent_pos or pos in starter_inj_pos):
+        return "Needs cover"
+    if pos in q_starter_pos:
+        return "Check actives"
+    if str(grade_row.get("grade") or "").upper() in ("A", "B"):
+        return "Set"
+    return "Hold"
+
+
+def _rooms_strip_html(data: dict, hero: bool = False) -> str:
+    """Team Grade + rooms strip, ONE template shared by the card and
+    the modal hero / Position rooms section."""
+    grades = data.get("grades") or []
+    if not grades:
+        return ""
+    overall = _overall_grade(grades)
+    verdict = data.get("verdict") or data.get("ai_verdict")
+    team_action = ""
+    if verdict:
+        _c, _label = _VERDICT_STYLE.get(
+            str(verdict).upper(), ("", str(verdict)))
+        team_action = _label.title()
+    elif data.get("direction"):
+        team_action = str(data["direction"]).replace("_", " ").title()
+    elif data.get("playoff_status"):
+        team_action = str(data["playoff_status"])
+    segs = [("Team", overall, team_action)]
+    for g in grades:
+        pos = str(g.get("pos") or "").upper()
+        segs.append((pos, str(g.get("grade") or ""), _room_action(pos, g, data)))
+    seg_html = "".join(
+        "<div class='for-room-seg'>"
+        f"<span class='for-room-pos'>{html.escape(pos)}</span>"
+        f"<span class='for-room-grade'>{html.escape(grade)}</span>"
+        f"<span class='for-room-act'>{html.escape(act)}</span></div>"
+        for pos, grade, act in segs
+    )
+    # One depth note line, built only from clauses whose data exists.
+    clauses: list[str] = []
+    roster_rows = data.get("roster_rows") or []
+    if roster_rows:
+        for pos in _SKILL_POS:
+            n = sum(
+                1 for r in roster_rows
+                if str(r.get("position") or "").upper() == pos)
+            if n:
+                clauses.append(f"{pos} {n} rostered")
+        inj_by_pos: dict[str, int] = {}
+        for r in data.get("injury_rows") or []:
+            p = str(r.get("position") or "").upper()
+            if p:
+                inj_by_pos[p] = inj_by_pos.get(p, 0) + 1
+        for pos in _SKILL_POS:
+            if inj_by_pos.get(pos):
+                clauses.append(f"{pos} {inj_by_pos[pos]} on the health report")
+    note_html = (
+        f"<div class='for-rooms-note'>Depth: {html.escape(' · '.join(clauses))}</div>"
+        if clauses else ""
+    )
+    cls = "for-rooms for-rooms-hero" if hero else "for-rooms"
+    return f"<div class='{cls}'>{seg_html}</div>{note_html}"
+
+
+def _intel_lines(data: dict, ai: dict) -> list[dict]:
+    """Roster Intel lines, derived ONLY from the report payload.
+    No Downgrade row: nothing in the payload grounds one, so it is
+    omitted rather than fabricated."""
+    lines: list[dict] = []
+    grades = data.get("grades") or []
+    if grades:
+        best = sorted(grades, key=lambda g: int(g.get("rank") or 99))[:2]
+        if best:
+            poss = [str(g.get("pos") or "") for g in best]
+            side = " · ".join(str(g.get("grade") or "") for g in best)
+            note = ", ".join(
+                f"{g.get('pos')} ranks {g.get('rank')} of {g.get('of')}"
+                for g in best)
+            lines.append({
+                "label": "Strength",
+                "title": f"Strength: {' + '.join(poss)}",
+                "side": side, "side_small": "", "note": note,
+                "summary": f"{' + '.join(poss)} lead ({side}): {note}",
+            })
+    qb = data.get("qb_context") or {}
+    excess = qb.get("excess") or []
+    if excess:
+        first = excess[0] or {}
+        fmt = "Superflex" if qb.get("is_sf") else "1QB"
+        lines.append({
+            "label": "Surplus",
+            "title": "Surplus: QB",
+            "side": "Trade chip",
+            "side_small": str(first.get("name") or ""),
+            "note": f"{qb.get('total')} QBs rostered in a {fmt} league",
+            "summary": (
+                f"QB surplus: {first.get('name') or 'extra QB'} is a trade chip "
+                f"({qb.get('total')} rostered, {fmt})"),
+        })
+    elif data.get("trade_targets"):
+        t0 = (data.get("trade_targets") or [])[0]
+        gives = ", ".join(
+            str(g.get("name") or "") for g in (t0.get("gives") or []) if g.get("name"))
+        if gives:
+            lines.append({
+                "label": "Surplus",
+                "title": f"Surplus: {gives}",
+                "side": "", "side_small": "",
+                "note": "The priced deal pays from here.",
+                "summary": f"Surplus: {gives} funds the priced deal",
+            })
+    weakest = [str(w or "").upper() for w in (data.get("weakest_positions") or [])]
+    if weakest:
+        pos = weakest[0]
+        urgent = next(
+            (u for u in (data.get("urgent_needs") or [])
+             if str(u.get("position") or "").upper() == pos), None)
+        grow = next((g for g in grades if str(g.get("pos") or "").upper() == pos), None)
+        note = ""
+        if urgent and urgent.get("detail"):
+            note = str(urgent["detail"])
+        elif grow:
+            note = f"ranks {grow.get('rank')} of {grow.get('of')}"
+        lines.append({
+            "label": "Need",
+            "title": f"Need: {pos} cover" if urgent else f"Need: {pos}",
+            "side": "", "side_small": "", "note": note,
+            "summary": f"Need: {pos}" + (f": {note}" if note else ""),
+        })
+    targets = data.get("trade_targets") or []
+    if targets and not data.get("trade_deadline_passed"):
+        t0 = targets[0]
+        gets = t0.get("gets") or []
+        if gets:
+            get_name = str(gets[0].get("name") or "")
+            note_bits = [
+                str(x) for x in (t0.get("fairness_label"), t0.get("why_they_say_yes"))
+                if x
+            ]
+            lines.append({
+                "label": "Upgrade",
+                "title": f"Upgrade: {get_name}",
+                "side": str(t0.get("partner") or ""), "side_small": "",
+                "note": " ".join(note_bits),
+                "summary": (
+                    f"Upgrade: {get_name}"
+                    + (f" from {t0.get('partner')}" if t0.get("partner") else "")
+                    + (f" ({note_bits[0]})" if note_bits else "")),
+            })
+    window_label = data.get("direction") or data.get("playoff_status") or ""
+    odds_bits = []
+    pct, pct_label = data.get("playoff_pct"), "playoff odds"
+    if data.get("playoffs_started") and data.get("title_pct") is not None:
+        pct, pct_label = data.get("title_pct"), "title odds"
+    if pct is not None:
+        try:
+            float(pct)
+            odds_bits.append(f"{_fmt_playoff_pct_display(pct)}% {pct_label}")
+        except (TypeError, ValueError):
+            pass
+    if data.get("record"):
+        odds_bits.append(f"Record {data['record']}")
+    if window_label or odds_bits:
+        verdict = (ai or {}).get("verdict")
+        _c, vlabel = _VERDICT_STYLE.get(
+            str(verdict).upper(), ("", str(verdict or ""))) if verdict else ("", "")
+        lines.append({
+            "label": "Window",
+            "title": f"Window: {str(window_label).replace('_', ' ').title() if window_label else 'Season'}",
+            "side": vlabel.title() if vlabel else "", "side_small": "",
+            "note": " · ".join(odds_bits),
+            "summary": (
+                f"Window: {str(window_label).replace('_', ' ').title() if window_label else 'Season'}"
+                + (f": {' · '.join(odds_bits)}" if odds_bits else "")),
+        })
+    return lines
+
+
+def _roster_intel_html(data: dict, ai: dict) -> str:
+    lines = _intel_lines(data, ai)
+    if not lines:
+        return ""
+    rows = "".join(
+        _fo_row(ln["title"], tag=ln["label"], side=ln.get("side", ""),
+                side_small=ln.get("side_small", ""), note=ln.get("note", ""))
+        for ln in lines
+    )
+    return (
+        "<section class='for-msec' id='forIntel'>"
+        "<div class='for-sec-title'>Roster Intel</div>"
+        f"{rows}</section>"
+    )
+
+
+def _injury_row_compact_html(r: dict) -> str:
+    """Health section row: one line, name / pos-team / status tag /
+    body, with the short action pinned right."""
+    canon = _inj_canonical(str(r.get("injury") or ""))
+    tag_cls = (
+        "for-inj-tag for-inj-tag-bad"
+        if canon in ("OUT", "IR", "PUP", "NFI", "DOUBTFUL")
+        else "for-inj-tag for-inj-tag-warn"
+    )
+    tag = (
+        f" <span class='{tag_cls}'>{html.escape(str(r.get('injury') or ''))}</span>"
+        if r.get("injury") else ""
+    )
+    body = (
+        f" <span class='for-muted'>{html.escape(str(r['body']))}</span>"
+        if r.get("body") else ""
+    )
+    action = str(r.get("action") or "").rstrip(".").strip()
+    act = (
+        f"<span class='for-inj-compact-act'>{html.escape(action)}</span>"
+        if action else ""
+    )
+    return (
+        "<div class='for-inj-compact'>"
+        f"<span class='for-inj-name'>{html.escape(str(r.get('name') or ''))}</span> "
+        f"<span class='for-muted'>{html.escape(str(r.get('position') or ''))}"
+        f" · {html.escape(str(r.get('team') or ''))}</span>{tag}{body}{act}</div>"
+    )
+
+
+def _health_html(data: dict, opp_html: str = "") -> str:
+    rows = data.get("injury_rows") or []
+    counts = {"QUESTIONABLE": 0, "OUT": 0, "IR": 0}
+    for r in rows:
+        canon = _inj_canonical(str(r.get("injury") or ""))
+        if canon == "QUESTIONABLE":
+            counts["QUESTIONABLE"] += 1
+        elif canon == "OUT":
+            counts["OUT"] += 1
+        elif canon in ("IR", "PUP", "NFI"):
+            counts["IR"] += 1
+    chips = []
+    if counts["QUESTIONABLE"]:
+        chips.append(f"{counts['QUESTIONABLE']} questionable")
+    if counts["OUT"]:
+        chips.append(f"{counts['OUT']} out")
+    if counts["IR"]:
+        chips.append(f"{counts['IR']} IR")
+    poss = {str(r.get("position") or "").upper() for r in rows if r.get("position")}
+    if rows and len(poss) == 1:
+        chips.append(f"all at {next(iter(poss))}")
+    chips_html = (
+        "<div class='for-health-chips'>"
+        + "".join(
+            f"<span class='for-chip'>{html.escape(c)}</span>" for c in chips)
+        + "</div>"
+        if chips else ""
+    )
+    if rows:
+        body_html = "".join(_injury_row_compact_html(r) for r in rows)
+    else:
+        body_html = (
+            "<div class='for-muted'>No rostered players carry an injury "
+            "designation.</div>"
+        )
+    return (
+        "<section class='for-msec' id='forHealth'>"
+        "<div class='for-sec-title'>Health</div>"
+        f"{opp_html}{chips_html}{body_html}</section>"
+    )
+
+
+def _card_health_line(rows: list[dict]) -> str:
+    """Card health ONE line: last names grouped by designation."""
+    if not rows:
+        return ""
+
+    def _last(name) -> str:
+        parts = str(name or "").split()
+        return parts[-1] if parts else ""
+
+    def _names(group) -> str:
+        return ", ".join(_last(r.get("name")) for r in group if r.get("name"))
+
+    q = [r for r in rows if _inj_canonical(str(r.get("injury") or "")) == "QUESTIONABLE"]
+    out_rows = [r for r in rows if _inj_canonical(str(r.get("injury") or "")) == "OUT"]
+    ir = [
+        r for r in rows
+        if _inj_canonical(str(r.get("injury") or "")) in ("IR", "PUP", "NFI")
+    ]
+    clauses = []
+    if q:
+        clauses.append(f"{_names(q)} Q")
+    if out_rows:
+        clauses.append(f"{_names(out_rows)} out")
+    if ir:
+        clauses.append(f"{_names(ir)} IR")
+    if not clauses:
+        # Other designations (DOUBTFUL etc.): name them plainly.
+        clauses.append(", ".join(
+            f"{_last(r.get('name'))} {r.get('injury')}" for r in rows))
+    poss = {str(r.get("position") or "").upper() for r in rows if r.get("position")}
+    prefix = f"{next(iter(poss))}: " if len(poss) == 1 else "Health: "
+    return (
+        f"<div class='for-health-line'>{html.escape(prefix + ' · '.join(clauses))}</div>"
+    )
+
+
 def _fmt_trend(trend) -> str:
     if trend is None:
         return ""
@@ -4588,12 +4979,17 @@ def _top_moves_html(data: dict, ai: dict) -> str:
 
 
 def render_front_office_card_html(data: dict, ai: dict) -> str:
-    """Condensed summary for the Season Hub card."""
+    """Condensed summary for the Season Hub card (redesign v10):
+    posture chip + headline, one meta line, Team Grade box with the
+    shared rooms strip, Roster Intel box, one health line, tight Top
+    Move, quiet week-result row. No key tiles, no verdict stamp."""
     verdict = ai.get("verdict")
     headline = html.escape(str(ai.get("headline") or ""))
     _moves = data.get("top_moves") or []
+    top_why = ""
     if _moves:
         top_move = html.escape(str(_moves[0].get("line") or ""))
+        top_why = html.escape(str(_moves[0].get("why") or ""))
     elif _ai_top_move_ok(str(ai.get("top_move") or ""), data):
         top_move = html.escape(str(ai.get("top_move") or ""))
     else:
@@ -4602,54 +4998,7 @@ def render_front_office_card_html(data: dict, ai: dict) -> str:
     week_lbl = f"Week {week}" if week else ""
     team = html.escape(str(data.get("team_name") or ""))
 
-    keys: list[str] = []
-    # Playoffs phase: Title Odds is the headline stat when the
-    # championship sim supplied one; otherwise Playoff Odds as before.
-    pct = data.get("playoff_pct")
-    pct_label = "Playoff odds"
-    if data.get("playoffs_started") and data.get("title_pct") is not None:
-        pct = data.get("title_pct")
-        pct_label = "Title odds"
-    if pct is not None:
-        try:
-            float(pct)
-            keys.append((pct_label, f"{_fmt_playoff_pct_display(pct)}%"))
-        except (TypeError, ValueError):
-            pass
-    grades = data.get("grades") or []
-    if grades:
-        # Same strength floor as the builders: a top-half room is
-        # never labelled the weakest room on the card either.
-        worst = _fixable_worst(grades)
-        if worst:
-            keys.append(("Weakest room", f"{worst['pos']} ranks {worst['rank']} of {worst['of']}"))
-    lw = data.get("last_week") or {}
-    if lw.get("result") and lw.get("pf") is not None:
-        opp = f" vs {html.escape(lw['opponent'])}" if lw.get("opponent") else ""
-        # Mirror _changes_html: an unknown opponent score renders as
-        # no score pair at all, never as a fabricated "-0".
-        pa = lw.get("pa")
-        score_txt = f"{lw['pf']}-{pa}" if pa is not None else f"{lw['pf']}"
-        keys.append((f"Week {lw.get('week')} result", f"{lw['result']} {score_txt}{opp}"))
-    keys = keys[:3]
-    keys_html = "".join(
-        f"<li><span class='for-key-k'>{html.escape(k)}</span>"
-        f"<span class='for-key-v'>{v}</span></li>"
-        for k, v in keys
-    )
-
-    move_html = ""
-    if top_move:
-        move_html = (
-            "<div class='for-card-move'>"
-            "<div class='for-move-main'>"
-            "<span class='for-lbl'>Top move</span>"
-            f"<div class='for-move-txt'>{top_move}</div></div>"
-            "<span class='for-move-arrow' aria-hidden='true'>→</span></div>"
-        )
-    stamp = _verdict_stamp(verdict, size="sm")
-    # Masthead (L1, approved 2026-10-14): stamp and headline share one row,
-    # with the team/week line under the headline in place of a footer.
+    chip = _posture_chip(verdict)
     sub = f"{team}" if team else ""
     if week_lbl:
         sub = f"{sub} · {week_lbl}" if sub else week_lbl
@@ -4661,17 +5010,114 @@ def render_front_office_card_html(data: dict, ai: dict) -> str:
             + (f"<div class='for-card-sub'>{sub}</div>" if sub else "")
             + "</div>"
         )
+    chip_html = f"<div class='for-card-chiprow'>{chip}</div>" if chip else ""
     verdict_block = (
-        f"<div class='for-card-verdict'>{stamp}{mast_main}</div>"
-        if (stamp or mast_main) else ""
+        f"<div class='for-card-verdict'>{chip_html}{mast_main}</div>"
+        if (chip or mast_main) else ""
     )
-    inj_html = _injury_card_html(data.get("injury_rows") or [])
+
+    # Meta line: only present fields, one muted line.
+    meta_bits: list[str] = []
+    if data.get("record"):
+        meta_bits.append(html.escape(str(data["record"])))
+    if data.get("points_for") is not None:
+        try:
+            meta_bits.append(f"{float(data['points_for']):g} points scored")
+        except (TypeError, ValueError):
+            meta_bits.append(f"{html.escape(str(data['points_for']))} points scored")
+    pct = data.get("playoff_pct")
+    pct_label = "playoff odds"
+    if data.get("playoffs_started") and data.get("title_pct") is not None:
+        pct = data.get("title_pct")
+        pct_label = "title odds"
+    if pct is not None:
+        try:
+            float(pct)
+            meta_bits.append(f"{_fmt_playoff_pct_display(pct)}% {pct_label}")
+        except (TypeError, ValueError):
+            pass
+    meta_html = (
+        f"<div class='for-card-meta'>{' · '.join(meta_bits)}</div>"
+        if meta_bits else ""
+    )
+
+    # Team Grade box: overall letter + shared rooms strip.
+    grades = data.get("grades") or []
+    tgrade_html = ""
+    if grades:
+        strip_data = dict(data)
+        strip_data["verdict"] = verdict
+        overall = _overall_grade(grades)
+        build_label = (
+            str(data.get("direction") or "").replace("_", " ").title()
+            or (str(verdict).title() if verdict else "")
+        )
+        build_html = (
+            f"<div class='for-tgrade-sub'>{html.escape(build_label)} build</div>"
+            if build_label else ""
+        )
+        tgrade_html = (
+            "<div class='for-tgrade'>"
+            "<div class='for-tgrade-main'>"
+            f"<span class='for-tgrade-letter'>{html.escape(overall)}</span>"
+            "<div><span class='for-lbl'>Team Grade</span>"
+            f"{build_html}</div></div>"
+            f"{_rooms_strip_html(strip_data, hero=False)}"
+            "</div>"
+        )
+
+    # Roster Intel box: first 4 lines as label + one-line summary rows.
+    intel_html = ""
+    intel = _intel_lines(data, ai)[:4]
+    if intel:
+        rows = "".join(
+            "<div class='for-intel-row'>"
+            f"<span class='for-intel-label'>{html.escape(ln['label'])}</span>"
+            f"<span class='for-intel-summary'>{html.escape(ln['summary'])}</span>"
+            "</div>"
+            for ln in intel
+        )
+        intel_html = f"<div class='for-intel-box'>{rows}</div>"
+
+    health_html = _card_health_line(data.get("injury_rows") or [])
+
+    move_html = ""
+    if top_move:
+        why_html = (
+            f"<div class='for-move-why for-card-move-why'>{top_why}</div>"
+            if top_why else ""
+        )
+        move_html = (
+            "<div class='for-card-move'>"
+            "<div class='for-move-main'>"
+            "<span class='for-lbl'>Top move</span>"
+            f"<div class='for-move-txt'>{top_move}</div>{why_html}</div>"
+            "<span class='for-move-arrow' aria-hidden='true'>→</span></div>"
+        )
+
+    # Quiet week-result row (playoff odds already live in the meta line).
+    lw = data.get("last_week") or {}
+    week_row = ""
+    if lw.get("result") and lw.get("pf") is not None:
+        pa = lw.get("pa")
+        score_txt = f"{lw['pf']}-{pa}" if pa is not None else f"{lw['pf']}"
+        week_row = _fo_row(
+            f"Week {lw.get('week')} result",
+            side=f"{lw['result']} {score_txt}",
+            side_small=f"vs {lw['opponent']}" if lw.get("opponent") else "",
+        )
+        week_row = week_row.replace(
+            "class='for-drow'", "class='for-drow for-drow-quiet'", 1)
+
     return f"""
     <div class='for-card-summary'>
       {verdict_block}
-      {inj_html}
-      <ul class='for-keys'>{keys_html}</ul>
+      {meta_html}
+      {tgrade_html}
+      {intel_html}
+      {health_html}
       {move_html}
+      {week_row}
       <button type='button' class='for-view-full' id='forViewFullBtn'>View full report →</button>
     </div>
     """
@@ -4895,20 +5341,36 @@ def _potential_trade_targets_html(potential: list[dict]) -> str:
             "<div class='for-muted'>No clear trade targets right now. "
             "No leaguemate surplus matches your needs at a fair price.</div></div>"
         )
-    cards = [_potential_row_html(p) for p in potential]
+    rows = []
+    for p in potential:
+        why, gap_start = _potential_why(p)
+        note = why + (f" {gap_start}" if gap_start else "")
+        sub_bits = [str(p.get("position") or ""), str(p.get("partner") or "")]
+        if p.get("injury"):
+            sub_bits.append(str(p["injury"]))
+        rows.append(_fo_row(
+            str(p.get("name") or ""),
+            sub=" · ".join(b for b in sub_bits if b),
+            tag=str(p.get("attainability") or ""),
+            side=f"{safe_float(p.get('value')):g}",
+            note=note,
+        ))
+        if p.get("build_url"):
+            rows.append(
+                f"<div class='for-drow-note'><a class='for-analyze-lite' "
+                f"href='{html.escape(str(p['build_url']), quote=True)}'>Build around</a></div>"
+            )
     return (
         "<div class='for-sec'><div class='for-sec-title'>Potential trade targets</div>"
         "<div class='for-sec-sub'>No fair priced deal yet. Ranked by how gettable they are, "
         "with the honest gap to fair.</div>"
-        f"<div class='for-targets'>{''.join(cards)}</div></div>"
+        f"{''.join(rows)}</div>"
     )
 
 
-def _potential_row_html(p: dict) -> str:
-    inj = (
-        f" <span class='for-inj'>{html.escape(str(p['injury']))}</span>"
-        if p.get("injury") else ""
-    )
+def _potential_why(p: dict) -> tuple[str, str]:
+    """(why, gap+start text) for a potential target, shared by the
+    legacy prow card and the compact _fo_row section row."""
     pos = str(p.get("position") or "")
     rank = int(p.get("depth_rank") or 0)
     flex_n = int(p.get("flex_slots") or 0)
@@ -4955,6 +5417,17 @@ def _potential_row_html(p: dict) -> str:
         if start.get("position") in holes:
             start_txt += f", where they are thin at {start['position']}"
         start_txt += "."
+    return why, (gap_txt + start_txt).strip()
+
+
+def _potential_row_html(p: dict) -> str:
+    inj = (
+        f" <span class='for-inj'>{html.escape(str(p['injury']))}</span>"
+        if p.get("injury") else ""
+    )
+    pos = str(p.get("position") or "")
+    why, gap_start = _potential_why(p)
+    gap_txt = f" {gap_start}" if gap_start else ""
     attn = str(p.get("attainability") or "")
     build_btn = ""
     if p.get("build_url"):
@@ -4970,7 +5443,7 @@ def _potential_row_html(p: dict) -> str:
         f"{_pos_chip(pos)}"
         f"<span class='for-muted'>{safe_float(p.get('value')):g} · {html.escape(str(p.get('partner') or ''))}</span></div>"
         f"<div class='for-prow-sub'>{html.escape(why)}"
-        f"<span class='for-muted'>{html.escape(gap_txt + start_txt)}</span></div>"
+        f"<span class='for-muted'>{html.escape(gap_txt)}</span></div>"
         "</div>"
         f"<div class='for-prow-side'>{_dot_pill(attn, amber=(attn == 'Reach'))}{build_btn}</div>"
         "</div>"
@@ -4978,74 +5451,53 @@ def _potential_row_html(p: dict) -> str:
 
 
 def _waivers_cuts_html(data: dict, ai: dict) -> str:
-    wnotes = ai.get("waiver_notes") or {}
-    w_items = []
+    """Waivers & cuts as shared _fo_row rows: adds, cuts, pairs."""
+    wnotes = (ai or {}).get("waiver_notes") or {}
+    rows: list[str] = []
     for w in data.get("waiver_targets") or []:
-        note = html.escape(str(wnotes.get(w["id"]) or ""))
-        rank = f" · {html.escape(w['pos_rank_label'])}" if w.get("pos_rank_label") else ""
-        w_inj = (
-            f" <span class='for-inj'>{html.escape(str(w['injury']))}</span>"
-            if w.get("injury") else ""
-        )
-        w_stash = (
-            " <span class='for-lbl-inline'>IR stash only</span>"
-            if w.get("stash_only") else ""
-        )
-        note_html = f"<div class='for-pick-note'>{note}</div>" if note else ""
-        if w.get("why"):
-            note_html += (
-                f"<div class='for-pick-note'>{html.escape(str(w['why']))}</div>"
-            )
-        if w.get("claim_guidance"):
-            note_html += (
-                f"<div class='for-pick-note'>{html.escape(str(w['claim_guidance']))}</div>"
-            )
-        urgent_html = ""
-        if w.get("urgent"):
-            urgent_html = (
-                f" <span class='for-lbl-inline'>Urgent:</span> "
-                f"<span class='for-muted'>{html.escape(str(w.get('urgent_reason') or ''))}</span>"
-            )
-        w_items.append(
-            "<li class='for-pick'>"
-            "<span class='for-pick-badge for-add'>+</span>"
-            f"<div class='for-pick-body'><strong>{html.escape(w['name'])}</strong>{w_inj}{w_stash} "
-            f"<span class='for-muted'>{html.escape(w['position'])}, {html.escape(w['team'])}{rank}</span>"
-            f"{urgent_html}{note_html}</div></li>"
-        )
-    c_items = []
+        sub_bits = [str(w.get("position") or ""), str(w.get("team") or "")]
+        if w.get("pos_rank_label"):
+            sub_bits.append(str(w["pos_rank_label"]))
+        if w.get("injury"):
+            sub_bits.append(str(w["injury"]))
+        if w.get("stash_only"):
+            sub_bits.append("IR stash only")
+        notes = [
+            str(x) for x in (
+                wnotes.get(w.get("id")) if w.get("id") else "",
+                w.get("why"), w.get("claim_guidance"),
+                (f"Urgent: {w.get('urgent_reason')}" if w.get("urgent") else ""),
+            ) if x
+        ]
+        rows.append(_fo_row(
+            str(w.get("name") or ""),
+            sub=", ".join(b for b in sub_bits if b),
+            side="Add", note=" ".join(notes),
+        ))
     for c in data.get("cut_candidates") or []:
-        c_items.append(
-            "<li class='for-pick'>"
-            "<span class='for-pick-badge for-cut'>&minus;</span>"
-            f"<div class='for-pick-body'><strong>{html.escape(c['name'])}</strong> "
-            f"<span class='for-muted'>{html.escape(c['position'])} · value {c['value']:g}</span></div></li>"
-        )
-    pair_items = []
+        try:
+            val = f"{float(c.get('value') or 0):g}"
+        except (TypeError, ValueError):
+            val = str(c.get("value") or "")
+        rows.append(_fo_row(
+            str(c.get("name") or ""),
+            sub=f"{c.get('position') or ''} · value {val}",
+            side="Cut",
+        ))
     for p in data.get("drop_add_pairs") or []:
         drop = p.get("drop") or {}
         add = p.get("add") or {}
-        pair_items.append(
-            "<li class='for-pick'>"
-            f"<div class='for-pick-body'><strong>Drop {html.escape(str(drop.get('name')))}</strong> "
-            f"<span class='for-muted'>({html.escape(str(drop.get('position')))})</span>"
-            f" → <strong>Add {html.escape(str(add.get('name')))}</strong> "
-            f"<span class='for-muted'>({html.escape(str(add.get('position')))})</span></div></li>"
-        )
-    if not w_items and not c_items and not pair_items:
+        rows.append(_fo_row(
+            f"Drop {drop.get('name') or ''} → Add {add.get('name') or ''}",
+            sub=f"{drop.get('position') or ''} → {add.get('position') or ''}",
+            side="Swap",
+        ))
+    if not rows:
         return ""
-    out = "<div class='for-sec'><div class='for-sec-title'>Waivers and cuts</div><div class='for-two-col'>"
-    if w_items:
-        out += f"<div><div class='for-sub'>Add</div><ul class='for-picklist'>{''.join(w_items)}</ul></div>"
-    if c_items:
-        out += f"<div><div class='for-sub'>Cut candidates</div><ul class='for-picklist'>{''.join(c_items)}</ul></div>"
-    out += "</div>"
-    if pair_items:
-        out += (
-            "<div class='for-sub'>Paired moves</div>"
-            f"<ul class='for-picklist'>{''.join(pair_items)}</ul>"
-        )
-    return out + "</div>"
+    return (
+        "<div class='for-sec'><div class='for-sec-title'>Waivers and cuts</div>"
+        f"{''.join(rows)}</div>"
+    )
 
 
 def _watch_text(data: dict) -> str:
@@ -5340,9 +5792,12 @@ def _playoff_path_html(data: dict) -> str:
         bits.append(f"Earliest clinch: Week {int(pp['earliest_clinch_week'])}")
     if pp.get("summary"):
         bits.append(str(pp["summary"]))
-    posture_line = " · ".join(html.escape(b) for b in bits)
-
-    stakes_html = ""
+    posture_line = " · ".join(bits)
+    rows = [_fo_row(
+        "Playoff odds" if pp.get("playoff_pct") is not None else "Playoff path",
+        side=f"Seed {int(pp['seed'])}" if pp.get("seed") else "",
+        note=posture_line,
+    )]
     stakes = pp.get("stakes") or {}
     if stakes.get("fork"):
         fork_bits = [
@@ -5350,30 +5805,26 @@ def _playoff_path_html(data: dict) -> str:
             f"{_fmt_playoff_pct_display(f['if_lose'])}% with a loss"
             for f in stakes["fork"]
         ]
-        vs = (f" vs {html.escape(str(stakes['opponent']))}"
-              if stakes.get("opponent") else "")
-        stakes_html = (
-            "<div class='for-sec-note'><strong>This week"
-            f"{vs}:</strong> {html.escape(' · '.join(fork_bits))}</div>"
-        )
-    root_html = ""
-    if pp.get("root_for"):
-        lines = [
-            f"Root for <strong>{html.escape(str(g['root_name']))}</strong> "
-            f"over {html.escape(str(g['other_name']))}: your odds go "
-            f"{_fmt_playoff_pct_display(g['root_pct'])}% vs "
-            f"{_fmt_playoff_pct_display(g['other_pct'])}%"
-            for g in pp["root_for"]
-        ]
-        root_html = "".join(
-            f"<div class='for-sec-note'>{line}</div>" for line in lines
-        )
+        rows.append(_fo_row(
+            "This week",
+            sub=f"vs {stakes['opponent']}" if stakes.get("opponent") else "",
+            note=" · ".join(fork_bits),
+        ))
+    for g in pp.get("root_for") or []:
+        rows.append(_fo_row(
+            f"Root for {g.get('root_name') or ''}",
+            sub=f"over {g.get('other_name') or ''}",
+            side=f"{_fmt_playoff_pct_display(g.get('root_pct'))}%",
+            side_small=f"vs {_fmt_playoff_pct_display(g.get('other_pct'))}%",
+            note=(
+                f"your odds go {_fmt_playoff_pct_display(g.get('root_pct'))}% vs "
+                f"{_fmt_playoff_pct_display(g.get('other_pct'))}%"),
+        ))
     return (
-        "<div class='for-sec' id='forPlayoffPath'>"
-        "<div class='for-sec-title'>Playoff Path</div>"
-        f"<p class='for-posture'>{posture_line}</p>"
-        f"{stakes_html}{root_html}"
-        "</div>"
+        "<section class='for-msec' id='forPlayoff'>"
+        "<div class='for-sec-title'>Playoff picture</div>"
+        f"<div id='forPlayoffPath'>{''.join(rows)}</div>"
+        "</section>"
     )
 
 
@@ -5416,32 +5867,85 @@ def _reference_html(data: dict, grades_html: str, roster_html: str,
     )
 
 
+def _decision_tight_html(data: dict, ai: dict) -> str:
+    """Top Move section body for the unified layout: decision moves as
+    tight cards (24px rank tile, line, why, timing side) with NO
+    <details> evidence, plus the hold/watch box. '' when no moves."""
+    moves = data.get("decision_moves") or []
+    if not moves:
+        return ""
+    cards = []
+    for m in moves:
+        dep = (
+            f" <span class='for-dep'>{html.escape(str(m['dep']))}</span>"
+            if m.get("dep") else ""
+        )
+        why = (
+            f"<div class='for-decide-why'>{html.escape(str(m['why']))}</div>"
+            if m.get("why") else ""
+        )
+        after = (
+            f"<div class='for-after'><strong>After this:</strong> "
+            f"{html.escape(str(m['after']))}</div>"
+            if m.get("after") else ""
+        )
+        timing = str(m.get("timing") or "")
+        when_cls = (
+            "for-when" if timing in ("Before waivers", "Before Sunday")
+            else "for-when soon"
+        )
+        cards.append(
+            "<div class='for-decide-row for-decide-tight'>"
+            f"<div class='for-decide-rank for-rank-sm'>{int(m.get('rank') or 0)}</div>"
+            "<div class='for-decide-main'>"
+            f"<div class='for-decide-line'>{html.escape(str(m.get('line') or ''))}{dep}</div>"
+            f"{why}{after}</div>"
+            "<div class='for-decide-side'>"
+            f"<span class='{when_cls}'>{html.escape(timing)}</span>"
+            "</div></div>"
+        )
+    n = len(cards)
+    return (
+        "<div class='for-decide' id='forBoard'>"
+        "<div class='for-decide-head'><div class='for-decide-title'>Do this first</div>"
+        f"<span class='for-pill'><span class='for-dot'></span>{n} move{'s' if n != 1 else ''}, in order</span></div>"
+        "<div class='for-decide-sub'>In deadline order.</div>"
+        f"<div class='for-decide-list'>{''.join(cards)}</div>"
+        f"{_hold_watch_html(data, ai)}"
+        "</div>"
+    )
+
+
 def render_front_office_report_html(data: dict, ai: dict) -> str:
-    """Full modal report."""
+    """Full modal report (redesign v10): ONE unified layout for both
+    the board and no-board cases. Hero (navy, rooms strip) -> quick
+    nav -> Top move, Roster Intel, Trade targets, Waivers, Position
+    rooms, Playoff picture, Since last week, Health, then the roster
+    table collapsed at the very end."""
+
     verdict = ai.get("verdict")
     headline = html.escape(str(ai.get("headline") or ""))
     posture = html.escape(str(ai.get("posture") or ""))
-    gm_alert = html.escape(_validate_gm_alert(ai.get("gm_alert"), data))
     team = html.escape(str(data.get("team_name") or "Front Office Report"))
     week = data.get("week")
     rec = data.get("record")
     pct = data.get("playoff_pct")
 
-    grades_html = _grades_html(data.get("grades") or [])
     changes_html = _changes_html(data)
     if data.get("trade_deadline_passed"):
-        targets_html = (
+        targets_inner = (
             "<div class='for-sec'><div class='for-sec-title'>Trade targets</div>"
             "<div class='for-muted'>The trade deadline has passed in this league, "
             "so no trades are suggested.</div></div>"
         )
     else:
-        targets_html = _trade_targets_html(data.get("trade_targets") or [], ai.get("trade_notes") or {})
-        if not targets_html:
-            targets_html = _potential_trade_targets_html(data.get("potential_trade_targets") or [])
-    waivers_html = _waivers_cuts_html(data, ai)
+        targets_inner = _trade_targets_html(
+            data.get("trade_targets") or [], ai.get("trade_notes") or {})
+        if not targets_inner:
+            targets_inner = _potential_trade_targets_html(
+                data.get("potential_trade_targets") or [])
+    waivers_inner = _waivers_cuts_html(data, ai)
     roster_html = _roster_table_html(data.get("roster_rows") or [])
-    injury_html = _injury_section_html(data.get("injury_rows") or [])
 
     opp = data.get("opponent_injuries") or {}
     opp_html = ""
@@ -5451,103 +5955,152 @@ def render_front_office_report_html(data: dict, ai: dict) -> str:
             f"{html.escape(str(opp.get('line') or ''))}</div>"
         )
 
-    alert_html = ""
-    if gm_alert:
-        alert_html = (
-            "<div class='for-sec'><div class='for-sec-title'>GM alert</div>"
-            f"<p class='for-alert'>{gm_alert}</p></div>"
-        )
-    path_html = _playoff_path_html(data)
-    posture_html = f"<p class='for-posture'>{posture}</p>" if posture else ""
-    top_move_html = _top_moves_html(data, ai)
-    stamp = _verdict_stamp(verdict)
-    # Playoffs phase: the hero chip carries Title Odds when the
-    # championship sim supplied one, Playoff Odds otherwise.
-    _chip_pct, _chip_label = pct, "playoff odds"
-    if data.get("playoffs_started") and data.get("title_pct") is not None:
-        _chip_pct, _chip_label = data.get("title_pct"), "title odds"
-    chips_html = _hero_chips_html(week, rec, _chip_pct, data.get("trade_deadline"),
-                                  record_stamp=data.get("record_stamp"),
-                                  odds_label=_chip_label)
+    # Top move: tight decision cards, else the legacy top-moves block;
+    # the GM alert rides at the end of this section (in the hold box
+    # on the board path, as a compact alert row on the fallback path).
+    tight = _decision_tight_html(data, ai)
+    if tight:
+        top_inner = tight
+    else:
+        top_inner = _top_moves_html(data, ai)
+        gm_alert = _validate_gm_alert(ai.get("gm_alert"), data)
+        if gm_alert:
+            top_inner += (
+                "<div class='for-holdbox'><div class='for-holdrow'>"
+                "<span class='for-holdtag'>Alert</span>"
+                f"<span>{html.escape(gm_alert)}</span></div></div>"
+            )
+    top_section = (
+        f"<section class='for-msec' id='forTopMove'>{top_inner}</section>"
+        if top_inner else ""
+    )
+    intel_section = _roster_intel_html(data, ai)
+    trades_section = (
+        f"<section class='for-msec' id='forTrades'>{targets_inner}</section>"
+    )
+    waivers_section = (
+        f"<section class='for-msec' id='forWaivers'>{waivers_inner}</section>"
+        if waivers_inner else ""
+    )
+    strip_data = dict(data)
+    strip_data["verdict"] = verdict
+    rooms_strip = _rooms_strip_html(strip_data, hero=False)
+    rooms_section = (
+        "<section class='for-msec' id='forRooms'>"
+        "<div class='for-sec-title'>Position rooms</div>"
+        f"{rooms_strip}</section>"
+        if rooms_strip else ""
+    )
+    path_section = _playoff_path_html(data)
+    lastweek_section = (
+        f"<section class='for-msec' id='forLastWeek'>{changes_html}</section>"
+        if changes_html else ""
+    )
+    health_section = _health_html(data, opp_html)
 
-    # Decisions-first layout (v3, approved 2026-10-23): when the board
-    # has moves, it leads the modal and carries its own evidence; the
-    # standalone trade / waiver / injury sections and the bottom GM
-    # alert are folded into it, and grades + roster drop to Reference.
-    board_html = _decision_board_html(data, ai)
-    if board_html:
-        # Buttons, not anchor links: an <a href='#...'> changes the URL
-        # hash and reloads / re-routes the page from inside the modal.
-        # The app.js handler for [data-for-jump] scrolls the modal body
-        # to the target with no navigation. The bar sits ABOVE the
-        # board it navigates (Kaedon, 2026-11-05).
-        # Only offer jumps to sections that actually rendered: the
-        # Since last week section is omitted entirely when there is no
-        # last-week result and no movers, and a button with no target
-        # is a dead control (Kaedon audit, 2026-11-05).
-        jump_buttons = [
-            "<button type='button' data-for-jump='forBoard'>Do this first</button>"
-        ]
-        if path_html:
-            jump_buttons.append(
-                "<button type='button' data-for-jump='forPlayoffPath'>Playoff path</button>"
-            )
-        if changes_html:
-            jump_buttons.append(
-                "<button type='button' data-for-jump='forLastWeek'>Since last week</button>"
-            )
-        jump_buttons.append(
-            "<button type='button' data-for-jump='forReference'>Reference</button>"
+    roster_rows = data.get("roster_rows") or []
+    roster_details = ""
+    if roster_rows:
+        roster_details = (
+            "<details class='for-collapse-wrap'>"
+            "<summary class='for-collapse'><span><strong>Roster</strong> "
+            f"<span class='for-muted'>· {len(roster_rows)} players</span></span>"
+            "<span class='for-act'>Show table</span></summary>"
+            f"<div class='for-collapse-body'>{roster_html}</div></details>"
         )
-        jump_html = f"<div class='for-jumpbar'>{''.join(jump_buttons)}</div>"
-        changes_wrapped = (
-            f"<div id='forLastWeek'>{changes_html}</div>" if changes_html else ""
+
+    # Quick nav: only sections that rendered, in page order.
+    nav_items = []
+    if top_section:
+        nav_items.append(("forTopMove", "Top move"))
+    if intel_section:
+        nav_items.append(("forIntel", "Roster intel"))
+    nav_items.append(("forTrades", "Trade targets"))
+    if waivers_section:
+        nav_items.append(("forWaivers", "Waivers"))
+    if rooms_section:
+        nav_items.append(("forRooms", "Position rooms"))
+    if path_section:
+        nav_items.append(("forPlayoff", "Playoff picture"))
+    if lastweek_section:
+        nav_items.append(("forLastWeek", "Since last week"))
+    nav_items.append(("forHealth", "Health"))
+    nav_html = (
+        "<div class='for-quicknav for-jumpbar'>"
+        + "".join(
+            f"<button type='button' data-for-jump='{sid}' data-for-tab='1'>{label}</button>"
+            for sid, label in nav_items
         )
-        reference_html = _reference_html(
-            data, grades_html, roster_html,
-            _injury_section_html(data.get("injury_rows") or [], title=False),
-            opp_html,
-        )
-        return f"""
-    <div class='for-report'>
-      <div class='for-hero'>
-        {stamp}
-        <div class='for-hero-main'>
-          <div class='for-hero-team'>{team}</div>
-          {chips_html}
-        </div>
-      </div>
-      <h3 class='for-headline'>{headline}</h3>
-      {posture_html}
-      {jump_html}
-      {board_html}
-      {path_html}
-      {changes_wrapped}
-      {reference_html}
-    </div>
-    """
+        + "</div>"
+    )
+
+    # Hero: navy, team small, headline, plain meta line, light posture
+    # chip, rooms strip (hero variant) at the bottom.
+    meta_bits = []
+    if week:
+        meta_bits.append(f"Week {html.escape(str(week))}")
+    if rec:
+        meta_bits.append(html.escape(str(rec)))
+    _hpct, _hlabel = pct, "playoff odds"
+    if data.get("playoffs_started") and data.get("title_pct") is not None:
+        _hpct, _hlabel = data.get("title_pct"), "title odds"
+    if _hpct is not None:
+        try:
+            float(_hpct)
+            meta_bits.append(f"{_fmt_playoff_pct_display(_hpct)}% {_hlabel}")
+        except (TypeError, ValueError):
+            pass
+    if data.get("record_stamp"):
+        meta_bits.append(f"Record {html.escape(str(data['record_stamp']))}")
+    td = data.get("trade_deadline")
+    if isinstance(td, dict):
+        try:
+            wl = int(td.get("weeks_remaining"))
+        except (TypeError, ValueError):
+            wl = None
+        if wl is not None and wl >= 0:
+            meta_bits.append(
+                "Trade deadline: this week" if wl == 0
+                else f"Trade deadline: {wl} wk" if wl == 1
+                else f"Trade deadline: {wl} wks")
+    meta_html = (
+        f"<div class='for-hero-meta'>{' · '.join(meta_bits)}</div>"
+        if meta_bits else ""
+    )
+    chip_html = _posture_chip(verdict, light=True)
+    posture_html = (
+        f"<p class='for-hero-posture'>{posture}</p>" if posture else ""
+    )
+    hero_strip = _rooms_strip_html(strip_data, hero=True)
+    hero_strip_html = (
+        f"<div class='for-hero-strip'>{hero_strip}</div>" if hero_strip else ""
+    )
+    headline_html = (
+        f"<h3 class='for-headline for-hero-headline'>{headline}</h3>"
+        if headline else ""
+    )
 
     return f"""
     <div class='for-report'>
       <div class='for-hero'>
-        {stamp}
         <div class='for-hero-main'>
           <div class='for-hero-team'>{team}</div>
-          {chips_html}
+          {headline_html}
+          {meta_html}
+          {chip_html}{posture_html}
         </div>
+        {hero_strip_html}
       </div>
-      {injury_html}
-      {opp_html}
-      <h3 class='for-headline'>{headline}</h3>
-      {posture_html}
-      {top_move_html}
-      {path_html}
-      {changes_html}
-      <div class='for-sec'><div class='for-sec-title'>Positional grades</div>{grades_html}</div>
-      <div class='for-sec'><div class='for-sec-title'>Roster</div>{roster_html}</div>
-      {targets_html}
-      {waivers_html}
-      {alert_html}
+      {nav_html}
+      {top_section}
+      {intel_section}
+      {trades_section}
+      {waivers_section}
+      {rooms_section}
+      {path_section}
+      {lastweek_section}
+      {health_section}
+      {roster_details}
     </div>
     """
 

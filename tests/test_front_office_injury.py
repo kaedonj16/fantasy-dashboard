@@ -338,10 +338,9 @@ def test_card_injury_row_is_two_lines():
 
 
 def test_card_masthead_layout():
-    """L1 masthead (approved 2026-10-14): stamp and headline share one row,
-    the team/week line rides under the headline instead of a footer, the
-    injury action sits at the row's right edge, and the top-move row
-    carries an arrow."""
+    """Redesign v10 card: posture chip (no stamp) before the headline,
+    team/week line under the headline, ONE health line grouped by
+    designation, top-move arrow, and a quiet week-result row."""
     data = {
         "team_name": "Caleb's Casting Couch",
         "week": 6,
@@ -361,34 +360,31 @@ def test_card_masthead_layout():
     assert "for-card-mast-main" in card
     assert "Caleb&#x27;s Casting Couch · Week 6" in card
     assert "for-card-foot" not in card
-    assert card.index("for-stamp") < card.index("for-card-headline")
-    assert "for-card-inj-head" in card
-    assert "for-inj-act" in card and ">Hold</span>" in card
+    assert "for-stamp" not in card
+    assert card.index("for-posture-chip") < card.index("for-card-headline")
+    assert "for-health-line" in card
+    assert "WR: Higgins IR" in card
     assert "for-move-arrow" in card
-    assert "QB ranks 5 of 10" in card
+    assert "for-rooms" in card
+    assert "Week 5 result" in card and "L 137.3-157.0" in card
 
 
-def test_card_long_verdict_gets_wrapped_stamp():
-    """F3 (approved 2026-10-14): long verdict labels get the small wrapped
-    stamp treatment so they cannot squeeze the masthead headline; short
-    labels keep the full-size stamp."""
+def test_card_long_verdict_gets_posture_chip():
+    """Redesign v10: verdicts render as an inline posture chip, never
+    the rotated stamp, whatever the label length."""
     data = {"team_name": "T", "week": 6, "grades": [], "injury_rows": []}
-    long_card = render_front_office_card_html(
-        data, {"verdict": "PRIORITIZE WAIVERS", "headline": "H."}
-    )
-    assert "for-stamp-long" in long_card
-    rebuild = render_front_office_card_html(
-        data, {"verdict": "REBUILD AGGRESSIVELY", "headline": "H."}
-    )
-    assert "for-stamp-long" in rebuild
-    short_card = render_front_office_card_html(
-        data, {"verdict": "BUY", "headline": "H."}
-    )
-    assert "for-stamp-long" not in short_card
-    depth_card = render_front_office_card_html(
-        data, {"verdict": "SELL DEPTH", "headline": "H."}
-    )
-    assert "for-stamp-long" not in depth_card
+    for verdict, label in (
+        ("PRIORITIZE WAIVERS", "Prioritize Waivers"),
+        ("REBUILD AGGRESSIVELY", "Rebuild Aggressively"),
+        ("BUY", "BUY"),
+        ("SELL DEPTH", "SELL DEPTH"),
+    ):
+        card = render_front_office_card_html(
+            data, {"verdict": verdict, "headline": "H."}
+        )
+        assert "for-posture-chip" in card
+        assert label in card
+        assert "for-stamp" not in card
 
 
 def test_trade_target_injury_pill():
@@ -418,7 +414,10 @@ def test_waiver_target_injury_pill():
         "drop_add_pairs": [],
     }
     html_out = _waivers_cuts_html(data, {})
-    assert "WanDale Robinson</strong> <span class='for-inj'>O</span>" in html_out
+    # Compact _fo_row: name title, designation carried in the sub line.
+    assert "for-drow" in html_out
+    assert "WanDale Robinson" in html_out
+    assert "WR, NYG, O" in html_out
 
 
 def test_roster_table_return_estimate():
@@ -503,15 +502,18 @@ def test_report_renders_injury_section_and_opp_line():
     ai = {"verdict": "HOLD", "headline": "Test headline.", "posture": "",
           "gm_alert": "", "trade_notes": {}, "waiver_notes": {}}
     modal = render_front_office_report_html(data, ai)
-    assert "Injury report" in modal
+    # Redesign v10: Health is the LAST section; the opponent line
+    # rides at its top and rows are single-line compact rows.
+    assert "id='forHealth'" in modal
     assert "Jayden Daniels" in modal
     assert "Opponent missing" in modal
     assert "A Player (OUT)" in modal
-    # Injury Report sits right after the hero, before the headline.
-    assert modal.index("Injury report") < modal.index("for-headline")
+    assert modal.index("Opponent missing") > modal.index("id='forHealth'")
+    assert modal.index("for-headline") < modal.index("id='forHealth'")
+    assert "for-inj-compact" in modal
     card = render_front_office_card_html(data, ai)
-    assert "Injuries" in card
-    assert "Jayden Daniels" in card
+    assert "for-health-line" in card
+    assert "Daniels Q" in card
 
 
 def test_no_em_dashes_in_injury_copy():

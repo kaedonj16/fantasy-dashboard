@@ -60447,6 +60447,75 @@ a, button, [role="button"], [role="tab"], summary, label,
   .for-hero { padding: 12px 14px; }
 }
 
+/* ── Front Office redesign v10: shared rows, rooms strip, intel, hero ── */
+.for-drow { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 4px 0; border-top: 1px solid var(--border); align-items: baseline; }
+.for-drow-main { min-width: 0; }
+.for-drow-title { font-weight: 700; color: var(--text); }
+.for-drow-sub { font-size: 12px; }
+.for-drow-tag { font-size: 10.5px; font-weight: 800; letter-spacing: 0.6px; text-transform: uppercase; color: var(--text-muted); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 1px 5px; white-space: nowrap; }
+.for-drow-side { text-align: right; font-weight: 800; color: var(--text); white-space: nowrap; }
+.for-drow-side-small { font-weight: 600; font-size: 12px; color: var(--text-muted); }
+.for-drow-note { grid-column: 1 / -1; font-size: 12px; color: var(--text-muted); line-height: 1.25; }
+.for-drow-quiet { border-top: none; padding-top: 2px; }
+.for-msec { margin-top: 24px; scroll-margin-top: 92px; }
+.for-msec:first-child { margin-top: 0; }
+.for-posture-chip { display: inline-block; font-size: 11px; font-weight: 800; letter-spacing: 0.6px; text-transform: uppercase; border-radius: var(--radius-sm); padding: 3px 8px; white-space: nowrap; }
+.for-posture-chip-light { background: rgba(255, 255, 255, 0.16) !important; color: #fff !important; }
+.for-card-chiprow { flex-shrink: 0; }
+.for-card-meta { font-size: 12px; color: var(--text-muted); }
+.for-tgrade { border: 1px solid var(--border); border-radius: var(--radius); background: var(--card-soft); padding: 10px 12px; }
+.for-tgrade-main { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.for-tgrade-letter { font-size: 26px; font-weight: 900; line-height: 1; color: var(--text); }
+.for-tgrade-sub { font-size: 12px; color: var(--text-muted); }
+.for-rooms { display: grid; grid-template-columns: repeat(5, 1fr); border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); overflow: hidden; }
+.for-room-seg { min-width: 0; padding: 8px 6px; text-align: center; display: flex; flex-direction: column; gap: 1px; }
+.for-room-seg + .for-room-seg { border-left: 1px solid var(--border); }
+.for-room-pos { font-size: 10.5px; font-weight: 700; letter-spacing: 0.8px; text-transform: uppercase; color: var(--text-muted); }
+.for-room-grade { font-size: 18px; font-weight: 900; line-height: 1.15; color: var(--text); }
+.for-room-act { font-size: 10.5px; color: var(--text-muted); line-height: 1.25; white-space: normal; }
+.for-rooms-note { font-size: 12px; color: var(--text-muted); margin-top: 6px; line-height: 1.35; }
+.for-rooms-hero { background: transparent; border-color: rgba(255, 255, 255, 0.22); }
+.for-rooms-hero .for-room-seg + .for-room-seg { border-left-color: rgba(255, 255, 255, 0.18); }
+.for-rooms-hero .for-room-pos, .for-rooms-hero .for-room-act { color: rgba(255, 255, 255, 0.72); }
+.for-rooms-hero .for-room-grade { color: #38bdf8; }
+.for-hero-strip .for-rooms-note { color: rgba(255, 255, 255, 0.72); }
+.for-intel-box { border: 1px solid var(--border); border-radius: var(--radius); background: var(--card-soft); padding: 6px 12px; }
+.for-intel-row { display: flex; gap: 10px; padding: 5px 0; font-size: 13px; align-items: baseline; }
+.for-intel-row + .for-intel-row { border-top: 1px solid var(--grid); }
+.for-intel-label { flex: 0 0 74px; font-size: 10.5px; font-weight: 800; letter-spacing: 0.7px; text-transform: uppercase; color: var(--text-muted); }
+.for-intel-summary { min-width: 0; color: var(--text); line-height: 1.35; }
+.for-health-line { background: #fff7ed; border: 1px solid #b3541e33; border-radius: var(--radius); padding: 7px 10px; font-size: 12.5px; font-weight: 600; color: var(--text); }
+[data-theme="dark"] .for-health-line { background: color-mix(in srgb, #b3541e 16%, var(--card)); border-color: color-mix(in srgb, #b3541e 40%, transparent); }
+.for-card-move-why { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-weight: 400; }
+.for-hero { background: var(--accent); color: var(--on-accent); border: none; flex-direction: column; align-items: stretch; gap: 10px; }
+.for-hero-team { font-size: 13px; font-weight: 700; color: rgba(255, 255, 255, 0.72); letter-spacing: 0.2px; }
+.for-hero-headline { color: var(--on-accent); font-size: 20px; font-weight: 900; margin: 4px 0 0; }
+.for-hero-meta { font-size: 13px; color: rgba(255, 255, 255, 0.85); margin-top: 6px; }
+.for-hero-posture { color: rgba(255, 255, 255, 0.78); font-size: 13px; margin: 6px 0 0; }
+.for-hero .for-posture-chip { margin-top: 8px; }
+.for-hero-strip { border-top: 1px solid rgba(255, 255, 255, 0.14); padding-top: 10px; }
+.for-quicknav { position: sticky; top: -20px; z-index: 2; background: var(--card); display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 0 8px; margin-top: 4px; }
+.for-quicknav button { font-size: 12px; font-weight: 700; color: var(--text); border: 1px solid var(--border); background: var(--card-soft); border-radius: var(--radius-pill); padding: 5px 11px; font-family: inherit; cursor: pointer; }
+.for-quicknav button.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.for-modal-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--border); flex-shrink: 0; background: var(--card); }
+.for-modal-foot button { font: inherit; font-size: 13px; font-weight: 700; border: 1px solid var(--border); background: var(--card-soft); color: var(--text); border-radius: var(--radius); padding: 8px 14px; cursor: pointer; }
+.for-modal-foot #forModalDone { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.for-rank-sm { width: 24px; height: 24px; font-size: 13px; }
+.for-health-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.for-inj-compact { display: flex; align-items: baseline; gap: 4px; flex-wrap: wrap; padding: 5px 0; border-top: 1px solid var(--border); font-size: 13px; }
+.for-inj-compact .for-inj-name { white-space: nowrap; }
+.for-inj-compact-act { margin-left: auto; font-weight: 700; color: var(--text); white-space: nowrap; }
+.for-inj-tag { font-size: 11px; font-weight: 800; border: 1px solid; border-radius: var(--radius-sm); padding: 1px 5px; white-space: nowrap; }
+.for-inj-tag-warn { color: #b3541e; border-color: #b3541e55; }
+.for-inj-tag-bad { color: #a33333; border-color: #a3333355; }
+.cc-fo-btn.cc-fo-btn-mini { width: auto; display: block; margin-left: auto; padding: 5px 12px; font-size: 12px; background: transparent; color: var(--text-muted); border: 1px solid var(--border); box-shadow: none; }
+.cc-fo-btn.cc-fo-btn-mini:hover { background: var(--card-soft); }
+@media (max-width: 600px) {
+  .for-room-act { font-size: 10px; }
+  .for-room-grade { font-size: 16px; }
+  .for-room-seg { padding: 7px 3px; }
+}
+
 /* ── Compact Start/Sit + waiver sections ─────────────────────────────────────
    Shared compact-row language for the Start/Sit Advisor, Unexpected
    Performances, Best Moves, and the verdict-first Compare view. All colors

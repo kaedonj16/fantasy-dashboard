@@ -151,6 +151,8 @@ def test_teams_drawer_switches_its_pill():
 
 
 def test_front_office_headline_switches():
-    assert 'pct_label = "Title odds"' in FO_PY
-    assert 'odds_label=_chip_label' in FO_PY
+    # v10 layout: the card meta line and the modal hero each carry the
+    # switched odds pair (same playoffs-started + title_pct gate).
+    assert 'pct, pct_label = data.get("title_pct"), "title odds"' in FO_PY
+    assert '_hpct, _hlabel = data.get("title_pct"), "title odds"' in FO_PY
     assert '"title_pct": _title_pct' in FO_PY
