@@ -44071,9 +44071,26 @@ window.brWinGraph = (function () {
     return !mount.querySelector('svg');
   }
 
+  // Instant open (Kaedon 2026-12-28): a click expands the panel
+  // NOW, with the loading line inside, instead of leaving the win
+  // bar untouched until the series fetch resolves -- the graph
+  // "opened with a delay" and felt unusable. openGraph takes over
+  // when the data lands: it drops the loading state and paints the
+  // chart into the already-open panel. The settle signals are NOT
+  // armed here; openGraph arms its own for the painted chart.
+  function openLoading(el, st) {
+    _openKeys[compKey(el)] = true;
+    st.el = el;
+    el.classList.add('is-open', 'm-wpg--loading');
+    var panel = el.querySelector('.m-wpg-panel');
+    if (panel) panel.hidden = false;
+    markSeen();
+  }
+
   function openGraph(el, st, instant) {
     _openKeys[compKey(el)] = true;
     st.el = el;
+    el.classList.remove('m-wpg--loading');
     // A restored node (refresh swap) opens INSTANTLY: the no-anim
     // guard is on before is-open lands, so no expand transition, no
     // line draw-in and no keymark pop run for it. A user clicking the
@@ -44165,7 +44182,7 @@ window.brWinGraph = (function () {
 
   function closeGraph(el) {
     delete _openKeys[compKey(el)];
-    el.classList.remove('is-open', 'm-wpg--settled');
+    el.classList.remove('is-open', 'm-wpg--settled', 'm-wpg--loading');
     var st = el._wpg;
     if (st) {
       // Cancel an open still in flight too: a tap that lands while the
@@ -44387,6 +44404,27 @@ window.brWinGraph = (function () {
       // panel up front so the transition can run on first open.
       panel.hidden = false;
     }
+    if (!el.classList.contains('m-wpg--final')) {
+      // Prefetch (Kaedon 2026-12-28): mirror the final components'
+      // observer below -- when a live component's slide first comes
+      // into view, fetch its series in the background, so the click
+      // usually finds st.data (or the shared in-flight fetch) already
+      // warm instead of paying the full server rebuild on the tap.
+      // fetchGraph dedupes through _fetchCache and ensureData
+      // short-circuits on st.data/st.dead, so a viewed slide is never
+      // fetched twice; a matchup with no graph just goes dead quietly
+      // (its affordance is only stripped by a click's failed open,
+      // never by scrolling past).
+      var watchLive = el.closest('.m-slide') || el.parentElement || el;
+      var ioLive = new IntersectionObserver(function (entries) {
+        entries.forEach(function (entry) {
+          if (!entry.isIntersecting) return;
+          ioLive.disconnect();
+          ensureData(el, st, function () {});
+        });
+      }, { threshold: 0.15 });
+      ioLive.observe(watchLive);
+    }
     if (el.classList.contains('m-wpg--final')) {
       // The component itself starts display:none, which an
       // IntersectionObserver can never see intersect, so watch the slide
@@ -44429,12 +44467,17 @@ window.brWinGraph = (function () {
     if (st.pendingOpen) { closeGraph(el); return; }
     st.pendingOpen = true;
     var seq = (st.openSeq = (st.openSeq || 0) + 1);
+    // The panel expands on THIS click (loading state); the chart
+    // paints in when the series arrives. A tap while it loads hits
+    // the is-open branch above and closes -- closeGraph cancels the
+    // pending intent, so the fetch callback below paints nothing.
+    openLoading(el, st);
     ensureData(el, st, function (ok) {
       if (!st.pendingOpen || st.openSeq !== seq) return;
       st.pendingOpen = false;
       if (!ok) {
         if (el.classList.contains('m-wpg--final')) el.remove();
-        else deadComponent(el);
+        else { closeGraph(el); deadComponent(el); }
         return;
       }
       openGraph(el, st);

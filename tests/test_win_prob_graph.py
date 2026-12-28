@@ -1892,3 +1892,136 @@ process.exit(0);
             fh.write(harness)
         res = subprocess.run(["node", fp], capture_output=True, text=True, timeout=25)
     assert res.returncode == 0, res.stderr or res.stdout
+
+
+# ── endpoint payload shape + cache TTLs (Kaedon 2026-12-28) ──────────
+# The key-play popover's "+x.x%" delta never rendered: the client
+# gates it on p.swing != null, the series records a swing per point,
+# but the endpoint rebuilt each point WITHOUT the swing field, so
+# the payload never carried it. And final graphs were rebuilt after
+# the same 45s cache as live ones, feeding the slow open.
+
+def test_endpoint_points_carry_swing_for_key_delta(monkeypatch):
+    client = _win_graph_client(monkeypatch, _comeback_plays())
+    body = client.get(_URL).get_json()
+    assert body["available"] is True
+    # The payload shape itself: every point carries its swing, not
+    # just a string-presence check on the handler source.
+    assert all("swing" in p for p in body["points"])
+    keys = [p for p in body["points"] if p.get("key")]
+    assert keys
+    bomb = [p for p in keys if p["key"]["name"] == "Left WR"][0]
+    # A key play cleared the 5% bar on its recorded play-points-only
+    # swing; for the left team's bomb that swing is positive, which
+    # is exactly the delta the popover renders beside its new %.
+    assert bomb["swing"] is not None
+    assert bomb["swing"] >= 0.05
+
+
+def _final_win_graph_client(monkeypatch):
+    """The endpoint harness with every starter's game final."""
+    import routes.user_pages_bp as bp
+
+    client = _win_graph_client(monkeypatch, _comeback_plays())
+
+    def fake_matchups(platform, league_id, season, week, ctx):
+        left = {"roster_id": "1", "name": "Left Team", "starters": LEFT}
+        right = {"roster_id": "2", "name": "Right Team", "starters": RIGHT}
+        statuses = {p["pid"]: "final" for p in LEFT + RIGHT}
+        return ([{"left": left, "right": right}], statuses, PROJ)
+
+    monkeypatch.setattr(bp, "_build_live_matchups", fake_matchups)
+    bp._WIN_GRAPH_CACHE.clear()
+    return client, bp
+
+
+def test_endpoint_final_graph_cached_for_hours(monkeypatch):
+    client, bp = _final_win_graph_client(monkeypatch)
+    body = client.get(_URL).get_json()
+    assert body["available"] is True
+    assert body["live"] is False
+    (key, entry), = bp._WIN_GRAPH_CACHE.items()
+    ts, cached, ttl = entry
+    assert ttl == bp._WIN_GRAPH_FINAL_TTL_S
+    assert ttl > 3600
+    # An hour later the entry is far past the live TTL but inside
+    # the final one: the cached body is served even though the play
+    # store now returns nothing (no rebuild is paid on reopen).
+    bp._WIN_GRAPH_CACHE[key] = (ts - 3600, cached, ttl)
+    monkeypatch.setattr(
+        "utils.scorezone_store.get_plays_for_pids", lambda *a, **k: [])
+    body2 = client.get(_URL).get_json()
+    assert body2["available"] is True
+    assert body2["points"] == body["points"]
+
+
+def test_endpoint_live_graph_cache_keeps_brief_ttl(monkeypatch):
+    import routes.user_pages_bp as bp
+
+    client = _win_graph_client(monkeypatch, _comeback_plays())
+    body = client.get(_URL).get_json()
+    assert body["available"] is True
+    assert body["live"] is True
+    (key, entry), = bp._WIN_GRAPH_CACHE.items()
+    ts, cached, ttl = entry
+    assert ttl == bp._WIN_GRAPH_TTL_S == 45
+    # Sixty seconds on, a live entry is stale and rebuilt; with an
+    # empty play store the rebuild honestly reports unavailable.
+    bp._WIN_GRAPH_CACHE[key] = (ts - 60, cached, ttl)
+    monkeypatch.setattr(
+        "utils.scorezone_store.get_plays_for_pids", lambda *a, **k: [])
+    body2 = client.get(_URL).get_json()
+    assert body2["available"] is False
+
+
+# ── instant open + live prefetch (Kaedon 2026-12-28) ─────────────────
+# The graph "took a long time to be usable and opened with a delay":
+# the click used to sit on the win bar until the series fetch
+# resolved. Now the panel expands into a loading state on the click
+# itself, and live components prefetch their series when their
+# slide enters the viewport (the final components already did).
+
+def test_click_opens_panel_immediately_in_loading_state():
+    wpg = _wpg_js()
+    css = (_ROOT / "static" / "dashboard.css").read_text(encoding="utf-8")
+    assert "function openLoading(el, st)" in wpg
+    loading = wpg[wpg.index("function openLoading(el, st)"):]
+    loading = loading[:loading.index("\n  }\n") + len("\n  }\n")]
+    assert "el.classList.add('is-open', 'm-wpg--loading');" in loading
+    # The click expands into the loading state BEFORE the fetch's
+    # callback can paint anything.
+    click = wpg[wpg.index("document.addEventListener('click'"):]
+    assert click.index("openLoading(el, st);") < click.index(
+        "ensureData(el, st, function (ok)")
+    # Painting the chart drops the loading state, and closing clears
+    # it too, so a cancelled load never leaves the class behind.
+    open_fn = wpg[wpg.index("function openGraph(el, st, instant)"):]
+    assert "el.classList.remove('m-wpg--loading');" in open_fn
+    close = wpg[wpg.index("function closeGraph(el)"):]
+    close = close[:close.index("\n  }\n") + len("\n  }\n")]
+    assert "'m-wpg--loading'" in close
+    # The panel carries the loading line; CSS shows it only while
+    # the component carries the loading class.
+    from dashboard_services.matchups import _wpg_panel_html
+    assert 'class="m-wpg-loading"' in _wpg_panel_html()
+    rule = _css_rule(css, ".m-wpg--loading .m-wpg-loading")
+    assert "display: block" in rule
+    base = _css_rule(css, ".m-wpg-loading")
+    assert "display: none" in base
+
+
+def test_live_components_prefetch_series_on_view():
+    wpg = _wpg_js()
+    init = wpg[wpg.index("function initComponent(el)"):]
+    init = init[:init.index("function initAll")]
+    # A non-final component fetches in the background when its slide
+    # enters the viewport, mirroring the final components' observer
+    # (which watches the slide for the same reason).
+    assert "watchLive = el.closest('.m-slide')" in init
+    assert "ioLive.observe(watchLive);" in init
+    assert "ensureData(el, st, function () {});" in init
+    # The live observer is registered before the final one, and the
+    # fetch routes through ensureData/fetchGraph, whose st.data /
+    # _fetchCache dedupe means a viewed slide is never fetched twice.
+    assert init.index("ioLive.observe(watchLive);") < init.index(
+        "io.observe(watch);")
