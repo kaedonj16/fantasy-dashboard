@@ -176,7 +176,7 @@ ROOKIE_PERF_NOTE = "Performance grades land after Week 18."
 #: Database board) treat any other version as stale and rebuild it
 #: with ``rebuild_summary_from_persisted`` rather than serving the
 #: old model's verdicts.
-GRADE_SUMMARY_VERSION = 8
+GRADE_SUMMARY_VERSION = 9
 
 #: Coverage reason codes (Batch 2B). Every pick in a grade summary
 #: carries exactly one of these in its per-pick ``coverage`` field.
@@ -186,10 +186,12 @@ GRADE_SUMMARY_VERSION = 8
 #: - ``no_position``: no position was resolved for the player (absent
 #:   from the positions map), so the performance pool's position check
 #:   excludes the pick.
-#: - ``no_weekly_rows``: core position, but no season PPG line exists
-#:   for the player (no player_weekly_metrics rows for the draft
-#:   season -- inactive / zero-usage all year), so there is no
-#:   performance evidence to grade.
+#: - ``no_weekly_rows``: legacy (pre-version-9). Core-position picks
+#:   with no season PPG line used to be excluded under this code;
+#:   since version 9 they enter the performance pool at 0.0 PPG
+#:   (zero games played is a realised outcome, not missing evidence)
+#:   and grade normally, so the performance family no longer emits
+#:   this code. Kept for reading summaries persisted before v9.
 #: - ``k_def``: the pick is a K or DEF. Performance grading is
 #:   core-position only by design; these picks keep their at-draft
 #:   letter but never take a performance verdict.
@@ -1104,10 +1106,20 @@ def build_grade_summary(picks: List[dict], adp_map: Dict[str, float],
     performance_note = None
     perf_rows_all: List[dict] = []
     if ppg_by_player and str(draft_type or "").strip().lower() != "startup":
-        # Graded pool: core-position picks with a PPG line. Draft rank
-        # and finish rank are both taken inside this pool (recap
-        # rookie-mode class-finish basis), so the percentile edge in
-        # performance_grade compares like with like.
+        # Graded pool: every core-position pick. Draft rank and finish
+        # rank are both taken inside this pool (recap rookie-mode
+        # class-finish basis), so the percentile edge in
+        # performance_grade compares like with like. A core-position
+        # pick with NO PPG line has no player_weekly_metrics rows for
+        # the season -- he never played a snap -- so his realised
+        # production is 0.0, not missing: he enters the pool at the
+        # bottom finish rank and takes the grade his draft cost earns
+        # there (claims audit Phase 1, 2026-12-28: zero-game picks
+        # used to vanish from the pool and every aggregate, which
+        # hid the worst busts -- a mid-round pick who never played
+        # graded as nothing instead of the bust he was). Rows carry
+        # zero_games=True so consumers can tell a played 0.0 from a
+        # never-played 0.0.
         rows: List[dict] = []
         for p in ordered:
             pid = str(p["player_id"])
@@ -1116,8 +1128,10 @@ def build_grade_summary(picks: List[dict], adp_map: Dict[str, float],
                 continue
             ppg = ppg_by_player.get(pid)
             if ppg is None:
-                continue
-            rows.append({**p, "pos": pos, "ppg": ppg})
+                rows.append({**p, "pos": pos, "ppg": 0.0,
+                             "zero_games": True})
+            else:
+                rows.append({**p, "pos": pos, "ppg": ppg})
         draft_counter: Dict[str, int] = {}
         for r in rows:
             draft_counter[r["pos"]] = draft_counter.get(r["pos"], 0) + 1
@@ -1152,6 +1166,8 @@ def build_grade_summary(picks: List[dict], adp_map: Dict[str, float],
                 entry["delta_pick"] = g["delta"]
                 entry["score"] = g["score"]
                 entry["coverage"] = COVERAGE_GRADED
+                if r.get("zero_games"):
+                    entry["zero_games"] = True
         # Coverage for the picks the performance pool excluded: record
         # WHY, mirroring the pool's own checks in order (position gate
         # first, then the PPG/weekly-rows gate). These picks may still

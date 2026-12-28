@@ -322,7 +322,23 @@ def _hit_prob_from_model(model, pos: str, feats: dict) -> Optional[float]:
             delta = (model.get("position_intercepts") or {}).get(pos)
             if delta is not None:
                 logit += float(delta)
-        return 1.0 / (1.0 + math.exp(-max(-60.0, min(60.0, logit))))
+        prob = 1.0 / (1.0 + math.exp(-max(-60.0, min(60.0, logit))))
+        # Claims audit recalibration (2026-12-28): the shipped
+        # probabilities were mis-shaped at the edges on held-out 2025
+        # (low band over-predicted, mid band under-predicted -- a
+        # slope error). A two-parameter Platt block fitted on the
+        # training seasons (calibrate_hit_probability.py, Brier gate
+        # passed on the 2025 holdout and every LOSO fold) stretches
+        # the logit back into shape. Monotone: rankings/AUC unchanged,
+        # only the stated probabilities move.
+        cal = model.get("calibration") or {}
+        if cal.get("a") is not None and cal.get("b") is not None:
+            p = min(max(prob, 1e-6), 1.0 - 1e-6)
+            cal_logit = (float(cal["a"]) * math.log(p / (1.0 - p))
+                         + float(cal["b"]))
+            prob = 1.0 / (1.0 + math.exp(
+                -max(-60.0, min(60.0, cal_logit))))
+        return prob
     except (IndexError, TypeError, ValueError):
         return None
 
