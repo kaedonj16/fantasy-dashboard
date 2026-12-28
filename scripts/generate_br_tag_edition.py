@@ -26,6 +26,11 @@ def main() -> int:
     ap.add_argument("--expiry", default=None,
                     help="Week 1 date of the edition season (YYYY-MM-DD)")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--print-json", action="store_true",
+                    help="also print the full edition JSON (for "
+                         "capturing a run inside the jobs container, "
+                         "where the frozen files are then committed "
+                         "from the printed payload)")
     args = ap.parse_args()
 
     from datetime import date
@@ -45,6 +50,10 @@ def main() -> int:
         print(f"  {call['verb']:12s} {call.get('name')} ({call.get('position')}, "
               f"{call.get('team')}) [{call.get('confidence')}] "
               f"legs={','.join(call.get('legs') or [])}")
+    if args.print_json:
+        print("EDITION_JSON_BEGIN")
+        print(json.dumps(edition))
+        print("EDITION_JSON_END")
     if args.dry_run:
         print("dry run: nothing written")
         return 0

@@ -118,11 +118,159 @@ def test_tracker_inheritance_sums_and_golden_stays_balanced():
 def test_generate_edition_one_tag_per_player(monkeypatch):
     import dashboard_services.br_tag_edition as gen
     monkeypatch.setattr(gen, "trait_candidates", lambda notes: {})
-    edition, _notes = gen.generate_edition(2027, "2026-12-28", "2027-09-09")
+    edition, _notes = gen.generate_edition(
+        2027, "2026-12-28", "2027-09-09",
+        stats=_injected_stats_and_cost(gen)[0],
+        cost=_injected_stats_and_cost(gen)[1])
     pids = [c["player_id"] for c in edition["calls"]]
     assert len(pids) == len(set(pids))
     assert all(c["verb"] == "Buy" for c in edition["calls"])
     assert len(edition["calls"]) >= 20  # the real Tracker feed's heirs
+
+
+def _injected_stats_and_cost(gen):
+    """Synthetic prior-season stats + redraft cost under which the
+    real Tracker heirs clear the v2 Buy gates: strong prior PPG
+    (outlook a tier above a mid-round cost), rush-led profiles (so
+    the receiving-led Fade leg cannot fire), 20 cheap fillers per
+    position ahead of them in the cost ranks."""
+    from collections import defaultdict
+    index = gen._players_index()
+    name_to_id = gen._name_to_id()
+    band = gen._tracker_band()
+    heirs = {}
+    for nm, slot in gen.tracker_inheritance([]).items():
+        pos = str(slot.get("position") or "").upper()
+        if slot["summed_pts"] >= band.get(pos, 1e9):
+            pid = name_to_id.get(gen._norm_name(nm))
+            if pid:
+                heirs[pid] = pos
+    agg, weekly, cost = {}, {}, {}
+
+    def mk(pid, pos, ppg, rec_pts):
+        a = defaultdict(float)
+        a["gp"] = 16
+        a["pts_ppr"] = ppg * 16
+        if pos == "QB":
+            a["pass_att"] = 500
+            a["pass_yd"] = 4000
+            a["pass_td"] = 30
+        else:
+            a["rush_att"] = 220
+            a["rush_yd"] = 950
+            a["rush_td"] = 9
+            a["rec_tgt"] = 50
+            a["rec"] = 38
+            a["rec_yd"] = (rec_pts - 38 - 18) * 10
+            a["rec_td"] = 3
+        agg[pid] = a
+        weekly[pid] = {w: ppg for w in range(1, 18)}
+
+    by_pos = defaultdict(list)
+    for pid, info in index.items():
+        p = str((info or {}).get("pos") or "").upper()
+        if p in ("QB", "RB", "WR", "TE"):
+            by_pos[p].append(str(pid))
+    for pos, pids in by_pos.items():
+        for i, pid in enumerate(pids[:20]):
+            if pid in heirs:
+                continue
+            cost[pid] = 5.0 + i * 2.0
+            mk(pid, pos, 8.0, 40)
+    for j, (pid, pos) in enumerate(sorted(heirs.items())):
+        cost[pid] = 60.0 + j
+        mk(pid, pos, 16.0, 98)
+    return (agg, weekly), cost
+
+
+# ── Logic gates v2 (never obvious) ───────────────────────────────────
+
+def _buy_call(pid="p1", pos="RB", outlook=20.0, summed=None):
+    call = {"player_id": pid, "name": "Test Player", "position": pos,
+            "verb": "Buy", "outlook_ppg": outlook}
+    if summed is not None:
+        call["summed_pts"] = summed
+        call.pop("outlook_ppg")
+    return call
+
+
+def test_buy_gate_vetoes_elite_cost():
+    import dashboard_services.br_tag_edition as gen
+    notes = []
+    # Gibbs class: ADP 3, positional cost rank 3. No Buy, ever.
+    assert not gen.buy_gate(_buy_call(), {}, {"RB": [10.0, 20.0]},
+                            {"p1": 3.0}, {"p1": 3}, notes)
+    assert any("priced elite" in n for n in notes)
+
+
+def test_buy_gate_requires_full_tier_disagreement():
+    import dashboard_services.br_tag_edition as gen
+    dist = {"RB": [float(x) for x in range(4, 40)]}  # prior PPG pool
+    # Cost rank 30 = tier 3. Outlook 12 PPG ranks tier 3 in the
+    # pool: agreement with the price, no call.
+    assert not gen.buy_gate(_buy_call(outlook=12.0), {}, dist,
+                            {"p1": 80.0}, {"p1": 30}, [])
+    # Outlook 22 PPG ranks tier 2: a full tier above the price.
+    call = _buy_call(outlook=22.0)
+    assert gen.buy_gate(call, {}, dist, {"p1": 80.0}, {"p1": 30}, [])
+    assert call["cost"]["cost_rank"] == 30
+
+
+def test_buy_gate_blocks_without_cost_or_stats():
+    import dashboard_services.br_tag_edition as gen
+    assert not gen.buy_gate(_buy_call(), {}, {"RB": [20.0]}, {}, {}, [])
+    # Tracker shape: outlook derived from prior PPG + summed delta.
+    feats = {"p1": {"ppg": 14.0}}
+    dist = {"RB": [float(x) for x in range(4, 40)]}
+    assert gen.buy_gate(_buy_call(summed=6.0), feats, dist,
+                        {"p1": 80.0}, {"p1": 30}, [])
+
+
+def _rb_feat(**kw):
+    f = {"pos": "RB", "name": "Back", "team": "T", "age": 24.0,
+         "gp": 16, "opp": 300, "tds": 10, "yards": 1300, "ppg": 16.0,
+         "rec_share": 0.45, "rush_att": 200, "rush_yd": 800,
+         "rec_tgt": 80, "rec_yd": 600, "pts_ppr": 256.0,
+         "ypc_pct": 0.30, "carry_share": 0.45, "rec_eff_pct": 0.40}
+    f.update(kw)
+    return f
+
+
+def test_receiving_led_fade_fires_and_efficiency_vetoes():
+    import dashboard_services.br_tag_edition as gen
+    feats = {"p1": _rb_feat()}
+    calls = gen._fade_from_stats(feats, {}, {"p1": 30.0}, {"p1": 14}, [])
+    assert len(calls) == 1 and calls[0]["verb"] == "Fade"
+    assert "receiving_led_role" in calls[0]["legs"]
+    # Elite receiving efficiency: the production is real, no Fade.
+    feats = {"p1": _rb_feat(rec_eff_pct=0.85)}
+    notes = []
+    assert gen._fade_from_stats(feats, {}, {"p1": 30.0}, {"p1": 14},
+                                notes) == []
+    assert any("elite receiving efficiency" in n for n in notes)
+    # One signal only: no Fade on a popular name.
+    feats = {"p1": _rb_feat(ypc_pct=0.80, carry_share=0.80)}
+    assert gen._fade_from_stats(feats, {}, {"p1": 30.0}, {"p1": 14},
+                                []) == []
+    # Not popular: outside the top-2 cost tiers, no Fade.
+    feats = {"p1": _rb_feat()}
+    assert gen._fade_from_stats(feats, {}, {"p1": 90.0}, {"p1": 40},
+                                []) == []
+
+
+def test_upside_from_stats_needs_path():
+    import dashboard_services.br_tag_edition as gen
+    feats = {"p1": _rb_feat(ppg=9.0)}
+    weekly = {"p1": {w: 15.0 for w in range(1, 18)}}
+    calls = gen._upside_from_stats(feats, weekly, {"p1": 150.0},
+                                   {"p1"}, [])
+    assert len(calls) == 1 and calls[0]["verb"] == "Upside Shot"
+    # No inheritance into his room: no path, no call.
+    assert gen._upside_from_stats(feats, weekly, {"p1": 150.0},
+                                  set(), []) == []
+    # Cost inside round 10: not an Upside Shot.
+    assert gen._upside_from_stats(feats, weekly, {"p1": 60.0},
+                                  {"p1"}, []) == []
 
 
 # ── Grading ──────────────────────────────────────────────────────────

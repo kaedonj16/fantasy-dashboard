@@ -24,6 +24,27 @@ precedence Fade > Buy > Upside Shot).
 A provider whose data is unavailable in the running environment
 returns no candidates and a note: the edition ships with fewer calls,
 never fabricated ones. Nothing here writes to any other system.
+
+Logic gates v2 (Kaedon directive, 2026-12-28): a call must be
+predictive, evidence-backed, and NEVER obvious.
+
+- Anti-obvious Buy gate: a player priced elite at his position
+  (redraft ADP <= 24 overall, or positional cost rank <= 12, TE
+  <= 8) can NEVER be a Buy; there is no edge to claim at the top.
+- Consensus disagreement, all types: BR's outlook must sit at
+  least one full positional tier (12 ranks) from the player's
+  cost tier in the claimed direction. Agreement = no call.
+- Fade targets the popular flawed: the receiving-led RB leg
+  (role composition) needs at least 2 of 4 fragility signals and
+  is vetoed by elite receiving efficiency; a one-leg Fade on a
+  consensus-expensive player never prints.
+- Backtest (2024 data -> 2025 tags, graded on 2025, see
+  scripts/backtest_br_tags.py): Fade 2 hit / 2 partial / 0 miss
+  vs a 37% same-cost baseline hit rate; Upside 70% vs 63%
+  baseline. The two constructible Buy proxies both LOST to
+  baseline, so no production-vs-price Buy leg ships: Buy remains
+  Tracker-inheritance / Due-for-More only, behind the elite and
+  disagreement gates, graded live in its first season.
 """
 from __future__ import annotations
 
@@ -189,6 +210,7 @@ def _buy_from_traits(results: Mapping[str, dict], notes: list) -> list:
             "trigger": ("Changes if the role shrinks in camp or a "
                         "teammate takes the vacated work"),
             "legs": ["due_for_more_trait"],
+            "outlook_ppg": r.get("ppg_cur_h"),
         })
     return calls
 
@@ -272,6 +294,7 @@ def _buy_from_tracker(notes: list) -> list:
                 "Changes if the team adds a replacement who re-takes "
                 "the vacated share"),
             "legs": ["tracker_inheritance_summed"],
+            "summed_pts": slot["summed_pts"],
         })
     return calls
 
@@ -353,23 +376,388 @@ def _upside_from_traits(results: Mapping[str, dict], notes: list) -> list:
     return calls
 
 
+# ── Provider 4: prior-season stats + redraft cost (file-based) ─────
+# Pure file IO (committed Sleeper weekly-stat caches + the Sleeper
+# season file's real redraft ADP), so these legs run in any
+# environment that has the caches, including the jobs container.
+
+_STAT_KEYS = ("pts_ppr", "rush_att", "rush_yd", "rush_td", "rec_tgt",
+              "rec", "rec_yd", "rec_td", "pass_att", "pass_yd",
+              "pass_td", "pass_int", "off_snp", "tm_off_snp")
+
+
+def season_stats(season: int, notes: list):
+    """({pid: season aggregates}, {pid: {week: pts_ppr}}) for a full
+    season. Fewer than 15 weekly files = incomplete: returns empty
+    with a note rather than grading calls on a partial season."""
+    import gzip
+    from collections import defaultdict
+    base = os.path.join(BASE_DIR, "cache", "sleeper_stats")
+    agg: dict = {}
+    weekly: dict = {}
+    weeks = 0
+    for wk in range(1, 18):
+        rows = None
+        for suffix, opener in ((".json.gz", gzip.open), (".json", open)):
+            path = os.path.join(
+                base, f"sleeper_stats_s{season}_w{wk}{suffix}")
+            if os.path.exists(path):
+                try:
+                    with opener(path, "rt", encoding="utf-8") as fh:
+                        rows = json.load(fh)
+                except Exception:
+                    rows = None
+                break
+        if not isinstance(rows, dict):
+            continue
+        weeks += 1
+        for pid, r in rows.items():
+            if not r or not r.get("pts_ppr"):
+                continue
+            a = agg.setdefault(str(pid), defaultdict(float))
+            a["gp"] += 1
+            for k in _STAT_KEYS:
+                a[k] += float(r.get(k) or 0)
+            weekly.setdefault(str(pid), {})[wk] = float(r["pts_ppr"])
+    if weeks < 15:
+        notes.append(
+            f"season stats incomplete for {season}: {weeks}/17 weekly "
+            "files; stats legs (receiving-led Fade, window Upside, "
+            "Buy disagreement) skipped, never graded on a partial "
+            "season")
+        return {}, {}
+    return agg, weekly
+
+
+def redraft_cost(season: int, notes: list) -> dict:
+    """{player_id: Sleeper redraft ADP (PPR)} from the newest season
+    projection file in cache/. Real market price; {} with a note
+    when the file is absent (cost gates then block, never guess)."""
+    import glob
+    files = sorted(glob.glob(os.path.join(
+        BASE_DIR, "cache", f"sleeper_season_proj_v2_{season}_*.json")))
+    if not files:
+        notes.append(f"no Sleeper season file for {season}: cost "
+                     "gates cannot verify, Buys blocked")
+        return {}
+    try:
+        with open(files[-1], "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except Exception as exc:
+        notes.append(f"cost file unreadable: {type(exc).__name__}")
+        return {}
+    out = {}
+    for pid, row in data.items():
+        adp = ((row or {}).get("raw_stats") or {}).get("adp_ppr")
+        try:
+            adp = float(adp)
+        except (TypeError, ValueError):
+            continue
+        if 0 < adp < 900:
+            out[str(pid)] = adp
+    return out
+
+
+def _cost_ranks(cost: Mapping[str, float], index: Mapping) -> dict:
+    from collections import defaultdict
+    by_pos: dict = defaultdict(list)
+    for pid, adp in cost.items():
+        pos = str((index.get(pid) or {}).get("pos") or "").upper()
+        if pos in ("QB", "RB", "WR", "TE"):
+            by_pos[pos].append((adp, pid))
+    ranks = {}
+    for _pos, lst in by_pos.items():
+        for i, (_adp, pid) in enumerate(sorted(lst), 1):
+            ranks[pid] = i
+    return ranks
+
+
+def _tier(rank, width: int = 12):
+    if rank is None:
+        return None
+    return (int(rank) - 1) // width + 1
+
+
+def _pct(values: list, v: float) -> float:
+    if not values:
+        return 0.0
+    return sum(1 for x in values if x <= v) / len(values)
+
+
+def stats_features(agg: Mapping, weekly: Mapping, index: Mapping,
+                   asof_year: int = 2026):
+    """Per-player features + per-position PPG distributions from
+    season aggregates. Mirrors scripts/backtest_br_tags.py exactly;
+    the backtest tuned these gates on 2024 -> 2025."""
+    import bisect
+    from collections import defaultdict
+    feats: dict = {}
+    for pid, a in agg.items():
+        info = index.get(pid) or {}
+        pos = str(info.get("pos") or "").upper()
+        if pos not in ("QB", "RB", "WR", "TE"):
+            continue
+        opp = (a["pass_att"] + a["rush_att"]) if pos == "QB" else (
+            a["rush_att"] + a["rec_tgt"])
+        tds = a["rush_td"] + a["rec_td"] + (a["pass_td"] if pos == "QB" else 0)
+        yards = a["rush_yd"] + a["rec_yd"] + (a["pass_yd"] if pos == "QB" else 0)
+        age = None
+        try:
+            from datetime import date
+            _m, _d, _y = str(info.get("bDay") or "").split("/")
+            age = (date(asof_year, 9, 1) - date(int(_y), int(_m), int(_d))).days / 365.25
+        except Exception:
+            age = None
+        feats[str(pid)] = {
+            "pos": pos, "name": info.get("name"), "team": info.get("team"),
+            "age": age, "gp": a["gp"], "opp": opp, "tds": tds,
+            "yards": yards, "ppg": a["pts_ppr"] / a["gp"] if a["gp"] else 0.0,
+            "rec_share": ((a["rec"] + a["rec_yd"] * 0.1 + a["rec_td"] * 6)
+                          / a["pts_ppr"]) if a["pts_ppr"] else 0.0,
+            "rush_att": a["rush_att"], "rush_yd": a["rush_yd"],
+            "rec_tgt": a["rec_tgt"], "rec_yd": a["rec_yd"],
+            "pts_ppr": a["pts_ppr"],
+        }
+    by_pos: dict = defaultdict(list)
+    for f in feats.values():
+        if f["gp"] >= 6 and f["opp"] >= 50:
+            by_pos[f["pos"]].append(f)
+    for pos, group in by_pos.items():
+        rate = sum(g["tds"] for g in group) / max(1.0, sum(g["opp"] for g in group))
+        for g in group:
+            g["td_over"] = g["tds"] - g["opp"] * rate
+        overs = [g["td_over"] for g in group]
+        effs = [g["yards"] / g["opp"] for g in group]
+        for g in group:
+            g["td_over_pct"] = _pct(overs, g["td_over"])
+            g["eff_pct"] = _pct(effs, g["yards"] / g["opp"])
+    team_carries: dict = defaultdict(float)
+    for f in feats.values():
+        if f["pos"] == "RB" and f.get("team"):
+            team_carries[f["team"]] += f["rush_att"]
+    ypcs = [f["rush_yd"] / f["rush_att"] for f in feats.values()
+            if f["pos"] == "RB" and f["gp"] >= 6 and f["rush_att"] >= 50]
+    for _p in ("RB", "WR", "TE"):
+        pool = [f for f in feats.values() if f["pos"] == _p
+                and f["gp"] >= 6 and f["rec_tgt"] >= 30]
+        ypts = sorted(f["rec_yd"] / f["rec_tgt"] for f in pool)
+        for f in pool:
+            f["rec_eff_pct"] = bisect.bisect(
+                ypts, f["rec_yd"] / f["rec_tgt"]) / len(ypts)
+    for f in feats.values():
+        if f["pos"] == "RB" and f["rush_att"] > 0:
+            tc = team_carries.get(f.get("team") or "", 0)
+            f["carry_share"] = f["rush_att"] / tc if tc else None
+            f["ypc_pct"] = _pct(ypcs, f["rush_yd"] / f["rush_att"])
+    pos_ppgs: dict = {}
+    for pos in ("QB", "RB", "WR", "TE"):
+        group = sorted((f for f in feats.values()
+                        if f["pos"] == pos and f["gp"] >= 6),
+                       key=lambda f: -f["ppg"])
+        for i, f in enumerate(group, 1):
+            f["finish_rank"] = i
+        pos_ppgs[pos] = sorted(f["ppg"] for f in group)
+    return feats, pos_ppgs
+
+
+def _outlook_tier(outlook_ppg, pos: str, pos_ppgs: Mapping):
+    """Tier of an outlook PPG inside the prior-season PPG
+    distribution at the position (rank from the top)."""
+    import bisect
+    dist = pos_ppgs.get(pos) or []
+    if not dist or outlook_ppg is None:
+        return None
+    rank = len(dist) - bisect.bisect_left(dist, float(outlook_ppg)) + 1
+    return _tier(rank)
+
+
+def best_window(weekly_pts: Mapping, n: int = 6) -> float:
+    pts = [float(weekly_pts.get(w, 0.0)) for w in range(1, 18)]
+    return max((sum(pts[i:i + n]) / n for i in range(len(pts) - n + 1)),
+               default=0.0)
+
+
+# ── Logic gates v2 ──────────────────────────────────────────────────
+
+ELITE_ADP = 24.0          # overall redraft ADP ceiling for a Buy
+ELITE_POS_RANK = {"QB": 12, "RB": 12, "WR": 12, "TE": 8}
+FADE_POPULAR_RANK = 24    # top-2 positional tiers: the popular flawed
+UPSIDE_ADP = 109.0        # round 10+ in a 12-team draft
+STARTER_WINDOW = {"QB": 18.0, "RB": 13.0, "WR": 13.0, "TE": 10.0}
+
+
+def buy_gate(call: dict, feats: Mapping, pos_ppgs: Mapping,
+             cost: Mapping, cost_rank: Mapping, notes: list) -> bool:
+    """Anti-obvious + consensus-disagreement gates for every Buy.
+    Returns False (with a note) when the call may not print."""
+    pid = str(call["player_id"])
+    pos = str(call.get("position") or "").upper()
+    adp = cost.get(pid)
+    crank = cost_rank.get(pid)
+    if adp is None or crank is None:
+        notes.append(f"buy blocked (no verifiable cost): {call.get('name')}")
+        return False
+    if adp <= ELITE_ADP or crank <= ELITE_POS_RANK.get(pos, 12):
+        notes.append(
+            f"buy veto (priced elite, no edge to claim): "
+            f"{call.get('name')} ADP {adp:.0f}, {pos}{crank}")
+        return False
+    f = feats.get(pid)
+    outlook = call.get("outlook_ppg")
+    if outlook is None and f is not None and call.get("summed_pts"):
+        outlook = f["ppg"] + float(call["summed_pts"])
+    otier = _outlook_tier(outlook, pos, pos_ppgs)
+    ctier = _tier(crank)
+    if otier is None or ctier is None or otier > ctier - 1:
+        notes.append(
+            f"buy blocked (outlook does not disagree with price by a "
+            f"full tier): {call.get('name')} outlook tier {otier}, "
+            f"cost tier {ctier}")
+        return False
+    call["cost"] = {"adp": round(adp, 1), "cost_rank": crank}
+    if otier <= ctier - 2:
+        call["confidence"] = "High"
+    return True
+
+
+def _fade_from_stats(feats: Mapping, weekly: Mapping, cost: Mapping,
+                     cost_rank: Mapping, notes: list) -> list:
+    """The receiving-led RB leg (Chase Brown archetype), backtest
+    tuned: popular cost, receiving-led production, at least 2 of 4
+    fragility signals, vetoed by elite receiving efficiency (that
+    production is real, not fragile checkdowns)."""
+    calls = []
+    for pid, f in feats.items():
+        if f["pos"] != "RB":
+            continue
+        crank = cost_rank.get(pid)
+        if crank is None or crank > FADE_POPULAR_RANK:
+            continue
+        if f["gp"] < 6 or f["opp"] < 50 or f["rec_share"] < 0.40:
+            continue
+        signals = []
+        if f.get("ypc_pct") is not None and f["ypc_pct"] < 0.50:
+            signals.append(
+                f"rushing efficiency below the RB median "
+                f"({f['rush_yd'] / f['rush_att']:.1f} yards per carry)")
+        if f["rec_share"] >= 0.50:
+            signals.append(
+                f"over half his fantasy production came as a receiver "
+                f"({f['rec_share']:.0%})")
+        if f.get("age") is not None and f["age"] >= 27:
+            signals.append(f"age {f['age']:.0f} season for a receiving-led back")
+        if f.get("carry_share") is not None and f["carry_share"] < 0.60:
+            signals.append(
+                f"only {f['carry_share']:.0%} of his team's RB carries")
+        if len(signals) < 2:
+            continue
+        if f.get("rec_eff_pct") is not None and f["rec_eff_pct"] >= 0.70:
+            notes.append(
+                f"fade veto (elite receiving efficiency, production "
+                f"is real): {f.get('name')}")
+            continue
+        evidence = [
+            f"Receiving drove {f['rec_share']:.0%} of his PPR "
+            "production; the rushing profile does not support the price",
+        ] + signals[:2]
+        calls.append({
+            "player_id": pid, "name": f.get("name"), "position": "RB",
+            "team": f.get("team"), "verb": "Fade",
+            "confidence": "High" if len(signals) >= 3 else "Medium",
+            "evidence": evidence[:3],
+            "trigger": ("Changes if his rushing role or efficiency "
+                        "jumps in camp, or the receiving share falls "
+                        "while production holds"),
+            "legs": ["receiving_led_role"],
+            "cost": {"adp": round(cost[pid], 1), "cost_rank": crank},
+        })
+    return calls
+
+
+def _upside_from_stats(feats: Mapping, weekly: Mapping, cost: Mapping,
+                       inherit_ids: set, notes: list) -> list:
+    """Window-flash Upside from real weekly stats: late cost, young,
+    a 6-week starter-level window already on film, and a path
+    (Tracker inheritance into his room, any size)."""
+    calls = []
+    for pid, f in feats.items():
+        pos = f["pos"]
+        if pos not in ("RB", "WR", "TE"):
+            continue
+        adp = cost.get(pid)
+        if adp is None or adp < UPSIDE_ADP:
+            continue
+        age_cap = 25 if pos == "RB" else 26
+        if f.get("age") is None or f["age"] > age_cap or f["gp"] < 6:
+            continue
+        window = best_window(weekly.get(pid) or {})
+        if window < STARTER_WINDOW[pos]:
+            continue
+        if pid not in inherit_ids:
+            continue  # no path: the room did not open
+        calls.append({
+            "player_id": pid, "name": f.get("name"), "position": pos,
+            "team": f.get("team"), "verb": "Upside Shot",
+            "confidence": "Speculative",
+            "evidence": [
+                f"Costs almost nothing: redraft ADP {adp:.0f}, "
+                "round 10 or later",
+                f"Already flashed it: a 6-week window at "
+                f"{window:.1f} PPG, starter level at {pos}",
+                "His room opened up this offseason (tracked "
+                "departures ahead of him)",
+            ],
+            "trigger": ("Changes if the path closes (the team drafts "
+                        "or signs over him) or his cost rises out of "
+                        "the late band"),
+            "cost": {"adp": round(adp, 1)},
+            "legs": ["cost_gate", "flash_window", "path_inheritance"],
+        })
+    return calls
+
+
 # ── Edition assembly ────────────────────────────────────────────────
 
-def generate_edition(season: int, as_of: str, expiry: str) -> dict:
-    """Run every provider, apply precedence, return (edition, notes)."""
+def generate_edition(season: int, as_of: str, expiry: str,
+                     stats=None, cost=None) -> dict:
+    """Run every provider, apply the v2 logic gates and precedence,
+    return (edition, notes). ``stats``/``cost`` are injectable for
+    tests: stats = (agg, weekly), cost = {player_id: adp}."""
     notes: list = []
     results = trait_candidates(notes)
     if not results:
         notes.append(
             "trajectory/readiness confirmation legs unavailable in this "
-            "environment: Fade, Due for More and Upside gates cannot "
-            "fire, and tracker-inheritance Buys rest on the summed "
-            "band test alone")
+            "environment: trait Fade, Due for More and trait Upside "
+            "gates cannot fire here")
+    index = _players_index()
+    if stats is None:
+        agg, weekly = season_stats(season - 1, notes)
+    else:
+        agg, weekly = stats
+    if cost is None:
+        cost = redraft_cost(season - 1, notes)
+    feats, pos_ppgs = ({}, {})
+    if agg:
+        feats, pos_ppgs = stats_features(agg, weekly, index,
+                                         asof_year=season)
+    cost_rank = _cost_ranks(cost, index) if cost else {}
+    inherit_ids = set()
+    name_to_id = _name_to_id()
+    for nm, slot in tracker_inheritance(notes).items():
+        pid = name_to_id.get(_norm_name(nm))
+        if pid and slot.get("summed_pts", 0) > 0:
+            inherit_ids.add(pid)
     candidates = []
     candidates += _fade_from_traits(results, notes)
-    candidates += _buy_from_traits(results, notes)
-    candidates += _buy_from_tracker(notes)
+    candidates += _fade_from_stats(feats, weekly, cost, cost_rank, notes)
+    buys = _buy_from_traits(results, notes) + _buy_from_tracker(notes)
+    buys = [c for c in buys
+            if buy_gate(c, feats, pos_ppgs, cost, cost_rank, notes)]
+    candidates += buys
     candidates += _upside_from_traits(results, notes)
+    candidates += _upside_from_stats(feats, weekly, cost, inherit_ids,
+                                     notes)
     precedence = {"Fade": 0, "Buy": 1, "Upside Shot": 2}
     by_player: dict = {}
     for call in sorted(candidates,
