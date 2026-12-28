@@ -1142,6 +1142,7 @@ function openPlayerModal(playerId, playerName, opts) {
         <button class="player-modal-close" onclick="closePlayerModal()" aria-label="Close">×</button>
       </div>
     </div>
+    <div id="pmBrTagStrip"></div>
     <div class="pm-tab-bar" id="pmTabBar" role="tablist" aria-label="Player details" style="display:none">
       <button type="button" class="pm-tab active" role="tab" aria-selected="true" data-tab="overview" onclick="pmSwitchTab('overview', event)">Overview</button>
       <button type="button" class="pm-tab" role="tab" aria-selected="false" data-tab="stats" onclick="pmSwitchTab('stats', event)">Stats</button>
@@ -1179,6 +1180,41 @@ function openPlayerModal(playerId, playerName, opts) {
 
   overlay.appendChild(modal);
   document.body.appendChild(overlay);
+  // BR tag strip: the modal is the evidence home for every chip on
+  // every surface. One line under the header (verb, confidence, as
+  // of, first evidence line); expanding shows the full record. The
+  // fetch is independent of the details payload and fails silent.
+  try {
+    fetch('/api/br-tag/' + encodeURIComponent(playerId))
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        var host = document.getElementById('pmBrTagStrip');
+        if (!host || !d || !d.tag) return;
+        if (!document.getElementById('playerModal')) return;
+        var t = d.tag;
+        var stateWord = t.state === 'live' ? '' : (t.state === 'graded' ? ' · Graded: ' + (t.outcome || '') : ' · Expired');
+        var head = '<button type="button" class="br-tag-strip-head" aria-expanded="false">'
+          + '<span class="br-tag-strip-verb br-tag-' + (t.verb === 'Fade' ? 'fade' : t.verb === 'Buy' ? 'buy' : 'upside') + '">BR ' + _pmEsc(t.verb) + '</span>'
+          + '<span class="br-tag-strip-meta">' + _pmEsc(t.confidence || '') + ' confidence · as of ' + _pmEsc(t.asOf || '') + stateWord + '</span>'
+          + '<span class="br-tag-strip-ev">' + _pmEsc((t.evidence || [])[0] || '') + '</span>'
+          + '<span class="br-tag-strip-caret">&#9660;</span></button>';
+        var body = '<div class="br-tag-strip-body" hidden>'
+          + (t.evidence || []).map(function (e) { return '<div class="br-tag-strip-line">' + _pmEsc(e) + '</div>'; }).join('')
+          + (t.trigger ? '<div class="br-tag-strip-line"><b>What would change this:</b> ' + _pmEsc(t.trigger) + '</div>' : '')
+          + (t.expiry ? '<div class="br-tag-strip-line"><b>Expires:</b> ' + _pmEsc(t.expiry) + '</div>' : '')
+          + (t.outcome ? '<div class="br-tag-strip-line"><b>Outcome:</b> ' + _pmEsc(t.outcome) + (t.outcome_reason ? ' · ' + _pmEsc(t.outcome_reason) : '') + '</div>' : '')
+          + '</div>';
+        host.innerHTML = '<div class="br-tag-strip">' + head + body + '</div>';
+        var btn = host.querySelector('.br-tag-strip-head');
+        var bodyEl = host.querySelector('.br-tag-strip-body');
+        btn.addEventListener('click', function () {
+          var open = bodyEl.hidden;
+          bodyEl.hidden = !open;
+          btn.setAttribute('aria-expanded', String(open));
+        });
+      })
+      .catch(function () {});
+  } catch (_) {}
   // Bind the tab bar to this player NOW, not when the details payload
   // lands further down: the header-Job painter (_pmRolePaintHeaderJob)
   // is guarded on dataset.pmPlayerId, and both of its triggers (the

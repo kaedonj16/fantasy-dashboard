@@ -252,6 +252,25 @@ _CHEAT_HTML = r"""
   .cs-ovchip.bump { color: var(--cs-accent); background: var(--cs-accent-soft); }
   .cs-ovchip.pin { color: var(--cs-good); background: var(--cs-good-soft); }
   .cs-ovchip.mute { color: var(--cs-ink-faint); background: var(--cs-surface-2); }
+  /* BR tag chip (Buy / Fade / Upside Shot): the shared chip, in the
+     sheet's own tokens. One component, reused on every surface. */
+  .br-tag-chip { position: relative; display: inline-flex; align-items: center; gap: 5px; font-size: 10.5px; font-weight: 800; letter-spacing: .02em; padding: 1px 7px; border-radius: var(--radius-sm, 6px); margin-left: 8px; white-space: nowrap; vertical-align: middle; cursor: help; flex: 0 0 auto; }
+  .br-tag-chip:focus { outline: 2px solid var(--cs-accent); outline-offset: 1px; }
+  .br-tag-fade { color: var(--cs-bad); background: var(--cs-bad-soft); }
+  .br-tag-buy { color: var(--cs-good); background: var(--cs-good-soft); }
+  .br-tag-upside { color: var(--cs-accent); background: var(--cs-accent-soft); }
+  .br-tag-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: 0 0 auto; }
+  .br-tag-dot-medium { opacity: .55; }
+  .br-tag-dot-speculative { opacity: .3; }
+  /* Evidence popover: the site's data-tip tooltip pattern (hover, or
+     focus on tap). Full evidence lives in the player modal. */
+  .br-tag-chip::after { content: attr(data-tip); position: absolute; top: calc(100% + 6px); left: 0; width: max-content; max-width: 230px; background: var(--tooltip-bg, var(--cs-surface, #fff)); color: var(--tooltip-fg, var(--cs-ink)); border: 1px solid var(--tooltip-border, var(--cs-line, #ddd)); border-radius: var(--tooltip-radius, 10px); padding: var(--tooltip-pad, 8px 12px); font-size: var(--tooltip-fs, 12px); font-weight: 500; line-height: var(--tooltip-lh, 1.45); text-align: left; box-shadow: var(--tooltip-shadow, 0 8px 24px rgba(0,0,0,.28)); opacity: 0; pointer-events: none; transition: opacity .12s; z-index: 600; white-space: normal; }
+  .br-tag-chip:hover::after, .br-tag-chip:focus::after { opacity: 1; }
+  /* No-wrap guarantee: the name + chip group is a single nowrap flex
+     line at every width. When space is tight the NAME truncates
+     (mobile rule below); the chip never drops to a second line. */
+  .cs-pcell { flex-wrap: nowrap; }
+  .cs-pcell .br-tag-chip { flex: 0 0 auto; }
   .cs-wrap tbody tr.cs-muted td { opacity: .5; }
   .cs-wrap tbody tr.cs-muted .cs-pname { color: var(--cs-ink-faint); }
   /* A subtle accent rail on any row you have personally moved. */
@@ -907,6 +926,12 @@ _CHEAT_HTML = r"""
       <span class="cs-clabel">Pick slot:</span>
       <select class="cs-src" id="csPickSlot" aria-label="Projected pick slot"></select>
     </span>
+    <div class="otc-day-filters cs-tagf" id="csTagF" role="group" aria-label="Filter by BR take">
+      <span class="cs-clabel">BR take:</span>
+      <button type="button" class="otc-day-filter" data-tag="Fade" aria-pressed="false">Fade</button>
+      <button type="button" class="otc-day-filter" data-tag="Buy" aria-pressed="false">Buy</button>
+      <button type="button" class="otc-day-filter" data-tag="Upside Shot" aria-pressed="false">Upside Shot</button>
+    </div>
   </div>
 
   <div class="cs-count-row">

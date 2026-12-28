@@ -407,12 +407,14 @@ if (typeof window !== 'undefined') {
         adpSource: 'auto',
         search: '',
         posFilter: 'ALL',
+        tagFilter: null,       // BR take filter: 'Fade' | 'Buy' | 'Upside Shot' | null
         done: new Set(),
         pickSlot: 0,           // 1-based snake seat; 0 = no projected-pick lines
         sortKey: 'vor',        // Big Board display sort; model order stays VOR
         sortDir: -1,           // -1 desc, +1 asc. Default = VOR descending.
     };
     var teams = Number(cfg.numTeams) || 12;
+    var brTagEdition = null;   // live BR tag edition stamp from the board payload
     var allPlayers = [];
     var players = [];
     var tierThresholds = {};
@@ -1141,6 +1143,13 @@ if (typeof window !== 'undefined') {
                 pos: pos,
                 name: p.name || String(p.id),
 
+                // BR tag (Buy / Fade / Upside Shot): redraft only in v1,
+                // display only. It never enters VOR, sort, or ranks.
+                brTag:
+                    mode === 'redraft' && p.br_tag
+                        ? p.br_tag
+                        : null,
+
                 age:
                     p.age != null
                         ? Number(p.age)
@@ -1572,6 +1581,7 @@ if (typeof window !== 'undefined') {
     // Search + position filters narrow which players are shown (they don't re-rank).
     function visiblePlayer(x) {
         if (state.posFilter !== 'ALL' && x.pos !== state.posFilter) return false;
+        if (state.tagFilter && (!x.brTag || x.brTag.verb !== state.tagFilter)) return false;
         if (state.search && !(typeof brScorePlayerName === 'function' && brScorePlayerName(x, state.search) > 0)) return false;
         return true;
     }
@@ -1654,6 +1664,10 @@ if (typeof window !== 'undefined') {
             var pprVal = pprEl ? pprEl.value : '1';
             var pprWord = pprVal === '1' ? 'Full PPR' : (pprVal === '0.5' ? 'Half PPR' : 'Standard');
             csSubEl.textContent = (dyn ? 'Dynasty' : 'Redraft') + ' · ' + qbWord + ' · ' + pprWord;
+            if (!dyn && brTagEdition && brTagEdition.edition) {
+                csSubEl.textContent += ' · BR takes: ' + brTagEdition.edition.replace('-preseason', ' preseason')
+                    + ' edition, as of ' + brTagEdition.asOf;
+            }
         }
 
         document.querySelectorAll('.cs-board').forEach(function (b) {
@@ -1862,6 +1876,10 @@ if (typeof window !== 'undefined') {
             }
             var hist = histCell(x, dyn);
             var recChip = x.recRank != null ? '<span class="cs-ovchip bump">REC #' + x.recRank + '</span>' : '';
+            // BR tag chip: same name-line slot as the other chips, and
+            // the name+chip group never wraps (see .cs-pcell CSS): the
+            // name truncates before the chip can drop to a second line.
+            var brChip = (!dyn && x.brTag && C.brTagChipHtml) ? C.brTagChipHtml(x.brTag) : '';
             var vorDisplay =
                 x.vorRaw != null &&
                 isFinite(Number(x.vorRaw))
@@ -1896,6 +1914,7 @@ if (typeof window !== 'undefined') {
                 esc(x.name) +
                 '</span>' +
                 recChip +
+                brChip +
                 ovChip(x) +
                 '</span>' +
                 '</td>' +
@@ -2132,6 +2151,7 @@ if (typeof window !== 'undefined') {
                 if (!Array.isArray(resp)) {
                     if (resp.tier_thresholds) tierThresholds = resp.tier_thresholds;
                     if (resp.adp_source_options) adpSourceOptions = resp.adp_source_options;
+                    if (resp.br_tag_edition) brTagEdition = resp.br_tag_edition;
                     SHOW_MARKET_VS_ADP = resp.market_vs_adp_available === true;
                     SHOW_HISTORICAL = resp.historical_available === true;
                 } else {
@@ -4137,6 +4157,19 @@ if (typeof window !== 'undefined') {
                 state.posFilter = (state.posFilter === pos) ? 'ALL' : pos;
                 document.querySelectorAll('#csPosF button').forEach(function (x) {
                     x.setAttribute('aria-pressed', String(x.getAttribute('data-pos') === state.posFilter));
+                });
+                render();
+            });
+        });
+        // BR take filter group: narrows to one verb, never re-ranks.
+        // Same toggle contract as the position group.
+        document.querySelectorAll('#csTagF button').forEach(function (b) {
+            b.addEventListener('click', function () {
+                var verb = b.getAttribute('data-tag');
+                state.tagFilter = (state.tagFilter === verb) ? null : verb;
+                document.querySelectorAll('#csTagF button').forEach(function (x) {
+                    x.setAttribute('aria-pressed', String(x.getAttribute('data-tag') === state.tagFilter));
+                    x.classList.toggle('active', x.getAttribute('data-tag') === state.tagFilter);
                 });
                 render();
             });
