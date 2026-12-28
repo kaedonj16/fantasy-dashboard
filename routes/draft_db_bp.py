@@ -738,7 +738,18 @@ def _build_board(draft_id: str):
         }
         frozen_tag = tag_at_pick.get(str(p["player_id"]))
         if frozen_tag:
-            cell["tag_at_pick"] = frozen_tag
+            cell["tag_at_pick"] = dict(frozen_tag)
+            # Evidence for the chip popover comes from the frozen
+            # edition record itself (same source the modal reads).
+            try:
+                from dashboard_services import br_tags as _br_tags
+                _rec = _br_tags.tag_for_season(
+                    str(p["player_id"]), int(d["season"]))
+                if _rec:
+                    cell["tag_at_pick"]["evidence"] = _rec.get("evidence") or []
+                    cell["tag_at_pick"]["trigger"] = _rec.get("trigger")
+            except Exception:
+                pass
             # The loop closes on the board: the frozen call graded
             # against this pick's actual cost on the recap's own
             # verdict bands (utils/br_tag_grading). No verdict yet
@@ -1131,6 +1142,22 @@ _PAGE_CSS = """
       .ddb-bcell-pos { font-weight: 800; color: var(--pos, #64748b); }
       .ddb-bcell-strip { padding: 4px 8px; font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; color: var(--gc, #64748b); background: color-mix(in srgb, var(--gc, #64748b) 10%, transparent); border-top: 2px solid var(--gc, #64748b); }
       .ddb-bcell-strip b { font-weight: 800; }
+      .ddb-bcell-tagrow { display: flex; align-items: center; gap: 6px; padding: 3px 8px 5px; }
+      .ddb-bcell-tagrow .br-tag-chip { margin-left: 0; }
+      .ddb-bcell-taggrade { font-size: 11px; font-weight: 700; color: var(--text-muted); }
+      /* BR tag chip: the shared component, same rules as the cheat
+         sheet and draft room. Verb + confidence dot; evidence in a
+         data-tip popover on hover / tap-focus. */
+      .br-tag-chip { position: relative; display: inline-flex; align-items: center; gap: 5px; font-size: 10.5px; font-weight: 800; letter-spacing: .02em; padding: 1px 7px; border-radius: 6px; margin-left: 7px; white-space: nowrap; vertical-align: middle; cursor: help; flex: 0 0 auto; }
+      .br-tag-chip:focus { outline: 2px solid var(--accent, #38bdf8); outline-offset: 1px; }
+      .br-tag-fade { color: var(--loss, #b91c1c); background: color-mix(in srgb, var(--loss, #b91c1c) 14%, transparent); }
+      .br-tag-buy { color: var(--win, #15803d); background: color-mix(in srgb, var(--win, #15803d) 14%, transparent); }
+      .br-tag-upside { color: var(--accent, #38bdf8); background: color-mix(in srgb, var(--accent, #38bdf8) 14%, transparent); }
+      .br-tag-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: 0 0 auto; }
+      .br-tag-dot-medium { opacity: .55; }
+      .br-tag-dot-speculative { opacity: .3; }
+      .br-tag-chip::after { content: attr(data-tip); position: absolute; top: calc(100% + 6px); left: 0; width: max-content; max-width: 230px; background: var(--tooltip-bg, var(--card)); color: var(--tooltip-fg, var(--text)); border: 1px solid var(--tooltip-border, var(--border)); border-radius: var(--tooltip-radius, 10px); padding: var(--tooltip-pad, 8px 12px); font-size: var(--tooltip-fs, 12px); font-weight: 500; line-height: var(--tooltip-lh, 1.45); text-align: left; box-shadow: var(--tooltip-shadow, 0 8px 24px rgba(0,0,0,.28)); opacity: 0; pointer-events: none; transition: opacity .12s; z-index: 600; white-space: normal; }
+      .br-tag-chip:hover::after, .br-tag-chip:focus::after { opacity: 1; }
       /* Phone board: 108px columns on a 28px rail, 3px gaps, the
          same shared cell template as desktop with a 36px photo
          rail and taller 108px cells (names wrap by word into the
@@ -1215,7 +1242,7 @@ _PAGE_JS = """
       let paginationData = null;
       let abortCtl = null;
       const state = { season: DDB_SEASON, draft_type: 'all', format: 'all',
-                      league_type: 'all', num_teams: '', sort: 'recent' };
+                      league_type: 'all', num_teams: '', sort: 'recent', br_take: 'all' };
       const listEl = document.getElementById('ddbList');
       const statusEl = document.getElementById('ddbStatus');
 
@@ -1239,7 +1266,21 @@ _PAGE_JS = """
         if (state.format !== 'all') p.set('format', state.format);
         if (state.league_type !== 'all') p.set('league_type', state.league_type);
         if (state.num_teams) p.set('num_teams', state.num_teams);
+        if (state.br_take && state.br_take !== 'all') p.set('br_take', state.br_take);
         return p;
+      }
+      // BR tag chip: the shared component (same markup/classes as the
+      // cheat sheet and draft room). Verb + confidence dot, evidence
+      // in a data-tip popover on hover / tap-focus.
+      function brTagChipHtml(tag) {
+        if (!tag || !tag.verb) return '';
+        const cls = tag.verb === 'Fade' ? 'br-tag-fade' : tag.verb === 'Buy' ? 'br-tag-buy' : 'br-tag-upside';
+        const conf = String(tag.confidence || 'Medium');
+        let tip = 'BR ' + tag.verb + ' (' + conf + ' confidence)';
+        const ev = (tag.evidence || []).filter(Boolean);
+        if (ev.length) tip += ': ' + ev.join(' ');
+        return '<span class="br-tag-chip ' + cls + '" tabindex="0" role="button" aria-label="' + esc(tip) + '" data-tip="' + esc(tip) + '">'
+          + esc(tag.verb) + '<span class="br-tag-dot br-tag-dot-' + conf.toLowerCase() + '" title="' + esc(conf) + ' confidence"></span></span>';
       }
       function scoreLabel(s) { return ({ ppr: 'PPR', half: 'Half PPR', std: 'Standard' })[String(s || '').toLowerCase()] || ''; }
       function cap(s) { return s ? s.charAt(0).toUpperCase() + s.slice(1) : ''; }
@@ -1458,6 +1499,10 @@ _PAGE_JS = """
                 (c.grade && c.verdict ? ' ' : '') +
                 (c.verdict ? esc(c.verdict) : '') +
                 '</div>' : '') +
+              // Frozen BR call on this pick (tag_at_pick), beside what
+              // happened: the chip, plus its grade once graded.
+              (c.tag_at_pick ? '<div class="ddb-bcell-tagrow">' + brTagChipHtml(c.tag_at_pick)
+                + (c.tag_grade ? '<span class="ddb-bcell-taggrade">BR: ' + esc(c.tag_grade) + '</span>' : '') + '</div>' : '') +
               '</div>';
           });
           html += '</div>';
@@ -1499,7 +1544,7 @@ _PAGE_JS = """
             let html = '<div class="ddb-adp-basis">' + esc(data.basis_line) + '</div>' +
               '<div class="ddb-adp-scroll"><table class="ddb-adp-table"><thead><tr><th>Player</th><th>ADP</th><th class="ddb-adp-opt">Avg round</th><th>High</th><th>Low</th><th class="ddb-adp-opt">Drafts</th><th class="ddb-adp-opt">Std dev</th></tr></thead><tbody>';
             data.items.forEach(it => {
-              html += '<tr><td class="ddb-adp-player"><span class="ddb-adp-big">' + esc(it.name) + '</span> <span class="ddb-adp-tm">' + esc([it.position, it.team].filter(Boolean).join(' · ')) + '</span></td>' +
+              html += '<tr><td class="ddb-adp-player"><span class="ddb-adp-big">' + esc(it.name) + '</span>' + brTagChipHtml(it.br_tag) + ' <span class="ddb-adp-tm">' + esc([it.position, it.team].filter(Boolean).join(' · ')) + '</span></td>' +
                 '<td class="ddb-adp-big ddb-adp-num">' + (it.adp != null ? it.adp.toFixed(1) : '-') + '</td>' +
                 '<td class="ddb-adp-num ddb-adp-opt">' + (it.avg_round != null ? it.avg_round.toFixed(1) : '-') + '</td>' +
                 '<td class="ddb-adp-num">' + (it.high_pick != null ? it.high_pick : '-') + '</td>' +
@@ -1538,7 +1583,7 @@ _PAGE_JS = """
       // staged inside the panel and only reaches `state` on Show drafts
       // (or Clear all), so a half-edited sheet never reloads the list.
       const DEFAULT_FILTERS = { season: DDB_SEASON, draft_type: 'all', format: 'all',
-                                league_type: 'all', num_teams: '' };
+                                league_type: 'all', num_teams: '', br_take: 'all' };
       let staged = Object.assign({}, DEFAULT_FILTERS);
       const panelEl = document.getElementById('ddbFilterPanel');
       const backdropEl = document.getElementById('ddbSheetBackdrop');
@@ -1549,6 +1594,7 @@ _PAGE_JS = """
       const CHIP_GROUPS = [
         ['ddb-dt', 'draft_type'], ['ddb-fm', 'format'],
         ['ddb-lt', 'league_type'], ['ddb-tm', 'num_teams'],
+        ['ddb-bt', 'br_take'],
       ];
 
       function syncPanelFromStaged() {
@@ -1574,6 +1620,7 @@ _PAGE_JS = """
         if (state.format !== 'all') out.push(['format', cap(state.format)]);
         if (state.league_type !== 'all') out.push(['league_type', state.league_type === 'sf' ? 'SF' : '1QB']);
         if (state.num_teams) out.push(['num_teams', state.num_teams + ' teams']);
+        if (state.br_take !== 'all') out.push(['br_take', 'BR: ' + ({ fade: 'Fade', buy: 'Buy', upside: 'Upside Shot' })[state.br_take]]);
         return out;
       }
       function refreshFilterChrome() {
@@ -1601,7 +1648,7 @@ _PAGE_JS = """
       }
       function openPanel() {
         staged = { season: state.season, draft_type: state.draft_type, format: state.format,
-                   league_type: state.league_type, num_teams: state.num_teams };
+                   league_type: state.league_type, num_teams: state.num_teams, br_take: state.br_take };
         syncPanelFromStaged();
         panelEl.hidden = false;
         backdropEl.hidden = false;
@@ -1762,6 +1809,15 @@ def page_draft_database(platform: str, season: int, league_id: str):
                   <button class="otc-day-filter ddb-tm" data-v="12">12</button>
                   <button class="otc-day-filter ddb-tm" data-v="14">14</button>
                   <button class="otc-day-filter ddb-tm" data-v="16">16</button>
+                </div>
+              </div>
+              <div class="ddb-fgroup">
+                <div class="ddb-fgroup-label">BR take (ADP view)</div>
+                <div class="ddb-chip-row">
+                  <button class="otc-day-filter ddb-bt active" data-v="all">All</button>
+                  <button class="otc-day-filter ddb-bt" data-v="fade">Fade</button>
+                  <button class="otc-day-filter ddb-bt" data-v="buy">Buy</button>
+                  <button class="otc-day-filter ddb-bt" data-v="upside">Upside Shot</button>
                 </div>
               </div>
             </div>

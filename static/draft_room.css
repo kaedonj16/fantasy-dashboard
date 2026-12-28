@@ -1151,6 +1151,23 @@
     border-radius:var(--tooltip-radius,10px); padding:var(--tooltip-pad,8px 12px); font-size:var(--tooltip-fs,12px); font-weight:500; font-style:normal; line-height:var(--tooltip-lh,1.45); text-align:left;
     box-shadow:var(--tooltip-shadow,0 8px 24px rgba(0,0,0,.28)); opacity:0; pointer-events:none; transition:opacity .12s; z-index:600; white-space:normal; }
   .dr-info:hover::after, .dr-info:focus::after { opacity:1; }
+  /* BR tag chip (Buy / Fade / Upside Shot): the shared chip component,
+     same rules as the cheat sheet and Draft Database. Verb + confidence
+     dot; evidence in a data-tip popover on hover / tap-focus. */
+  .br-tag-chip { position:relative; display:inline-flex; align-items:center; gap:5px; font-size:10.5px; font-weight:800; letter-spacing:.02em; padding:1px 7px; border-radius:6px; margin-left:7px; white-space:nowrap; vertical-align:middle; cursor:help; flex:0 0 auto; }
+  .br-tag-chip:focus { outline:2px solid var(--accent,#38bdf8); outline-offset:1px; }
+  .br-tag-fade { color:var(--loss,#b91c1c); background:color-mix(in srgb, var(--loss,#b91c1c) 14%, transparent); }
+  .br-tag-buy { color:var(--win,#15803d); background:color-mix(in srgb, var(--win,#15803d) 14%, transparent); }
+  .br-tag-upside { color:var(--accent,#38bdf8); background:color-mix(in srgb, var(--accent,#38bdf8) 14%, transparent); }
+  .br-tag-dot { width:6px; height:6px; border-radius:50%; background:currentColor; flex:0 0 auto; }
+  .br-tag-dot-medium { opacity:.55; }
+  .br-tag-dot-speculative { opacity:.3; }
+  .br-tag-chip::after { content: attr(data-tip); position:absolute; top:calc(100% + 6px); left:0; width:max-content; max-width:230px; background:var(--tooltip-bg,var(--card)); color:var(--tooltip-fg,var(--text)); border:1px solid var(--tooltip-border,var(--border)); border-radius:var(--tooltip-radius,10px); padding:var(--tooltip-pad,8px 12px); font-size:var(--tooltip-fs,12px); font-weight:500; line-height:var(--tooltip-lh,1.45); text-align:left; box-shadow:var(--tooltip-shadow,0 8px 24px rgba(0,0,0,.28)); opacity:0; pointer-events:none; transition:opacity .12s; z-index:600; white-space:normal; }
+  .br-tag-chip:hover::after, .br-tag-chip:focus::after { opacity:1; }
+  /* Pick-moment callout: one compact line, smaller and quieter than a
+     normal feed entry. Full evidence lives in the player modal. */
+  .dr-br-callout { font-size:11px; font-weight:600; color:var(--text-muted); padding:2px 2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .dr-br-callout b { color:var(--text); font-weight:700; }
   /* glossary popover */
   .dr-help-btn { width:26px; height:26px; border-radius:7px; border:1px solid var(--border); background:var(--bg);
     color:var(--text-muted); font-size:13px; font-weight:800; cursor:pointer; flex-shrink:0; line-height:1; }

@@ -936,6 +936,33 @@
         return path;
     }
 
+    // ── BR tag chip (Buy / Fade / Upside Shot) ─────────────────────
+    // ONE shared chip for every draft surface: verb + confidence dot,
+    // with the evidence in a data-tip popover (the site's tooltip
+    // pattern: hover on desktop, focus on tap). Display only: the tag
+    // is never read by any scoring, ranking, or recommendation code.
+    function brTagEsc(s) {
+        return String(s == null ? '' : s)
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    function brTagChipHtml(tag) {
+        if (!tag || !tag.verb) return '';
+        var verbCls = tag.verb === 'Fade' ? 'br-tag-fade'
+            : tag.verb === 'Buy' ? 'br-tag-buy' : 'br-tag-upside';
+        var conf = String(tag.confidence || 'Medium');
+        var dotCls = 'br-tag-dot-' + conf.toLowerCase();
+        var tip = 'BR ' + tag.verb + ' (' + conf + ' confidence)';
+        var ev = (tag.evidence || []).filter(Boolean);
+        if (ev.length) tip += ': ' + ev.join(' ');
+        return '<span class="br-tag-chip ' + verbCls + '" tabindex="0" role="button"'
+            + ' aria-label="' + brTagEsc(tip) + '" data-tip="' + brTagEsc(tip) + '">'
+            + brTagEsc(tag.verb)
+            + '<span class="br-tag-dot ' + dotCls + '" title="' + brTagEsc(conf) + ' confidence"></span>'
+            + '</span>';
+    }
+
     function summarizeHistoricalAlternatives(rows, selectedId) {
         rows = (rows || []).slice().sort(function (a, b) {
             return (+b.decisionScore || 0) - (+a.decisionScore || 0)
@@ -1603,6 +1630,7 @@
         draftPhase: draftPhase, lateRoundUtility: lateRoundUtility,
         lateRoundUpsideBonus: lateRoundUpsideBonus,
         lateRoundPathEvidence: lateRoundPathEvidence,
+        brTagChipHtml: brTagChipHtml,
         summarizeHistoricalAlternatives: summarizeHistoricalAlternatives,
         takenBeforePick: takenBeforePick,
         historicalDecisionContext: historicalDecisionContext,

@@ -25362,6 +25362,20 @@ ins.adsbygoogle[data-ad-status="unfilled"] {
     }
 }
 
+/* BR tag strip (player modal): the evidence home for the Buy / Fade /
+   Upside Shot chip on every surface. One line, expandable. */
+.br-tag-strip { border-bottom: 1px solid var(--border); padding: 8px 18px; }
+.br-tag-strip-head { display: flex; align-items: center; gap: 9px; width: 100%; background: none; border: none; padding: 2px 0; cursor: pointer; text-align: left; font: inherit; flex-wrap: nowrap; overflow: hidden; }
+.br-tag-strip-verb { font-size: 11px; font-weight: 800; letter-spacing: .02em; padding: 2px 8px; border-radius: 6px; white-space: nowrap; flex: 0 0 auto; }
+.br-tag-strip-verb.br-tag-fade { color: var(--loss, #b91c1c); background: color-mix(in srgb, var(--loss, #b91c1c) 14%, transparent); }
+.br-tag-strip-verb.br-tag-buy { color: var(--win, #15803d); background: color-mix(in srgb, var(--win, #15803d) 14%, transparent); }
+.br-tag-strip-verb.br-tag-upside { color: var(--accent, #38bdf8); background: color-mix(in srgb, var(--accent, #38bdf8) 14%, transparent); }
+.br-tag-strip-meta { font-size: 11.5px; font-weight: 700; color: var(--text-muted); white-space: nowrap; flex: 0 0 auto; }
+.br-tag-strip-ev { font-size: 12px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1 1 auto; min-width: 0; }
+.br-tag-strip-caret { font-size: 10px; color: var(--text-muted); flex: 0 0 auto; }
+.br-tag-strip-body { padding: 7px 0 3px; }
+.br-tag-strip-line { font-size: 12.5px; line-height: 1.5; color: var(--text); padding: 1.5px 0; }
+
 .player-modal-header {
     padding-left: 28px;
     padding-top: 5px;
