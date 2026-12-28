@@ -66,7 +66,14 @@ and 2.584 for the originally pitched 65/35 blend):
     the owner's principle is that the ranking states a per-game
     order: over the next four weeks, these players will have the
     most points per game, in that order. Games left is shown on
-    the board as information only. Form,
+    the board as information only. Phase 3
+    (2026-12-28) adds an availability cap on top of the per-game
+    order: a currently-out player (see availability_capped) is
+    capped at his position's mean season PPG until he posts a game,
+    a returner is shaded by the Start/Sit first-game-back ladder
+    until his usage re-proves for 2 games, and the season anchor is
+    shrunk toward the position mean by games played everywhere it
+    enters (QB blend, divergence guard). Form,
     ceiling and role trend are
     still computed for every player but carry no score weight: the
     v3 audit found all three cost accuracy at every position. Form is
@@ -75,10 +82,10 @@ and 2.584 for the originally pitched 65/35 blend):
     total-points order systematically buried better per-game players
     whose bye or expected games came up short. The model stamps
     ``ros_score`` and ``ros_pos_rank`` follows it; the Stretch and
-    Playoff windows keep the total-points order. There is NO
-    availability floor on the ranking: a returner stays ranked on his
-    post-return scheduled games, differentiated by his per-game
-    rate alone.
+    Playoff windows keep the total-points order. A returner stays
+    ranked on his post-return scheduled games (the Phase 3 cap and
+    discount above are the only availability adjustments: no floor,
+    no exclusion for a player who has posted a game back).
 
 Eligibility (the playoff boards' gates): at least 3 games played this
 season AND a real role: the team's #1 at his position (by points per
@@ -324,6 +331,128 @@ def live_injury_notes_map() -> Dict[str, str]:
             if notes:
                 out[str(pid)] = str(notes)
     return out
+
+
+# ── Availability gate, return discount, season-anchor shrinkage ─────────────
+# Phase 3 (claims audit, 2026-12-28): the December boards held injured
+# and returning players at top ranks on stale season anchors (Bucky
+# Irving #10 on 2026-12-16 with zero games in the window; Kenneth
+# Walker priced off an 8-game 24.5 PPG line after missing Weeks
+# 10-12; CeeDee Lamb top-10 through Dec 16 on a 22.2 PPG anchor after
+# his targets fell 14.0 -> 7.3/g on return). Three general legs, no
+# per-player edits:
+#
+# 1. Availability cap: a player who is currently out -- an Out / IR /
+#    PUP / NFI / SUS designation, at least 2 consecutive missed team
+#    games, no game in either of the last 2 completed calendar weeks,
+#    or a current absence whose first forward week the feed itself
+#    leaves dark -- cannot hold a top rank on the season anchor: his
+#    PPG is capped at his position's mean season PPG until he posts a
+#    game. The cap (not an exclusion) keeps a player who returns
+#    inside the window on the board at a replacement-adjacent price.
+# 2. Return discount: a player back from a 1+ week absence is shaded
+#    by the Start/Sit first-game-back ladder (utils.start_sit
+#    .return_discount_multiplier, the existing return-ramp concept)
+#    until his per-game usage re-proves for 2 games: at least 2 games
+#    back AND mean opportunity per game over his games back at >= 85%
+#    of his pre-absence season rate. Missing evidence never guesses:
+#    with no usage read, 2 games back alone clears the discount.
+# 3. Games-weighted shrinkage: season PPG is shrunk toward the
+#    position mean by games played (prior strength
+#    SEASON_SHRINKAGE_PRIOR_GAMES) everywhere season PPG enters ROS --
+#    the QB blend and the divergence guard's anchors -- so an 8-game
+#    line never prices like a full season.
+SEASON_SHRINKAGE_PRIOR_GAMES = 4.0
+RETURN_REPROOF_GAMES = 2
+RETURN_REPROOF_USAGE_RATIO = 0.85
+_AVAILABILITY_STATUSES = ("OUT",)
+
+
+def shrunk_season_ppg(season_ppg: Optional[float], played_games: int,
+                      position_mean_ppg: Optional[float]) -> Optional[float]:
+    """Season PPG shrunk toward the position mean by games played:
+    (n * season + k * mean) / (n + k), k = SEASON_SHRINKAGE_PRIOR_GAMES.
+    A missing season line or position mean returns the input untouched
+    (the shrinkage never guesses a mean)."""
+    if season_ppg is None or position_mean_ppg is None:
+        return season_ppg
+    n = max(0, int(played_games or 0))
+    k = SEASON_SHRINKAGE_PRIOR_GAMES
+    return (n * float(season_ppg) + k * float(position_mean_ppg)) / (n + k)
+
+
+def availability_capped(injury_status, absence_weeks,
+                        played_last2_calendar_weeks,
+                        first_forward_week_dark: bool = False) -> bool:
+    """True when the availability cap applies (see the section note):
+    an Out / season-out designation, a 2+ team-game absence, no game
+    in either of the last 2 completed calendar weeks, or a current
+    (1+ week) absence the feed itself does not project to end in the
+    window's first week. Missing signals never fire on their own."""
+    status = str(injury_status or "").strip().upper()
+    if status in _AVAILABILITY_STATUSES or is_season_out(status):
+        return True
+    try:
+        absence = int(absence_weeks)
+    except (TypeError, ValueError):
+        absence = 0
+    if absence >= 2:
+        return True
+    if played_last2_calendar_weeks is not None \
+            and int(played_last2_calendar_weeks) <= 0:
+        return True
+    if absence >= 1 and first_forward_week_dark:
+        return True
+    return False
+
+
+def derive_return_state(team_game_weeks, played_weeks):
+    """(games_since_return, absence_before_return) for the most recent
+    return in a player's log, or (None, None) when he has not returned
+    from an absence this season (or is currently absent: his last
+    played week is not his team's last game week, which is the
+    availability cap's case, not a return).
+
+    ``team_game_weeks`` is the sorted list of weeks his team played;
+    ``played_weeks`` the sorted weeks he played. A return is a played
+    team-game week immediately following 1+ missed team-game weeks.
+    """
+    team = sorted(int(w) for w in (team_game_weeks or []))
+    played = sorted(int(w) for w in (played_weeks or []))
+    if not team or not played or played[-1] != team[-1]:
+        return None, None
+    played_set = set(played)
+    state = (None, None)
+    missed = 0
+    for w in team:
+        if w in played_set:
+            if missed >= 1:
+                state = (0, missed)
+            missed = 0
+            if state[0] is not None:
+                state = (state[0] + 1, state[1])
+        else:
+            missed += 1
+    return state
+
+
+def return_discount_factor(games_since_return, absence_before_return,
+                           usage_ratio: Optional[float]) -> float:
+    """First-game-back ladder multiplier (Start/Sit's
+    return_discount_multiplier) while a returner's usage has not
+    re-proven: fewer than RETURN_REPROOF_GAMES games back, or a known
+    per-game usage ratio under RETURN_REPROOF_USAGE_RATIO. 1.0 when
+    there is no return state or the absence was not a real layoff."""
+    if games_since_return is None or absence_before_return is None:
+        return 1.0
+    if int(absence_before_return) < 1:
+        return 1.0
+    proven = int(games_since_return) >= RETURN_REPROOF_GAMES and (
+        usage_ratio is None or float(usage_ratio) >= RETURN_REPROOF_USAGE_RATIO)
+    if proven:
+        return 1.0
+    from utils.start_sit import return_discount_multiplier
+    return return_discount_multiplier(absence_before_return)
 
 
 def qb_ros_ppg(fwd_ppg: float, form_ppg: Optional[float],
@@ -890,7 +1019,14 @@ def compute_player_ros(position: str, *, played_games: int,
                        windows: Dict[str, List[Optional[float]]],
                        sched_rank: Optional[int],
                        played_last4_team_games: Optional[int] = None,
-                       role_ratio: Optional[float] = None) -> Optional[dict]:
+                       role_ratio: Optional[float] = None,
+                       injury_status=None,
+                       absence_weeks: Optional[int] = None,
+                       played_last2_calendar_weeks: Optional[int] = None,
+                       position_mean_season_ppg: Optional[float] = None,
+                       games_since_return: Optional[int] = None,
+                       return_absence_weeks: Optional[int] = None,
+                       return_usage_ratio: Optional[float] = None) -> Optional[dict]:
     """ROS fields for one player, or None when he is not ROS-eligible.
 
     ``windows`` maps "all" / "stretch" / "playoffs" to that window's weekly
@@ -933,6 +1069,18 @@ def compute_player_ros(position: str, *, played_games: int,
     if not all_stats or all_stats["total"] <= 0:
         return None
 
+    # Phase 3 legs (see the availability section note): the season
+    # anchor is shrunk by games played before anything reads it, the
+    # availability cap is decided once for the player, and the return
+    # discount factor is fixed across windows.
+    season_anchor = shrunk_season_ppg(
+        season_ppg, played_games, position_mean_season_ppg)
+    capped = availability_capped(
+        injury_status, absence_weeks, played_last2_calendar_weeks,
+        first_forward_week_dark=bool(all_stats.get("weeks_out")))
+    return_factor = return_discount_factor(
+        games_since_return, return_absence_weeks, return_usage_ratio)
+
     out: dict = {}
     for window_key, prefix in (("all", "ros"), ("stretch", "ros_stretch"),
                                ("playoffs", "ros_playoff")):
@@ -941,7 +1089,8 @@ def compute_player_ros(position: str, *, played_games: int,
         if not stats or stats["games"] <= 0:
             continue
         if pos == "QB":
-            ppg = qb_ros_ppg(stats["fwd_ppg"], last4_ppg, last4_games, season_ppg)
+            ppg = qb_ros_ppg(stats["fwd_ppg"], last4_ppg, last4_games,
+                             season_anchor)
         else:
             ppg = stats["fwd_ppg"]
             # The role-trend adjustment corrects the feed price toward
@@ -954,10 +1103,22 @@ def compute_player_ros(position: str, *, played_games: int,
         # blended line above — the backtest's feed_ppg is exactly this
         # production input at every position) before anything
         # downstream (totals, model scores, ranks, tiers) reads it.
+        # Its season anchor is the shrunk line, so a short-sample
+        # season cannot shield a stale feed price either.
         ppg = divergence_guard_cap(
-            ppg, played_games=played_games, season_ppg=season_ppg,
+            ppg, played_games=played_games, season_ppg=season_anchor,
             last4_ppg=last4_ppg,
             played_last4_team_games=played_last4_team_games)
+        # The return discount shades what survives the cap, the
+        # Start/Sit composition (cap first, then the first-game-back
+        # discount), until usage re-proves for 2 games.
+        if return_factor < 1.0:
+            ppg = ppg * return_factor
+        # The availability cap is last: a currently-out player holds
+        # no rank above his position's mean season rate, whatever the
+        # feed or his own anchor says, until he posts a game.
+        if capped and position_mean_season_ppg is not None:
+            ppg = min(ppg, float(position_mean_season_ppg))
         if ppg <= 0:
             continue
         exp_games = float(stats["games"])
@@ -968,6 +1129,8 @@ def compute_player_ros(position: str, *, played_games: int,
             else round(exp_games, 1))
     if "ros_ppg" not in out:
         return None
+    if capped:
+        out["ros_availability_capped"] = True
     if sched_rank is not None:
         out["ros_sched_rank"] = int(sched_rank)
     return out
@@ -1561,7 +1724,10 @@ _ROS_LAST_GOOD: dict = {"key": None, "payload": None}
 # synthesized from the teams index, so the v6 payload's DEF/K
 # boards, which built empty against the stored index, rebuild
 # with their rows.
-ROS_BUILD_VERSION = 7
+# v8: Phase 3 availability legs (2026-12-28): the availability cap,
+# the return discount and games-weighted shrinkage on the season
+# anchor (see the availability section note at shrunk_season_ppg).
+ROS_BUILD_VERSION = 8
 
 
 def _ros_disk_cache_path(season: int) -> str:
@@ -2128,6 +2294,23 @@ def _build_ros_map(season: int, start_week: int, updated: str) -> Optional[dict]
         team_game_weeks: Dict[str, List[int]] = {
             t: sorted(ws) for t, ws in _team_game_week_sets.items()}
 
+        # Position-mean season PPG (eligible pool): the shrinkage
+        # target and the availability cap's ceiling. Built from the
+        # same played_inputs lines the per-player season anchors read.
+        _pos_season_ppgs: Dict[str, List[float]] = {}
+        for _pid2, _meta2 in index.items():
+            if not isinstance(_meta2, dict):
+                continue
+            _pos2 = str(_meta2.get("pos") or _meta2.get("position")
+                        or "").upper()
+            _played2 = played_inputs.get(str(_pid2)) or {}
+            _sp = _played2.get("season_ppg")
+            if _pos2 in ROS_POSITIONS and _sp is not None \
+                    and int(_played2.get("played_games") or 0) >= MIN_GAMES_PLAYED:
+                _pos_season_ppgs.setdefault(_pos2, []).append(float(_sp))
+        position_mean_season_ppg: Dict[str, float] = {
+            p: sum(v) / len(v) for p, v in _pos_season_ppgs.items() if v}
+
         ros_by_pid: Dict[str, dict] = {}
         positions_by_pid: Dict[str, str] = {}
         factors_by_pid: Dict[str, dict] = {}
@@ -2167,6 +2350,39 @@ def _build_ros_map(season: int, start_week: int, updated: str) -> Optional[dict]
                 pos, sorted(_log.keys()), game_usage.get(pid) or {},
                 team_week_rb_room, team)
                 if pos == "RB" else _role_series)
+            # Phase 3 availability / return inputs from data the
+            # build already loads: the shared derivation's absence
+            # count, the live injury status, the played-game log
+            # against his team's game weeks (return state), and the
+            # usage log (return re-proof ratio: opportunity per game
+            # over his games back vs his pre-absence season rate --
+            # pass attempts for QB, touches for RB, targets for
+            # WR/TE, the role gate's own volume metrics).
+            _status = (live_status.get(pid) or meta.get("injury_status")
+                       or meta.get("status"))
+            _played_weeks = sorted((game_points.get(pid) or {}).keys())
+            _games_since, _return_absence = derive_return_state(
+                team_game_weeks.get(team) or [], _played_weeks)
+            _usage_ratio: Optional[float] = None
+            if _games_since is not None and _played_weeks:
+                _back = _played_weeks[-int(_games_since):]
+                _pre = _played_weeks[:len(_played_weeks) - len(_back)]
+
+                def _opp_per_game(_weeks):
+                    if not _weeks:
+                        return None
+                    _tot = 0.0
+                    for _w in _weeks:
+                        _t, _r, _a = (game_usage.get(pid) or {}).get(
+                            _w, (0.0, 0.0, 0.0))
+                        _tot += (_a if pos == "QB" else
+                                 (_t + _r) if pos == "RB" else _t)
+                    return _tot / len(_weeks)
+
+                _pre_rate = _opp_per_game(_pre)
+                _back_rate = _opp_per_game(_back)
+                if _pre_rate and _back_rate is not None:
+                    _usage_ratio = _back_rate / _pre_rate
             fields = compute_player_ros(
                 pos,
                 played_games=played_games,
@@ -2189,6 +2405,16 @@ def _build_ros_map(season: int, start_week: int, updated: str) -> Optional[dict]
                     if w in (game_points.get(pid) or {})),
                 role_ratio=(recent_role_ratio(_adj_series)
                             if pos != "QB" else None),
+                injury_status=_status,
+                absence_weeks=played.get("absence_weeks"),
+                played_last2_calendar_weeks=(
+                    sum(1 for w in (start_week - 2, start_week - 1)
+                        if w in (game_points.get(pid) or {}))
+                    if start_week >= 3 else None),
+                position_mean_season_ppg=position_mean_season_ppg.get(pos),
+                games_since_return=_games_since,
+                return_absence_weeks=_return_absence,
+                return_usage_ratio=_usage_ratio,
             )
             if fields:
                 if pos == "QB":
