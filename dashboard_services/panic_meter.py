@@ -27,6 +27,16 @@ module is the engine the guide describes, built to the settled doctrine:
 * Every boarded player carries evidence lines built from the usage
   numbers themselves. There is no bare score.
 
+Tuning pass of 2026-12-28 (backtest-gated on the 2026 W6-13 boards;
+see the tuning notes in the claims audit): a persisted level shift
+resets the baseline (the last three baseline games already at the
+new level means the old level stops being the comparison), a Monitor
+score with Panic-shaped evidence (usage and production both down
+hard) promotes to Worry, a token appearance right after a missed
+game is a failed injury return and belongs to the injury gate, and
+the Relax anchor must be circumstance-explained (tough matchups or
+an offense-wide slump) with efficiency intact.
+
 The board freezes through dashboard_services.claims_history
 (panic_board_snapshots) at generation, first write wins, and grades
 through the same module (panic_board_grades): next-3-week PPG against
@@ -69,6 +79,26 @@ ONE_WEEK_CAP = 4       # one bad game can never score above Monitor
 PERSISTENCE_CAP = 6    # 7+ needs a 3-week trend or a structural change
 TOP5_CAP = 6           # top-5 producer: Panic band only on structure
 FULL_PANIC_CAP = 8     # 9-10 needs role + production + offense all gone
+
+# Baseline reset: the last LEVEL_RESET_K games of the baseline window
+# averaging at or under LEVEL_RESET_LEVEL of the earlier baseline's
+# share means the level shift has persisted and the baseline becomes
+# that tail (the same 0.75 "new level" constant the trajectory leg
+# uses). K=3 keeps the reset baseline at the BASELINE_MIN game count.
+LEVEL_RESET_K = 3
+LEVEL_RESET_LEVEL = 0.75
+
+# Monitor promotion: usage and production both down at least this
+# hard is Panic-shaped evidence wearing a Monitor score.
+PROMOTE_USAGE_MAX = 0.80
+PROMOTE_PPG_MAX = 0.75
+
+# Relax anchor: the slide must be circumstance-explained (an
+# offense-wide slump at or under this team ratio, or a tough-matchup
+# discount in the scoring) and efficiency must be at least this
+# intact. An unexplained elite slide is not weather.
+RELAX_TEAM_MAX = 0.85
+RELAX_EFF_MIN = 0.85
 
 ABSENCE_STATUSES = frozenset({
     "IR", "INJURED RESERVE", "OUT", "PUP", "NFI", "DOUBTFUL", "SUS",
@@ -418,6 +448,41 @@ def _structural_flags(pool: Dict[str, Dict[str, Any]], entry: Dict[str, Any],
 
 
 # ---------------------------------------------------------------------------
+# Baseline reset for a persisted level shift
+# ---------------------------------------------------------------------------
+
+def _reset_baseline(baseline):
+    """(baseline, reset?) with the baseline cut to its tail when the
+    level shift has already persisted through it.
+
+    A post-absence level shift looks like a fresh decline every week
+    for as long as the pre-shift games anchor the baseline: the same
+    drop re-boards (Aaron Jones Sr. boarded six straight weeks of the
+    2026 backtest, the last three as misses while his points recovered
+    at the new level). When the last LEVEL_RESET_K baseline games
+    already sit at the new level (share at or under LEVEL_RESET_LEVEL
+    of the earlier baseline's), the baseline becomes that tail: the
+    meter measures him against the player he has been for weeks. The
+    first boards at the shift still fire (the tail test needs the
+    shift to predate the recent window entirely), and a further
+    decline from the new level still scores against it.
+    """
+    if len(baseline) < LEVEL_RESET_K + 3:
+        return baseline, False
+    tail = baseline[-LEVEL_RESET_K:]
+    head = baseline[:-LEVEL_RESET_K]
+    tail_share = _share_avg(tail)
+    head_share = _share_avg(head)
+    if tail_share is not None and head_share:
+        return (tail, True) if tail_share <= LEVEL_RESET_LEVEL * head_share else (baseline, False)
+    tail_opp = _series_avg(tail, "opp")
+    head_opp = _series_avg(head, "opp")
+    if tail_opp is not None and head_opp:
+        return (tail, True) if tail_opp <= LEVEL_RESET_LEVEL * head_opp else (baseline, False)
+    return baseline, False
+
+
+# ---------------------------------------------------------------------------
 # Scoring
 # ---------------------------------------------------------------------------
 
@@ -435,6 +500,7 @@ def _usage_word(pos: str) -> str:
 
 def _score_player(pool, entry, pid, baseline, recent, ctx) -> Dict[str, Any]:
     pos = entry["pos"]
+    baseline, _level_reset = _reset_baseline(baseline)
     base_share = _share_avg(baseline)
     recent_share = _share_avg(recent)
     base_opp = _series_avg(baseline, "opp")
@@ -607,6 +673,19 @@ def _score_player(pool, entry, pid, baseline, recent, ctx) -> Dict[str, Any]:
             score = FULL_PANIC_CAP
             caps_applied.append("full_panic_gate")
 
+    # Monitor promotion: a Monitor score with Panic-shaped evidence
+    # (usage AND production both down hard) grades like a Worry call:
+    # in the 2026 backtest the boarded Monitors hit 11 of 14 at a
+    # -26% mean decline, a Worry record wearing a Monitor label. The
+    # shape promotes the row to the Worry floor so the band says what
+    # the evidence says. A one-week-capped row never promotes: its
+    # window ratios are one game's artifact, not a shape.
+    if (score == 4 and "one_week" not in caps_applied
+            and usage_ratio is not None and usage_ratio <= PROMOTE_USAGE_MAX
+            and ppg_ratio is not None and ppg_ratio <= PROMOTE_PPG_MAX):
+        score = 5
+        caps_applied.append("monitor_promotion")
+
     evidence = _evidence(entry, baseline, recent, {
         "base_share": base_share, "recent_share": recent_share,
         "base_opp": base_opp, "recent_opp": recent_opp,
@@ -631,6 +710,7 @@ def _score_player(pool, entry, pid, baseline, recent, ctx) -> Dict[str, Any]:
             "usage_ratio": usage_ratio, "ppg_ratio": ppg_ratio,
             "eff_ratio": eff_ratio, "team_ratio": team_ratio,
             "structural": flags, "caps": caps_applied,
+            "level_reset": _level_reset,
             "components": {
                 "usage": usage_pts, "production": prod_pts,
                 "efficiency": eff_pts, "structure": struct_pts,
@@ -761,12 +841,30 @@ def compute_panic_board(
             _exclude("injured", f"status {status.title()}")
             continue
         team_weeks = entry["team_weeks"]
+        latest_team_week = None
         if team_weeks:
             latest_team_week = max(w for w in team_weeks if w <= week)
             played_weeks = {int(r.get("week") or 0) for r in entry["rows"]}
             if latest_team_week not in played_weeks:
                 _exclude("injured", "inactive in his team's latest game")
                 continue
+        # A token appearance (a snap or two) in his team's latest
+        # game, right after a missed team game, is a failed injury
+        # return, not a played game: the injury gate owns him. (The
+        # 2026 shape: a back who missed a week, took one snap the
+        # next, and sat two more boarded as a Panic 8 role collapse
+        # while he was simply hurt.)
+        if team_weeks and entry["rows"]:
+            _last = entry["rows"][-1]
+            _last_wk = int(_last.get("week") or 0)
+            _snap = _last.get("snap_pct")
+            if (_last_wk == latest_team_week and _snap is not None
+                    and _f(_snap) < 5.0 and _f(_last.get("opp")) <= 1.0):
+                _played = {int(r.get("week") or 0) for r in entry["rows"]}
+                if any(w in team_weeks and w not in _played
+                       for w in range(_last_wk - 3, _last_wk)):
+                    _exclude("injured", "token appearance after an absence")
+                    continue
         # Gate 2: weekly starter on reputation.
         brank = baseline_rank.get(pid)
         if brank is None or brank > STARTER_RANK[entry["pos"]]:
@@ -803,7 +901,15 @@ def compute_panic_board(
 
     # Relax anchor: the most notable eligible player whose latest game
     # was a dud on an intact role. He is the week's "do not sell over
-    # weather" line, and he closes the board.
+    # weather" line, and he closes the board. The weather has to be
+    # real, though: the 2026 backtest graded the original anchor a
+    # coin flip (4 of 8) because an unexplained elite slide (usage,
+    # efficiency, matchups, and his offense all fine) is not weather,
+    # it is the start of the thing the meter exists to catch. The
+    # anchor now requires the slide to be circumstance-explained
+    # (tough matchups in the window, or his whole offense slumping)
+    # with efficiency intact; a week with no such player gets no
+    # anchor rather than a forced one.
     boarded = {s["player_id"] for s in board}
     anchor = None
     for s in sorted(scored, key=lambda s: ctx["baseline_ppg_rank"].get(s["player_id"], 99)):
@@ -813,7 +919,12 @@ def compute_panic_board(
             break
         f = s["fields"]
         if (f.get("usage_ratio") is not None and f["usage_ratio"] >= 0.90
-                and f.get("ppg_ratio") is not None and f["ppg_ratio"] < 0.75):
+                and f.get("ppg_ratio") is not None and f["ppg_ratio"] < 0.75
+                and f.get("eff_ratio") is not None
+                and f["eff_ratio"] >= RELAX_EFF_MIN
+                and ((f["components"].get("matchup") or 0.0) < 0
+                     or (f.get("team_ratio") is not None
+                         and f["team_ratio"] <= RELAX_TEAM_MAX))):
             anchor = s
             break
     if anchor is not None:
