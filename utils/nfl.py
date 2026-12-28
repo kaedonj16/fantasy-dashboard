@@ -643,10 +643,11 @@ def build_defense_vs_position(season, schedule_rows, get_week_stats, players_ind
 All Schedule Assistant consumers use the multiplier produced here.  A value
 of 1.10 means a defense allowed 10% more than the league-average expectation;
 a value of .90 means it allowed 10% less.  The shipped rating is
-``recency_fpa_multiplier`` (recency-weighted points allowed, shrunk toward
-the league average); the older opponent-adjusted helpers remain for the
-consumers that still blend with them.  Functions are deliberately pure
-so rebuilds and corrected-stat replays are deterministic and idempotent.
+``recency_fpa_multiplier`` (plain season-to-date points allowed vs the
+league average since the season_fpa_v3 simplification); the older
+opponent-adjusted helpers remain for the consumers that still blend
+with them.  Functions are deliberately pure so rebuilds and
+corrected-stat replays are deterministic and idempotent.
 """
 
 
@@ -833,21 +834,28 @@ def aggregate_defense_games(games, prior_multiplier=1., prior_weight=4.):
 
 def recency_fpa_multiplier(games_pts_chronological, league_avg, *,
                            half_life=4., prior_games=4.):
-    """Recency-weighted points-allowed multiplier for one defense/position.
+    """Season-to-date points-allowed multiplier for one defense/position.
 
     ``games_pts_chronological`` is the position-unit fantasy points the
-    defense allowed in each of its games this season, oldest first. Games
-    are weighted with an exponential half-life of ``half_life`` games (the
-    most recent game weighs 1, the one four games earlier 0.5, ...), the
-    weighted per-game average is shrunk toward ``league_avg`` by
-    ``prior_games`` games of league-average evidence (constant all season,
-    in weighted-games space), and the result is expressed as a multiplier
-    of the league average: 1.10 allows 10% more than league average
-    (an easier matchup), .90 allows 10% less.
+    defense allowed in each of its games this season, oldest first. The
+    multiplier is the plain per-game mean divided by ``league_avg``:
+    1.10 allows 10% more than league average (an easier matchup), .90
+    allows 10% less.
 
-    This is the recency_fpa_v2 rating the matchup builder ships: a
-    walk-forward backtest (2019-2025) found it beat the old player-baseline
-    opponent-adjusted machinery, which added noise rather than signal.
+    History: this shipped as recency_fpa_v2 (exponential half-life-4
+    recency weights + shrinkage toward the league average by
+    ``prior_games`` games). The claims audit Phase 1 grade (2026-12-28)
+    re-ran the as-of walk-forward on 2025 (weeks 5-17, n=1,536
+    defense-weeks): v2 vs this naive season-to-date mean tied on
+    next-week Spearman (+0.075 vs +0.073) and the naive mean WON the
+    next-3-weeks window (+0.096 vs +0.090), winning 5 of 8
+    position/window cells; the two multipliers correlate at rho 0.929,
+    so the recency/shrinkage machinery was buying complexity, not
+    signal. season_fpa_v3 is the naive form. ``half_life`` /
+    ``prior_games`` are accepted and ignored so existing callers do
+    not change; the returned dict keeps its v2 keys, with
+    weighted_fpa / shrunk_fpa now equal to the plain mean and
+    weight_sum equal to the game count.
 
     Returns a dict with the multiplier and its components, or None when
     there are no games or no usable league average.
@@ -857,16 +865,12 @@ def recency_fpa_multiplier(games_pts_chronological, league_avg, *,
     if not games or league_avg <= 0:
         return None
     m = len(games)
-    weights = [.5 ** ((m - 1 - i) / float(half_life)) for i in range(m)]
-    weight_sum = sum(weights)
-    weighted_fpa = sum(w * p for w, p in zip(weights, games)) / weight_sum
-    shrunk_fpa = ((weight_sum * weighted_fpa + float(prior_games) * league_avg)
-                  / (weight_sum + float(prior_games)))
-    return {"multiplier": shrunk_fpa / league_avg,
-            "weighted_fpa": weighted_fpa,
-            "shrunk_fpa": shrunk_fpa,
-            "raw_fpa": sum(games) / m,
-            "weight_sum": weight_sum,
+    mean_fpa = sum(games) / m
+    return {"multiplier": mean_fpa / league_avg,
+            "weighted_fpa": mean_fpa,
+            "shrunk_fpa": mean_fpa,
+            "raw_fpa": mean_fpa,
+            "weight_sum": float(m),
             "games": m}
 
 

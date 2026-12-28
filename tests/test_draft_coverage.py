@@ -47,22 +47,26 @@ def test_fixture_draft_hits_each_performance_reason():
     assert cov["k1"] == COVERAGE_K_DEF
     assert cov["def1"] == COVERAGE_K_DEF
     assert cov["nopos"] == COVERAGE_NO_POSITION
-    assert cov["ghost"] == COVERAGE_NO_WEEKLY_ROWS
     assert cov["idp1"] == COVERAGE_NON_CORE_POSITION
     # The graded pick really carries a performance verdict.
     assert s["per_pick"]["rb1"]["verdict"] is not None
     assert s["per_pick"]["rb1"]["score"] is not None
+    # ghost (core position, no weekly rows) no longer vanishes: since
+    # v9 he enters the pool at 0.0 PPG and grades, marked zero_games.
+    assert cov["ghost"] == COVERAGE_GRADED
+    assert s["per_pick"]["ghost"]["verdict"] is not None
+    assert s["per_pick"]["ghost"]["zero_games"] is True
 
 
 def test_summary_rollup_sums_to_total():
     s = _summary_a()
     block = s["coverage"]
     assert block["total"] == len(PICKS_A)
-    assert block["graded"] == 1
+    assert block["graded"] == 2
     assert block["graded"] + sum(block["reasons"].values()) == block["total"]
     assert block["reasons"][COVERAGE_K_DEF] == 2
     assert block["reasons"][COVERAGE_NO_POSITION] == 1
-    assert block["reasons"][COVERAGE_NO_WEEKLY_ROWS] == 1
+    assert block["reasons"].get(COVERAGE_NO_WEEKLY_ROWS, 0) == 0
     assert block["reasons"][COVERAGE_NON_CORE_POSITION] == 1
 
 
@@ -119,8 +123,9 @@ def test_entries_stay_backward_compatible():
     # rescale when 2B landed; Batch 4's rookie team-score change took
     # it to 5, Batch 5A's startup composite took it to 6, and Batch
     # 5B's Compete/Outlook horizon split took it to 7. The at-draft
-    # band/team-count/windowed-basis rework took it to 8.
-    assert GRADE_SUMMARY_VERSION == 8
+    # band/team-count/windowed-basis rework took it to 8. The
+    # zero-game performance-pool fix took it to 9.
+    assert GRADE_SUMMARY_VERSION == 9
 
 
 # ── Coverage cube ─────────────────────────────────────────────────────
@@ -162,7 +167,7 @@ def test_coverage_counts_falls_back_to_per_pick():
     s = _summary_a()
     stripped = {"per_pick": s["per_pick"]}
     counts = coverage_counts(stripped)
-    assert counts[COVERAGE_GRADED] == 1
+    assert counts[COVERAGE_GRADED] == 2
     assert sum(counts.values()) == len(PICKS_A)
 
 
@@ -171,6 +176,43 @@ def test_header_names_graded_share_and_reasons():
     header = format_coverage_header(cube)
     assert "2025 redraft 1QB 12tm" in header
     assert "% graded" in header
-    assert COVERAGE_NO_WEEKLY_ROWS in header
+    # Since v9 the zero-game ghost grades, so no_weekly_rows no
+    # longer appears for this fixture; the header names the reasons
+    # that remain.
+    assert COVERAGE_NO_WEEKLY_ROWS not in header
     assert COVERAGE_K_DEF in header
     assert "ALL:" in header
+
+
+# ── Zero-game picks (claims audit Phase 1 fix, v9) ───────────────────
+
+def test_zero_game_pick_grades_as_bust_not_vanished():
+    # A Mixon-type case: a mid-draft RB who never played a snap (no
+    # PPG line at all). Before v9 he was dropped from the performance
+    # pool and every aggregate; now he grades at 0.0 PPG.
+    picks, adp, pos, ppg = [], {}, {}, {}
+    for i in range(1, 21):
+        pid = f"rb{i}"
+        picks.append(_pick(pid, i))
+        adp[pid] = float(i * 10)
+        pos[pid] = "RB"
+        if pid != "rb6":
+            ppg[pid] = 21.0 - i  # descending realised production
+    picks[5] = _pick("mixon", 6)
+    adp["mixon"] = 60.0
+    pos["mixon"] = "RB"
+    del adp["rb6"], pos["rb6"]
+
+    s = build_grade_summary(
+        picks, adp, pos, is_superflex=False, num_teams=12,
+        draft_type="redraft", ppg_by_player=ppg)
+    entry = s["per_pick"]["mixon"]
+    assert entry["coverage"] == COVERAGE_GRADED
+    assert entry["zero_games"] is True
+    assert entry["verdict"] == "Bust"
+    assert entry["grade"] == "F"
+    # He counts in the performance aggregate and can take the
+    # biggest-bust card instead of being invisible to both.
+    assert s["performance"]["graded_picks"] == 20
+    assert s["performance"]["biggest_bust"]["player_id"] == "mixon"
+    assert s["coverage"]["graded"] == 20

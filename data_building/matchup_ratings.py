@@ -29,7 +29,7 @@ Output
 ------
 cache/matchup_ratings_s{season}.json:
     {
-      "season": 2025, "through_week": 6, "method": "recency_fpa_v2",
+      "season": 2025, "through_week": 6, "method": "season_fpa_v3",
       "generated_at": "...",
       "ratings": { "DEN": { "QB": {"adjusted_multiplier": .91, ...}, ... } }
     }
@@ -233,7 +233,7 @@ def _normalize_weekly(d, pd, scoring_settings=None):
 
 def build_matchup_ratings(season: int, through_week: int | None = None, save: bool = True,
                           scoring_settings: dict | None = None) -> dict:
-    """Compute and atomically cache recency-weighted points-allowed ratings."""
+    """Compute and atomically cache season-to-date points-allowed ratings."""
     from utils.defensive_matchup_ratings import (
         recency_fpa_multiplier, scoring_profile_hash,
     )
@@ -316,7 +316,7 @@ def build_matchup_ratings(season: int, through_week: int | None = None, save: bo
         "season": season,
         "through_week": completed,
         "scoring_profile": scoring_profile_hash(scoring_settings or {"rec": 1}),
-        "method": "recency_fpa_v2",
+        "method": "season_fpa_v3",
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "ratings": ratings,
     }

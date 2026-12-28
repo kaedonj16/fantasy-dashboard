@@ -136,20 +136,26 @@ def test_normalize_schedule_ties_share_and_equal_sets_are_50():
     assert normalize_schedule({"a": None, "b": 1.0}) == {"b": 50.0}
 
 
-def test_recency_fpa_multiplier_shrinks_a_single_game_toward_league_average():
+def test_recency_fpa_multiplier_is_the_plain_season_mean():
+    # season_fpa_v3 (claims audit 2026-12-28): no recency weights, no
+    # shrinkage -- the multiplier is the season-to-date mean over the
+    # league average. A single 20-point game vs a 10-point league
+    # average is 2.0x, unshrunk.
     result = recency_fpa_multiplier([20], 10)
-    # One game, weight 1: (1*20 + 4*10) / (1 + 4) = 12 -> 1.2x league average.
     assert result["weighted_fpa"] == 20
-    assert result["shrunk_fpa"] == 12
-    assert result["multiplier"] == 1.2
+    assert result["shrunk_fpa"] == 20
+    assert result["raw_fpa"] == 20
+    assert result["multiplier"] == 2.0
+    assert result["weight_sum"] == 1
     assert result["games"] == 1
 
 
-def test_recency_fpa_multiplier_weights_recent_games_more():
+def test_recency_fpa_multiplier_does_not_weight_recent_games_more():
+    # Order no longer matters: [0, 40] and [40, 0] are the same season.
     recent_hot = recency_fpa_multiplier([0, 40], 20)
     old_hot = recency_fpa_multiplier([40, 0], 20)
-    assert recent_hot["multiplier"] > 1 > old_hot["multiplier"]
-    assert recent_hot["weighted_fpa"] > old_hot["weighted_fpa"]
+    assert recent_hot["multiplier"] == old_hot["multiplier"] == 1.0
+    assert recent_hot["weighted_fpa"] == old_hot["weighted_fpa"] == 20
 
 
 def test_recency_fpa_multiplier_league_average_games_stay_neutral():
