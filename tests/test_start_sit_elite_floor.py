@@ -48,7 +48,17 @@ def test_floor_fires_at_threshold(pos, line):
     ("QB", 22.0), ("RB", 20.0), ("WR", 20.0), ("TE", 14.0)])
 def test_floor_silent_just_below_threshold(pos, line):
     form = _form(position=pos, last4_ppg=line - 0.1, **COOLING)
-    assert form == pytest.approx(_raw_form(pos), abs=1e-3)
+    if pos in ("WR", "TE"):
+        assert form == 1.0  # form leg off at WR/TE (stacks, 2026-12-28)
+    else:
+        assert form == pytest.approx(_raw_form(pos), abs=1e-3)
+
+
+@pytest.mark.parametrize("pos", ["WR", "TE"])
+def test_form_leg_off_at_wr_te_since_per_position_stacks(pos):
+    # 2026-12-28: the form factor (and with it the elite floor) is a
+    # QB/RB stack leg only; at WR/TE the form factor stays neutral.
+    assert _form(position=pos, last4_ppg=30.0, **COOLING) == 1.0
 
 
 def test_rb_19_9_keeps_the_discount():
@@ -94,7 +104,7 @@ def test_floor_applies_after_shrinkage_not_instead_of_it():
     # A thin sample (2 played games, shrink 1/3) whose raw delta is
     # small: the floor decision is on the finished form factor, and a
     # below-line player keeps his (small) shrunk discount.
-    kw = dict(position="WR", recent_ppg=18.0, season_ppg=20.0,
+    kw = dict(position="RB", recent_ppg=18.0, season_ppg=20.0,
               played_games=2)
     shrunk = 1.0 + (-2.0 / 4.0) * 0.08 * (2 / 6)
     assert _form(last4_ppg=19.9, **kw) == pytest.approx(shrunk, abs=1e-3)

@@ -52,13 +52,24 @@ def test_qb_matchup_midpoint_is_neutral():
 
 
 def test_non_qb_matchup_stays_two_percent():
-    for pos in ("RB", "WR", "TE", None):
+    # An unstacked call (no position) keeps the shipped +-2% band.
+    _, easy, _ = compute_start_score(20.0, def_rank=1, def_total=32)
+    _, hard, _ = compute_start_score(20.0, def_rank=32, def_total=32)
+    assert easy["matchup"] == 1.02
+    assert hard["matchup"] == 0.98
+
+
+def test_stacked_non_qb_positions_have_no_matchup_leg():
+    # 2026-12-28 per-position stacks: RB/WR/TE dropped the matchup
+    # tiebreaker (it graded neutral-to-negative at those positions on
+    # the graded Weeks 7-15 snapshots); QB alone keeps it.
+    for pos in ("RB", "WR", "TE"):
         _, easy, _ = compute_start_score(
             20.0, position=pos, def_rank=1, def_total=32)
         _, hard, _ = compute_start_score(
             20.0, position=pos, def_rank=32, def_total=32)
-        assert easy["matchup"] == 1.02, pos
-        assert hard["matchup"] == 0.98, pos
+        assert easy["matchup"] == 1.0, pos
+        assert hard["matchup"] == 1.0, pos
 
 
 def test_qb_matchup_stays_a_tiebreaker_not_a_hammer():

@@ -41,7 +41,9 @@ def test_trend_needs_four_played_weeks():
 
 def test_rising_share_capped_at_1_04():
     # trend +0.40 -> 1 + 0.25 * 0.40 = 1.10 raw, capped at the half-strength max.
-    _, factors, _ = compute_start_score(10.0, position="RB", snap_trend=0.40)
+    # Pinned at WR since the 2026-12-28 per-position stacks: role trend
+    # is the one core leg WR keeps (RB dropped it).
+    _, factors, _ = compute_start_score(10.0, position="WR", snap_trend=0.40)
     assert factors["role_trend"] == 1.04
 
 
@@ -52,7 +54,7 @@ def test_falling_share_floored_at_0_96():
 
 def test_half_strength_scaling():
     # trend +0.08 -> 1 + 0.25 * 0.08 = 1.02 (full strength would give 1.04).
-    score, factors, _ = compute_start_score(10.0, position="TE", snap_trend=0.08)
+    score, factors, _ = compute_start_score(10.0, position="WR", snap_trend=0.08)
     assert factors["role_trend"] == 1.02
     assert abs(score - 10.2) < 1e-9
 
@@ -80,7 +82,7 @@ def test_factor_present_in_neutral_factors_on_bye():
 def test_end_to_end_from_shares():
     trend = snap_share_trend([0.50, 0.50, 0.60, 0.60])
     assert trend == pytest.approx(0.10)
-    _, factors, _ = compute_start_score(10.0, position="RB", snap_trend=trend)
+    _, factors, _ = compute_start_score(10.0, position="WR", snap_trend=trend)
     assert factors["role_trend"] == 1.025
 
 
