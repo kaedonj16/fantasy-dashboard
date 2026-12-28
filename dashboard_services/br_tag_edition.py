@@ -161,9 +161,14 @@ def _fade_from_traits(results: Mapping[str, dict], notes: list) -> list:
         if _role_growing(r):
             notes.append(f"fade veto (role growing): {r.get('name')}")
             continue
-        # Corroboration: measurable healthy-sample decline.
+        # Corroboration: measurable healthy-sample decline. The
+        # decay must be a plausible fraction: values beyond -75%
+        # are ratio artifacts from near-zero healthy baselines in
+        # the trait compute (seen live 2026-12-28: -1653% and
+        # -3095% "declines"), not evidence, and they would print
+        # nonsense in the evidence line.
         decay = r.get("ppg_decay_h")
-        if decay is None or float(decay) > -0.05:
+        if decay is None or float(decay) > -0.05 or float(decay) < -0.75:
             notes.append(f"fade no corroboration: {r.get('name')}")
             continue
         evidence = []

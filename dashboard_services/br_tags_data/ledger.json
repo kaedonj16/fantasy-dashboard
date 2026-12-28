@@ -1,14 +1,10 @@
 {
- "edition": "2027-preseason",
- "season": 2027,
- "asOf": "2026-12-28",
- "expiry": "2027-09-09",
- "calls": [
+ "entries": [
   {
+   "edition": "2027-preseason",
+   "season": 2027,
    "player_id": "8142",
    "name": "Alec Pierce",
-   "position": "WR",
-   "team": "IND",
    "verb": "Buy",
    "confidence": "Medium",
    "evidence": [
@@ -17,15 +13,18 @@
     "Summed across 2 departures from his room: +17.0 opportunity points"
    ],
    "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
-   "legs": [
-    "tracker_inheritance_summed"
-   ]
+   "cost": null,
+   "asOf": "2026-12-28",
+   "expiry": "2027-09-09",
+   "status": "published",
+   "grade": null,
+   "grade_reason": null
   },
   {
+   "edition": "2027-preseason",
+   "season": 2027,
    "player_id": "12490",
    "name": "Bhayshul Tuten",
-   "position": "RB",
-   "team": "JAX",
    "verb": "Buy",
    "confidence": "Medium",
    "evidence": [
@@ -34,15 +33,18 @@
     "Inheritance of +17.5 opportunity points clears the position noise band"
    ],
    "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
-   "legs": [
-    "tracker_inheritance_summed"
-   ]
+   "cost": null,
+   "asOf": "2026-12-28",
+   "expiry": "2027-09-09",
+   "status": "published",
+   "grade": null,
+   "grade_reason": null
   },
   {
+   "edition": "2027-preseason",
+   "season": 2027,
    "player_id": "12455",
    "name": "Brashard Smith",
-   "position": "RB",
-   "team": "KC",
    "verb": "Buy",
    "confidence": "Medium",
    "evidence": [
@@ -51,15 +53,18 @@
     "Inheritance of +6.0 opportunity points clears the position noise band"
    ],
    "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
-   "legs": [
-    "tracker_inheritance_summed"
-   ]
+   "cost": null,
+   "asOf": "2026-12-28",
+   "expiry": "2027-09-09",
+   "status": "published",
+   "grade": null,
+   "grade_reason": null
   },
   {
+   "edition": "2027-preseason",
+   "season": 2027,
    "player_id": "11584",
    "name": "Bucky Irving",
-   "position": "RB",
-   "team": "TB",
    "verb": "Buy",
    "confidence": "Medium",
    "evidence": [
@@ -68,15 +73,18 @@
     "Inheritance of +10.0 opportunity points clears the position noise band"
    ],
    "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
-   "legs": [
-    "tracker_inheritance_summed"
-   ]
+   "cost": null,
+   "asOf": "2026-12-28",
+   "expiry": "2027-09-09",
+   "status": "published",
+   "grade": null,
+   "grade_reason": null
   },
   {
+   "edition": "2027-preseason",
+   "season": 2027,
    "player_id": "6938",
    "name": "Cam Akers",
-   "position": "RB",
-   "team": "SEA",
    "verb": "Buy",
    "confidence": "Medium",
    "evidence": [
@@ -85,15 +93,18 @@
     "Inheritance of +8.8 opportunity points clears the position noise band"
    ],
    "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
-   "legs": [
-    "tracker_inheritance_summed"
-   ]
+   "cost": null,
+   "asOf": "2026-12-28",
+   "expiry": "2027-09-09",
+   "status": "published",
+   "grade": null,
+   "grade_reason": null
   },
   {
+   "edition": "2027-preseason",
+   "season": 2027,
    "player_id": "8127",
    "name": "Charlie Kolar",
-   "position": "TE",
-   "team": "BAL",
    "verb": "Buy",
    "confidence": "Medium",
    "evidence": [
@@ -102,15 +113,18 @@
     "Inheritance of +4.2 opportunity points clears the position noise band"
    ],
    "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
-   "legs": [
-    "tracker_inheritance_summed"
-   ]
+   "cost": null,
+   "asOf": "2026-12-28",
+   "expiry": "2027-09-09",
+   "status": "published",
+   "grade": null,
+   "grade_reason": null
   },
   {
+   "edition": "2027-preseason",
+   "season": 2027,
    "player_id": "4037",
    "name": "Chris Godwin",
-   "position": "WR",
-   "team": "TB",
    "verb": "Buy",
    "confidence": "Medium",
    "evidence": [
@@ -119,15 +133,18 @@
     "Inheritance of +7.1 opportunity points clears the position noise band"
    ],
    "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
-   "legs": [
-    "tracker_inheritance_summed"
-   ]
+   "cost": null,
+   "asOf": "2026-12-28",
+   "expiry": "2027-09-09",
+   "status": "published",
+   "grade": null,
+   "grade_reason": null
   },
   {
+   "edition": "2027-preseason",
+   "season": 2027,
    "player_id": "8167",
    "name": "Christian Watson",
-   "position": "WR",
-   "team": "GB",
    "verb": "Buy",
    "confidence": "Medium",
    "evidence": [
@@ -136,15 +153,18 @@
     "Inheritance of +10.5 opportunity points clears the position noise band"
    ],
    "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
-   "legs": [
-    "tracker_inheritance_summed"
-   ]
+   "cost": null,
+   "asOf": "2026-12-28",
+   "expiry": "2027-09-09",
+   "status": "published",
+   "grade": null,
+   "grade_reason": null
   },
   {
+   "edition": "2027-preseason",
+   "season": 2027,
    "player_id": "6149",
    "name": "Darius Slayton",
-   "position": "WR",
-   "team": "NYG",
    "verb": "Buy",
    "confidence": "Medium",
    "evidence": [
@@ -153,15 +173,18 @@
     "Inheritance of +9.4 opportunity points clears the position noise band"
    ],
    "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
-   "legs": [
-    "tracker_inheritance_summed"
-   ]
+   "cost": null,
+   "asOf": "2026-12-28",
+   "expiry": "2027-09-09",
+   "status": "published",
+   "grade": null,
+   "grade_reason": null
   },
   {
+   "edition": "2027-preseason",
+   "season": 2027,
    "player_id": "7525",
    "name": "DeVonta Smith",
-   "position": "WR",
-   "team": "PHI",
    "verb": "Buy",
    "confidence": "Medium",
    "evidence": [
@@ -170,15 +193,18 @@
     "Inheritance of +14.9 opportunity points clears the position noise band"
    ],
    "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
-   "legs": [
-    "tracker_inheritance_summed"
-   ]
+   "cost": null,
+   "asOf": "2026-12-28",
+   "expiry": "2027-09-09",
+   "status": "published",
+   "grade": null,
+   "grade_reason": null
   },
   {
+   "edition": "2027-preseason",
+   "season": 2027,
    "player_id": "12514",
    "name": "Emeka Egbuka",
-   "position": "WR",
-   "team": "TB",
    "verb": "Buy",
    "confidence": "Medium",
    "evidence": [
@@ -187,15 +213,18 @@
     "Inheritance of +11.8 opportunity points clears the position noise band"
    ],
    "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
-   "legs": [
-    "tracker_inheritance_summed"
-   ]
+   "cost": null,
+   "asOf": "2026-12-28",
+   "expiry": "2027-09-09",
+   "status": "published",
+   "grade": null,
+   "grade_reason": null
   },
   {
+   "edition": "2027-preseason",
+   "season": 2027,
    "player_id": "12502",
    "name": "Gunnar Helm",
-   "position": "TE",
-   "team": "TEN",
    "verb": "Buy",
    "confidence": "Medium",
    "evidence": [
@@ -204,15 +233,18 @@
     "Inheritance of +7.8 opportunity points clears the position noise band"
    ],
    "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
-   "legs": [
-    "tracker_inheritance_summed"
-   ]
+   "cost": null,
+   "asOf": "2026-12-28",
+   "expiry": "2027-09-09",
+   "status": "published",
+   "grade": null,
+   "grade_reason": null
   },
   {
+   "edition": "2027-preseason",
+   "season": 2027,
    "player_id": "12506",
    "name": "Harold Fannin",
-   "position": "TE",
-   "team": "CLE",
    "verb": "Buy",
    "confidence": "Medium",
    "evidence": [
@@ -221,15 +253,18 @@
     "Inheritance of +7.2 opportunity points clears the position noise band"
    ],
    "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
-   "legs": [
-    "tracker_inheritance_summed"
-   ]
+   "cost": null,
+   "asOf": "2026-12-28",
+   "expiry": "2027-09-09",
+   "status": "published",
+   "grade": null,
+   "grade_reason": null
   },
   {
+   "edition": "2027-preseason",
+   "season": 2027,
    "player_id": "6920",
    "name": "Isaiah Hodgins",
-   "position": "WR",
-   "team": "NYG",
    "verb": "Buy",
    "confidence": "Medium",
    "evidence": [
@@ -238,15 +273,18 @@
     "Inheritance of +4.7 opportunity points clears the position noise band"
    ],
    "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
-   "legs": [
-    "tracker_inheritance_summed"
-   ]
+   "cost": null,
+   "asOf": "2026-12-28",
+   "expiry": "2027-09-09",
+   "status": "published",
+   "grade": null,
+   "grade_reason": null
   },
   {
+   "edition": "2027-preseason",
+   "season": 2027,
    "player_id": "8119",
    "name": "Jahan Dotson",
-   "position": "WR",
-   "team": "PHI",
    "verb": "Buy",
    "confidence": "Medium",
    "evidence": [
@@ -255,15 +293,18 @@
     "Inheritance of +9.0 opportunity points clears the position noise band"
    ],
    "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
-   "legs": [
-    "tracker_inheritance_summed"
-   ]
+   "cost": null,
+   "asOf": "2026-12-28",
+   "expiry": "2027-09-09",
+   "status": "published",
+   "grade": null,
+   "grade_reason": null
   },
   {
+   "edition": "2027-preseason",
+   "season": 2027,
    "player_id": "9500",
    "name": "Josh Downs",
-   "position": "WR",
-   "team": "IND",
    "verb": "Buy",
    "confidence": "Medium",
    "evidence": [
@@ -272,15 +313,18 @@
     "Inheritance of +6.8 opportunity points clears the position noise band"
    ],
    "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
-   "legs": [
-    "tracker_inheritance_summed"
-   ]
+   "cost": null,
+   "asOf": "2026-12-28",
+   "expiry": "2027-09-09",
+   "status": "published",
+   "grade": null,
+   "grade_reason": null
   },
   {
+   "edition": "2027-preseason",
+   "season": 2027,
    "player_id": "4098",
    "name": "Kareem Hunt",
-   "position": "RB",
-   "team": "KC",
    "verb": "Buy",
    "confidence": "Medium",
    "evidence": [
@@ -289,15 +333,18 @@
     "Inheritance of +10.0 opportunity points clears the position noise band"
    ],
    "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
-   "legs": [
-    "tracker_inheritance_summed"
-   ]
+   "cost": null,
+   "asOf": "2026-12-28",
+   "expiry": "2027-09-09",
+   "status": "published",
+   "grade": null,
+   "grade_reason": null
   },
   {
+   "edition": "2027-preseason",
+   "season": 2027,
    "player_id": "9504",
    "name": "Kayshon Boutte",
-   "position": "WR",
-   "team": "NE",
    "verb": "Buy",
    "confidence": "Medium",
    "evidence": [
@@ -306,15 +353,18 @@
     "Inheritance of +6.4 opportunity points clears the position noise band"
    ],
    "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
-   "legs": [
-    "tracker_inheritance_summed"
-   ]
+   "cost": null,
+   "asOf": "2026-12-28",
+   "expiry": "2027-09-09",
+   "status": "published",
+   "grade": null,
+   "grade_reason": null
   },
   {
+   "edition": "2027-preseason",
+   "season": 2027,
    "player_id": "11635",
    "name": "Ladd McConkey",
-   "position": "WR",
-   "team": "LAC",
    "verb": "Buy",
    "confidence": "Medium",
    "evidence": [
@@ -323,15 +373,18 @@
     "Inheritance of +11.5 opportunity points clears the position noise band"
    ],
    "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
-   "legs": [
-    "tracker_inheritance_summed"
-   ]
+   "cost": null,
+   "asOf": "2026-12-28",
+   "expiry": "2027-09-09",
+   "status": "published",
+   "grade": null,
+   "grade_reason": null
   },
   {
+   "edition": "2027-preseason",
+   "season": 2027,
    "player_id": "12519",
    "name": "Luther Burden",
-   "position": "WR",
-   "team": "CHI",
    "verb": "Buy",
    "confidence": "Medium",
    "evidence": [
@@ -340,15 +393,18 @@
     "Inheritance of +5.5 opportunity points clears the position noise band"
    ],
    "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
-   "legs": [
-    "tracker_inheritance_summed"
-   ]
+   "cost": null,
+   "asOf": "2026-12-28",
+   "expiry": "2027-09-09",
+   "status": "published",
+   "grade": null,
+   "grade_reason": null
   },
   {
+   "edition": "2027-preseason",
+   "season": 2027,
    "player_id": "4177",
    "name": "Mack Hollins",
-   "position": "WR",
-   "team": "NE",
    "verb": "Buy",
    "confidence": "Medium",
    "evidence": [
@@ -357,15 +413,18 @@
     "Inheritance of +10.7 opportunity points clears the position noise band"
    ],
    "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
-   "legs": [
-    "tracker_inheritance_summed"
-   ]
+   "cost": null,
+   "asOf": "2026-12-28",
+   "expiry": "2027-09-09",
+   "status": "published",
+   "grade": null,
+   "grade_reason": null
   },
   {
+   "edition": "2027-preseason",
+   "season": 2027,
    "player_id": "11610",
    "name": "Malik Washington",
-   "position": "WR",
-   "team": "MIA",
    "verb": "Buy",
    "confidence": "Medium",
    "evidence": [
@@ -374,15 +433,18 @@
     "Inheritance of +4.0 opportunity points clears the position noise band"
    ],
    "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
-   "legs": [
-    "tracker_inheritance_summed"
-   ]
+   "cost": null,
+   "asOf": "2026-12-28",
+   "expiry": "2027-09-09",
+   "status": "published",
+   "grade": null,
+   "grade_reason": null
   },
   {
+   "edition": "2027-preseason",
+   "season": 2027,
    "player_id": "5012",
    "name": "Mark Andrews",
-   "position": "TE",
-   "team": "BAL",
    "verb": "Buy",
    "confidence": "Medium",
    "evidence": [
@@ -391,15 +453,18 @@
     "Inheritance of +7.0 opportunity points clears the position noise band"
    ],
    "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
-   "legs": [
-    "tracker_inheritance_summed"
-   ]
+   "cost": null,
+   "asOf": "2026-12-28",
+   "expiry": "2027-09-09",
+   "status": "published",
+   "grade": null,
+   "grade_reason": null
   },
   {
+   "edition": "2027-preseason",
+   "season": 2027,
    "player_id": "10232",
    "name": "Michael Wilson",
-   "position": "WR",
-   "team": "ARI",
    "verb": "Buy",
    "confidence": "Medium",
    "evidence": [
@@ -408,15 +473,18 @@
     "Inheritance of +10.5 opportunity points clears the position noise band"
    ],
    "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
-   "legs": [
-    "tracker_inheritance_summed"
-   ]
+   "cost": null,
+   "asOf": "2026-12-28",
+   "expiry": "2027-09-09",
+   "status": "published",
+   "grade": null,
+   "grade_reason": null
   },
   {
+   "edition": "2027-preseason",
+   "season": 2027,
    "player_id": "9754",
    "name": "Quentin Johnston",
-   "position": "WR",
-   "team": "LAC",
    "verb": "Buy",
    "confidence": "Medium",
    "evidence": [
@@ -425,15 +493,18 @@
     "Inheritance of +6.9 opportunity points clears the position noise band"
    ],
    "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
-   "legs": [
-    "tracker_inheritance_summed"
-   ]
+   "cost": null,
+   "asOf": "2026-12-28",
+   "expiry": "2027-09-09",
+   "status": "published",
+   "grade": null,
+   "grade_reason": null
   },
   {
+   "edition": "2027-preseason",
+   "season": 2027,
    "player_id": "11620",
    "name": "Rome Odunze",
-   "position": "WR",
-   "team": "CHI",
    "verb": "Buy",
    "confidence": "Medium",
    "evidence": [
@@ -442,15 +513,18 @@
     "Inheritance of +9.2 opportunity points clears the position noise band"
    ],
    "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
-   "legs": [
-    "tracker_inheritance_summed"
-   ]
+   "cost": null,
+   "asOf": "2026-12-28",
+   "expiry": "2027-09-09",
+   "status": "published",
+   "grade": null,
+   "grade_reason": null
   },
   {
+   "edition": "2027-preseason",
+   "season": 2027,
    "player_id": "9225",
    "name": "Tank Bigsby",
-   "position": "RB",
-   "team": "JAX",
    "verb": "Buy",
    "confidence": "Medium",
    "evidence": [
@@ -459,15 +533,18 @@
     "Inheritance of +17.5 opportunity points clears the position noise band"
    ],
    "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
-   "legs": [
-    "tracker_inheritance_summed"
-   ]
+   "cost": null,
+   "asOf": "2026-12-28",
+   "expiry": "2027-09-09",
+   "status": "published",
+   "grade": null,
+   "grade_reason": null
   },
   {
+   "edition": "2027-preseason",
+   "season": 2027,
    "player_id": "5927",
    "name": "Terry McLaurin",
-   "position": "WR",
-   "team": "WAS",
    "verb": "Buy",
    "confidence": "Medium",
    "evidence": [
@@ -476,15 +553,18 @@
     "Inheritance of +12.9 opportunity points clears the position noise band"
    ],
    "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
-   "legs": [
-    "tracker_inheritance_summed"
-   ]
+   "cost": null,
+   "asOf": "2026-12-28",
+   "expiry": "2027-09-09",
+   "status": "published",
+   "grade": null,
+   "grade_reason": null
   },
   {
+   "edition": "2027-preseason",
+   "season": 2027,
    "player_id": "8135",
    "name": "Treylon Burks",
-   "position": "WR",
-   "team": "WAS",
    "verb": "Buy",
    "confidence": "Medium",
    "evidence": [
@@ -493,15 +573,18 @@
     "Inheritance of +3.9 opportunity points clears the position noise band"
    ],
    "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
-   "legs": [
-    "tracker_inheritance_summed"
-   ]
+   "cost": null,
+   "asOf": "2026-12-28",
+   "expiry": "2027-09-09",
+   "status": "published",
+   "grade": null,
+   "grade_reason": null
   },
   {
+   "edition": "2027-preseason",
+   "season": 2027,
    "player_id": "9753",
    "name": "Zach Charbonnet",
-   "position": "RB",
-   "team": "SEA",
    "verb": "Buy",
    "confidence": "Medium",
    "evidence": [
@@ -510,15 +593,18 @@
     "Inheritance of +14.6 opportunity points clears the position noise band"
    ],
    "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
-   "legs": [
-    "tracker_inheritance_summed"
-   ]
+   "cost": null,
+   "asOf": "2026-12-28",
+   "expiry": "2027-09-09",
+   "status": "published",
+   "grade": null,
+   "grade_reason": null
   },
   {
+   "edition": "2027-preseason",
+   "season": 2027,
    "player_id": "4080",
    "name": "Zay Jones",
-   "position": "WR",
-   "team": "ARI",
    "verb": "Buy",
    "confidence": "Medium",
    "evidence": [
@@ -527,9 +613,12 @@
     "Inheritance of +6.3 opportunity points clears the position noise band"
    ],
    "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
-   "legs": [
-    "tracker_inheritance_summed"
-   ]
+   "cost": null,
+   "asOf": "2026-12-28",
+   "expiry": "2027-09-09",
+   "status": "published",
+   "grade": null,
+   "grade_reason": null
   }
  ]
 }
