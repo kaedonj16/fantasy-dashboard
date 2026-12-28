@@ -783,6 +783,11 @@ def record_playoff_outcomes(platform, league_id, season, odds_rows,
         return False
     if not all(o.get("is_complete") for o in rows):
         return False
+    if any(o.get("format_unconfirmed") for o in rows):
+        # A completed sim on an unconfirmed (adapter-default) playoff
+        # format derives its "outcomes" from the wrong field; freezing
+        # them would store claims that were never real.
+        return False
     if not _ensure_tables():
         return False
 

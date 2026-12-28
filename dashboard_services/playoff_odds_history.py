@@ -61,6 +61,22 @@ def _ensure_table() -> None:
     _TABLE_READY = True
 
 
+def _rows_format_unconfirmed(odds) -> bool:
+    """True when the sim marked these rows as computed on an
+    unconfirmed (adapter-default) playoff format.
+
+    Such rows are provisional: they may be shown, but they must never
+    be frozen as snapshots -- Fleaflicker 92916's weeks 1-3 froze a
+    6-team / 2-bye default field before the real 8-team / 0-bye format
+    was derived, and the grading addendum had to grade against a field
+    that never existed. Writers below refuse the write and keep only
+    their read-only movement computation.
+    """
+    return any(
+        isinstance(o, dict) and o.get("format_unconfirmed") for o in (odds or [])
+    )
+
+
 _DAILY_TABLE_READY = False
 
 
@@ -115,6 +131,9 @@ def record_daily_and_movement(
     so the table isn't hammered on every view)."""
     if not odds:
         return {}
+    if _rows_format_unconfirmed(odds):
+        # Provisional odds (unconfirmed playoff format): never freeze.
+        write = False
     try:
         from datetime import timezone, datetime
         _ensure_daily_table()
@@ -205,6 +224,10 @@ def record_daily_title_probabilities(
     day's movement read). Returns rows updated; best-effort, never
     raises.
     """
+    if _rows_format_unconfirmed(odds):
+        # No frozen daily row may exist for a provisional sim (the
+        # daily writer refused it), so there is nothing to backfill.
+        return 0
     try:
         titled = [
             (o.get("title_pct"), int(o["roster_id"]))
@@ -302,6 +325,9 @@ def record_and_movement(
         return {}
     if week < 1 or not odds:
         return {}
+    if _rows_format_unconfirmed(odds):
+        # Provisional odds (unconfirmed playoff format): never freeze.
+        write = False
 
     try:
         _ensure_table()
