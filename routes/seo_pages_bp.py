@@ -641,9 +641,9 @@ def _rankings_page(position: str | None = None):
     from datetime import datetime as _dt
     as_of  = _dt.now().strftime("%B %d, %Y")
     year   = _dt.now().year
-    fmt = (request.args.get("format") or "sf").strip().lower()
+    fmt = (request.args.get("format") or "1qb").strip().lower()
     if fmt not in ("sf", "1qb"):
-        fmt = "sf"
+        fmt = "1qb"
     show_all = (request.args.get("show") or "").strip().lower() == "all"
     # No role job labels on the dynasty hub: dynasty value is a
     # multi-year asset price, so a current-season job label would

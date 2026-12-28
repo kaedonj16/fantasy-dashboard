@@ -105,12 +105,12 @@ def build_dynasty_value_chart_body(value_table: list[dict], as_of_date: str | No
         and float(r.get("value") or 0) > 0
     ]
     # Deliberate default: this chart's canonical sort is 1QB (its tier
-    # bands are 1QB bands). The rankings hub defaults to Superflex and
-    # has a user format toggle; this chart has no toggle, so silently
-    # re-sorting it to SF would re-rank a flagship surface and re-band
-    # every tier. Instead both surfaces label their basis (subtitle:
-    # "Ranked by 1QB value" here, "Ranked in Superflex order" there)
-    # and the hub prints its sorting column first.
+    # bands are 1QB bands), the same 1QB basis the rankings hub and the
+    # rest of the site's public dynasty surfaces default to (player
+    # pages lead with the 1QB value, the trade calculator's guest
+    # default is 1QB, the rankings SSR public default is 1QB). This
+    # chart has no format toggle, so its basis is labeled in the
+    # subtitle instead: "Ranked by 1QB value".
     rows.sort(key=lambda r: float(r.get("value") or 0), reverse=True)
 
     positions = ["All", "QB", "RB", "WR", "TE"]
@@ -1148,8 +1148,11 @@ def build_rankings_hub_body(
 ) -> str:
     """Dynasty rankings hub page, optionally filtered to a single position.
 
-    ``format`` is ``sf`` (default Superflex sort), ``1qb``, or None/both for
-    showing both columns with Superflex as the primary sort.
+    ``format`` is ``1qb`` (the default: 1QB is the site's canonical
+    dynasty basis, matching the trade value chart, player pages and
+    the trade calculator's guest default), ``sf`` for a Superflex
+    sort, or None for the default. Both value columns always render,
+    with the sorting column first.
 
     ``show_all`` renders every row; the default view renders the top
     ``_HUB_PAGE_SIZE`` rows plus a "Show all" link to the full view.
@@ -1169,9 +1172,9 @@ def build_rankings_hub_body(
         and float(r.get("value") or 0) > 0
         and (not pos_filter or (r.get("position") or "").upper() == pos_filter)
     ]
-    fmt = (format or "sf").strip().lower()
+    fmt = (format or "1qb").strip().lower()
     if fmt not in ("sf", "1qb"):
-        fmt = "sf"
+        fmt = "1qb"
     sort_key = "sf_value" if fmt == "sf" else "value"
     rows.sort(key=lambda r: float(r.get(sort_key) or 0), reverse=True)
 
@@ -1243,10 +1246,10 @@ def build_rankings_hub_body(
             else f'<span class="rnk-pos-badge" style="background:{_pc(pos)};">{html.escape(pos)}</span>'
         )
 
-        # The value column the board is sorted by comes FIRST: with the
-        # Superflex default the old fixed 1QB-then-SF order printed the
-        # non-sorting column first, so the #1 row showed a lower first
-        # value than #2 and the table read as mis-sorted.
+        # The value column the board is sorted by comes FIRST: a fixed
+        # 1QB-then-SF order printed the non-sorting column first under
+        # an SF sort, so the #1 row showed a lower first value than #2
+        # and the table read as mis-sorted.
         _cell_1qb = (
             f'<td class="rnk-val{" rnk-val-primary" if fmt=="1qb" else ""}" '
             f'style="color:{_val_color(val)};">{val:.0f}</td>'

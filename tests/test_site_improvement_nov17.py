@@ -99,7 +99,7 @@ def test_hub_default_view_renders_top_100_with_show_all_link():
     body = build_rankings_hub_body(_big_table(), as_of_date="November 17, 2026")
     assert _row_count(body) == _HUB_PAGE_SIZE
     assert "Showing the top 100 of 264 players." in body
-    assert 'href="/rankings/dynasty?format=sf&show=all"' in body
+    assert 'href="/rankings/dynasty?format=1qb&show=all"' in body
     assert "Show all 264 players" in body
     # The page still shrinks materially versus rendering every row.
     full = build_rankings_hub_body(
@@ -113,7 +113,7 @@ def test_hub_show_all_renders_every_row_and_links_back():
     body = build_rankings_hub_body(
         _big_table(), as_of_date="November 17, 2026", show_all=True)
     assert _row_count(body) == 264
-    assert 'href="/rankings/dynasty?format=sf"' in body
+    assert 'href="/rankings/dynasty?format=1qb"' in body
     assert "Show top 100" in body
 
 
@@ -125,8 +125,8 @@ def test_hub_show_all_state_survives_format_and_position_nav():
     # Format toggle keeps the full dataset in view.
     assert 'href="/rankings/dynasty?format=1qb&show=all"' in body
     assert 'href="/rankings/dynasty?format=sf&show=all"' in body
-    # Position nav keeps it too.
-    assert 'href="/rankings/dynasty-wr?format=sf&show=all"' in body
+    # Position nav keeps it too (carrying the active 1QB default).
+    assert 'href="/rankings/dynasty-wr?format=1qb&show=all"' in body
 
 
 def test_hub_default_view_truncates_after_full_dataset_sort():

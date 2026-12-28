@@ -57,15 +57,15 @@ def test_faq_rewritten_answers_have_no_em_dash():
 
 # ── Dynasty hub subtitle: full date + stated sort format ────────────────────
 
-def test_hub_subtitle_defaults_to_full_date_and_superflex_order():
+def test_hub_subtitle_defaults_to_full_date_and_1qb_order():
     from dashboard_services.pages.dynasty_pages import build_rankings_hub_body
 
     body = build_rankings_hub_body(_sample_table())
     today = datetime.now().strftime("%B %d, %Y")
     assert f"updated {today}" in body
-    assert "Ranked in Superflex order." in body
-    # SF sort: the higher SF value leads even with the lower 1QB value.
-    assert body.index("Jaxon Smith-Njigba") < body.index("Bijan Robinson")
+    assert "Ranked in 1QB order." in body
+    # 1QB sort (the site default): the higher 1QB value leads.
+    assert body.index("Bijan Robinson") < body.index("Jaxon Smith-Njigba")
 
 
 def test_hub_subtitle_reflects_1qb_toggle():

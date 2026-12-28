@@ -150,8 +150,8 @@ def test_adp_sample_size_on_draft_board():
     assert "n=" in ROOM_JS
 
 
-def test_public_rankings_default_superflex_and_sticky_format():
-    assert 'fmt = (format or "sf")' in RANKINGS
+def test_public_rankings_default_1qb_and_sticky_format():
+    assert 'fmt = (format or "1qb")' in RANKINGS
     assert "?format=sf" in RANKINGS
     assert "?format=1qb" in RANKINGS
 
