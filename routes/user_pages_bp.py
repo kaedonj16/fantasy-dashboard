@@ -5544,6 +5544,39 @@ def _price_live_matchups(key, platform, resolved_league_id, season, week, ctx,
                     if _val:
                         pricing_proj[str(_pid)] = _val
 
+    def _record_pregame(_left, _right, _prob):
+        # Claims freeze (2026-12-28): persist the pregame win % while
+        # every starter on both sides is still not-started. Writes
+        # stop by themselves the moment any starter's game starts, so
+        # the stored row freezes at the last pregame price. Best-effort.
+        if _prob is None:
+            return
+        try:
+            _statuses = []
+            for _team in (_left, _right):
+                for _p in ((_team or {}).get("starters") or []):
+                    if not _p:
+                        continue
+                    _pid = _p.get("pid")
+                    if _pid is None:
+                        continue
+                    _st = (status_by_pid or {}).get(_pid)
+                    if _st is None:
+                        _st = (status_by_pid or {}).get(str(_pid))
+                    _statuses.append(_st)
+            if not _statuses or any(
+                    s not in ("not_started", "BYE") for s in _statuses):
+                return
+            from dashboard_services.claims_history import (
+                record_pregame_win_prob,
+            )
+
+            record_pregame_win_prob(
+                platform, resolved_league_id, season, week,
+                _left.get("roster_id"), _right.get("roster_id"), _prob)
+        except Exception:
+            pass
+
     prev = _LIVE_MATCHUP_WIN_PROBS.get(key) or {}
     priced = {}
     for _left, _right in pairs:
@@ -5575,6 +5608,7 @@ def _price_live_matchups(key, platform, resolved_league_id, season, week, ctx,
         old = prev.get(pair_key)
         if state_hash is not None and old is not None and old[0] == state_hash:
             priced[pair_key] = old
+            _record_pregame(_left, _right, old[1])
             continue
         prob = _site_win_prob_left(
             _left, _right, status_by_pid, pricing_proj,
@@ -5582,6 +5616,7 @@ def _price_live_matchups(key, platform, resolved_league_id, season, week, ctx,
             season=season, week=week, league_id=resolved_league_id,
         )
         priced[pair_key] = (state_hash, prob)
+        _record_pregame(_left, _right, prob)
     _LIVE_MATCHUP_WIN_PROBS[key] = priced
     # Bound the store with the bundle cache it shadows.
     if len(_LIVE_MATCHUP_WIN_PROBS) > 200:

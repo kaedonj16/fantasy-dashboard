@@ -17696,6 +17696,23 @@ def _render_next_steps_queue(
             actions.extend(_next_steps_fragment_moves(ctx, viewer_roster_id))
         except Exception:
             logger.debug("next-steps FO fragment read failed", exc_info=True)
+    # Claims freeze (2026-12-28): persist the final as-shown queue
+    # (post brief ranking, post fragment extension) so Next Steps
+    # advice can be graded later. The queue rebuilds on every
+    # dashboard fill, so the writer upserts on the week's key and
+    # same-week fills dedupe. Best-effort; never blocks the queue.
+    try:
+        from dashboard_services.claims_history import record_recommendations
+
+        record_recommendations(
+            ctx.get("platform"), ctx.get("league_id"),
+            season, current_week, viewer_roster_id,
+            "next_steps_queue",
+            {"actions": actions,
+             "claims": (_brief or {}).get("claims") if _brief else None},
+        )
+    except Exception:
+        logger.debug("next-steps claims freeze failed", exc_info=True)
     if not actions:
         # Discovery row (2026-12-16): the all-set state used to teach
         # nothing. It now carries ONE discovery row in the queue's own
@@ -47191,12 +47208,31 @@ def api_playoff_odds():
                     league_id, season, odds_out, write=_fresh_sim)
             except Exception:
                 logger.debug("[playoff-odds] movement skipped", exc_info=True)
+            # Title % freeze fix (claims audit, 2026-12-28): the daily
+            # write above fires on a fresh sim, when the warm-only
+            # championship sim is usually still cold, so title_pct was
+            # missing at write time and title_probability stayed NULL
+            # on 100% of prod rows. Whenever championship rows ARE
+            # available on this load (the title is being shown), backfill
+            # today's stored rows with it.
+            if champ_rows:
+                try:
+                    from dashboard_services.playoff_odds_history import (
+                        record_daily_title_probabilities)
+                    record_daily_title_probabilities(
+                        league_id, season, odds_out)
+                except Exception:
+                    logger.debug("[playoff-odds] title backfill skipped",
+                                 exc_info=True)
         # Keep the weekly snapshot table populated in-season -- it feeds the
         # team-modal playoff-odds sparkline (get_series), which is week-based.
+        # odds_out (not odds): it carries the merged title_pct, so the
+        # weekly snapshot stores title_probability alongside
+        # playoff/bye/seed %.
         if not is_complete and current_week >= 1 and _fresh_sim:
             try:
                 from dashboard_services.playoff_odds_history import record_and_movement
-                record_and_movement(league_id, season, current_week, odds, write=True)
+                record_and_movement(league_id, season, current_week, odds_out, write=True)
             except Exception:
                 logger.debug("[playoff-odds] weekly snapshot skipped", exc_info=True)
 

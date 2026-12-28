@@ -1843,6 +1843,16 @@ def load_ros_map(season: Optional[int] = None) -> dict:
     if payload.get("players"):
         _record_ros_last_good(season, start_week, payload)
         _write_ros_disk_cache(season, key, payload)
+        # Claims freeze (2026-12-28): persist the board this fresh
+        # build produced, so the season's ROS rankings can be graded
+        # later. Fresh builds only (never cache hits or the stale
+        # fallback above), best-effort, no output change.
+        try:
+            from dashboard_services.claims_history import record_ros_snapshot
+
+            record_ros_snapshot(payload, season)
+        except Exception:
+            pass
     return payload
 
 

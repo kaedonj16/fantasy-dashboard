@@ -4338,6 +4338,33 @@ def get_front_office_report(ctx: dict, viewer_roster_id: str, force_refresh: boo
             report_html = notice + render_front_office_report_html(data, ai)
             cache_ttl = AI_CACHE_FALLBACK_TTL
 
+    # Claims freeze (2026-12-28): this is the one point where a fresh
+    # generation's recommendations exist as data (the cache stores
+    # only rendered HTML, and cache hits return far above without
+    # reaching here). Persist the as-shown lists verbatim so Front
+    # Office advice can be graded later. Best-effort; never blocks
+    # the report.
+    try:
+        from dashboard_services.claims_history import record_recommendations
+
+        record_recommendations(
+            ctx.get("platform"), ctx.get("league_id"),
+            data.get("season"), data.get("week"), viewer_roster_id,
+            "front_office_report",
+            {
+                "top_moves": data.get("top_moves"),
+                "decision_moves": data.get("decision_moves"),
+                "waiver_targets": data.get("waiver_targets"),
+                "cut_candidates": data.get("cut_candidates"),
+                "trade_targets": data.get("trade_targets"),
+                "potential_trade_targets": data.get("potential_trade_targets"),
+                "drop_add_pairs": data.get("drop_add_pairs"),
+                "ai": ai,
+            },
+        )
+    except Exception:
+        logger.debug("[front-office] claims freeze failed", exc_info=True)
+
     save_cached_ai_text(cache_key, json.dumps({
         "card_html": card_html,
         "report_html": report_html,

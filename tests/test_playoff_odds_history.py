@@ -170,3 +170,74 @@ def test_daily_write_skipped_on_cache_hit(monkeypatch):
     H.record_daily_and_movement("L", 2026,
                                 [{"roster_id": 1, "playoff_pct": 50.0}], write=False)
     assert writes == []   # cache hit → no write
+
+
+# ── Title probability persistence (claims audit fix, 2026-12-28) ─────
+
+def test_weekly_snapshot_records_title_probability(monkeypatch):
+    writes = []
+
+    def handler(sql, params):
+        if "MAX(week)" in sql:
+            return [{"w": None}]
+        return []
+    _install(monkeypatch, handler, writes)
+
+    H.record_and_movement(
+        "L", 2026, 5,
+        [{"roster_id": 1, "playoff_pct": 80.0, "title_pct": 12.5}],
+        write=True)
+    assert len(writes) == 1
+    assert writes[0][-1] == 12.5  # title_pct lands in title_probability
+
+
+class _UpdateCur:
+    rowcount = 1
+
+    def fetchone(self):
+        return None
+
+    def fetchall(self):
+        return []
+
+
+class _UpdateConn:
+    def __init__(self, statements):
+        self._statements = statements
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def execute(self, sql, params=None):
+        self._statements.append((sql, params))
+        return _UpdateCur()
+
+
+def test_daily_title_backfill_updates_existing_rows_only(monkeypatch):
+    statements = []
+    monkeypatch.setattr(H, "_DAILY_TABLE_READY", True)
+    monkeypatch.setattr(H, "get_conn", lambda: _UpdateConn(statements))
+
+    n = H.record_daily_title_probabilities(
+        "L", 2026,
+        [{"roster_id": 1, "title_pct": 12.5},
+         {"roster_id": 2, "title_pct": None},   # not shown -> skipped
+         {"roster_id": 3, "title_pct": 3.0}])
+    assert n == 2
+    assert len(statements) == 2
+    for sql, params in statements:
+        assert sql.strip().upper().startswith("UPDATE PLAYOFF_ODDS_DAILY")
+        assert "INSERT" not in sql.upper()
+    assert statements[0][1][0] == 12.5
+    assert statements[1][1][0] == 3.0
+
+
+def test_daily_title_backfill_noop_without_titles(monkeypatch):
+    def _boom():
+        raise AssertionError("DB must not be touched")
+    monkeypatch.setattr(H, "get_conn", _boom)
+    assert H.record_daily_title_probabilities(
+        "L", 2026, [{"roster_id": 1, "playoff_pct": 50.0}]) == 0

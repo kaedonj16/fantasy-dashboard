@@ -2307,8 +2307,79 @@ def store_value_profiles(results_by_format):
                     rows,
                 )
         conn.commit()
+    # Claims freeze (2026-12-28): the table above keeps only the
+    # latest daily compute; append the same rows to the dated history
+    # table so past profile claims stay gradable. Separate
+    # transaction, best-effort: a history failure never affects the
+    # snapshot write or its readers.
+    try:
+        store_value_profiles_history(rows)
+    except Exception:
+        logger.debug("value profiles history write failed", exc_info=True)
     _PROFILES_CACHE["data"] = None
     _PROFILES_CACHE["ts"] = 0.0
+    return len(rows)
+
+
+def init_value_profiles_history_db():
+    from dashboard_services.db import get_conn
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS player_value_profiles_history (
+                    snap_date DATE NOT NULL,
+                    player_id TEXT NOT NULL,
+                    format TEXT NOT NULL,
+                    primary_profile TEXT,
+                    primary_why TEXT,
+                    trait TEXT,
+                    trait_why TEXT,
+                    also_earned_traits JSONB NOT NULL DEFAULT '[]'::jsonb,
+                    set_and_forget BOOLEAN NOT NULL DEFAULT FALSE,
+                    computed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    PRIMARY KEY (snap_date, player_id, format)
+                )
+                """
+            )
+        conn.commit()
+
+
+def store_value_profiles_history(rows, snap_date=None):
+    """Append one compute run's rows (same tuple shape
+    store_value_profiles builds) to the dated history table.
+    Insert-only; a same-date rerun refreshes that date's rows. The
+    profiles store carries no date of its own, so the stamp defaults
+    to today."""
+    from datetime import date as _date
+
+    from dashboard_services.db import get_conn
+
+    init_value_profiles_history_db()
+    if not rows:
+        return 0
+    snap = snap_date or _date.today().isoformat()
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.executemany(
+                """
+                INSERT INTO player_value_profiles_history
+                    (snap_date, player_id, format, primary_profile,
+                     primary_why, trait, trait_why, also_earned_traits,
+                     set_and_forget, computed_at)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, NOW())
+                ON CONFLICT (snap_date, player_id, format) DO UPDATE SET
+                    primary_profile = EXCLUDED.primary_profile,
+                    primary_why = EXCLUDED.primary_why,
+                    trait = EXCLUDED.trait,
+                    trait_why = EXCLUDED.trait_why,
+                    also_earned_traits = EXCLUDED.also_earned_traits,
+                    set_and_forget = EXCLUDED.set_and_forget,
+                    computed_at = NOW()
+                """,
+                [(snap,) + tuple(r) for r in rows],
+            )
+        conn.commit()
     return len(rows)
 
 

@@ -1,0 +1,332 @@
+"""Claims freeze: durable snapshots of as-shown recommendations.
+
+Phase 0/1 of the claims audit (2026-12-28) found that several of the
+site's headline claims were never persisted, so a season of them could
+not be graded after the fact: ROS boards had no snapshot table at all,
+pregame Win % lived only in an in-memory dict, Front Office / Next
+Steps / Bye Watch recommendations were rendered and discarded.
+
+This module is the freeze layer for those surfaces. It follows the
+start_sit_tracking / playoff_odds_history pattern exactly:
+
+* tables self-create (CREATE TABLE IF NOT EXISTS) on first use,
+* every write is best-effort: a failure logs at debug and returns
+  False, and must never break or slow the surface that produced the
+  claim,
+* payloads are stored verbatim (JSONB) so a future grader sees exactly
+  what was shown, keyed by the identifiers in scope at generation time.
+
+No formula in any producer changes because of this module; it only
+records. Backfill is deliberately out of scope: history starts when
+this ships.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from typing import List, Optional
+
+logger = logging.getLogger(__name__)
+
+_TABLES_READY = False
+
+
+def _get_conn():
+    from dashboard_services.db import get_conn
+
+    return get_conn()
+
+
+def _ensure_tables() -> bool:
+    global _TABLES_READY
+    if _TABLES_READY:
+        return True
+    try:
+        with _get_conn() as conn:
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS ros_board_snapshots (
+                    season       INT  NOT NULL,
+                    start_week   INT  NOT NULL,
+                    board        TEXT NOT NULL,
+                    player_id    TEXT NOT NULL,
+                    player_name  TEXT,
+                    team         TEXT,
+                    position     TEXT,
+                    overall_rank INT,
+                    pos_rank     INT,
+                    ros_ppg      DOUBLE PRECISION,
+                    fields       JSONB NOT NULL DEFAULT '{}'::jsonb,
+                    captured_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    PRIMARY KEY (season, start_week, board, player_id)
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS pregame_win_prob_snapshots (
+                    platform      TEXT NOT NULL,
+                    league_id     TEXT NOT NULL,
+                    season        INT  NOT NULL,
+                    week          INT  NOT NULL,
+                    left_roster_id  TEXT NOT NULL,
+                    right_roster_id TEXT NOT NULL,
+                    matchup_id    TEXT,
+                    left_win_prob DOUBLE PRECISION NOT NULL,
+                    captured_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    PRIMARY KEY (platform, league_id, season, week,
+                                 left_roster_id, right_roster_id)
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS front_office_snapshots (
+                    platform    TEXT NOT NULL,
+                    league_id   TEXT NOT NULL,
+                    season      INT  NOT NULL,
+                    week        INT  NOT NULL,
+                    roster_id   TEXT NOT NULL,
+                    surface     TEXT NOT NULL,
+                    captured_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    payload     JSONB NOT NULL DEFAULT '{}'::jsonb,
+                    PRIMARY KEY (platform, league_id, season, week,
+                                 roster_id, surface)
+                )
+                """
+            )
+            conn.commit()
+        _TABLES_READY = True
+        return True
+    except Exception:
+        logger.debug("claims_history: table init failed", exc_info=True)
+        return False
+
+
+def _dumps(obj) -> str:
+    return json.dumps(obj, default=str, ensure_ascii=False)
+
+
+# ---------------------------------------------------------------------------
+# ROS boards
+# ---------------------------------------------------------------------------
+
+_ROS_PREFIXES = ("ros", "ros_stretch", "ros_playoff")
+
+
+def build_ros_snapshot_rows(payload: dict, season: int) -> List[dict]:
+    """Pure transform: the as-shown ROS boards from a load_ros_map
+    payload. Positional boards for every window prefix (ordered by the
+    builder's own pos_rank), plus the default overall Top 50 (1QB,
+    12-team) for the full window, derived with the same VOR slot-fill
+    the public page uses. No ranking math is changed or re-derived
+    beyond what build_ros_rankings_body already does."""
+    players = (payload or {}).get("players") or {}
+    window = (payload or {}).get("window") or {}
+    try:
+        start_week = int(window.get("start_week") or 0)
+    except (TypeError, ValueError):
+        start_week = 0
+    if not players or not start_week:
+        return []
+    from utils.ros_rankings import ros_identity_index
+
+    identity = ros_identity_index()
+    rows: List[dict] = []
+
+    def _meta(pid):
+        meta = identity.get(str(pid)) or {}
+        pos = str(meta.get("pos") or meta.get("position") or "").upper()
+        return pos, meta.get("name") or "", meta.get("team") or ""
+
+    for prefix in _ROS_PREFIXES:
+        by_pos: dict = {}
+        for pid, fields in players.items():
+            if not isinstance(fields, dict):
+                continue
+            pos_rank = fields.get(f"{prefix}_pos_rank")
+            if pos_rank is None:
+                continue
+            pos, name, team = _meta(pid)
+            if not pos:
+                continue
+            by_pos.setdefault(pos, []).append((pid, fields, pos_rank, name, team))
+        for pos, entries in by_pos.items():
+            for pid, fields, pos_rank, name, team in entries:
+                rows.append({
+                    "season": int(season), "start_week": start_week,
+                    "board": f"{prefix}:{pos}", "player_id": str(pid),
+                    "player_name": name, "team": team, "position": pos,
+                    "overall_rank": None, "pos_rank": int(pos_rank),
+                    "ros_ppg": fields.get(f"{prefix}_ppg"),
+                    "fields": fields,
+                })
+
+    # Overall Top 50, full window only, default shown shape (1QB/12):
+    # the same construction build_ros_rankings_body performs.
+    try:
+        from utils.ros_rankings import order_overall, ros_replacement_map
+
+        overall_rows = []
+        for pid, fields in players.items():
+            if not isinstance(fields, dict) or fields.get("ros_ppg") is None:
+                continue
+            pos, name, team = _meta(pid)
+            if not pos or pos in ("DEF", "K"):
+                continue
+            overall_rows.append({
+                "id": str(pid), "name": name, "team": team,
+                "position": pos, **fields,
+            })
+        by_pos_ppgs: dict = {}
+        for r in overall_rows:
+            by_pos_ppgs.setdefault(r["position"], []).append(float(r["ros_ppg"]))
+        qb_rows = sorted(
+            (r for r in overall_rows if r["position"] == "QB"),
+            key=lambda r: -float(r["ros_ppg"]))
+        repl = ros_replacement_map(
+            by_pos_ppgs, 12, "1qb",
+            qb_weekly_series_desc=[r.get("ros_weekly") for r in qb_rows])
+        for r in overall_rows:
+            base = repl.get(r["position"])
+            r["_vor"] = (float(r["ros_ppg"]) - base
+                         if base is not None else 0.0)
+        ordered = order_overall(overall_rows, league_type="1qb")
+        for idx, r in enumerate(ordered[:50], start=1):
+            rows.append({
+                "season": int(season), "start_week": start_week,
+                "board": "ros:overall_top50", "player_id": str(r["id"]),
+                "player_name": r.get("name") or "", "team": r.get("team") or "",
+                "position": r["position"], "overall_rank": idx,
+                "pos_rank": r.get("ros_pos_rank"),
+                "ros_ppg": r.get("ros_ppg"),
+                "fields": {k: v for k, v in r.items()
+                           if not k.startswith("_")},
+            })
+    except Exception:
+        logger.debug("claims_history: ROS overall build failed", exc_info=True)
+    return rows
+
+
+def record_ros_snapshot(payload: dict, season: int) -> bool:
+    """Persist one fresh ROS build. First build of a window wins
+    (ON CONFLICT DO NOTHING): the frozen board is the first one the
+    build produced for that as-of week."""
+    try:
+        rows = build_ros_snapshot_rows(payload, season)
+    except Exception:
+        logger.debug("claims_history: ROS rows build failed", exc_info=True)
+        return False
+    if not rows or not _ensure_tables():
+        return False
+    try:
+        with _get_conn() as conn:
+            with conn.cursor() as cur:
+                cur.executemany(
+                    """
+                    INSERT INTO ros_board_snapshots
+                        (season, start_week, board, player_id, player_name,
+                         team, position, overall_rank, pos_rank, ros_ppg,
+                         fields)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb)
+                    ON CONFLICT (season, start_week, board, player_id)
+                    DO NOTHING
+                    """,
+                    [(
+                        r["season"], r["start_week"], r["board"],
+                        r["player_id"], r["player_name"], r["team"],
+                        r["position"], r["overall_rank"], r["pos_rank"],
+                        r["ros_ppg"], _dumps(r["fields"]),
+                    ) for r in rows],
+                )
+            conn.commit()
+        return True
+    except Exception:
+        logger.debug("claims_history: ROS snapshot failed", exc_info=True)
+        return False
+
+
+# ---------------------------------------------------------------------------
+# Pregame Win %
+# ---------------------------------------------------------------------------
+
+
+def record_pregame_win_prob(platform, league_id, season, week,
+                            left_roster_id, right_roster_id, left_win_prob,
+                            matchup_id=None) -> bool:
+    """Persist a pregame win %. The caller only invokes this while
+    every starter on both sides is still not-started, so upserts track
+    the last pre-kickoff price and stop by themselves at kickoff: the
+    stored row is frozen at the final pregame number."""
+    if left_win_prob is None:
+        return False
+    if not _ensure_tables():
+        return False
+    try:
+        with _get_conn() as conn:
+            conn.execute(
+                """
+                INSERT INTO pregame_win_prob_snapshots
+                    (platform, league_id, season, week, left_roster_id,
+                     right_roster_id, matchup_id, left_win_prob, captured_at)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NOW())
+                ON CONFLICT (platform, league_id, season, week,
+                             left_roster_id, right_roster_id)
+                DO UPDATE SET left_win_prob = EXCLUDED.left_win_prob,
+                              matchup_id = EXCLUDED.matchup_id,
+                              captured_at = NOW()
+                """,
+                (str(platform or ""), str(league_id or ""), int(season),
+                 int(week), str(left_roster_id or ""),
+                 str(right_roster_id or ""),
+                 str(matchup_id) if matchup_id is not None else None,
+                 float(left_win_prob)),
+            )
+            conn.commit()
+        return True
+    except Exception:
+        logger.debug("claims_history: win prob snapshot failed",
+                     exc_info=True)
+        return False
+
+
+# ---------------------------------------------------------------------------
+# Front Office / Next Steps / Bye Watch recommendations
+# ---------------------------------------------------------------------------
+
+
+def record_recommendations(platform, league_id, season, week, roster_id,
+                           surface, payload) -> bool:
+    """Persist one generation of a recommendation surface, verbatim.
+    Upsert on (platform, league, season, week, roster, surface): a
+    surface regenerated in the same week replaces its own row, so
+    uncached high-frequency builders (the Next Steps queue) dedupe
+    instead of multiplying rows."""
+    if not league_id or roster_id is None or not surface:
+        return False
+    if not _ensure_tables():
+        return False
+    try:
+        with _get_conn() as conn:
+            conn.execute(
+                """
+                INSERT INTO front_office_snapshots
+                    (platform, league_id, season, week, roster_id,
+                     surface, captured_at, payload)
+                VALUES (%s, %s, %s, %s, %s, %s, NOW(), %s::jsonb)
+                ON CONFLICT (platform, league_id, season, week,
+                             roster_id, surface)
+                DO UPDATE SET captured_at = NOW(),
+                              payload = EXCLUDED.payload
+                """,
+                (str(platform or ""), str(league_id), int(season or 0),
+                 int(week or 0), str(roster_id), str(surface),
+                 _dumps(payload)),
+            )
+            conn.commit()
+        return True
+    except Exception:
+        logger.debug("claims_history: recommendations snapshot failed",
+                     exc_info=True)
+        return False
