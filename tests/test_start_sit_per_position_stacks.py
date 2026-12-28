@@ -132,8 +132,25 @@ def test_score_band_default_cutoffs_unchanged():
     assert trk._score_band(59) == "Under 60"
     assert trk._score_band(None) is None
     # Positions without re-derived cutoffs keep the shared bands.
-    assert trk._score_band(95, "RB") == "90-100"
-    assert trk._score_band(95, "TE") == "90-100"
+    assert trk._score_band(95, "K") == "90-100"
+    assert trk._score_band(95, "DEF") == "90-100"
+
+
+def test_score_band_rb_cutoffs():
+    # RB's derivation lands on the WR cutoffs (see start_sit_tracking).
+    assert trk._score_band(99, "RB") == "98-100"
+    assert trk._score_band(97, "RB") == "78-97"
+    assert trk._score_band(58, "RB") == "58-77"
+    assert trk._score_band(57, "RB") == "37-57"
+    assert trk._score_band(36, "RB") == "Under 37"
+
+
+def test_score_band_te_cutoffs():
+    assert trk._score_band(97, "TE") == "96-100"
+    assert trk._score_band(95, "TE") == "76-95"
+    assert trk._score_band(56, "TE") == "56-75"
+    assert trk._score_band(55, "TE") == "39-55"
+    assert trk._score_band(38, "TE") == "Under 39"
 
 
 def test_score_band_qb_cutoffs():

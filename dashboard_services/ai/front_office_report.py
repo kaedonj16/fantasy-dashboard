@@ -1863,6 +1863,13 @@ def _build_top_moves(*, trade_targets: list[dict], drop_add_pairs: list[dict],
         _kind = str(first_issue.get("kind") or "")
         _score = {"empty": 135.0, "injury": 130.0, "bye": 112.0}.get(
             _kind, 115.0)
+        if _kind == "bye" and str(
+                first_issue.get("position") or "").upper() in ("K", "DEF"):
+            # A streaming-position bye is a waiver formality, not a
+            # headline: it scores below the trade band so any eligible
+            # real move outranks it (audit 2026-12-11 follow-up: a
+            # kicker bye once headlined the board over real moves).
+            _score = 85.0
         _detail = str(first_issue.get("detail") or "")
         if _kind == "empty":
             _line = "Fix your empty starting slot"
@@ -1877,11 +1884,12 @@ def _build_top_moves(*, trade_targets: list[dict], drop_add_pairs: list[dict],
                    "Fix it before any optional move.",
             "_score": _score,
         })
-    worst = max(grades, key=lambda g: g["rank"]) if grades else None
-    worst_pos = str((worst or {}).get("pos") or "").upper()
-    # Strength floor (audit 2026-12-11): the "fixes your room" claim
-    # and the worst-room bonus exist only when the worst room is
-    # actually weak (bottom half of the league, or a starter hole).
+    # Strength floor (audit 2026-12-11): the "fixes your room" claim,
+    # the worst-room bonus, AND the headline preference for a trade at
+    # that position exist only when the worst room is actually weak
+    # (bottom half of the league, or a starter hole). The raw worst
+    # room gets no preference: a room ranked 3 of 10 is a strength,
+    # so a trade there wins the headline only on list order.
     fix_worst = _fixable_worst(grades, holes)
     fix_pos = str((fix_worst or {}).get("pos") or "").upper()
     rebuilding = str(direction or "").strip().lower() in _REBUILD_DIRECTIONS
@@ -1895,11 +1903,11 @@ def _build_top_moves(*, trade_targets: list[dict], drop_add_pairs: list[dict],
                 continue
             eligible_trades.append(cand_t)
     top_trade = None
-    if worst_pos:
+    if fix_pos:
         top_trade = next(
             (t for t in eligible_trades
              if str((t.get("gets") or [{}])[0].get("position") or "").upper()
-             == worst_pos),
+             == fix_pos),
             None)
     if top_trade is None and eligible_trades:
         top_trade = eligible_trades[0]
@@ -2196,9 +2204,10 @@ def _build_decision_moves(*, trade_targets: list[dict],
     in-place evidence renders from, plus a deterministic After line
     describing the post-move state from data the report already has."""
     moves: list[dict] = []
-    worst = max(grades, key=lambda g: g["rank"]) if grades else None
-    # Strength floor (audit 2026-12-11): "fixes your room" language
-    # only for a genuinely weak room (bottom half, or a starter hole).
+    # Strength floor (audit 2026-12-11): "fixes your room" and
+    # "your worst room" language only for a genuinely weak room
+    # (bottom half, or a starter hole) -- the raw worst room is a
+    # strength whenever every room ranks in the top half.
     fix_worst = _fixable_worst(grades, holes)
     rebuilding = str(direction or "").strip().lower() in _REBUILD_DIRECTIONS
 
@@ -2329,9 +2338,9 @@ def _build_decision_moves(*, trade_targets: list[dict],
                 f"{_claim}. He is insurance at {pos} this week: your current "
                 "starters still project ahead of him."
             ]
-        if worst and pos == worst.get("pos"):
+        if fix_worst and pos == fix_worst.get("pos"):
             why_bits.append(
-                f"Your {pos} room ranks {worst['rank']} of {worst['of']}, your worst room."
+                f"Your {pos} room ranks {fix_worst['rank']} of {fix_worst['of']}, your worst room."
             )
         elif pos in (holes or []) and _value_win:
             why_bits.append(f"Fills your {pos} hole.")

@@ -185,14 +185,23 @@ def build_snapshot_payload(*, season: int, week: int, platform: str,
 #:   (SIT outscoring LOCKED). Before: 16.3 / 17.6 / 12.9 / 10.5 / 5.6.
 #:   After: 20.7 / 15.2 / 11.6 / 7.9 / 3.2.
 #:
-#: RB and TE keep the shared cutoffs for now: RB's derivation lands
-#: on the WR cutoffs and TE's on (96, 76, 56, 39), both monotone on
-#: the same sample, but they were outside this pass's scope and ship
-#: only with their own review.
+#: * RB (98, 78, 58, 37): the shared cutoffs INVERTED at RB too --
+#:   the 90-100 band's mean actual (16.2) sat below the 80-89 band's
+#:   (18.6). RB's derivation lands on the WR cutoffs. After: 19.2 /
+#:   15.6 / 12.4 / 7.5 / 2.2, monotone.
+#: * TE (96, 76, 56, 39): the shared cutoffs inverted at TE as well
+#:   (70-79 band 8.8 above the 80-89 band's 8.1). After: 16.3 / 9.6 /
+#:   7.8 / 4.4 / 2.1, monotone.
+#:
+#: RB and TE were derived in the same 2026-12-28 pass but held out
+#: of its scope; they ship now after their own revalidation on the
+#: same graded sample (band means above recomputed 2026-12-28).
 _SCORE_BAND_CUTS = (90, 80, 70, 60)
 _POS_SCORE_BAND_CUTS = {
     "QB": (88, 78, 71, 49),
     "WR": (98, 78, 58, 37),
+    "RB": (98, 78, 58, 37),
+    "TE": (96, 76, 56, 39),
 }
 
 
