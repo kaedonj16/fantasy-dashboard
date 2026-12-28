@@ -1389,20 +1389,40 @@ def bracket_next_step(bracket, roster_id) -> Optional[Dict[str, Any]]:
 
     - ``is_bye``: the team's first match is later than the bracket's
       first round (it enters on a bye).
-    - ``current_match`` / ``current_round``: the team's first match.
+    - ``current_match`` / ``current_round``: the team's latest match
+      on the bracket's main path (its first match for a bye team).
     - ``feeding_match``: for a bye team, the earlier-round match whose
       winner joins the team's first match (when that match is the
       other side's source); None otherwise.
     - ``next_match`` / ``next_round``: the match the team advances to
-      by winning its first match, when a later match's feeder spec
-      points at it.
+      by winning its current match, when a later match's feeder spec
+      points at it AND the current match's recorded result (once
+      decided) actually sends the team that way; None otherwise.
     - ``next_opponent_rid``: the next match's other side when it is a
       direct team; ``next_winner_of``: the next match's other side
       when it is the winner of another match (that match dict); both
       None when the other side is not determined by the bracket.
     - ``total_rounds``: the bracket's round count.
+
+    Placement games (Sleeper ``p`` set above 1, e.g. the 5th Place
+    game) are not on the main path: they are terminal, so they never
+    anchor a current match, never count as a round, and never supply
+    a next step. A team whose main-path run has ended (it lost and
+    dropped into a placement game) gets no next step at all, never
+    the semifinal line from the match it lost (Kaedon, 2026-12-28:
+    the dashboard's 5th Place card read "Winner faces I love Riley
+    in the Semifinal").
     """
     matches = [b for b in (bracket or []) if isinstance(b, dict)]
+
+    def _placement(b):
+        try:
+            return int(b.get("p"))
+        except (TypeError, ValueError):
+            return None
+
+    matches = [b for b in matches
+               if _placement(b) is None or _placement(b) == 1]
     if not matches or roster_id is None:
         return None
     rid = str(roster_id)
@@ -1446,10 +1466,17 @@ def bracket_next_step(bracket, roster_id) -> Optional[Dict[str, Any]]:
     if first_round is None:
         return None
     is_bye = first_round > rounds[0]
+    # The current match is the team's LATEST main-path match, not its
+    # first: once a quarterfinal is decided, the winner is playing the
+    # semifinal and the loser is playing a placement game, so a next
+    # step read off the first match is last round's line.
+    current = first if is_bye else max(
+        mine, key=lambda b: (_round(b) or 0))
+    current_round = _round(current)
     out: Dict[str, Any] = {
         "is_bye": is_bye,
-        "current_match": first,
-        "current_round": first_round,
+        "current_match": current,
+        "current_round": current_round,
         "total_rounds": len(rounds),
         "feeding_match": None,
         "next_match": None,
@@ -1467,17 +1494,33 @@ def bracket_next_step(bracket, roster_id) -> Optional[Dict[str, Any]]:
         else:
             out["next_opponent_rid"] = _direct(first, side)
         return out
-    # Win-and-advance: a later match whose feeder spec names this one.
-    first_mid = str(first.get("m")) if first.get("m") is not None else None
-    if first_mid is not None:
+    # Win-and-advance: a later match whose feeder spec names the
+    # current match. A feeder is followed only when it matches the
+    # current match's recorded result: a {"w": ...} feeder needs the
+    # team to be the match's winner (or the match still undecided),
+    # a {"l": ...} feeder its loser. A decided loss never advances
+    # the team along the winner's path.
+    cur_mid = str(current.get("m")) if current.get("m") is not None else None
+    if cur_mid is not None:
+        cur_w = _direct(current, "w")
+        cur_l = _direct(current, "l")
+        decided = cur_w is not None or cur_l is not None
+
+        def _feeds_team(spec):
+            if not isinstance(spec, dict):
+                return False
+            if str(spec.get("w")) == cur_mid:
+                return not decided or cur_w == rid
+            if str(spec.get("l")) == cur_mid:
+                return not decided or cur_l == rid
+            return False
+
         for b in matches:
-            if (_round(b) or 0) <= first_round:
+            if (_round(b) or 0) <= current_round:
                 continue
             for side in ("t1", "t2"):
                 spec = b.get(f"{side}_from")
-                if isinstance(spec, dict) and (
-                        str(spec.get("w")) == first_mid
-                        or str(spec.get("l")) == first_mid):
+                if _feeds_team(spec):
                     out["next_match"] = b
                     out["next_round"] = _round(b)
                     other = "t2" if side == "t1" else "t1"

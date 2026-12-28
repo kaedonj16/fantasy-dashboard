@@ -65,6 +65,60 @@ def test_bracket_next_step_resolves_loser_feeder():
     assert step["feeding_match"]["m"] == 1
 
 
+def _live_shape_winners():
+    # Blackedraw 2026 winners bracket as Sleeper served it on
+    # 2026-12-28 (Kaedon's screenshot): both quarterfinals decided,
+    # the losers (rosters 10 and 1) dropped into the p=5 game in
+    # round 2 while the winners (8 and 5) play the semifinals.
+    return [
+        {"m": 1, "r": 1, "t1": 10, "t2": 8, "w": 8, "l": 10},
+        {"m": 2, "r": 1, "t1": 5, "t2": 1, "w": 5, "l": 1},
+        {"m": 3, "r": 2, "t1": 2, "t2": 8, "t2_from": {"w": 1},
+         "w": None, "l": None},
+        {"m": 4, "r": 2, "t1": 7, "t2": 5, "t2_from": {"w": 2},
+         "w": None, "l": None},
+        {"p": 5, "m": 5, "r": 2, "t1": 10, "t2": 1,
+         "t1_from": {"l": 1}, "t2_from": {"l": 2}, "w": None, "l": None},
+        {"p": 1, "m": 6, "r": 3, "t1": None, "t2": None,
+         "t1_from": {"w": 3}, "t2_from": {"w": 4}, "w": None, "l": None},
+        {"p": 3, "m": 7, "r": 3, "t1": None, "t2": None,
+         "t1_from": {"l": 3}, "t2_from": {"l": 4}, "w": None, "l": None},
+    ]
+
+
+def test_placement_game_teams_get_no_next_step():
+    # The 5th Place game is terminal: neither of its teams may be
+    # told the winner faces the semifinal opponent from the
+    # quarterfinal it lost.
+    for rid in (1, 10):
+        step = bracket_next_step(_live_shape_winners(), rid)
+        assert step is not None
+        assert step["next_match"] is None
+        assert step["next_round"] is None
+        assert step["next_opponent_rid"] is None
+        assert step["next_winner_of"] is None
+
+
+def test_quarterfinal_winner_current_match_is_the_semifinal():
+    step = bracket_next_step(_live_shape_winners(), 5)
+    assert step["current_round"] == 2
+    assert step["next_match"]["m"] == 6
+    assert step["next_round"] == 3
+    assert step["next_winner_of"]["m"] == 3
+
+
+def test_semifinal_loser_gets_no_final_line():
+    wb = _live_shape_winners()
+    for b in wb:
+        if b["m"] == 3:
+            b["w"], b["l"] = 2, 8
+    step = bracket_next_step(wb, 8)
+    assert step["current_round"] == 2
+    assert step["next_match"] is None
+    assert step["next_opponent_rid"] is None
+    assert step["next_winner_of"] is None
+
+
 def test_toilet_bye_feeding_advances_is_loser():
     info = postseason_card_info([], _losers(), 7, 1)
     assert info["kind"] == "losers"
