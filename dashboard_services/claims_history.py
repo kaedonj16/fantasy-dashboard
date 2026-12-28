@@ -330,3 +330,197 @@ def record_recommendations(platform, league_id, season, week, roster_id,
         logger.debug("claims_history: recommendations snapshot failed",
                      exc_info=True)
         return False
+
+
+# ---------------------------------------------------------------------------
+# Panic Meter boards
+# ---------------------------------------------------------------------------
+
+_PANIC_TABLES_READY = False
+
+
+def _ensure_panic_tables() -> bool:
+    global _PANIC_TABLES_READY
+    if _PANIC_TABLES_READY:
+        return True
+    try:
+        with _get_conn() as conn:
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS panic_board_snapshots (
+                    season         INT  NOT NULL,
+                    week           INT  NOT NULL,
+                    player_id      TEXT NOT NULL,
+                    player_name    TEXT,
+                    team           TEXT,
+                    position       TEXT,
+                    score          INT,
+                    band           TEXT,
+                    evidence       JSONB NOT NULL DEFAULT '[]'::jsonb,
+                    fields         JSONB NOT NULL DEFAULT '{}'::jsonb,
+                    excluded_reason TEXT,
+                    captured_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    PRIMARY KEY (season, week, player_id)
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS panic_board_grades (
+                    season         INT  NOT NULL,
+                    week           INT  NOT NULL,
+                    player_id      TEXT NOT NULL,
+                    outcome        TEXT,
+                    decline_pct    DOUBLE PRECISION,
+                    next3_ppg      DOUBLE PRECISION,
+                    next3_games    INT,
+                    baseline_ppg   DOUBLE PRECISION,
+                    tier_median_decline DOUBLE PRECISION,
+                    graded_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    PRIMARY KEY (season, week, player_id)
+                )
+                """
+            )
+            conn.commit()
+        _PANIC_TABLES_READY = True
+        return True
+    except Exception:
+        logger.debug("claims_history: panic table init failed", exc_info=True)
+        return False
+
+
+def record_panic_board(board: dict) -> bool:
+    """Persist one generated Panic Meter board. First write wins
+    (ON CONFLICT DO NOTHING): the frozen board is the first one
+    generated for that week, exactly what the guide served.
+    Gate-excluded notable players are stored as rows with a NULL
+    score and an excluded_reason, so the audit trail survives."""
+    rows = list((board or {}).get("rows") or [])
+    excluded = list((board or {}).get("excluded") or [])
+    if not rows and not excluded:
+        return False
+    if not _ensure_panic_tables():
+        return False
+    season = int(board.get("season") or 0)
+    week = int(board.get("week") or 0)
+    payload = []
+    for r in rows:
+        payload.append((
+            season, week, str(r.get("player_id")), r.get("name"),
+            r.get("team"), r.get("position"), int(r.get("score") or 0),
+            r.get("band"), _dumps(r.get("evidence") or []),
+            _dumps(r.get("fields") or {}), None,
+        ))
+    for r in excluded:
+        payload.append((
+            season, week, str(r.get("player_id")), r.get("name"),
+            r.get("team"), r.get("position"), None, None,
+            _dumps([]), _dumps({"detail": r.get("detail") or ""}),
+            r.get("reason"),
+        ))
+    try:
+        with _get_conn() as conn:
+            with conn.cursor() as cur:
+                cur.executemany(
+                    """
+                    INSERT INTO panic_board_snapshots
+                        (season, week, player_id, player_name, team,
+                         position, score, band, evidence, fields,
+                         excluded_reason)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb,
+                            %s::jsonb, %s)
+                    ON CONFLICT (season, week, player_id) DO NOTHING
+                    """,
+                    payload,
+                )
+            conn.commit()
+        return True
+    except Exception:
+        logger.debug("claims_history: panic board snapshot failed",
+                     exc_info=True)
+        return False
+
+
+def load_panic_board(season: int, week: int) -> Optional[dict]:
+    """The frozen board for a season/week, in compute_panic_board's
+    return shape, or None when no board was ever generated."""
+    if not _ensure_panic_tables():
+        return None
+    try:
+        with _get_conn() as conn:
+            rows = conn.execute(
+                """
+                SELECT player_id, player_name, team, position, score,
+                       band, evidence, fields, excluded_reason
+                FROM panic_board_snapshots
+                WHERE season = %s AND week = %s
+                ORDER BY score DESC NULLS LAST, player_name
+                """,
+                (int(season), int(week)),
+            ).fetchall()
+    except Exception:
+        logger.debug("claims_history: panic board load failed", exc_info=True)
+        return None
+    if not rows:
+        return None
+    board_rows, excluded = [], []
+    for r in rows:
+        d = dict(r)
+        if d.get("excluded_reason"):
+            excluded.append({
+                "player_id": d["player_id"], "name": d.get("player_name"),
+                "team": d.get("team"), "position": d.get("position"),
+                "reason": d["excluded_reason"],
+                "detail": (d.get("fields") or {}).get("detail", ""),
+            })
+            continue
+        score = int(d.get("score") or 0)
+        from dashboard_services.panic_meter import band_for
+        _band, css = band_for(score)
+        board_rows.append({
+            "player_id": d["player_id"], "name": d.get("player_name"),
+            "team": d.get("team"), "position": d.get("position"),
+            "score": score, "band": d.get("band") or _band,
+            "band_class": css, "evidence": d.get("evidence") or [],
+            "fields": d.get("fields") or {},
+        })
+    return {"season": int(season), "week": int(week),
+            "rows": board_rows, "excluded": excluded}
+
+
+def record_panic_grades(season: int, week: int, grades: List[dict]) -> bool:
+    """Persist grading rows for one frozen board (upsert: re-grading
+    after stat corrections replaces the row)."""
+    if not grades or not _ensure_panic_tables():
+        return False
+    try:
+        with _get_conn() as conn:
+            with conn.cursor() as cur:
+                cur.executemany(
+                    """
+                    INSERT INTO panic_board_grades
+                        (season, week, player_id, outcome, decline_pct,
+                         next3_ppg, next3_games, baseline_ppg,
+                         tier_median_decline)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (season, week, player_id)
+                    DO UPDATE SET outcome = EXCLUDED.outcome,
+                        decline_pct = EXCLUDED.decline_pct,
+                        next3_ppg = EXCLUDED.next3_ppg,
+                        next3_games = EXCLUDED.next3_games,
+                        baseline_ppg = EXCLUDED.baseline_ppg,
+                        tier_median_decline = EXCLUDED.tier_median_decline,
+                        graded_at = NOW()
+                    """,
+                    [(
+                        int(season), int(week), str(g.get("player_id")),
+                        g.get("outcome"), g.get("decline_pct"),
+                        g.get("next3_ppg"), g.get("next3_games"),
+                        g.get("baseline_ppg"), g.get("tier_median_decline"),
+                    ) for g in grades],
+                )
+            conn.commit()
+        return True
+    except Exception:
+        logger.debug("claims_history: panic grades failed", exc_info=True)
+        return False
