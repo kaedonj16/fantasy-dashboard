@@ -46,6 +46,7 @@ CRON_STEPS = (
     "build_team_play_volume",
     "build_start_score_bundles",
     "grade_start_sit_snapshots",
+    "grade_panic_boards",
     "build_daily_model_values",
     "record_model_value_snapshot",
     "notify_value_drops",
@@ -1474,6 +1475,22 @@ from dashboard_services.start_sit_tracking import grade_pending
 res = grade_pending({season!r}, {week!r})
 print(f"[cron] Start/sit grading: {{res}}")
 """, "grade_start_sit_snapshots", timeout=900)
+
+        # ------------------------------------------------------------------ #
+        # Step 4g: Grade Panic Meter boards whose next three weeks are in    #
+        # the store. Boards freeze on first read of the guide page; until    #
+        # this step existed the grading pass (grade_completed_boards) had    #
+        # no caller at all, so frozen boards never actually graded. Grades   #
+        # upsert, so running it daily simply picks up each board once its    #
+        # grading window completes and refreshes it on stat corrections.     #
+        # ------------------------------------------------------------------ #
+        if in_season:
+            _run_step(f"""
+from dotenv import load_dotenv; load_dotenv()
+from dashboard_services.panic_meter import grade_completed_boards
+res = grade_completed_boards({season!r})
+print(f"[cron] Panic Meter grading: weeks graded {{sorted(res)}}")
+""", "grade_panic_boards", timeout=900)
 
     def _lane_trade_crawl():
         # ------------------------------------------------------------------ #

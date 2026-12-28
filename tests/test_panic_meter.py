@@ -219,6 +219,174 @@ def test_top5_protection_without_structure():
         assert rows["topdog"]["score"] <= pm.TOP5_CAP
 
 
+def test_level_reset_tail_at_new_level_unit():
+    def srow(share, opp=20.0):
+        return {"opp_share": share, "opp": opp}
+    base = [srow(50.0)] * 4 + [srow(20.0)] * 3
+    cut, reset = pm._reset_baseline(base)
+    assert reset is True and cut == base[-3:]
+    # Tail still near the old level: no reset.
+    base2 = [srow(50.0)] * 4 + [srow(40.0)] * 3
+    cut2, reset2 = pm._reset_baseline(base2)
+    assert reset2 is False and cut2 == base2
+    # Too few games to have an earlier segment: no reset.
+    cut3, reset3 = pm._reset_baseline([srow(50.0)] * 3 + [srow(20.0)] * 2)
+    assert reset3 is False
+
+
+def _level_shift_victim(series, meta):
+    """The Aaron Jones pattern: five weeks as the lead back, a level
+    shift down in Weeks 6-8, three stable weeks at the new level,
+    then a second, fresh drop in Weeks 12-14."""
+    filler_qb(series, meta, "LV")
+    add(series, meta, "mate", "The Mate", "RB", "LV",
+        [row(w, "LV", targets=2, carries=8, ppg=8.0, snap=45.0)
+         for w in range(1, 15)])
+    add(series, meta, "jonesy", "Level Shift Back", "RB", "LV",
+        [row(w, "LV", targets=5, carries=20, ppg=16.0, snap=75.0,
+             rush_yd=85.0, rec_yd=30.0) for w in range(1, 6)]
+        + [row(w, "LV", targets=2, carries=6, ppg=5.0, snap=35.0,
+               rush_yd=22.0, rec_yd=8.0) for w in range(6, 9)]
+        + [row(w, "LV", targets=2, carries=6, ppg=6.5, snap=38.0,
+               rush_yd=26.0, rec_yd=10.0) for w in range(9, 12)]
+        + [row(w, "LV", targets=1, carries=2, ppg=2.0, snap=20.0,
+               rush_yd=6.0, rec_yd=4.0) for w in range(12, 15)])
+
+
+def test_level_shift_boards_then_resets_then_reboards_on_fresh_drop():
+    series, meta = {}, {}
+    _level_shift_victim(series, meta)
+    # Week 9: the shift just filled the window. He boards, hard.
+    board9 = pm.compute_panic_board(series, meta, 2026, 9)
+    rows9 = {r["player_id"]: r for r in board9["rows"]}
+    assert rows9["jonesy"]["score"] >= 7
+    # Week 11: three stable weeks at the new level, baseline reset.
+    # The same old drop no longer boards him.
+    board11 = pm.compute_panic_board(series, meta, 2026, 11)
+    assert all(r["player_id"] != "jonesy" for r in board11["rows"])
+    # Week 14: a fresh drop from the new level boards him again,
+    # measured against the reset baseline.
+    board14 = pm.compute_panic_board(series, meta, 2026, 14)
+    rows14 = {r["player_id"]: r for r in board14["rows"]}
+    assert "jonesy" in rows14
+    assert rows14["jonesy"]["fields"]["level_reset"] is True
+    assert rows14["jonesy"]["score"] >= 5
+
+
+def test_monitor_promotion_both_down():
+    series, meta = {}, {}
+    add(series, meta, "qb", "QB MIA", "QB", "MIA",
+        [row(w, "MIA", pass_att=30, ppg=18.0, pass_yd=240.0) for w in range(1, 7)]
+        + [row(w, "MIA", pass_att=30, ppg=12.0, pass_yd=240.0) for w in range(7, 10)])
+    add(series, meta, "victim", "Fading WR", "WR", "MIA",
+        [row(w, "MIA", targets=10, ppg=14.0, snap=80.0, rec_yd=80.0)
+         for w in range(1, 7)]
+        + [row(7, "MIA", targets=8, ppg=10.0, snap=80.0, rec_yd=55.0),
+           row(8, "MIA", targets=8, ppg=10.0, snap=80.0, rec_yd=55.0),
+           row(9, "MIA", targets=7, ppg=9.0, snap=80.0, rec_yd=50.0)])
+    add(series, meta, "wr2", "Second WR", "WR", "MIA",
+        [row(w, "MIA", targets=10, ppg=10.0, snap=75.0, rec_yd=60.0)
+         for w in range(1, 10)])
+    add(series, meta, "wr3", "Third WR", "WR", "MIA",
+        [row(w, "MIA", targets=5, ppg=6.0, snap=60.0, rec_yd=30.0)
+         for w in range(1, 10)])
+    board = pm.compute_panic_board(series, meta, 2026, 9)
+    rows = {r["player_id"]: r for r in board["rows"]}
+    v = rows["victim"]
+    assert v["score"] == 5 and v["band"] == "Worry"
+    assert "monitor_promotion" in v["fields"]["caps"]
+
+
+def test_one_week_cap_blocks_promotion():
+    series, meta = {}, {}
+    filler_qb(series, meta, "KC")
+    add(series, meta, "back", "One Week Back", "RB", "KC",
+        [row(w, "KC", targets=4, carries=16, ppg=14.0, snap=65.0,
+             rush_yd=80.0) for w in range(1, 7)]
+        + [row(7, "KC", targets=4, carries=16, ppg=8.0, snap=64.0,
+               rush_yd=35.0),
+           row(8, "KC", targets=4, carries=15, ppg=8.0, snap=65.0,
+               rush_yd=32.0),
+           row(9, "KC", targets=1, carries=5, ppg=3.0, snap=30.0,
+               rush_yd=10.0)])
+    add(series, meta, "back2", "Other Back", "RB", "KC",
+        [row(w, "KC", targets=2, carries=8, ppg=8.0, snap=40.0)
+         for w in range(1, 10)])
+    board = pm.compute_panic_board(series, meta, 2026, 9)
+    rows = {r["player_id"]: r for r in board["rows"]}
+    # His window ratios are Panic-shaped, but the drop is one game:
+    # the one-week cap owns him and promotion must not fire.
+    assert rows["back"]["score"] == 4
+    assert "monitor_promotion" not in rows["back"]["fields"]["caps"]
+
+
+def test_token_appearance_after_absence_is_injured():
+    series, meta = {}, {}
+    filler_qb(series, meta, "DEN")
+    add(series, meta, "mate", "Mate Back", "RB", "DEN",
+        [row(w, "DEN", targets=2, carries=8, ppg=8.0, snap=45.0)
+         for w in range(1, 11)])
+    add(series, meta, "tok", "Token Return", "RB", "DEN",
+        [row(w, "DEN", targets=4, carries=16, ppg=14.0, snap=65.0,
+             rush_yd=75.0, rec_yd=25.0) for w in range(1, 8)]
+        + [row(8, "DEN", targets=4, carries=15, ppg=13.0, snap=62.0,
+               rush_yd=70.0, rec_yd=24.0),
+           row(10, "DEN", targets=0, carries=1, ppg=0.0, snap=2.0,
+               rush_yd=2.0)])
+    board = pm.compute_panic_board(series, meta, 2026, 10)
+    assert all(r["player_id"] != "tok" for r in board["rows"])
+    ex = {e["player_id"]: e for e in board["excluded"]}
+    assert ex["tok"]["reason"] == "injured"
+    assert "token" in ex["tok"]["detail"]
+
+
+def test_real_return_game_is_not_a_token_appearance():
+    series, meta = {}, {}
+    filler_qb(series, meta, "DEN")
+    add(series, meta, "mate", "Mate Back", "RB", "DEN",
+        [row(w, "DEN", targets=2, carries=8, ppg=8.0, snap=45.0)
+         for w in range(1, 11)])
+    add(series, meta, "tok", "Real Return", "RB", "DEN",
+        [row(w, "DEN", targets=4, carries=16, ppg=14.0, snap=65.0,
+             rush_yd=75.0, rec_yd=25.0) for w in range(1, 8)]
+        + [row(8, "DEN", targets=4, carries=15, ppg=13.0, snap=62.0,
+               rush_yd=70.0, rec_yd=24.0),
+           row(10, "DEN", targets=2, carries=8, ppg=6.0, snap=40.0,
+               rush_yd=30.0, rec_yd=10.0)])
+    board = pm.compute_panic_board(series, meta, 2026, 10)
+    assert all("token" not in (e.get("detail") or "")
+               for e in board["excluded"] if e["player_id"] == "tok")
+
+
+def test_relax_anchor_requires_circumstance():
+    def build(wr2_recent_ppg):
+        series, meta = {}, {}
+        add(series, meta, "qb", "QB BUF", "QB", "BUF",
+            [row(w, "BUF", pass_att=32, ppg=20.0, snap=100.0,
+                 pass_yd=250.0) for w in range(1, 10)])
+        add(series, meta, "elite", "Calm Elite", "WR", "BUF",
+            [row(w, "BUF", targets=11, ppg=20.0, snap=90.0,
+                 rec_yd=100.0) for w in range(1, 7)]
+            + [row(w, "BUF", targets=11, ppg=13.0, snap=90.0,
+                   rec_yd=95.0) for w in range(7, 10)])
+        add(series, meta, "wr2", "Second WR", "WR", "BUF",
+            [row(w, "BUF", targets=6, ppg=9.0, snap=70.0, rec_yd=50.0)
+             for w in range(1, 7)]
+            + [row(w, "BUF", targets=6, ppg=wr2_recent_ppg, snap=70.0,
+                   rec_yd=50.0) for w in range(7, 10)])
+        return pm.compute_panic_board(series, meta, 2026, 9)
+
+    # Offense fine (team ratio 0.86): the elite's slide is unexplained,
+    # so there is no weather to relax about. No anchor.
+    board = build(9.0)
+    assert all(r["player_id"] != "elite" for r in board["rows"])
+    # Offense slumping with him (team ratio 0.74): the slide is
+    # circumstance-explained and his efficiency is intact. Anchor.
+    board = build(3.0)
+    rows = {r["player_id"]: r for r in board["rows"]}
+    assert rows["elite"]["band"] == "Relax"
+
+
 def test_grading_hit_against_tier_baseline():
     series, meta = {}, {}
     filler_qb(series, meta, "GB", weeks=range(1, 13))
