@@ -14995,6 +14995,62 @@ def _standings_panels(ctx: dict, power_rankings=None, prev_power_ranks=None) -> 
         _eff_by_rid = {}
         _maxpf_by_rid = {}
 
+    # Freeze the luck read (audit follow-up 2026-12-28): luck_index had a
+    # full schema and no writer, so the all-play luck values rendered
+    # below were never stored anywhere. Record them as computed, keyed
+    # by the latest finalized week in this view (week-capped views store
+    # their own as-of week). Best-effort; never breaks the page.
+    try:
+        _luck_season = int(ctx.get("season") or ctx.get("current_season") or 0)
+        _luck_league = str(
+            ctx.get("resolved_league_id", ctx.get("league_id")) or "")
+        if (_luck_season and _luck_league and _all_play
+                and df_weekly is not None and not df_weekly.empty
+                and "finalized" in df_weekly.columns):
+            _fin = df_weekly[df_weekly["finalized"] == True]
+            if not _fin.empty:
+                from utils.standings import luck_label as _luck_label
+
+                _pf_by_owner = {}
+                if (team_stats is not None and not team_stats.empty
+                        and "owner" in team_stats.columns
+                        and "PF" in team_stats.columns):
+                    _pf_by_owner = {
+                        str(r["owner"]): float(r["PF"] or 0)
+                        for _, r in team_stats.iterrows()
+                    }
+                _luck_entries = []
+                for _owner, _ap in _all_play.items():
+                    _rid = str(_o2r.get(_owner) or "")
+                    if not _rid:
+                        continue
+                    _luck_entries.append({
+                        "roster_id": _rid,
+                        "team_name": str(_owner),
+                        "all_play_wins": _ap.get("all_play_wins"),
+                        "all_play_losses": _ap.get("all_play_losses"),
+                        "all_play_pct": _ap.get("all_play_pct"),
+                        "games": _ap.get("games"),
+                        "expected_wins": _ap.get("expected_wins"),
+                        "actual_wins": _ap.get("actual_wins"),
+                        "luck_delta": _ap.get("luck_delta"),
+                        "expected_seed": _ap.get("expected_seed"),
+                        "actual_rank": _ap.get("actual_rank"),
+                        "luck_tier": _luck_label(_ap.get("luck_delta") or 0),
+                        "lineup_efficiency": _eff_by_rid.get(_rid),
+                        "optimal_points": _maxpf_by_rid.get(_rid),
+                        "actual_points": _pf_by_owner.get(str(_owner)),
+                    })
+                if _luck_entries:
+                    from dashboard_services.claims_history import (
+                        record_luck_index)
+                    record_luck_index(
+                        str(ctx.get("platform") or ""), _luck_league,
+                        _luck_season, int(_fin["week"].max()),
+                        _luck_entries)
+    except Exception:
+        logger.debug("[standings] luck freeze skipped", exc_info=True)
+
     if (
             df_weekly is not None
             and not df_weekly.empty

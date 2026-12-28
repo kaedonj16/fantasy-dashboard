@@ -263,3 +263,47 @@ def test_value_profiles_history_appends_dated_rows(monkeypatch):
     assert len(hist) == 1
     assert hist[0][1][0][0] == "2026-12-28"
     assert hist[0][1][0][1] == "p1"
+
+
+# ---------------------------------------------------------------------------
+# Luck index (audit follow-up 2026-12-28)
+# ---------------------------------------------------------------------------
+
+
+def test_record_luck_index_writes_index_and_snapshot_rows(fake_db, monkeypatch):
+    monkeypatch.setattr(ch, "_LUCK_TABLES_READY", True)
+    entries = [{
+        "roster_id": "3", "team_name": "Team A",
+        "all_play_wins": 40.0, "all_play_losses": 20.0,
+        "all_play_pct": 0.667, "games": 10, "expected_wins": 6.7,
+        "actual_wins": 8, "luck_delta": 1.3, "expected_seed": 4,
+        "actual_rank": 2, "luck_tier": "Lucky",
+        "lineup_efficiency": 0.91, "optimal_points": 1500.0,
+        "actual_points": 1365.0,
+    }]
+    assert ch.record_luck_index("sleeper", "L1", 2026, 15, entries) is True
+    sqls = [sql for sql, _rows in fake_db.many]
+    assert any("INTO luck_index" in s and "snapshots" not in s for s in sqls)
+    assert any("INTO luck_index_snapshots" in s for s in sqls)
+    index_rows = next(rows for sql, rows in fake_db.many
+                      if "INTO luck_index" in sql and "snapshots" not in sql)
+    # luck_delta rides in the index row verbatim (column order per writer).
+    assert 1.3 in index_rows[0]
+    snap_rows = next(rows for sql, rows in fake_db.many
+                     if "INTO luck_index_snapshots" in sql)
+    payload = json.loads(snap_rows[0][5])
+    assert payload["luck_delta"] == 1.3
+    assert payload["team_name"] == "Team A"
+    assert payload["expected_wins"] == 6.7
+
+
+def test_record_luck_index_requires_identity(fake_db, monkeypatch):
+    monkeypatch.setattr(ch, "_LUCK_TABLES_READY", True)
+    assert ch.record_luck_index("sleeper", "", 2026, 15,
+                                [{"roster_id": "1"}]) is False
+    assert ch.record_luck_index("sleeper", "L1", 2026, 15, []) is False
+    assert ch.record_luck_index("sleeper", "L1", 2026, 0,
+                                [{"roster_id": "1"}]) is False
+    assert ch.record_luck_index("sleeper", "L1", 2026, 15,
+                                [{"team_name": "no roster"}]) is False
+    assert fake_db.many == []

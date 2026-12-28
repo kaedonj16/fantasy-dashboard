@@ -22,7 +22,10 @@ that loop the same way the waiver big-game detector does:
 * :func:`grade_league_week` / :func:`grade_pending` load actuals through the
   provider matchup API and persist grades idempotently. A week whose
   matchup data is incomplete stays ungraded and is retried on the next run;
-  nothing is graded from partial data.
+  nothing is graded from partial data while the week is current. Once the
+  provider week has rolled past, the week is final: players the provider
+  never reported score 0.0 (named on the grade as zero-filled) instead of
+  holding the whole roster-week ungraded forever.
 * :func:`summarize_tracking` aggregates snapshots + grades into the season
   view the Start/Sit page renders: per-week results, season totals, swap and
   close-call records, and a calibration table (close-call hit rate by the
@@ -236,7 +239,8 @@ def _band_sort_key(label: str) -> float:
 
 
 def grade_snapshot_payload(snapshot: dict, players_points: dict,
-                           optimal_fn: Optional[Callable] = None) -> dict:
+                           optimal_fn: Optional[Callable] = None,
+                           missing_as_zero: bool = False) -> dict:
     """Grade one snapshot against actual league-scored points.
 
     ``players_points`` maps player_id -> actual fantasy points for the week
@@ -244,6 +248,14 @@ def grade_snapshot_payload(snapshot: dict, players_points: dict,
     ``{"complete": False, "missing_player_ids": [...]}`` when any rostered
     player in the snapshot has no score yet; the caller must not persist an
     incomplete grade.
+
+    ``missing_as_zero`` is for FINAL weeks only (the grading drivers pass
+    it once the provider week has rolled past): a rostered player the
+    provider never reports for a completed week either did not play or
+    fell out of the adapter's id map, and leaving the snapshot ungraded
+    forever loses the whole roster-week over one player. Absent players
+    score 0.0 and are named in ``zero_filled_player_ids`` on the grade
+    so the fill is never silent.
     """
     players = snapshot.get("players") or []
     points: Dict[str, float] = {}
@@ -258,8 +270,13 @@ def grade_snapshot_payload(snapshot: dict, players_points: dict,
             missing.append(pid)
         else:
             points[pid] = val
+    zero_filled: List[str] = []
     if missing:
-        return {"complete": False, "missing_player_ids": missing}
+        if not missing_as_zero:
+            return {"complete": False, "missing_player_ids": missing}
+        zero_filled = sorted(set(missing))
+        for pid in zero_filled:
+            points[pid] = 0.0
 
     by_pid = {str(p.get("player_id")): p for p in players}
     recommended = [pid for pid in snapshot.get("recommended_starters") or []
@@ -358,6 +375,7 @@ def grade_snapshot_payload(snapshot: dict, players_points: dict,
         "complete": True,
         "week": snapshot.get("week"),
         "season": snapshot.get("season"),
+        "zero_filled_player_ids": zero_filled,
         "recommended_actual": recommended_actual,
         "current_actual": current_actual,
         "optimal_actual": optimal_actual,
@@ -656,12 +674,17 @@ def _save_grade(key: str, grade: dict) -> bool:
 # ---------------------------------------------------------------------------
 
 def grade_league_week(platform: str, league_id: str, season: int, week: int,
-                      matchups: Optional[list] = None) -> int:
+                      matchups: Optional[list] = None,
+                      final: bool = False) -> int:
     """Grade every snapshot for one league-week. Returns grades written.
 
     Actuals come from the provider matchup rows: each row's
     ``players_points`` is already scored in that league's scoring, which is
     the only honest basis for grading advice given in that league.
+
+    ``final=True`` marks a week the provider has rolled past: snapshots
+    grade with missing players zero-filled (see grade_snapshot_payload)
+    instead of staying pending forever on one unreported player.
     """
     if not _ensure_tables():
         return 0
@@ -688,7 +711,8 @@ def grade_league_week(platform: str, league_id: str, season: int, week: int,
         row = by_roster.get(str(snap.get("roster_id")))
         if not row:
             continue
-        grade = grade_snapshot_payload(snap, row.get("players_points") or {})
+        grade = grade_snapshot_payload(snap, row.get("players_points") or {},
+                                       missing_as_zero=final)
         if not grade.get("complete"):
             continue
         if _save_grade(str(snap.get("key")), grade):
@@ -698,7 +722,18 @@ def grade_league_week(platform: str, league_id: str, season: int, week: int,
 
 def grade_pending_for_league(platform: str, league_id: str, season: int,
                              before_week: int) -> int:
-    """Grade all of one league's snapshots from weeks before ``before_week``."""
+    """Grade all of one league's pending snapshots through the latest
+    completed week.
+
+    Weeks before ``before_week`` are final (the provider week has
+    rolled past them) and grade in final mode. ``before_week`` itself
+    gets a strict pass: its games may all be final while the provider
+    still reports it as the current week (the flip lands days after
+    the last game), and strict grading only writes snapshots whose
+    matchup rows are already complete, so a live week is never graded
+    early on partial data. Before this, grades structurally lagged
+    one provider flip behind the last completed week.
+    """
     entries = _load_entries(platform, league_id, season)
     weeks = sorted({
         int((e.get("snapshot") or {}).get("week") or 0)
@@ -708,6 +743,9 @@ def grade_pending_for_league(platform: str, league_id: str, season: int,
     written = 0
     for week in weeks:
         if 0 < week < int(before_week):
+            written += grade_league_week(platform, league_id, season, week,
+                                         final=True)
+        elif week == int(before_week):
             written += grade_league_week(platform, league_id, season, week)
     return written
 
@@ -716,8 +754,12 @@ def grade_pending(season: int, current_week: int) -> dict:
     """Cron driver: grade every pending snapshot from completed weeks.
 
     Groups by (platform, league, week) straight from the snapshot table, so
-    it covers exactly the leagues where advice was actually shown. Weeks at
-    or after ``current_week`` are still live and are never graded.
+    it covers exactly the leagues where advice was actually shown. Weeks
+    before ``current_week`` are final and grade in final mode (missing
+    players zero-filled). ``current_week`` itself gets a strict pass:
+    strict grading only writes snapshots whose matchup rows are already
+    complete, so a week with games still live is never graded early,
+    but a finished week no longer waits for the provider's week flip.
     """
     summary = {"graded": 0, "leagues": 0}
     if not _ensure_tables():
@@ -726,7 +768,7 @@ def grade_pending(season: int, current_week: int) -> dict:
         with _get_conn() as conn:
             rows = conn.execute(
                 "SELECT DISTINCT platform, league_id, week "
-                "FROM start_sit_snapshots WHERE season=%s AND week<%s "
+                "FROM start_sit_snapshots WHERE season=%s AND week<=%s "
                 "ORDER BY week",
                 (int(season), int(current_week)),
             ).fetchall()
@@ -741,7 +783,9 @@ def grade_pending(season: int, current_week: int) -> dict:
         week = int(d.get("week") or 0)
         if not league_id or not week:
             continue
-        summary["graded"] += grade_league_week(platform, league_id, season, week)
+        summary["graded"] += grade_league_week(
+            platform, league_id, season, week,
+            final=week < int(current_week))
         if (platform, league_id) not in seen:
             seen.add((platform, league_id))
             summary["leagues"] += 1

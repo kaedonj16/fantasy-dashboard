@@ -358,3 +358,35 @@ def test_grade_league_week_skips_incomplete_matchups(fake_db):
     assert trk.grade_league_week("sleeper", "L1", 2026, 6,
                                  matchups=matchups) == 0
     assert fake_db.grades == {}
+
+
+def test_grade_snapshot_missing_as_zero_in_final_mode():
+    # Final weeks only: a player the provider never reported scores
+    # 0.0 and is named on the grade, instead of the whole roster-week
+    # staying ungraded forever (audit follow-up 2026-12-28: 33
+    # snapshots across W7-W16 were permanently pending this way).
+    snap = _snapshot()
+    partial = {k: v for k, v in ACTUALS.items() if k != "te2"}
+    grade = trk.grade_snapshot_payload(snap, partial,
+                                       optimal_fn=_fake_optimal,
+                                       missing_as_zero=True)
+    assert grade["complete"] is True
+    assert grade["zero_filled_player_ids"] == ["te2"]
+    te2 = next(p for p in grade["players"] if p["player_id"] == "te2")
+    assert te2["actual_pts"] == 0.0
+    # Strict mode (the default, for live weeks) is unchanged.
+    strict = trk.grade_snapshot_payload(snap, partial,
+                                        optimal_fn=_fake_optimal)
+    assert strict["complete"] is False
+
+
+def test_grade_league_week_final_mode_grades_past_week(fake_db):
+    snap = _snapshot()
+    assert trk.save_snapshot(snap) is True
+    partial = {k: v for k, v in ACTUALS.items() if k != "rb4"}
+    matchups = [{"roster_id": 3, "players_points": partial}]
+    assert trk.grade_league_week("sleeper", "L1", 2026, 6,
+                                 matchups=matchups, final=True) == 1
+    grade = fake_db.grades[snap["key"]]
+    assert grade["complete"] is True
+    assert grade["zero_filled_player_ids"] == ["rb4"]
