@@ -3,5 +3,613 @@
  "season": 2027,
  "asOf": "2026-12-28",
  "expiry": "2027-09-09",
- "calls": []
+ "calls": [
+  {
+   "player_id": "9224",
+   "name": "Chase Brown",
+   "position": "RB",
+   "team": "CIN",
+   "verb": "Fade",
+   "confidence": "High",
+   "evidence": [
+    "Receiving drove 60% of his PPR production; the rushing profile does not support the price",
+    "rushing efficiency below the RB median (4.0 yards per carry)",
+    "over half his fantasy production came as a receiver (60%)"
+   ],
+   "trigger": "Changes if his rushing role or efficiency jumps in camp, or the receiving share falls while production holds",
+   "legs": [
+    "receiving_led_role"
+   ],
+   "cost": {
+    "adp": 13.8,
+    "cost_rank": 8
+   }
+  },
+  {
+   "player_id": "5892",
+   "name": "David Montgomery",
+   "position": "RB",
+   "team": "HOU",
+   "verb": "Fade",
+   "confidence": "High",
+   "evidence": [
+    "Receiving drove 46% of his PPR production; the rushing profile does not support the price",
+    "rushing efficiency below the RB median (3.0 yards per carry)",
+    "age 30 season for a receiving-led back"
+   ],
+   "trigger": "Changes if his rushing role or efficiency jumps in camp, or the receiving share falls while production holds",
+   "legs": [
+    "receiving_led_role"
+   ],
+   "cost": {
+    "adp": 46.9,
+    "cost_rank": 20
+   }
+  },
+  {
+   "player_id": "11564",
+   "name": "Drake Maye",
+   "position": "QB",
+   "team": "NE",
+   "verb": "Fade",
+   "confidence": "High",
+   "evidence": [
+    "Touchdowns ran +4.8 over expectation, top-decile at his position",
+    "Production was TD-led on a flat or shrinking role",
+    "Healthy-sample PPG already down 20% on the same role"
+   ],
+   "trigger": "Changes if his role expands to a career-high share in camp, or the TD rate normalizes while PPG holds over the first 4 weeks",
+   "legs": [
+    "td_propped_trait",
+    "perf_declining"
+   ]
+  },
+  {
+   "player_id": "13287",
+   "name": "Jeremiyah Love",
+   "position": "RB",
+   "team": "ARI",
+   "verb": "Fade",
+   "confidence": "Medium",
+   "evidence": [
+    "Receiving drove 41% of his PPR production; the rushing profile does not support the price",
+    "rushing efficiency below the RB median (3.8 yards per carry)",
+    "only 27% of his team's RB carries"
+   ],
+   "trigger": "Changes if his rushing role or efficiency jumps in camp, or the receiving share falls while production holds",
+   "legs": [
+    "receiving_led_role"
+   ],
+   "cost": {
+    "adp": 27.7,
+    "cost_rank": 14
+   }
+  },
+  {
+   "player_id": "5850",
+   "name": "Josh Jacobs",
+   "position": "RB",
+   "team": "GB",
+   "verb": "Fade",
+   "confidence": "High",
+   "evidence": [
+    "Receiving drove 46% of his PPR production; the rushing profile does not support the price",
+    "rushing efficiency below the RB median (3.0 yards per carry)",
+    "age 30 season for a receiving-led back"
+   ],
+   "trigger": "Changes if his rushing role or efficiency jumps in camp, or the receiving share falls while production holds",
+   "legs": [
+    "receiving_led_role"
+   ],
+   "cost": {
+    "adp": 51.4,
+    "cost_rank": 22
+   }
+  },
+  {
+   "player_id": "8150",
+   "name": "Kyren Williams",
+   "position": "RB",
+   "team": "LAR",
+   "verb": "Fade",
+   "confidence": "Medium",
+   "evidence": [
+    "Receiving drove 46% of his PPR production; the rushing profile does not support the price",
+    "age 27 season for a receiving-led back",
+    "only 43% of his team's RB carries"
+   ],
+   "trigger": "Changes if his rushing role or efficiency jumps in camp, or the receiving share falls while production holds",
+   "legs": [
+    "receiving_led_role"
+   ],
+   "cost": {
+    "adp": 26.7,
+    "cost_rank": 13
+   }
+  },
+  {
+   "player_id": "8142",
+   "name": "Alec Pierce",
+   "position": "WR",
+   "team": "IND",
+   "verb": "Buy",
+   "confidence": "High",
+   "evidence": [
+    "As of the 2026 offseason: Josh Downs leaves IND, vacating 18.7 opportunity points at WR.",
+    "Stage 2 Translation: inheritance +5.6 pts (second in the inheritance order).",
+    "Summed across 2 departures from his room: +17.0 opportunity points"
+   ],
+   "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+   "legs": [
+    "tracker_inheritance_summed"
+   ],
+   "summed_pts": 17.0,
+   "cost": {
+    "adp": 96.7,
+    "cost_rank": 39
+   }
+  },
+  {
+   "player_id": "12490",
+   "name": "Bhayshul Tuten",
+   "position": "RB",
+   "team": "JAX",
+   "verb": "Buy",
+   "confidence": "High",
+   "evidence": [
+    "As of the 2026 offseason: Travis Etienne leaves JAX, vacating 35.0 opportunity points at RB.",
+    "Stage 2 Translation: inheritance +17.5 pts (first in the inheritance order).",
+    "Inheritance of +17.5 opportunity points clears the position noise band"
+   ],
+   "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+   "legs": [
+    "tracker_inheritance_summed"
+   ],
+   "summed_pts": 17.5,
+   "cost": {
+    "adp": 62.3,
+    "cost_rank": 26
+   }
+  },
+  {
+   "player_id": "12455",
+   "name": "Brashard Smith",
+   "position": "RB",
+   "team": "KC",
+   "verb": "Buy",
+   "confidence": "Medium",
+   "evidence": [
+    "As of the 2026 offseason: Isiah Pacheco leaves KC, vacating 20.0 opportunity points at RB.",
+    "Stage 2 Translation: inheritance +6.0 pts (second in the inheritance order).",
+    "Inheritance of +6.0 opportunity points clears the position noise band"
+   ],
+   "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+   "legs": [
+    "tracker_inheritance_summed"
+   ],
+   "summed_pts": 6.0,
+   "cost": {
+    "adp": 226.3,
+    "cost_rank": 65
+   }
+  },
+  {
+   "player_id": "11584",
+   "name": "Bucky Irving",
+   "position": "RB",
+   "team": "TB",
+   "verb": "Buy",
+   "confidence": "Medium",
+   "evidence": [
+    "As of the 2026 offseason: Rachaad White leaves TB, vacating 20.0 opportunity points at RB.",
+    "Stage 2 Translation: inheritance +10.0 pts (first in the inheritance order).",
+    "Inheritance of +10.0 opportunity points clears the position noise band"
+   ],
+   "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+   "legs": [
+    "tracker_inheritance_summed"
+   ],
+   "summed_pts": 10.0,
+   "cost": {
+    "adp": 43.8,
+    "cost_rank": 19
+   }
+  },
+  {
+   "player_id": "4037",
+   "name": "Chris Godwin",
+   "position": "WR",
+   "team": "TB",
+   "verb": "Buy",
+   "confidence": "High",
+   "evidence": [
+    "As of the 2026 offseason: Mike Evans leaves TB, vacating 23.6 opportunity points at WR.",
+    "Stage 2 Translation: inheritance +7.1 pts (second in the inheritance order).",
+    "Inheritance of +7.1 opportunity points clears the position noise band"
+   ],
+   "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+   "legs": [
+    "tracker_inheritance_summed"
+   ],
+   "summed_pts": 7.1,
+   "cost": {
+    "adp": 92.7,
+    "cost_rank": 37
+   }
+  },
+  {
+   "player_id": "8167",
+   "name": "Christian Watson",
+   "position": "WR",
+   "team": "GB",
+   "verb": "Buy",
+   "confidence": "High",
+   "evidence": [
+    "As of the 2026 offseason: Romeo Doubs leaves GB, vacating 20.9 opportunity points at WR.",
+    "Stage 2 Translation: inheritance +10.5 pts (first in the inheritance order).",
+    "Inheritance of +10.5 opportunity points clears the position noise band"
+   ],
+   "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+   "legs": [
+    "tracker_inheritance_summed"
+   ],
+   "summed_pts": 10.5,
+   "cost": {
+    "adp": 66.6,
+    "cost_rank": 29
+   }
+  },
+  {
+   "player_id": "7525",
+   "name": "DeVonta Smith",
+   "position": "WR",
+   "team": "PHI",
+   "verb": "Buy",
+   "confidence": "Medium",
+   "evidence": [
+    "As of the 2026 offseason: A.J. Brown leaves PHI, vacating 29.9 opportunity points at WR.",
+    "Stage 2 Translation: inheritance +14.9 pts (first in the inheritance order).",
+    "Inheritance of +14.9 opportunity points clears the position noise band"
+   ],
+   "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+   "legs": [
+    "tracker_inheritance_summed"
+   ],
+   "summed_pts": 14.9,
+   "cost": {
+    "adp": 33.3,
+    "cost_rank": 14
+   }
+  },
+  {
+   "player_id": "12514",
+   "name": "Emeka Egbuka",
+   "position": "WR",
+   "team": "TB",
+   "verb": "Buy",
+   "confidence": "Medium",
+   "evidence": [
+    "As of the 2026 offseason: Mike Evans leaves TB, vacating 23.6 opportunity points at WR.",
+    "Stage 2 Translation: inheritance +11.8 pts (first in the inheritance order).",
+    "Inheritance of +11.8 opportunity points clears the position noise band"
+   ],
+   "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+   "legs": [
+    "tracker_inheritance_summed"
+   ],
+   "summed_pts": 11.8,
+   "cost": {
+    "adp": 38.0,
+    "cost_rank": 18
+   }
+  },
+  {
+   "player_id": "12502",
+   "name": "Gunnar Helm",
+   "position": "TE",
+   "team": "TEN",
+   "verb": "Buy",
+   "confidence": "High",
+   "evidence": [
+    "As of the 2026 offseason: Chigoziem Okonkwo leaves TEN, vacating 15.5 opportunity points at TE.",
+    "Stage 2 Translation: inheritance +7.8 pts (first in the inheritance order).",
+    "Inheritance of +7.8 opportunity points clears the position noise band"
+   ],
+   "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+   "legs": [
+    "tracker_inheritance_summed"
+   ],
+   "summed_pts": 7.8,
+   "cost": {
+    "adp": 233.1,
+    "cost_rank": 30
+   }
+  },
+  {
+   "player_id": "9500",
+   "name": "Josh Downs",
+   "position": "WR",
+   "team": "IND",
+   "verb": "Buy",
+   "confidence": "High",
+   "evidence": [
+    "As of the 2026 offseason: Michael Pittman leaves IND, vacating 22.8 opportunity points at WR.",
+    "Stage 2 Translation: inheritance +6.8 pts (second in the inheritance order).",
+    "Inheritance of +6.8 opportunity points clears the position noise band"
+   ],
+   "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+   "legs": [
+    "tracker_inheritance_summed"
+   ],
+   "summed_pts": 6.8,
+   "cost": {
+    "adp": 113.5,
+    "cost_rank": 45
+   }
+  },
+  {
+   "player_id": "9504",
+   "name": "Kayshon Boutte",
+   "position": "WR",
+   "team": "NE",
+   "verb": "Buy",
+   "confidence": "High",
+   "evidence": [
+    "As of the 2026 offseason: Stefon Diggs leaves NE, vacating 21.4 opportunity points at WR.",
+    "Stage 2 Translation: inheritance +6.4 pts (second in the inheritance order).",
+    "Inheritance of +6.4 opportunity points clears the position noise band"
+   ],
+   "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+   "legs": [
+    "tracker_inheritance_summed"
+   ],
+   "summed_pts": 6.4,
+   "cost": {
+    "adp": 195.3,
+    "cost_rank": 67
+   }
+  },
+  {
+   "player_id": "11635",
+   "name": "Ladd McConkey",
+   "position": "WR",
+   "team": "LAC",
+   "verb": "Buy",
+   "confidence": "Medium",
+   "evidence": [
+    "As of the 2026 offseason: Keenan Allen leaves LAC, vacating 23.0 opportunity points at WR.",
+    "Stage 2 Translation: inheritance +11.5 pts (first in the inheritance order).",
+    "Inheritance of +11.5 opportunity points clears the position noise band"
+   ],
+   "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+   "legs": [
+    "tracker_inheritance_summed"
+   ],
+   "summed_pts": 11.5,
+   "cost": {
+    "adp": 34.8,
+    "cost_rank": 15
+   }
+  },
+  {
+   "player_id": "12519",
+   "name": "Luther Burden",
+   "position": "WR",
+   "team": "CHI",
+   "verb": "Buy",
+   "confidence": "High",
+   "evidence": [
+    "As of the 2026 offseason: D.J. Moore leaves CHI, vacating 18.5 opportunity points at WR.",
+    "Stage 2 Translation: inheritance +5.5 pts (second in the inheritance order).",
+    "Inheritance of +5.5 opportunity points clears the position noise band"
+   ],
+   "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+   "legs": [
+    "tracker_inheritance_summed"
+   ],
+   "summed_pts": 5.5,
+   "cost": {
+    "adp": 55.3,
+    "cost_rank": 25
+   }
+  },
+  {
+   "player_id": "11610",
+   "name": "Malik Washington",
+   "position": "WR",
+   "team": "MIA",
+   "verb": "Buy",
+   "confidence": "High",
+   "evidence": [
+    "As of the 2026 offseason: Jaylen Waddle leaves MIA, vacating 26.9 opportunity points at WR.",
+    "Stage 2 Translation: inheritance +4.0 pts (second in the inheritance order).",
+    "Inheritance of +4.0 opportunity points clears the position noise band"
+   ],
+   "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+   "legs": [
+    "tracker_inheritance_summed"
+   ],
+   "summed_pts": 4.0,
+   "cost": {
+    "adp": 176.5,
+    "cost_rank": 61
+   }
+  },
+  {
+   "player_id": "5012",
+   "name": "Mark Andrews",
+   "position": "TE",
+   "team": "BAL",
+   "verb": "Buy",
+   "confidence": "Medium",
+   "evidence": [
+    "As of the 2026 offseason: Isaiah Likely leaves BAL, vacating 14.0 opportunity points at TE.",
+    "Stage 2 Translation: inheritance +7.0 pts (first in the inheritance order).",
+    "Inheritance of +7.0 opportunity points clears the position noise band"
+   ],
+   "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+   "legs": [
+    "tracker_inheritance_summed"
+   ],
+   "summed_pts": 7.0,
+   "cost": {
+    "adp": 125.8,
+    "cost_rank": 15
+   }
+  },
+  {
+   "player_id": "10232",
+   "name": "Michael Wilson",
+   "position": "WR",
+   "team": "ARI",
+   "verb": "Buy",
+   "confidence": "High",
+   "evidence": [
+    "As of the 2026 offseason: Marvin Harrison leaves ARI, vacating 21.1 opportunity points at WR.",
+    "Stage 2 Translation: inheritance +10.5 pts (first in the inheritance order).",
+    "Inheritance of +10.5 opportunity points clears the position noise band"
+   ],
+   "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+   "legs": [
+    "tracker_inheritance_summed"
+   ],
+   "summed_pts": 10.5,
+   "cost": {
+    "adp": 87.5,
+    "cost_rank": 36
+   }
+  },
+  {
+   "player_id": "9754",
+   "name": "Quentin Johnston",
+   "position": "WR",
+   "team": "LAC",
+   "verb": "Buy",
+   "confidence": "High",
+   "evidence": [
+    "As of the 2026 offseason: Keenan Allen leaves LAC, vacating 23.0 opportunity points at WR.",
+    "Stage 2 Translation: inheritance +6.9 pts (second in the inheritance order).",
+    "Inheritance of +6.9 opportunity points clears the position noise band"
+   ],
+   "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+   "legs": [
+    "tracker_inheritance_summed"
+   ],
+   "summed_pts": 6.9,
+   "cost": {
+    "adp": 111.6,
+    "cost_rank": 44
+   }
+  },
+  {
+   "player_id": "11620",
+   "name": "Rome Odunze",
+   "position": "WR",
+   "team": "CHI",
+   "verb": "Buy",
+   "confidence": "High",
+   "evidence": [
+    "As of the 2026 offseason: D.J. Moore leaves CHI, vacating 18.5 opportunity points at WR.",
+    "Stage 2 Translation: inheritance +9.2 pts (first in the inheritance order).",
+    "Inheritance of +9.2 opportunity points clears the position noise band"
+   ],
+   "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+   "legs": [
+    "tracker_inheritance_summed"
+   ],
+   "summed_pts": 9.2,
+   "cost": {
+    "adp": 65.4,
+    "cost_rank": 28
+   }
+  },
+  {
+   "player_id": "9225",
+   "name": "Tank Bigsby",
+   "position": "RB",
+   "team": "JAX",
+   "verb": "Buy",
+   "confidence": "High",
+   "evidence": [
+    "As of the 2026 offseason: Travis Etienne leaves JAX, vacating 35.0 opportunity points at RB.",
+    "Stage 2 Translation: inheritance +17.5 pts (first in the inheritance order).",
+    "Inheritance of +17.5 opportunity points clears the position noise band"
+   ],
+   "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+   "legs": [
+    "tracker_inheritance_summed"
+   ],
+   "summed_pts": 17.5,
+   "cost": {
+    "adp": 181.9,
+    "cost_rank": 53
+   }
+  },
+  {
+   "player_id": "5927",
+   "name": "Terry McLaurin",
+   "position": "WR",
+   "team": "WAS",
+   "verb": "Buy",
+   "confidence": "Medium",
+   "evidence": [
+    "As of the 2026 offseason: Deebo Samuel leaves WAS, vacating 25.8 opportunity points at WR.",
+    "Stage 2 Translation: inheritance +12.9 pts (first in the inheritance order).",
+    "Inheritance of +12.9 opportunity points clears the position noise band"
+   ],
+   "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+   "legs": [
+    "tracker_inheritance_summed"
+   ],
+   "summed_pts": 12.9,
+   "cost": {
+    "adp": 55.2,
+    "cost_rank": 24
+   }
+  },
+  {
+   "player_id": "9753",
+   "name": "Zach Charbonnet",
+   "position": "RB",
+   "team": "SEA",
+   "verb": "Buy",
+   "confidence": "High",
+   "evidence": [
+    "As of the 2026 offseason: Kenneth Walker leaves SEA, vacating 29.3 opportunity points at RB.",
+    "Stage 2 Translation: inheritance +14.6 pts (first in the inheritance order).",
+    "Inheritance of +14.6 opportunity points clears the position noise band"
+   ],
+   "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+   "legs": [
+    "tracker_inheritance_summed"
+   ],
+   "summed_pts": 14.6,
+   "cost": {
+    "adp": 149.4,
+    "cost_rank": 47
+   }
+  },
+  {
+   "player_id": "12501",
+   "name": "Matthew Golden",
+   "position": "WR",
+   "team": "GB",
+   "verb": "Upside Shot",
+   "confidence": "Speculative",
+   "evidence": [
+    "Costs almost nothing: redraft ADP 125, round 10 or later",
+    "Already flashed it: a 6-week window at 19.7 PPG, starter level at WR",
+    "His room opened up this offseason (tracked departures ahead of him)"
+   ],
+   "trigger": "Changes if the path closes (the team drafts or signs over him) or his cost rises out of the late band",
+   "cost": {
+    "adp": 125.0
+   },
+   "legs": [
+    "cost_gate",
+    "flash_window",
+    "path_inheritance"
+   ]
+  }
+ ]
 }
