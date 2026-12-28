@@ -51,6 +51,19 @@ _PRECEDENCE = {
 # standings picture and the projected bracket, but not for this flag.
 _CHAMPIONSHIP_SOURCES = frozenset({SOURCE_FEED, SOURCE_USER_CONFIRMED})
 
+# Regular playoff odds trust one step further: a format derived from
+# the provider's own prior-season bracket is provider evidence, so it
+# counts as confirmed (the same line resolved_playoff_format draws).
+# A default_unverified record does NOT: its playoff_teams is whatever
+# the provider adapter silently defaulted (Fleaflicker serves 6), and
+# odds computed on it are odds against a field that may not exist --
+# Fleaflicker 92916 ran weeks 1-3 on a 6-team / 2-bye default before
+# derivation landed the real 8-team / 0-bye format around week 10, and
+# those snapshots froze confidently wrong (claims audit follow-up).
+_ODDS_FORMAT_SOURCES = frozenset({
+    SOURCE_USER_CONFIRMED, SOURCE_FEED, SOURCE_DERIVED,
+})
+
 WAIVER_TYPES = frozenset({"faab", "rolling", "reverse_standings", "free"})
 
 _RULE_FIELDS = (
@@ -1011,14 +1024,65 @@ def apply_rules_overlay(ctx, record=None, deriver=None):
             settings[field] = value
     settings["playoff_format_verified"] = \
         record.get("source") in _CHAMPIONSHIP_SOURCES
+    # Regular-odds trust line (see _ODDS_FORMAT_SOURCES): derived counts
+    # as confirmed, default_unverified does not. The playoff-odds sim
+    # and its snapshot writers read these stamps; without them the sim
+    # cannot tell a provider-published field from an adapter default.
+    settings["playoff_format_source"] = record.get("source")
+    settings["playoff_format_confirmed"] = \
+        record.get("source") in _ODDS_FORMAT_SOURCES
     ctx["_league_rules"] = {
         "source": record.get("source"),
         "playoff_teams": record.get("playoff_teams"),
         "playoff_week_start": record.get("playoff_week_start"),
         "updated_at": record.get("updated_at"),
         "keepers_known": bool(record.get("keepers_known")),
+        "playoff_format_confirmed":
+            record.get("source") in _ODDS_FORMAT_SOURCES,
     }
     return ctx
+
+
+def playoff_format_confirmed(ctx) -> bool:
+    """Whether the ctx's playoff format is provider-confirmed for odds.
+
+    Confirmed means the format came from the provider's own data: the
+    feed published it, a user confirmed it, or it was derived from the
+    provider's prior-season bracket (``_ODDS_FORMAT_SOURCES``). NOT
+    confirmed is a ``default_unverified`` record -- the adapter's silent
+    default -- which is the state Fleaflicker 92916 sat in for weeks
+    1-3 of 2026 while its odds froze against a 6-team field that never
+    existed.
+
+    Resolution order: the rules record's source (the serve-time
+    overlay's ``_league_rules`` summary or its settings stamps) decides
+    when present. A ctx that never saw the overlay falls back to the
+    adapter's own honesty marker: Fleaflicker stamps
+    ``playoff_format_verified=False`` on settings its API never
+    published, and its defaults earn no trust without a record. Any
+    other ctx's settings were read straight from a provider payload
+    (Sleeper / ESPN / Yahoo publish the field), which is feed by
+    construction. Pure ctx inspection: no DB, no deriver, never raises.
+    """
+    try:
+        if not isinstance(ctx, dict):
+            return True
+        summary = ctx.get("_league_rules")
+        if isinstance(summary, dict) and summary.get("source"):
+            return summary.get("source") in _ODDS_FORMAT_SOURCES
+        settings = ctx.get("league_settings") or {}
+        if "playoff_format_confirmed" in settings:
+            return bool(settings.get("playoff_format_confirmed"))
+        source = settings.get("playoff_format_source")
+        if source:
+            return source in _ODDS_FORMAT_SOURCES
+        platform = str(ctx.get("platform") or "").strip().lower()
+        if platform == "fleaflicker" \
+                and settings.get("playoff_format_verified") is not True:
+            return False
+        return True
+    except Exception:
+        return True
 
 
 def rules_fingerprint(record) -> str:

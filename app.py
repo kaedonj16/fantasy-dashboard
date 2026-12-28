@@ -47240,6 +47240,22 @@ def api_playoff_odds():
         playoff_teams = int(settings.get("playoff_teams") or 6)
         current_week = int(ctx.get("current_week") or 0)
         is_complete = bool(odds and odds[0].get("is_complete"))
+        # Format trust (claims audit follow-up): the ctx came through
+        # get_league_ctx_from_cache, whose serve-time overlay resolves
+        # the league_rules record (with the prior-season deriver) BEFORE
+        # this sim ran -- so by here the format is whatever the provider
+        # could confirm. When it could not (default_unverified: the
+        # adapter's silent default, e.g. Fleaflicker's 6-team field),
+        # the sim's rows carry format_unconfirmed with bye/seed claims
+        # stripped, the response says so, and nothing below freezes:
+        # the history writers refuse marked rows, and the outcome
+        # freeze is gated here and in claims_history.
+        try:
+            from utils.league_rules import (
+                playoff_format_confirmed as _playoff_format_confirmed)
+            format_confirmed = _playoff_format_confirmed(ctx)
+        except Exception:
+            format_confirmed = True
         # Weeks remaining from finalized W/L records (same source as the sim),
         # not from the provider's in-progress week. See remaining_regular_season_weeks.
         weeks_remaining = remaining_regular_season_weeks(
@@ -47318,7 +47334,7 @@ def api_playoff_odds():
         # (private ESPN leagues without working stored creds, Yahoo
         # leagues with no saved owner token). Best-effort; the freeze
         # itself re-checks is_complete on every row.
-        if is_complete:
+        if is_complete and format_confirmed:
             try:
                 from dashboard_services.claims_history import (
                     record_playoff_outcomes)
@@ -47335,6 +47351,7 @@ def api_playoff_odds():
             "weeks_remaining": weeks_remaining,
             "playoff_week_start": playoff_week_start,
             "playoff_teams": playoff_teams,
+            "format_confirmed": format_confirmed,
             "is_complete": is_complete,
             "championship_available": bool(champ_rows),
             **champ_flags,

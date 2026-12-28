@@ -1122,6 +1122,50 @@ def build_ppg_map(ctx: dict) -> tuple[dict, dict]:
 # Public entry point
 # ---------------------------------------------------------------------------
 
+def _format_confirmed(ctx: dict, platform: str = "") -> bool:
+    """Whether the ctx's playoff format is provider-confirmed.
+
+    Delegates to utils.league_rules.playoff_format_confirmed (the
+    record-source trust line: feed / derived / user-confirmed count,
+    an adapter's silent default does not). Fails open to True only on
+    an unexpected error in the check itself -- an unconfirmed format
+    is a data state the helper reads off the ctx, never an exception.
+    """
+    try:
+        from utils.league_rules import playoff_format_confirmed
+        if platform and not (ctx or {}).get("platform"):
+            ctx = {**(ctx or {}), "platform": platform}
+        return playoff_format_confirmed(ctx)
+    except Exception:
+        return True
+
+
+def _mark_format_unconfirmed(result: list) -> list:
+    """Strip the format-derived claims from odds rows whose playoff
+    field was never provider-confirmed.
+
+    The rows were computed against an adapter default (e.g.
+    Fleaflicker's silent 6-team field), so the bye and 1-seed claims
+    describe a bracket that may not exist: they are nulled, not
+    zeroed (0% would itself be a claim). Playoff % stays as a
+    provisional number and every row carries the
+    ``format_unconfirmed`` marker, which the snapshot writers in
+    dashboard_services.playoff_odds_history / claims_history refuse
+    to freeze -- odds computed on a default format are never stored
+    as if they were real.
+    """
+    for r in result or []:
+        if not isinstance(r, dict):
+            continue
+        r["format_unconfirmed"] = True
+        for key in ("bye_pct", "first_seed_pct",
+                    "bye_if_win", "bye_if_lose",
+                    "first_seed_if_win", "first_seed_if_lose"):
+            if key in r:
+                r[key] = None
+    return result
+
+
 def simulate_playoff_odds(
     ctx: dict,
     platform: str = "sleeper",
@@ -1202,6 +1246,8 @@ def simulate_playoff_odds(
                         median_match=median_match, division_map=division_map)
         for r in result:
             r["is_projected"] = True
+        if not _format_confirmed(ctx, platform):
+            return _mark_format_unconfirmed(result)
         return result
 
     # ── Case 2: season complete ───────────────────────────────────────────────
@@ -1215,7 +1261,10 @@ def simulate_playoff_odds(
         teams, playoff_week_start, current_week=current_week,
     )
     if not remaining_weeks and completed_weeks:
-        return _actual_results(teams, playoff_teams, division_map=division_map)
+        result = _actual_results(teams, playoff_teams, division_map=division_map)
+        if not _format_confirmed(ctx, platform):
+            return _mark_format_unconfirmed(result)
+        return result
     _log_schedule_progress(teams, playoff_week_start, completed_weeks, remaining_weeks)
     matchups_by_week = _resolve_schedule(
         platform, league_id, season, remaining_weeks, teams, division_map
@@ -1242,6 +1291,8 @@ def simulate_playoff_odds(
             r["roster_id"], r["wins"], r["losses"], r["ties"],
             r["avg_final_wins"], r["avg_final_losses"], r.get("avg_final_ties", 0.0),
         )
+    if not _format_confirmed(ctx, platform):
+        return _mark_format_unconfirmed(result)
     return result
 
 
