@@ -22879,16 +22879,26 @@ def _build_start_sit_options(platform: str, league_id: str, season: int,
         denom = _math_ss.sqrt(sa * sa + sb * sb) or 1.0
         return round(_phi((ma - mb) / denom), 2)
 
+    from utils.start_sit import close_call_in_band as _close_call_in_band
     for _pos in positions_out:
         _arr = [p for p in positions_out[_pos] if not p["on_bye"]]
         _ns = lineup_requirements.get(_pos, 1)
         if _ns >= 1 and len(_arr) > _ns:
             _starter, _bench = _arr[_ns - 1], _arr[_ns]
-            _starter["close_call"] = {
-                "vs_name": _bench["name"],
-                "vs_player_id": _bench["player_id"],
-                "win_prob": _win_prob(_starter, _bench),
-            }
+            # Close-call gating (2026-12-28): surface the pair only
+            # when the win probability is genuinely close (0.35-0.65).
+            # Ungated, every marginal pair carried a close call
+            # (~3.5 per roster-week on the graded Weeks 7-15
+            # snapshots); the probabilities were calibrated, the
+            # volume was the defect. See utils.start_sit
+            # .CLOSE_CALL_WIN_PROB_BAND.
+            _wp_cc = _win_prob(_starter, _bench)
+            if _close_call_in_band(_wp_cc):
+                _starter["close_call"] = {
+                    "vs_name": _bench["name"],
+                    "vs_player_id": _bench["player_id"],
+                    "win_prob": _wp_cc,
+                }
 
     # ── Optimal-lineup advice: compare the auto-optimal lineup to the
     # viewer's actual current starters -- the points left on the bench, plus the

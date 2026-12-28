@@ -185,7 +185,8 @@ def test_grade_snapshot_totals_swaps_close_and_projection_error():
     assert swap["delta"] == pytest.approx(10.0)  # rb3 18 over wr3 8
     (close,) = grade["close_calls"]
     assert close["player_id"] == "qb1" and close["outcome"] == "hit"
-    assert close["band"] == "90-100"
+    # QB bands were re-derived 2026-12-28: the QB top band starts at 88.
+    assert close["band"] == "88-100"
     qb1 = next(p for p in grade["players"] if p["player_id"] == "qb1")
     assert qb1["proj_error"] == pytest.approx(3.0)  # 25 actual vs 22 proj
 
@@ -229,7 +230,7 @@ def test_summarize_tracking_season_and_calibration():
     assert season["close_record"] == {"hits": 1, "pushes": 0, "total": 1}
     assert season["proj_mae"] is not None
     (band,) = out["calibration"]
-    assert band["band"] == "90-100" and band["n"] == 1
+    assert band["band"] == "88-100" and band["n"] == 1
     assert band["hit_rate"] == pytest.approx(100.0)
     # Newest week first in the page list.
     assert [w["week"] for w in out["weeks"]] == [7, 6]

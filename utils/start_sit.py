@@ -496,6 +496,48 @@ USAGE_STAT_KEYS = {
     "WR": ("rec_tgt",),
     "TE": ("rec_tgt",),
 }
+#: Per-position adjustment stacks (2026-12-28, Phase 3 ablation on the
+#: graded live snapshots, 2026 Weeks 7-15: 64 graded roster-weeks, 1,855
+#: within-position pairs, features rebuilt with the Dec 3 harness builders
+#: and legs ablated by the ratio method -- shipped score x variant core /
+#: full core, so the non-core factors below stay in every variant).
+#: The one global recipe's sign flipped by position, so each position now
+#: keeps only the core legs that beat the raw projection order at that
+#: position out-of-sample (stacks picked on Weeks 7-11, validated on
+#: Weeks 12-15):
+#:
+#: * QB keeps blend + form + matchup (pairwise 71.4% vs 68.5% projection
+#:   order; removing blend or form drops QB to/below the projection
+#:   order). Usage and role trend never applied at QB.
+#: * RB keeps blend + form (81.5% vs 80.9% shipped stack, 81.0%
+#:   projection order). Usage, matchup and role trend each graded
+#:   neutral-to-negative at RB on this sample and are off.
+#: * WR keeps role trend only (75.3% vs 73.6% shipped, 75.0% projection
+#:   order): blend, form, usage and matchup all leaked at WR.
+#: * TE keeps no core leg (shipped stack 70.4% vs 73.2% projection
+#:   order; the core legs net negative at TE and no subset beat the
+#:   projection order beyond the +/-5.4pt noise band at n=71 pairs).
+#:
+#: Pooled over the four positions the per-position stacks grade 76.8%
+#: vs the shipped global stack's 75.6% and the projection order's
+#: ~75.7% on the same pairs, and no position regresses vs the
+#: projection order by more than its noise band (QB +/-4.3, RB +/-1.6,
+#: WR +/-1.3, TE +/-5.4 points). The non-core factors (Vegas, bust
+#: floor, weather, O-line, pace, role confidence, defensive injuries)
+#: are NOT part of the stacks: they apply at every position exactly as
+#: before, as do the pre-scoring projection adjustments (cap, return
+#: discount, lead rules, fill-in floor). Positions absent from the map
+#: (K, DEF, anything else) keep the full legacy stack; K/DEF call sites
+#: still trim to their one position leg on top of this.
+POSITION_STACKS = {
+    "QB": frozenset({"blend", "form", "matchup"}),
+    "RB": frozenset({"blend", "form"}),
+    "WR": frozenset({"roletrend"}),
+    "TE": frozenset(),
+}
+#: Every core leg, for positions with no per-position stack.
+_FULL_STACK = frozenset({"blend", "form", "usage", "matchup", "roletrend"})
+
 #: Injury statuses removed from ranked start/sit pools before ranking (the
 #: board backfills). Questionable and Doubtful stay, with their tags.
 START_SIT_POOL_EXCLUDED_STATUSES = ("IR", "OUT", "PUP", "NFI")
@@ -1166,6 +1208,16 @@ def compute_start_score(
     signal. It enters as its own multiplier,
     ``clamp(1 + 0.25 * trend, 0.96, 1.04)``: half the strength of the
     full variant (0.5 coefficient, +/-8% cap), which backtested worse.
+
+    Per-position stacks (2026-12-28, :data:`POSITION_STACKS`): the
+    core legs above — the base form blend, the form factor (with its
+    elite floor), the usage factor, the matchup tiebreaker and the
+    role-trend factor — apply only where the position's stack keeps
+    them; a leg outside the stack is neutral at that position no
+    matter what inputs the caller supplies. The remaining factors
+    (avail, Vegas, bust floor, weather, O-line, pace, role confidence,
+    defensive injuries) are not stack legs and apply at every
+    position. Positions with no stack entry run every leg.
     """
     form = mu = usage = avail = vegas = floor = weather = oline = plays = role = def_inj = role_trend = 1.0
     demotion = None
@@ -1186,6 +1238,9 @@ def compute_start_score(
         season = 0.0
 
     pos = (position or "").upper().strip()
+    # Per-position stack (see POSITION_STACKS): the core legs a position
+    # keeps. Positions outside the map run the full legacy stack.
+    _stack = POSITION_STACKS.get(pos, _FULL_STACK)
     # Sample-size shrinkage for the form/usage deviations: a 2-game sample
     # moves the score a third as much as the raw delta implies. Callers that
     # cannot supply a played-game count keep the unshrunk factors.
@@ -1203,7 +1258,7 @@ def compute_start_score(
     # the number the factors scale, only when the caller supplies the
     # last-4-played PPG and the player actually has a projection line.
     base = proj
-    if proj > 0 and last4_ppg is not None:
+    if "blend" in _stack and proj > 0 and last4_ppg is not None:
         try:
             form4 = float(last4_ppg)
         except (TypeError, ValueError):
@@ -1226,7 +1281,7 @@ def compute_start_score(
                 weight = FORM_BLEND_WEIGHT * window / FORM_BLEND_WINDOW
                 base = (1.0 - weight) * proj + weight * form4
 
-    if recent or season:
+    if "form" in _stack and (recent or season):
         # Absolute PPG delta, position-scaled (the old recent/season ratio
         # saturated its clamps for most of the pool and let one spike week
         # outweigh a projection gap).
@@ -1246,7 +1301,8 @@ def compute_start_score(
             except (TypeError, ValueError):
                 pass
 
-    if apply_matchup is not False and def_rank and def_total and def_total > 1:
+    if ("matchup" in _stack and apply_matchup is not False
+            and def_rank and def_total and def_total > 1):
         ease = (float(def_total) - float(def_rank)) / (float(def_total) - 1)
         # Tiebreaker residual only: at flex-range scores the widest
         # possible swing between two players is about a point, so matchup
@@ -1258,7 +1314,7 @@ def compute_start_score(
         mu = (1.0 - _amp / 2.0) + ease * _amp
 
     usage_scale = USAGE_SCALES.get(pos)
-    if usage_delta is not None and usage_scale:
+    if "usage" in _stack and usage_delta is not None and usage_scale:
         try:
             delta = float(usage_delta)
         except (TypeError, ValueError):
@@ -1342,7 +1398,8 @@ def compute_start_score(
         except (TypeError, ValueError):
             def_inj = 1.0
 
-    if snap_trend is not None and pos in ("RB", "WR", "TE"):
+    if ("roletrend" in _stack and snap_trend is not None
+            and pos in ("RB", "WR", "TE")):
         try:
             # Half strength (0.25 coefficient, +/-4% cap) — see docstring.
             role_trend = min(1.04, max(0.96, 1.0 + 0.25 * float(snap_trend)))
@@ -1371,6 +1428,29 @@ def compute_start_score(
         "def_injuries": round(def_inj, 3),
         "role_trend": round(role_trend, 3),
     }, demotion
+
+
+#: Close-call surfacing band (2026-12-28): a marginal pair (last
+#: starter vs first bench player at a position) is surfaced as a
+#: close call only when the pair's modelled win probability sits
+#: inside this band. The probabilities themselves are calibrated
+#: (graded 2026 Weeks 7-15: Brier 0.2115 on 221 graded calls) -- the
+#: defect was volume: with no band, every marginal pair carried a
+#: close call, ~3.5 per roster-week, most of them never close. Inside
+#: 0.35-0.65 the graded volume falls to ~2.2 per roster-week.
+CLOSE_CALL_WIN_PROB_BAND = (0.35, 0.65)
+
+
+def close_call_in_band(win_prob) -> bool:
+    """True when a marginal pair's win probability is genuinely
+    close (inside :data:`CLOSE_CALL_WIN_PROB_BAND`, inclusive).
+    Missing or junk probabilities are never close calls."""
+    try:
+        wp = float(win_prob)
+    except (TypeError, ValueError):
+        return False
+    lo, hi = CLOSE_CALL_WIN_PROB_BAND
+    return lo <= wp <= hi
 
 
 #: Playoff start/sit tiebreak band: the marginal pair (last starter vs

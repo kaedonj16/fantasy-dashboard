@@ -383,20 +383,29 @@ def test_assistant_no_swap_when_score_flips_projection(
     from test_assistant_roster_start_sit import _bundle
 
     ev = assistant_env
-    # The bench WR out-projects the FLEX starter 12.6 to 11.4, but his
-    # recent form is ice cold (2.0 PPG over his last four) while the
-    # starter is running at his projection: the blended start score
-    # flips the order, so the assistant must not recommend the swap.
+    # The bench RB out-projects the marginal RB starter 12.6 to 12.3,
+    # but his recent form is ice cold (2.0 PPG over his last four) while
+    # the starter is running at his projection: the blended start
+    # score flips the order, so the assistant must not recommend the
+    # swap. The challenger plays RB here: the form blend is an RB/QB
+    # stack leg since the 2026-12-28 per-position stacks -- at WR the
+    # stacks removed it, so a cold last four no longer flips a WR
+    # projection order (the original WR version of this scenario).
+    from test_assistant_roster_start_sit import INDEX
+    rb_index = {pid: dict(meta) for pid, meta in INDEX.items()}
+    rb_index["btj"] = {**rb_index["btj"], "position": "RB"}
+    monkeypatch.setattr(ev, "get_players_index_global",
+                        lambda *a, **k: rb_index)
     monkeypatch.setattr(
         ev, "load_sleeper_week_stats",
-        lambda season, week: {"btj": {"pts": 2.0}, "fx1": {"pts": 11.4}})
+        lambda season, week: {"btj": {"pts": 2.0}, "rb2": {"pts": 12.3}})
     monkeypatch.setattr(
         "utils.projections.week_stat_points",
         lambda line, scoring, pos: float(line.get("pts") or 0.0))
     pack, _ = ev.build_start_sit(
-        _bundle(), {"slot": "FLEX", "start_mode": "start"}, [])
+        _bundle(), {"slot": "RB", "start_mode": "start"}, [])
     assert pack["available"] is True
-    assert pack["pick_player_id"] == "fx1"
+    assert pack["pick_player_id"] == "rb2"
     assert pack["decisions"] == []
 
 

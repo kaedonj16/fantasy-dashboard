@@ -82,11 +82,13 @@ def test_flex_question_recommends_bench_challenger(base):
     assert "utils.lineups.assign_optimal_lineup" in tools
     # The bench WR who out-projects the FLEX occupant is the pick, and the
     # decision names the swap with its gain. Alignment sweep: the gain is
-    # the START-SCORE gap (11.59 - 10.49), not the projection gap (1.2),
-    # and the decision says which scale it is on.
+    # the START-SCORE gap, not the projection gap, and the decision says
+    # which scale it is on. (The gap was 11.59 - 10.49 = 1.1 under the
+    # old WR form blend; the 2026-12-28 per-position stacks removed the
+    # blend at WR, so the WR start-score gap here is the full 1.2.)
     assert pack["pick_player_id"] == "btj"
     assert pack["decisions"] == [{"slot": "FLEX", "in_player_id": "btj",
-                                  "out_player_id": "fx1", "gain": 1.1,
+                                  "out_player_id": "fx1", "gain": 1.2,
                                   "gain_basis": "start_score"}]
     players = _by_id(pack)
     assert set(players) == {"btj", "flw", "trc", "fx1"}

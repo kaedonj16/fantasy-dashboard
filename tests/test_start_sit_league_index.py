@@ -93,7 +93,9 @@ def test_pool_exotic_scoring_ranks_on_full_start_score(monkeypatch):
 
     exotic = {"rec": 1.0, "bonus_rush_yd_200": 5.0}
     # rbA projects BELOW rbB but out-scores him: strong positive form
-    # (+10 PPG last-3 over season) and a rising role vs rbB's fade.
+    # (+10 PPG last-3 over season) vs rbB's fade. (The usage deltas in
+    # the fixture no longer move RB scores: the 2026-12-28 per-position
+    # stacks dropped the usage leg at RB.)
     proj = {"rbA": 11.5, "rbB": 12.0}
     pids = ["rbA", "rbB"] + [f"rb{i}" for i in range(43)]
     for i, pid in enumerate(pids[2:]):
@@ -134,8 +136,8 @@ def test_pool_exotic_scoring_ranks_on_full_start_score(monkeypatch):
     scores = pool["by_pos"]["RB"]
     assert len(scores) == 45
     # Score order flips the projection order at the top.
-    assert scores[0] == pytest.approx(12.41, abs=0.05)   # rbA
-    assert scores[1] == pytest.approx(11.08, abs=0.05)   # rbB
+    assert scores[0] == pytest.approx(12.05, abs=0.05)   # rbA
+    assert scores[1] == pytest.approx(11.42, abs=0.05)   # rbB
     idx_a = appmod.start_score_league_index(
         2026, 6, exotic, "RB", scores[0], proj["rbA"])
     idx_b = appmod.start_score_league_index(

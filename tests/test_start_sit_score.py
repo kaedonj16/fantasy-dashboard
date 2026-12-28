@@ -61,14 +61,17 @@ def test_usage_dead_zone_and_scales():
     _, dead, _ = compute_start_score(10.0, usage_delta=0.9,
                                      usage_season_avg=2.0, position="WR")
     assert dead["usage"] == 1.0
-    # RB opportunities: +1.5 on a 3.0 scale = +2.5%.
+    # Since the 2026-12-28 per-position stacks the usage leg is off at
+    # every stacked position (it graded neutral-to-negative at RB, WR
+    # and TE on the graded Weeks 7-15 snapshots), so even a full-scale
+    # delta is neutral at RB and WR now; the scale math survives only
+    # for unstacked callers.
     _, rb, _ = compute_start_score(10.0, usage_delta=1.5,
                                    usage_season_avg=12.0, position="RB")
-    assert rb["usage"] == 1.025
-    # WR targets: -2.0 on a 2.0 scale = the full -5%.
+    assert rb["usage"] == 1.0
     _, wr, _ = compute_start_score(10.0, usage_delta=-2.0,
                                    usage_season_avg=6.0, position="WR")
-    assert wr["usage"] == 0.95
+    assert wr["usage"] == 1.0
 
 
 def test_usage_dropped_for_qb():
@@ -78,14 +81,18 @@ def test_usage_dropped_for_qb():
 
 
 def test_form_usage_product_is_capped():
-    # Form +8% and usage +5% compound to 1.134 raw; the product caps at 1.10.
+    # Form +8% and usage +5% would compound to 1.134 raw and cap at
+    # 1.10 -- but since the 2026-12-28 per-position stacks no position
+    # runs the form and usage legs together (RB keeps form, drops
+    # usage), so at RB the product is the form factor alone and the
+    # usage input is neutral.
     score, factors, _ = compute_start_score(
         10.0, recent_ppg=20.0, season_ppg=10.0,
         usage_delta=3.0, usage_season_avg=15.0, position="RB")
     assert factors["form"] == 1.08
-    assert factors["usage"] == 1.05
-    assert factors["form_usage"] == 1.10
-    assert abs(score - 11.0) < 1e-9
+    assert factors["usage"] == 1.0
+    assert factors["form_usage"] == 1.08
+    assert abs(score - 10.8) < 1e-9
 
 
 def test_matchup_tiebreaker_applies_by_default_at_two_percent():
@@ -138,7 +145,7 @@ def test_form_blend_lifts_a_hot_player():
     Week 9 Nabers — projection 15.7 (WR11 on projection), last-4-played
     24.7 PPG (2nd-best in the pool)."""
     score, factors, _ = compute_start_score(
-        15.7, last4_ppg=24.7, played_games=7, position="WR")
+        15.7, last4_ppg=24.7, played_games=7, position="RB")
     assert abs(factors["base"] - 17.5) < 1e-9  # 0.80*15.7 + 0.20*24.7
     assert abs(score - 17.5) < 1e-9  # no other factor active
     assert factors["proj"] == 15.7  # the raw projection is still reported
@@ -146,8 +153,10 @@ def test_form_blend_lifts_a_hot_player():
 
 def test_form_blend_drops_a_cold_player():
     # Week 9 London the other way: projection 19.0, last-4-played 13.1.
+    # Pinned at RB since the 2026-12-28 per-position stacks: the blend
+    # leg survives at RB (and QB); WR no longer blends.
     score, factors, _ = compute_start_score(
-        19.0, last4_ppg=13.1, played_games=8, position="WR")
+        19.0, last4_ppg=13.1, played_games=8, position="RB")
     assert abs(factors["base"] - 17.82) < 0.01  # 0.80*19.0 + 0.20*13.1
     assert score < 19.0
 
@@ -161,9 +170,9 @@ def test_form_blend_reorders_a_pool():
     # projection gap to 0.32: the blend still moves the order toward
     # recent form, just on a shorter leash.
     hot, _, _ = compute_start_score(
-        15.7, last4_ppg=24.7, played_games=7, position="WR")
+        15.7, last4_ppg=24.7, played_games=7, position="RB")
     cold, _, _ = compute_start_score(
-        19.0, last4_ppg=13.1, played_games=8, position="WR")
+        19.0, last4_ppg=13.1, played_games=8, position="RB")
     assert abs(hot - 17.50) < 1e-9
     assert abs(cold - 17.82) < 1e-9
     assert cold - hot < 0.35  # was a 3.3-point gap on projection alone
@@ -223,8 +232,10 @@ def test_form_blend_stacks_with_the_capped_factors():
     assert abs(factors["base"] - 12.0) < 1e-9  # 0.80*10 + 0.20*20
     assert factors["form"] == 1.08
     assert abs(score - 12.0 * 1.08) < 1e-9
+    # No position: an unstacked call keeps every leg, matchup at +-2%.
+    # (At WR the 2026-12-28 stack drops both the blend and matchup.)
     score, factors, _ = compute_start_score(
-        15.7, last4_ppg=24.7, played_games=7, position="WR",
+        15.7, last4_ppg=24.7, played_games=7,
         def_rank=1, def_total=32)
     assert factors["matchup"] == 1.02
     assert abs(score - 17.5 * 1.02) < 1e-9
@@ -233,7 +244,7 @@ def test_form_blend_stacks_with_the_capped_factors():
 def test_form_blend_questionable_stays_display_only():
     # The blend does not change availability: Q is still tag-only.
     score, factors, demotion = compute_start_score(
-        15.7, last4_ppg=24.7, played_games=7, position="WR",
+        15.7, last4_ppg=24.7, played_games=7, position="RB",
         injury_status="Questionable")
     assert factors["avail"] == 1.0
     assert demotion == "questionable"

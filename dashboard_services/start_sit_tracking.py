@@ -168,19 +168,62 @@ def build_snapshot_payload(*, season: int, week: int, platform: str,
     }
 
 
-def _score_band(pct) -> Optional[str]:
+#: Calibration-band cutoffs for the start-score index, per position
+#: (2026-12-28, re-derived on the graded 2026 Weeks 7-15 snapshots --
+#: 64 graded roster-weeks -- choosing the cutoffs whose band mean
+#: actuals run monotone top-to-bottom with every band holding at
+#: least 6 players, widest top-to-bottom spread):
+#:
+#: * QB (88, 78, 71, 49): the index compresses at the top of the QB
+#:   pool and the pool is bimodal underneath it, so the shared
+#:   cutoffs left a 7-player 60-69 band and lumped real QB2s with
+#:   bench arms under 60. Before: 22.9 / 21.1 / 15.7 / 14.1 (n=7) /
+#:   8.9. After: 23.6 / 18.7 / 16.1 / 15.5 / 6.9.
+#: * WR (98, 78, 58, 37): the shared 90 top cutoff INVERTED at WR --
+#:   the 90-100 band's mean actual (16.3) sat below the 80-89 band's
+#:   (17.6), the same failure the posted boards showed in Week 15
+#:   (SIT outscoring LOCKED). Before: 16.3 / 17.6 / 12.9 / 10.5 / 5.6.
+#:   After: 20.7 / 15.2 / 11.6 / 7.9 / 3.2.
+#:
+#: RB and TE keep the shared cutoffs for now: RB's derivation lands
+#: on the WR cutoffs and TE's on (96, 76, 56, 39), both monotone on
+#: the same sample, but they were outside this pass's scope and ship
+#: only with their own review.
+_SCORE_BAND_CUTS = (90, 80, 70, 60)
+_POS_SCORE_BAND_CUTS = {
+    "QB": (88, 78, 71, 49),
+    "WR": (98, 78, 58, 37),
+}
+
+
+def _score_band(pct, pos=None) -> Optional[str]:
     pct = _num(pct)
     if pct is None:
         return None
-    if pct >= 90:
-        return "90-100"
-    if pct >= 80:
-        return "80-89"
-    if pct >= 70:
-        return "70-79"
-    if pct >= 60:
-        return "60-69"
-    return "Under 60"
+    cuts = _POS_SCORE_BAND_CUTS.get(
+        str(pos or "").upper().strip(), _SCORE_BAND_CUTS)
+    c1, c2, c3, c4 = cuts
+    if pct >= c1:
+        return f"{c1}-100"
+    if pct >= c2:
+        return f"{c2}-{c1 - 1}"
+    if pct >= c3:
+        return f"{c3}-{c2 - 1}"
+    if pct >= c4:
+        return f"{c4}-{c3 - 1}"
+    return f"Under {c4}"
+
+
+def _band_sort_key(label: str) -> float:
+    """Ordering key for calibration bands, highest band first: the
+    band's upper bound (``Under X`` sorts below every ranged band).
+    Lets per-position band labels order without a fixed label list."""
+    try:
+        if label.startswith("Under"):
+            return float(label.split()[-1]) - 0.5
+        return float(label.rsplit("-", 1)[-1])
+    except (ValueError, IndexError):
+        return -1.0
 
 
 def grade_snapshot_payload(snapshot: dict, players_points: dict,
@@ -279,7 +322,7 @@ def grade_snapshot_payload(snapshot: dict, players_points: dict,
             "name": p.get("name"),
             "pos": p.get("pos"),
             "start_score_pct": p.get("start_score_pct"),
-            "band": _score_band(p.get("start_score_pct")),
+            "band": _score_band(p.get("start_score_pct"), p.get("pos")),
             "win_prob": close.get("win_prob"),
             "vs_player_id": vs_pid,
             "vs_name": close.get("vs_name"),
@@ -371,7 +414,8 @@ def summarize_tracking(entries: List[dict]) -> dict:
         close_push += sum(1 for c in w_close if c["outcome"] == "push")
         close_total += len(w_close)
         for c in w_close:
-            band = c.get("band") or _score_band(c.get("start_score_pct"))
+            band = c.get("band") or _score_band(
+                c.get("start_score_pct"), c.get("pos"))
             if not band:
                 continue
             b = bands.setdefault(band, {"band": band, "n": 0, "hits": 0})
@@ -402,8 +446,9 @@ def summarize_tracking(entries: List[dict]) -> dict:
             },
         })
     graded_weeks = [w for w in weeks if w["graded"]]
-    band_order = ["90-100", "80-89", "70-79", "60-69", "Under 60"]
-    calibration = [bands[b] for b in band_order if b in bands]
+    calibration = sorted(
+        bands.values(), key=lambda b: _band_sort_key(b["band"]),
+        reverse=True)
     for row in calibration:
         row["hit_rate"] = round(row["hits"] / row["n"] * 100, 1) if row["n"] else None
     if not entries:
