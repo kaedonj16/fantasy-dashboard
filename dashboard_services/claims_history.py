@@ -96,6 +96,23 @@ def _ensure_tables() -> bool:
                 )
                 """
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS playoff_outcomes (
+                    platform    TEXT NOT NULL,
+                    league_id   TEXT NOT NULL,
+                    season      INT  NOT NULL,
+                    roster_id   TEXT NOT NULL,
+                    team_name   TEXT,
+                    made_playoffs BOOLEAN NOT NULL,
+                    got_bye       BOOLEAN NOT NULL,
+                    first_seed    BOOLEAN NOT NULL,
+                    source      TEXT NOT NULL DEFAULT 'sim_complete',
+                    captured_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    PRIMARY KEY (platform, league_id, season, roster_id)
+                )
+                """
+            )
             conn.commit()
         _TABLES_READY = True
         return True
@@ -731,3 +748,119 @@ def record_luck_index(platform, league_id, season, week, entries) -> bool:
     except Exception:
         logger.debug("claims_history: luck index write failed", exc_info=True)
         return False
+
+
+# ---------------------------------------------------------------------------
+# Playoff outcomes (season-end freeze for odds grading)
+# ---------------------------------------------------------------------------
+
+
+def record_playoff_outcomes(platform, league_id, season, odds_rows,
+                            source="sim_complete") -> bool:
+    """Persist final playoff outcomes from a completed-season odds result.
+
+    The Phase 1 claims audit could grade playoff odds only where final
+    outcomes could be re-fetched after the season (Sleeper's public
+    bracket). ESPN private leagues without working stored credentials,
+    Yahoo leagues with no saved owner token, and leagues whose provider
+    data simply ages out left no retrievable outcome, so their odds
+    could never be graded. A completed sim's rows ARE the outcomes
+    (playoff/bye/first-seed at exactly 100 or 0, ``is_complete`` set by
+    ``simulate_playoff_odds._actual_results`` from the final standings),
+    and the odds endpoint computes them in-request, with the viewer's
+    own provider access, the moment a finished season is viewed. Freezing
+    them here means the grader joins outcomes from this table instead of
+    re-deriving them from a provider months later.
+
+    Guard: every row must carry ``is_complete`` -- a Monte Carlo result
+    (even one that happens to print 100/0) is a prediction, not an
+    outcome, and is never stored. Upserts on the primary key, so repeat
+    views of a finished season are idempotent. Best-effort like every
+    freeze in this module: failure logs at debug and returns False.
+    """
+    rows = [o for o in (odds_rows or []) if o and o.get("roster_id") is not None]
+    if not rows or not league_id:
+        return False
+    if not all(o.get("is_complete") for o in rows):
+        return False
+    if not _ensure_tables():
+        return False
+
+    def _hit(o, key):
+        try:
+            return float(o.get(key) or 0) >= 99.95
+        except (TypeError, ValueError):
+            return False
+
+    try:
+        with _get_conn() as conn:
+            with conn.cursor() as cur:
+                cur.executemany(
+                    """
+                    INSERT INTO playoff_outcomes
+                        (platform, league_id, season, roster_id, team_name,
+                         made_playoffs, got_bye, first_seed, source,
+                         captured_at)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
+                    ON CONFLICT (platform, league_id, season, roster_id)
+                    DO UPDATE SET team_name = EXCLUDED.team_name,
+                                  made_playoffs = EXCLUDED.made_playoffs,
+                                  got_bye = EXCLUDED.got_bye,
+                                  first_seed = EXCLUDED.first_seed,
+                                  source = EXCLUDED.source,
+                                  captured_at = NOW()
+                    """,
+                    [
+                        (
+                            str(platform or ""),
+                            str(league_id),
+                            int(season or 0),
+                            str(o.get("roster_id")),
+                            o.get("team_name"),
+                            _hit(o, "playoff_pct"),
+                            _hit(o, "bye_pct"),
+                            _hit(o, "first_seed_pct"),
+                            str(source or "sim_complete"),
+                        )
+                        for o in rows
+                    ],
+                )
+            conn.commit()
+        return True
+    except Exception:
+        logger.debug("claims_history: playoff outcomes freeze failed",
+                     exc_info=True)
+        return False
+
+
+def get_playoff_outcomes(platform, league_id, season) -> dict:
+    """Stored final outcomes for one league-season:
+    {roster_id (str): {"made_playoffs": bool, "got_bye": bool,
+    "first_seed": bool}}. Empty dict when nothing was frozen."""
+    if not league_id:
+        return {}
+    if not _ensure_tables():
+        return {}
+    try:
+        with _get_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT roster_id, made_playoffs, got_bye, first_seed
+                    FROM playoff_outcomes
+                    WHERE platform = %s AND league_id = %s AND season = %s
+                    """,
+                    (str(platform or ""), str(league_id), int(season or 0)),
+                )
+                return {
+                    str(r[0]): {
+                        "made_playoffs": bool(r[1]),
+                        "got_bye": bool(r[2]),
+                        "first_seed": bool(r[3]),
+                    }
+                    for r in cur.fetchall()
+                }
+    except Exception:
+        logger.debug("claims_history: playoff outcomes read failed",
+                     exc_info=True)
+        return {}

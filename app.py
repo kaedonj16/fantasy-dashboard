@@ -47309,6 +47309,23 @@ def api_playoff_odds():
                 record_and_movement(league_id, season, current_week, odds_out, write=True)
             except Exception:
                 logger.debug("[playoff-odds] weekly snapshot skipped", exc_info=True)
+        # Season-end outcome freeze (claims audit follow-up, 2026-12-28):
+        # a completed sim's rows ARE the final outcomes (100/0), computed
+        # in-request with the viewer's own provider access. Freeze them so
+        # odds grading can always join outcomes from our own table --
+        # the 2026 grade had to re-fetch outcomes months later and lost
+        # every league whose provider data was no longer retrievable
+        # (private ESPN leagues without working stored creds, Yahoo
+        # leagues with no saved owner token). Best-effort; the freeze
+        # itself re-checks is_complete on every row.
+        if is_complete:
+            try:
+                from dashboard_services.claims_history import (
+                    record_playoff_outcomes)
+                record_playoff_outcomes(platform, league_id, season, odds_out)
+            except Exception:
+                logger.debug("[playoff-odds] outcome freeze skipped",
+                             exc_info=True)
 
         return jsonify({
             "odds": odds_out,
