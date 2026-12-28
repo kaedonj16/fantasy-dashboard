@@ -1062,9 +1062,21 @@ def analyze_lineup(pts_map, player_positions, roster_positions, all_pids, starte
     duplicate_starters = sorted({p for p in actual_ids if actual_ids.count(p) > 1})
     missing_starters = [p for p in actual_ids if p not in scores or scores[p] is None]
     unknown_positions = [p for p in pids if not canonicalize_slot(player_positions.get(p))]
+    # An unknown-position player who never started cannot be slotted, but he
+    # also cannot change the optimal lineup: the optimizer already excludes
+    # players without a position from its pool. Only a STARTER with an
+    # unknown position blocks the week (his actual points cannot be seated
+    # legally); an unknown bench player is reported and excluded, not fatal.
+    # (Real case: a depth RB missing from the players index sat on one
+    # roster's bench all season and zeroed that team's EFF / Max PF.)
+    _starter_set = set(actual_ids)
+    unknown_starters = [p for p in unknown_positions if p in _starter_set]
+    unknown_nonstarters = [p for p in unknown_positions if p not in _starter_set]
     complete = (actual_assignment is not None and not duplicate_starters and not missing
-                and not missing_starters and not unknown_positions)
+                and not missing_starters and not unknown_starters)
     result = {"complete": complete, "missing_scores": missing, "unknown_positions": unknown_positions,
+              "unknown_starters": unknown_starters,
+              "unknown_nonstarters": unknown_nonstarters,
               "duplicate_starters": duplicate_starters,
               "actual_assignment": actual_assignment, "official_total": official_total}
     if not complete:
@@ -1122,7 +1134,7 @@ def analyze_team_week(matchup_rows, roster_id, players_map, roster_positions, *,
     if not out.get("complete") and not out.get("reason"):
         if out.get("missing_scores"):
             out["reason"] = "one or more player scores are unavailable"
-        elif out.get("unknown_positions"):
+        elif out.get("unknown_starters", out.get("unknown_positions")):
             out["reason"] = "one or more player positions are unavailable"
         else:
             out["reason"] = "historical lineup data is incomplete"

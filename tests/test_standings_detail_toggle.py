@@ -244,3 +244,13 @@ def test_max_pf_dashes_when_optimal_total_missing():
     assert ">Max PF</th>" in html
     # No max_pf passed: the two Max PF cells dash out, never a fake 0.
     assert ">0.0</td>" not in html
+
+
+def test_max_pf_dashes_when_optimal_total_is_zero():
+    # A 0 optimal total means no week was analyzable for that team (its EFF
+    # is None too); it must dash like missing, never print "0.0", while a
+    # real optimal total still renders as a number.
+    html = _render(detailed_df=_detailed_df(), efficiency={"1": None, "2": 92.0},
+                   max_pf={"1": 0.0, "2": 1304.3})
+    assert ">1304.3</td>" in html
+    assert ">0.0</td>" not in html
