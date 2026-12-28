@@ -164,7 +164,8 @@ window.brSanitizeHtml = function (html) {
   var ALLOWED = {
     P: 1, DIV: 1, SPAN: 1, STRONG: 1, EM: 1, B: 1, I: 1,
     UL: 1, OL: 1, LI: 1, BR: 1, H3: 1, H4: 1,
-    TABLE: 1, THEAD: 1, TBODY: 1, TR: 1, TH: 1, TD: 1, A: 1, BUTTON: 1
+    TABLE: 1, THEAD: 1, TBODY: 1, TR: 1, TH: 1, TD: 1, A: 1, BUTTON: 1,
+    SECTION: 1, DETAILS: 1, SUMMARY: 1
   };
   var VOID = { BR: 1 };
   var DROP = { SCRIPT: 1, IFRAME: 1, OBJECT: 1, EMBED: 1, LINK: 1, META: 1, STYLE: 1, BASE: 1 };
@@ -210,6 +211,26 @@ window.brSanitizeHtml = function (html) {
       }
       if (child.hasAttribute('id')) {
         attrs += ' id="' + escapeHtml(child.getAttribute('id')) + '"';
+      }
+      if (child.hasAttribute('style')) {
+        var _sty = child.getAttribute('style') || '';
+        if (!/url\s*\(|expression|javascript:|[<>\\@]/i.test(_sty)) {
+          attrs += ' style="' + escapeHtml(_sty) + '"';
+        }
+      }
+      // Inert data-* hooks the site's own JS delegation reads (player
+      // modal, Front Office quick nav / scrollspy tabs).
+      for (var _ai = 0; _ai < child.attributes.length; _ai++) {
+        var _an = child.attributes[_ai].name;
+        if (_an.indexOf('data-') === 0) {
+          attrs += ' ' + _an + '="' + escapeHtml(child.attributes[_ai].value) + '"';
+        }
+      }
+      if (tag === 'BUTTON' && child.getAttribute('type') === 'button') {
+        attrs += ' type="button"';
+      }
+      if (tag === 'DETAILS' && child.hasAttribute('open')) {
+        attrs += ' open';
       }
       if (tag === 'A') {
         var href = safeHref(child.getAttribute('href'));
@@ -25557,9 +25578,43 @@ document.addEventListener('DOMContentLoaded', function() {
       + '<button type="button" class="for-modal-close" id="forModalClose" aria-label="Close report">\u2715</button>'
       + '</div>'
       + '<div class="for-modal-body">' + window.brSanitizeHtml(_forReportHtml) + '</div>'
+      + '<div class="for-modal-foot">'
+      + '<button type="button" id="forModalRefresh">Refresh report</button>'
+      + '<button type="button" id="forModalDone">Done</button>'
+      + '</div>'
       + '</div>';
     document.body.appendChild(overlay);
     document.body.style.overflow = 'hidden';
+    // Quick-nav scrollspy: the sticky nav sits at the top of the modal
+    // body, so the activation line is the body top + 84px. Clicking a
+    // tab sets a 650ms lock so the spy does not flicker mid-scroll.
+    var forBody = overlay.querySelector('.for-modal-body');
+    var forTabs = overlay.querySelectorAll('[data-for-tab]');
+    function _forSetActiveTab(id) {
+      forTabs.forEach(function (t) {
+        t.classList.toggle('on', t.getAttribute('data-for-jump') === id);
+      });
+    }
+    window._forSetActiveTab = _forSetActiveTab;
+    if (forBody) {
+      forBody.scrollTop = 0;
+      if (forTabs.length) _forSetActiveTab(forTabs[0].getAttribute('data-for-jump'));
+      forBody.addEventListener('scroll', function () {
+        if (!document.getElementById('forModalOverlay')) return;
+        if (window._forSpyLock && Date.now() < window._forSpyLock) return;
+        var secs = overlay.querySelectorAll('.for-msec');
+        if (!secs.length) return;
+        var line = forBody.getBoundingClientRect().top + 84;
+        var cur = null;
+        secs.forEach(function (sec) {
+          if (sec.getBoundingClientRect().top <= line) cur = sec.id;
+        });
+        if (forBody.scrollTop + forBody.clientHeight >= forBody.scrollHeight - 12) {
+          cur = secs[secs.length - 1].id;
+        }
+        if (cur) _forSetActiveTab(cur);
+      });
+    }
   }
   document.addEventListener('keydown', function(event) {
     if (event.key === 'Escape') _forCloseModal();
@@ -25568,6 +25623,19 @@ document.addEventListener('DOMContentLoaded', function() {
     var overlayEl = document.getElementById('forModalOverlay');
     if (event.target.closest('#forModalClose') || (overlayEl && event.target === overlayEl)) {
       _forCloseModal();
+      return;
+    }
+    if (event.target.closest('#forModalDone')) {
+      _forCloseModal();
+      return;
+    }
+    if (event.target.closest('#forModalRefresh')) {
+      // Footer Refresh cycles the report: close, then re-run the
+      // generate button (its label is Refresh Report once a result
+      // exists, so the click forces a regeneration).
+      _forCloseModal();
+      var genBtn2 = document.getElementById('generateGmMemoBtn');
+      if (genBtn2) genBtn2.click();
       return;
     }
     if (event.target.closest('#forViewFullBtn')) {
@@ -25583,6 +25651,10 @@ document.addEventListener('DOMContentLoaded', function() {
       event.preventDefault();
       var forTarget = document.getElementById(forJumpBtn.getAttribute('data-for-jump'));
       if (forTarget) forTarget.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      window._forSpyLock = Date.now() + 650;
+      if (typeof window._forSetActiveTab === 'function') {
+        window._forSetActiveTab(forJumpBtn.getAttribute('data-for-jump'));
+      }
       return;
     }
 
@@ -25702,6 +25774,9 @@ document.addEventListener('DOMContentLoaded', function() {
       const hasResult = summaryState && summaryState.style.display !== 'none'
         && (summaryState.innerHTML || '').trim();
       generateGmMemoBtn.textContent = hasResult ? 'Refresh Report' : 'Generate Report';
+      // Refresh demotion: once a report exists the button shrinks to a
+      // quiet mini button; with no result it stays the full CTA.
+      generateGmMemoBtn.classList.toggle('cc-fo-btn-mini', !!hasResult);
     }
   });
 

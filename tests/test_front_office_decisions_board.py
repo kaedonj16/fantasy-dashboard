@@ -440,57 +440,63 @@ _AI = {"verdict": "HOLD", "headline": "Covered at QB. The leak is at RB depth.",
        "trade_notes": {}, "waiver_notes": {}}
 
 
-def test_board_layout_folds_sections_and_orders_decisions_first():
+def test_board_layout_unified_order_and_tight_moves():
+    """Redesign v10: ONE layout for board and no-board reports. The
+    quick nav sits above the Top Move section, decision moves render
+    as tight cards with NO evidence details, the standalone sections
+    follow in mock order, and the roster table is collapsed at the
+    very end after Health."""
     sc = _scenario()
     out = fmod.render_front_office_report_html(_render_data(sc, _build(sc)), _AI)
     board = out.index("id='forBoard'")
-    # Jumpbar sits ABOVE the board it navigates (Kaedon, 2026-11-05),
-    # as buttons with no href, so clicking cannot reload the page.
-    assert out.index("for-jumpbar") < board
-    assert "data-for-jump='forBoard'" in out
-    assert "data-for-jump='forLastWeek'" in out
-    assert "data-for-jump='forReference'" in out
-    assert "href='#forBoard'" not in out
-    assert "href='#forLastWeek'" not in out
-    assert "href='#forReference'" not in out
-    assert board < out.index("id='forLastWeek'") < out.index("id='forReference'")
-    # Evidence lives inside the board, after the jump nav.
-    assert out.index("for-jumpbar") < out.index("for-swap-card")
-    assert "Plan B: Plan B RB" in out
-    assert "Fallback drop: Worst RB" in out
-    assert "Add RB" in out and "RB24" in out
-    # Hold / Watch / Alert rows ride in the board, not at the bottom.
+    assert out.index("for-quicknav") < board
+    for sid in ("forTopMove", "forIntel", "forTrades", "forWaivers",
+                "forRooms", "forLastWeek", "forHealth"):
+        assert f"data-for-jump='{sid}'" in out
+        assert f"id='{sid}'" in out
+    assert "data-for-jump='forBoard'" not in out
+    assert "data-for-jump='forReference'" not in out
+    assert "href='#forTopMove'" not in out
+    # Section order: TopMove, Intel, Trades, Waivers, Rooms, LastWeek, Health.
+    order = [out.index(f"id='{sid}'") for sid in (
+        "forTopMove", "forIntel", "forTrades", "forWaivers",
+        "forRooms", "forLastWeek", "forHealth")]
+    assert order == sorted(order)
+    assert board < out.index("id='forIntel'")
+    # No evidence details inside the tight board moves.
+    assert "for-detail" not in out
+    assert "Evidence" not in out
+    # The priced swap cards live in Trade targets, after the board.
+    assert out.index("for-swap-card") > out.index("id='forTrades'")
+    assert "Plan B RB" in out
+    # Waiver add renders in the Waivers section as a compact row.
+    assert "Add RB" in out[out.index("id='forWaivers'"):]
+    assert "RB24" in out
+    # Hold / Watch / Alert rows ride in the Top Move section.
     holdbox = out.index("for-holdbox")
-    assert board < holdbox
-    assert out.index("for-jumpbar") < holdbox
+    assert board < holdbox < out.index("id='forIntel'")
     assert "QB: covered, no move." in out
     assert "TE One (TE) questionable." in out
     assert "Trade deadline is 4 weeks out." in out
-    # Standalone sections are gone in board layout.
-    assert "for-sec-title'>Trade targets" not in out
-    assert "for-sec-title'>Waivers and cuts" not in out
-    assert "for-sec-title'>GM alert" not in out
-    assert "for-sec-title'>Positional grades" not in out
-    # Reference carries the collapsed roster and injury bars.
-    assert "Show table" in out and "Show all" in out
-    assert "Nothing to decide" in out
-    # Opponent line lives in the lineup evidence, inside the board.
-    assert out.index("for-jumpbar") < out.index("Opponent missing")
+    # Roster table collapsed at the very end, after Health.
+    assert "Show table" in out
+    assert out.index("Show table") > out.index("id='forHealth'")
+    # Opponent line lives inside the Health section.
+    assert out.index("Opponent missing") > out.index("id='forHealth'")
 
 
 def test_jumpbar_omits_since_last_week_when_section_absent():
-    # Audit fix (2026-11-05): a jump button whose section never
-    # rendered is a dead control.
+    # A jump button whose section never rendered is a dead control.
     sc = _scenario()
     data = _render_data(sc, _build(sc))
     data["last_week"] = None
     data["risers_7d"] = []
     data["fallers_7d"] = []
     out = fmod.render_front_office_report_html(data, _AI)
-    assert "data-for-jump='forBoard'" in out
+    assert "data-for-jump='forTopMove'" in out
     assert "data-for-jump='forLastWeek'" not in out
     assert "id='forLastWeek'" not in out
-    assert "data-for-jump='forReference'" in out
+    assert "data-for-jump='forReference'" not in out
 
 
 def test_movers_by_sign_never_backfills_opposite_direction():
@@ -566,9 +572,12 @@ def test_jumpbar_is_not_sticky():
 
 
 def test_legacy_layout_when_no_decision_moves():
+    # Redesign v10: the no-board case uses the SAME unified layout;
+    # the GM alert rides as a compact row in the Top Move section.
     sc = _scenario()
     data = _render_data(sc, [])
     out = fmod.render_front_office_report_html(data, _AI)
     assert "Do this first" not in out
     assert "Trade targets" in out
-    assert "GM alert" in out
+    assert "Trade deadline is 4 weeks out." in out
+    assert "id='forTopMove'" in out and "id='forHealth'" in out

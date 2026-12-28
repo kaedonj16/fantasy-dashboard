@@ -130,3 +130,18 @@ def test_keeps_button_without_event_handlers():
     assert "onclick" not in clean.lower()
     assert "evil" not in clean
     assert "View full report" in clean
+
+
+def test_preserves_section_and_scrollspy_tab_hooks():
+    # Redesign v10: modal sections are <section id='forX'> and the
+    # quick-nav tabs carry data-for-tab; stripping either breaks the
+    # scrollspy navigation.
+    dirty = (
+        '<section class="for-msec" id="forHealth"><div>rows</div></section>'
+        '<button type="button" data-for-jump="forHealth" data-for-tab="1">Health</button>'
+    )
+    clean = sanitize_ai_html(dirty)
+    assert "<section" in clean
+    assert 'id="forHealth"' in clean
+    assert 'data-for-tab' in clean or "data-for-tab=" in clean
+    assert 'data-for-jump="forHealth"' in clean

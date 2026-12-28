@@ -162,12 +162,14 @@ def test_top_move_from_preview_appears_in_full_report():
     # It leads the report body: after the headline/posture, before the
     # since-last-week changes and positional grades.
     assert out.index("Profiles as a balanced team.") < out.index("Top move")
-    assert out.index("Top move") < out.index("Positional grades")
+    assert out.index("Top move") < out.index("Position rooms")
 
 
 def test_top_move_omitted_when_empty():
     out = _render(ai=_sample_ai(top_move=""))
-    assert "Top move" not in out
+    # No move card renders (the quick-nav label alone is not a move).
+    assert "for-card-move" not in out
+    assert "for-move-card" not in out
 
 
 def test_top_move_is_escaped():
@@ -186,12 +188,15 @@ def test_move_rows_label_trade_value_spots():
 
 def test_moves_split_into_risers_left_fallers_right():
     out = _render()
-    assert "for-moves-cols" in out
-    assert out.index("Risers") < out.index("Michael Wilson")
-    assert out.index("Fallers") < out.index("Jaylen Warren")
+    # Scope to the Since last week section: Jaylen Warren also appears
+    # earlier as a trade give in the redesigned layout.
+    sec = out[out.index("id='forLastWeek'"):]
+    assert "for-moves-cols" in sec
+    assert sec.index("Risers") < sec.index("Michael Wilson")
+    assert sec.index("Fallers") < sec.index("Jaylen Warren")
     # Risers column comes before the fallers column.
-    assert out.index("Michael Wilson") < out.index("Fallers")
-    assert out.index("Jaylen Warren") < out.index("Spots gained or lost")
+    assert sec.index("Michael Wilson") < sec.index("Fallers")
+    assert sec.index("Jaylen Warren") < sec.index("Spots gained or lost")
 
 
 def test_move_rows_are_clickable_player_names():
@@ -208,13 +213,14 @@ def test_score_row_renders_win_badge():
     assert "157.6-105.3" in out
 
 
-def test_grades_carry_tint_class_on_card():
+def test_grades_render_as_rooms_strip():
+    # Redesign v10: the modal carries grades as the shared rooms strip
+    # (Team + QB/RB/WR/TE segments), not the old grade-card grid.
     out = _render()
-    assert "for-grade-card for-grade-d" in out
-    assert "for-grade-card for-grade-b" in out
-    assert "for-grade-card for-grade-a" in out
-    # letter element itself no longer carries the color class
-    assert "for-grade-letter for-grade-" not in out
+    assert "for-rooms" in out
+    assert out.count("for-room-seg") >= 5
+    assert "for-room-grade" in out
+    assert "for-grade-card" not in out
 
 
 def test_roster_header_says_trend():
@@ -322,11 +328,11 @@ def test_potential_trade_targets_helper_picks_need_positions(monkeypatch):
     assert fmod._potential_trade_targets(ctx, 1, lookup, []) == []
 
 
-def test_waivers_cuts_use_picklist():
+def test_waivers_cuts_use_compact_rows():
+    # Redesign v10: adds / cuts render as shared .for-drow rows.
     out = _render()
-    assert "for-picklist" in out
-    assert "for-pick-badge for-add" in out
-    assert "for-pick-badge for-cut" in out
+    assert "for-drow" in out
+    assert ">Add<" in out and ">Cut<" in out
     assert "WanDale Robinson" in out and "Chris Rodriguez Jr." in out
 
 
@@ -358,6 +364,9 @@ def test_css_has_new_report_selectors():
         ".for-hero", ".for-chip", ".for-chip-hot", ".for-moves", ".for-move-delta",
         ".for-score-row", ".for-grade-card", ".for-target-from", ".for-picklist",
         ".for-pick-badge", ".for-modal-body .ai-error-notice",
+        ".for-drow", ".for-rooms", ".for-room-seg", ".for-quicknav",
+        ".for-posture-chip", ".for-health-line", ".for-intel-box",
+        ".cc-fo-btn.cc-fo-btn-mini", ".for-modal-foot",
     ):
         assert sel in css, f"missing CSS selector {sel}"
 
