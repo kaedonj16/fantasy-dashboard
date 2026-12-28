@@ -142,7 +142,7 @@ def test_dynasty_hub_header_subtitle_is_one_meta_line():
               "position": "RB", "value": 50.0, "sf_value": 60.0, "age": 24}]
     body = build_rankings_hub_body(table, as_of_date="November 20, 2026")
     assert '<h1 class="rnk-title">Dynasty Fantasy Football Rankings' in body
-    assert ('<p class="rnk-subtitle">Ranked in Superflex order. '
+    assert ('<p class="rnk-subtitle">Ranked in 1QB order. '
             'Last updated November 20, 2026</p>') in body
 
 

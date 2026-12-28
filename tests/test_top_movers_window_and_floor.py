@@ -271,12 +271,27 @@ def _header_order(body):
     return re.findall(r'<th class="rnk-val">(\w+)</th>', head)
 
 
-def test_rankings_hub_sf_default_prints_sf_first():
+def test_rankings_hub_default_prints_1qb_first():
     from dashboard_services.pages.dynasty_pages import (
         build_rankings_hub_body,
     )
 
+    # No format argument: the hub defaults to 1QB, the same basis as
+    # the trade value chart and the site's other dynasty surfaces.
     body = build_rankings_hub_body(list(_ROWS), as_of_date="December 24, 2026")
+    assert "Ranked in 1QB order." in body
+    assert _header_order(body) == ["1QB", "SF"]
+    assert body.index("Jahmyr Gibbs") < body.index("Jaxon Smith-Njigba")
+    assert _row_cells(body, "Jahmyr Gibbs") == ["1091", "1013"]
+
+
+def test_rankings_hub_sf_toggle_prints_sf_first():
+    from dashboard_services.pages.dynasty_pages import (
+        build_rankings_hub_body,
+    )
+
+    body = build_rankings_hub_body(
+        list(_ROWS), as_of_date="December 24, 2026", format="sf")
     assert "Ranked in Superflex order." in body
     assert _header_order(body) == ["SF", "1QB"]
     # JSN is #1 by SF; his first value cell is the SF value he sorts by.
