@@ -817,12 +817,15 @@ def _viewer_draft_picks(platform, league_id, season, roster_id) -> list[dict]:
             continue
         if row.get("delta_pick") is None:
             continue
-        finish = (row.get("class_finish") if mode == "rookie"
-                  else row.get("finish_ppg"))
+        # Unified pool finish (claims audit, 2026-12-28): the graded
+        # finish is the within-drafted-pool rank in every mode; the
+        # class_finish fallback covers pre-unification payloads.
+        finish = row.get("pool_finish")
+        if finish is None:
+            finish = row.get("class_finish")
         finish_label = ""
         if finish not in (None, ""):
-            finish_label = (f"{row.get('pos')}{finish}" if mode == "rookie"
-                            else f"{finish} PPG")
+            finish_label = f"{row.get('pos')}{finish}"
         picks.append({
             "name": str(row.get("name") or ""),
             "pos": str(row.get("pos") or ""),

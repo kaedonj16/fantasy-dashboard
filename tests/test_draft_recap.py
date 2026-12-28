@@ -291,25 +291,31 @@ def test_payload_rookie_grades_within_class(monkeypatch):
     assert payload["slot_teams"]["1"] == "Team 1"
 
 
-def test_payload_startup_grades_against_whole_pool(monkeypatch):
+def test_payload_startup_grades_against_drafted_pool(monkeypatch):
     # Batch 1B: Recap no longer flattens startup to "redraft". The
     # fake league carries no Sleeper settings.type, so a 12-round
-    # draft classifies startup; the grading basis is unchanged
-    # (league-wide finish, exactly what the flattened "redraft" mode
-    # used) -- only the label is honest now.
+    # draft classifies startup, and only the label differs from the
+    # other modes. Since the claims-audit unification (2026-12-28)
+    # the GRADING basis is the drafted pool in every mode (the same
+    # pool the Draft Database grades): Golf's finish is his in-class
+    # WR2, not the league-wide WR3 the undrafted Pool Wide used to
+    # push him to. finish_ppg still reports the league-wide rank.
     appmod = _fake_app(monkeypatch, rounds=12, draft_type="snake")
     payload = appmod._draft_recap_payload("sleeper", "FAKE", 2026)
     assert payload["status"] == "ok" and payload["mode"] == "startup"
     assert payload["draft_type"] == "startup"
     assert payload["draft_label"] == "2026 startup draft"
     by_pid = {r["player_id"]: r for r in payload["picks"]}
-    # Same player, redraft basis: whole-pool finish (WR3), not class (WR2).
-    assert by_pid["107"]["delta_pick"] == 4 - 3
-    assert by_pid["101"]["delta_pick"] == 1 - 3
-    # Foxtrot's bottom grade is against the whole pool too: 4 pool RBs
-    # appeared (101/104/108 drafted + 202 undrafted), so he finishes RB5.
+    assert by_pid["107"]["delta_pick"] == 4 - 2
+    assert by_pid["107"]["finish_ppg"] == 3
+    assert by_pid["101"]["delta_pick"] == 1 - 2
+    # Foxtrot grades at the bottom of the DRAFTED RB pool (RB4);
+    # his league-wide finish line still counts the undrafted Pool
+    # Back, so finish_ppg reads RB5.
+    assert by_pid["106"]["pool_finish"] == 4
+    assert by_pid["106"]["class_finish"] == 4
     assert by_pid["106"]["finish_ppg"] == 5
-    assert by_pid["106"]["delta_pick"] == 3 - 5
+    assert by_pid["106"]["delta_pick"] == 3 - 4
 
 
 def test_payload_redraft_league_stays_redraft(monkeypatch):
@@ -411,10 +417,17 @@ def test_payload_scoreless_played_no_span_grades(monkeypatch):
     hotel = {r["player_id"]: r for r in payload["picks"]}["108"]
     assert hotel["injury_exempt"] is False
     assert hotel["graded"] is True
-    # RB class: 104 (20 PPG) 1st, 101 (10) 2nd, Hotel (0.0) 3rd; he was the
-    # 4th RB drafted, so the bottom grade is +1, not a bust.
+    # RB class: 104 (20 PPG) 1st, 101 (10) 2nd, Hotel (0.0) tied 3rd
+    # with the zero-game Foxtrot; he was the 4th RB drafted, so the
+    # bottom grade is +1, not a bust. Under the unified canonical
+    # grade (claims audit, 2026-12-28) the tied rank-3 finish trips
+    # performance_grade's elite-finish floor (finish <= 3 taken after
+    # the 3rd pick at the position), so the verdict is Steal -- the
+    # old parallel recap banding called the same +1 "As drafted",
+    # which is exactly the disagreement the unification removed; the
+    # Draft Database grades this pick Steal too (contract test below).
     assert hotel["class_finish"] == 3 and hotel["delta_pick"] == 1
-    assert hotel["verdict"] == "As drafted"
+    assert hotel["verdict"] == "Steal"
     assert payload["injury_history_available"] is True
 
 
@@ -476,6 +489,42 @@ def test_payload_zero_appearance_bottom_grade_and_bust_gate(monkeypatch):
     assert all(r["player_id"] != "102" for r in payload["lists"]["busts"])
     team2 = [t for t in payload["teams"] if str(t["roster_id"]) == "2"][0]
     assert team2["graded"] == 1 and team2["median"] == 1.0
+
+
+def test_recap_and_draft_db_verdicts_agree_on_fixed_pick_set(monkeypatch):
+    # Contract test for the claims-audit unification (2026-12-28):
+    # the Draft Database performance grades (build_grade_summary) and
+    # the live Draft Recap verdicts MUST be one computation. Before
+    # the unification the two surfaces agreed on only 41.7% of
+    # identical picks. Grade this fixed pick set through both and
+    # assert identical verdict, letter, delta and score per pick --
+    # including the zero-game pick, who sits in both pools at 0.0 PPG.
+    from utils.draft_db_grades import build_grade_summary
+
+    appmod = _fake_app(monkeypatch, rounds=2)
+    payload = appmod._draft_recap_payload("sleeper", "FAKE", 2026)
+    recap = {r["player_id"]: r for r in payload["picks"]}
+
+    picks = [{"player_id": pid, "pick_no": pn, "round": rd,
+              "roster_id": rid}
+             for pn, rd, sl, rid, pid in _PICKS]
+    positions = {pid: pos for pid, (name, pos) in _NAMES.items()}
+    ppg = {pid: sum(w) / len(w) for pid, w in _WEEKLY.items()
+           if pid in positions}
+    summary = build_grade_summary(
+        picks, {}, positions, is_superflex=False, num_teams=4,
+        draft_type="redraft", ppg_by_player=ppg)
+    per_pick = summary["per_pick"]
+    assert set(per_pick) == {pid for _, _, _, _, pid in _PICKS}
+    for pid, entry in per_pick.items():
+        row = recap[pid]
+        assert entry["verdict"] == row["verdict"], pid
+        assert entry["grade"] == row["grade"], pid
+        assert entry["delta_pick"] == row["delta_pick"], pid
+        assert entry["score"] == row["score"], pid
+    # The zero-game pick is graded on both surfaces, not dropped.
+    assert per_pick["106"]["verdict"] == recap["106"]["verdict"] == "As drafted"
+    assert per_pick["106"].get("zero_games") is True
 
 
 # ── API honest states ────────────────────────────────────────────────────────

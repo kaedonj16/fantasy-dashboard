@@ -48801,13 +48801,13 @@ def _draft_recap_payload(platform, league_id, season):
     and deltas are computed on unrounded values with competition ranks."""
     from utils.draft_recap import (
         CORE_POSITIONS as _CORE,
+        grade_performance_pool as _grade_pool,
         injury_exemption as _injury_exemption,
         injury_span_exemption as _injury_span_exemption,
         rank_values as _rank_values,
         team_leaderboard as _team_leaderboard,
         pick_superlatives as _pick_superlatives,
         story_lists as _story_lists,
-        verdict_for as _verdict_for,
     )
 
     platform = (platform or "sleeper").strip().lower()
@@ -48968,6 +48968,9 @@ def _draft_recap_payload(platform, league_id, season):
             "finish_ppg": _finish_pos.get(pos, {}).get(pid) if perf else None,
             "overall_finish": _finish_all.get(pid) if perf else None,
             "class_finish": None,
+            "pool_finish": None,
+            "grade": None,
+            "score": None,
             "adp": None,
             "adp_pos_rank": None,
             "delta_pick": None,
@@ -49087,22 +49090,48 @@ def _draft_recap_payload(platform, league_id, season):
                     r["injury_evidence"] = _evidence
                     r["verdict"] = "Injured"
 
-    # ── Deltas + verdicts ────────────────────────────────────────────────────
+    # ── Deltas + verdicts: THE canonical pool grade ─────────────────────
+    # Claims audit (2026-12-28): recap verdicts used to come from a
+    # parallel raw-delta banding (verdict_for) over a league-wide
+    # finish basis; they agreed with the Draft Database performance
+    # grades on only 41.7% of identical picks. Both surfaces now run
+    # the same grade_performance_pool over the same drafted pool
+    # (zero-game picks included at 0.0 PPG), so a pick's verdict,
+    # letter, score and delta are identical wherever they appear. The
+    # graded finish is the within-pool rank in every mode, so
+    # class_finish carries it for startup/redraft too; finish_ppg
+    # stays the league-wide rank for display. The injury exemption
+    # remains a recap-only overlay: exempt picks leave the pool and
+    # keep their "Injured" verdict. When nobody in the pool has a
+    # played game yet there is nothing to grade: every pick stays
+    # "No stats", as before.
+    _pool = [r for r in rows
+             if r["pos"] in _CORE and not r.get("injury_exempt")]
+    if any(r["ppg_raw"] is not None for r in _pool):
+        _grades = {g["player_id"]: g for g in _grade_pool(
+            [{"player_id": r["player_id"], "pos": r["pos"],
+              "ppg": r["ppg_raw"], "pick_no": r["pick_no"]} for r in _pool],
+            is_superflex=_draft_recap_is_sf(league))}
+        for r in _pool:
+            g = _grades.get(r["player_id"])
+            if g is None:
+                continue
+            r["pool_finish"] = g["finish_rank"]
+            r["class_finish"] = g["finish_rank"]
+            r["delta_pick"] = g["delta"]
+            r["grade"] = g["letter"]
+            r["score"] = g["score"]
+            r["verdict"] = g["verdict"]
+            r["graded"] = True
+            if r["adp_pos_rank"] is not None:
+                r["delta_adp"] = r["adp_pos_rank"] - g["finish_rank"]
     for r in rows:
         if r["pos"] not in _CORE:
             continue  # K/DEF and others are never graded (board gaps)
         if r.get("injury_exempt"):
             r["verdict"] = "Injured"
-            continue
-        _finish = r["class_finish"] if mode == "rookie" else r["finish_ppg"]
-        if _finish is None:
+        elif r["verdict"] is None:
             r["verdict"] = "No stats"
-            continue
-        r["delta_pick"] = r["draft_pos_rank"] - _finish
-        r["graded"] = True
-        r["verdict"] = _verdict_for(r["delta_pick"])[0]
-        if r["adp_pos_rank"] is not None:
-            r["delta_adp"] = r["adp_pos_rank"] - _finish
 
     teams = _team_leaderboard(rows)
     total_picks = len(picks_raw)

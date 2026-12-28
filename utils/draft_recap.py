@@ -13,9 +13,14 @@ app.py produces (see ``_draft_recap_payload``):
 Verdict bands (on the primary delta, positional ranks):
     Steal >= +8, Hit >= +3, As drafted -2..+2, Reach -7..-3, Bust <= -8.
 
-The Draft Database corpus grades with ``performance_grade`` below (a
-percentile-edge model with elite-finish floors); ``verdict_for`` remains
-the live league recap's banding on its own delta basis.
+Those bands are ``verdict_for``'s, kept only as a legacy fallback for
+rows that carry no stored verdict. The ONE canonical performance grade
+is ``grade_performance_pool`` below (built on ``performance_grade``):
+the Draft Database corpus AND the live league recap both grade through
+it, so a pick's letter, verdict, score and delta are identical on every
+surface (claims audit, 2026-12-28: the recap's parallel ``verdict_for``
+banding on a league-wide finish basis agreed with the corpus grades on
+only 41.7% of identical picks).
 """
 from __future__ import annotations
 
@@ -233,6 +238,70 @@ def performance_grade(draft_rank, finish_rank, pool_size, pos,
         letter = "A+"
     return {"letter": letter, "verdict": tier,
             "score": round(edge, 3), "delta": delta}
+
+
+def grade_performance_pool(picks, *, is_superflex: bool = False) -> List[dict]:
+    """Grade one draft's core-position picks in a single shared pool.
+
+    THE performance-grade computation for every surface (claims audit,
+    2026-12-28): the Draft Database corpus (``build_grade_summary``)
+    and the live Draft Recap payload both call this, so the same pick
+    in the same draft earns the same grade everywhere.
+
+    ``picks``: dicts in DRAFT ORDER, each with ``player_id``, ``pos``,
+    ``ppg`` (season PPG in the surface's scoring; None = the player
+    never played, which enters the pool at 0.0 PPG flagged
+    ``zero_games`` -- a drafted player who never took a snap realised
+    0.0, he is not missing data) and ``pick_no``. Non-core positions
+    are skipped. Draft rank is the per-position counter in input
+    order; finish ranks are competition ranks on PPG inside the
+    drafted pool, per position and overall.
+
+    Returns one dict per graded pick, in input order: ``player_id``,
+    ``pos``, ``ppg``, ``zero_games``, ``pick_no``, ``draft_pos_rank``,
+    ``finish_rank``, ``overall_finish_rank``, ``pool_size``, and the
+    ``performance_grade`` fields ``letter``, ``verdict``, ``score``,
+    ``delta``."""
+    rows: List[dict] = []
+    for p in picks:
+        pos = str(p.get("pos") or "").upper()
+        if pos not in CORE_POSITIONS:
+            continue
+        ppg = p.get("ppg")
+        rows.append({
+            "player_id": str(p.get("player_id")),
+            "pos": pos,
+            "ppg": 0.0 if ppg is None else float(ppg),
+            "zero_games": ppg is None,
+            "pick_no": p.get("pick_no"),
+        })
+    draft_counter: Dict[str, int] = {}
+    for r in rows:
+        draft_counter[r["pos"]] = draft_counter.get(r["pos"], 0) + 1
+        r["draft_pos_rank"] = draft_counter[r["pos"]]
+    finish = {
+        pos: rank_values({r["player_id"]: r["ppg"] for r in rows
+                          if r["pos"] == pos})
+        for pos in CORE_POSITIONS
+    }
+    overall = rank_values({r["player_id"]: r["ppg"] for r in rows})
+    out: List[dict] = []
+    for r in rows:
+        fin = finish.get(r["pos"], {}).get(r["player_id"])
+        if fin is None:
+            continue
+        g = performance_grade(
+            r["draft_pos_rank"], fin, draft_counter.get(r["pos"], 0),
+            r["pos"], is_superflex=bool(is_superflex),
+            overall_finish_rank=overall.get(r["player_id"]),
+            pick_no=r.get("pick_no"))
+        out.append({**r,
+                    "finish_rank": fin,
+                    "overall_finish_rank": overall.get(r["player_id"]),
+                    "pool_size": draft_counter.get(r["pos"], 0),
+                    "letter": g["letter"], "verdict": g["verdict"],
+                    "score": g["score"], "delta": g["delta"]})
+    return out
 
 
 def rank_values(values_by_key: Dict[str, float]) -> Dict[str, int]:
