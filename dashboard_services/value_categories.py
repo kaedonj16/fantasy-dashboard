@@ -2147,8 +2147,70 @@ def store_value_categories(players, picks, snapshot_date):
                     rows,
                 )
         conn.commit()
+    # Claims freeze (2026-12-28): the table above keeps only the
+    # latest snapshot by design; append the same rows to the dated
+    # history table so past category claims stay gradable. Separate
+    # transaction, best-effort: a history failure never affects the
+    # snapshot write or its readers.
+    try:
+        store_value_categories_history(rows)
+    except Exception:
+        logger.debug("value categories history write failed",
+                     exc_info=True)
     _CATEGORIES_CACHE["data"] = None
     _CATEGORIES_CACHE["ts"] = 0.0
+    return len(rows)
+
+
+_HISTORY_TABLE = "player_value_categories_history"
+
+
+def init_value_categories_history_db():
+    from dashboard_services.db import get_conn
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS player_value_categories_history (
+                    snapshot_date DATE NOT NULL,
+                    asset_id TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    category TEXT NOT NULL,
+                    insulation DOUBLE PRECISION,
+                    computed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    PRIMARY KEY (snapshot_date, asset_id)
+                )
+                """
+            )
+        conn.commit()
+
+
+def store_value_categories_history(rows):
+    """Append one snapshot's rows (same tuple shape store_value_categories
+    builds) to the dated history table. Insert-only; a same-date rerun
+    refreshes that date's rows."""
+    from dashboard_services.db import get_conn
+
+    init_value_categories_history_db()
+    if not rows:
+        return 0
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.executemany(
+                """
+                INSERT INTO player_value_categories_history
+                    (snapshot_date, asset_id, kind, category, insulation,
+                     computed_at)
+                VALUES (%s, %s, %s, %s, %s, NOW())
+                ON CONFLICT (snapshot_date, asset_id) DO UPDATE SET
+                    kind = EXCLUDED.kind,
+                    category = EXCLUDED.category,
+                    insulation = EXCLUDED.insulation,
+                    computed_at = NOW()
+                """,
+                [(r[4], r[0], r[1], r[2], r[3]) for r in rows],
+            )
+        conn.commit()
     return len(rows)
 
 

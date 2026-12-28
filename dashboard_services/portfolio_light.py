@@ -374,6 +374,20 @@ def bye_row_for(res, next_week, base):
             if best:
                 row_in["top_fa"] = {row["hole_pos"]: best}
                 row = _pins.bye_row(row_in)
+        # Claims freeze (2026-12-28): persist the final Bye Watch row
+        # (verdict + the stream-this-player fix) per league per week,
+        # after the top-FA pass has resolved it. Best-effort.
+        try:
+            from dashboard_services.claims_history import (
+                record_recommendations,
+            )
+
+            record_recommendations(
+                res["plat"], res["lid"], res["lg_season"], next_week,
+                (res.get("viewer_roster") or {}).get("roster_id"),
+                "portfolio_bye_watch", row)
+        except Exception:
+            pass
         return row, row.get("out_count") or 0
     except Exception:
         logger.debug("[portfolio-light] bye row failed", exc_info=True)

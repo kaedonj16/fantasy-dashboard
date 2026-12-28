@@ -46,10 +46,17 @@ def _ensure_table() -> None:
                 avg_final_wins            DECIMAL(5,2),
                 avg_final_losses          DECIMAL(5,2),
                 num_simulations           INTEGER     DEFAULT 10000,
+                title_probability         DECIMAL(5,2),
                 calculated_at             TIMESTAMP   DEFAULT CURRENT_TIMESTAMP,
                 PRIMARY KEY (league_id, season, week, roster_id)
             )
             """
+        )
+        # Title probability (separate playoff-bracket sim) snapshot
+        # alongside the weekly odds, mirroring the daily table's column.
+        conn.execute(
+            "ALTER TABLE playoff_odds "
+            "ADD COLUMN IF NOT EXISTS title_probability DECIMAL(5,2)"
         )
     _TABLE_READY = True
 
@@ -177,6 +184,58 @@ def record_daily_and_movement(
         return {}
 
 
+def record_daily_title_probabilities(
+    league_id: str,
+    season: int,
+    odds: List[dict],
+) -> int:
+    """Backfill today's title_probability on existing daily rows.
+
+    Why this exists (claims audit, 2026-12-28): the daily write in
+    record_daily_and_movement fires on a FRESH playoff sim, but the
+    championship sim is warm-only -- on the fresh-sim request its cache
+    is cold, so title_pct is absent and the row lands with
+    title_probability NULL; later loads carry the title but pass
+    write=False. In prod that left title_probability NULL on 100% of
+    4,625 daily rows even though Title % was shown to users. This
+    UPDATE-only pass runs whenever championship rows ARE available
+    (i.e. exactly when a title is being shown) and fills today's rows.
+    UPDATE-only by design: it never creates a partial row (a title-only
+    INSERT would leave playoff_probability NULL and poison the next
+    day's movement read). Returns rows updated; best-effort, never
+    raises.
+    """
+    try:
+        titled = [
+            (o.get("title_pct"), int(o["roster_id"]))
+            for o in odds
+            if o.get("roster_id") is not None
+            and o.get("title_pct") is not None
+        ]
+        if not titled:
+            return 0
+        from datetime import timezone, datetime
+        _ensure_daily_table()
+        today = datetime.now(timezone.utc).date().isoformat()
+        updated = 0
+        with get_conn() as conn:
+            for title_pct, roster_id in titled:
+                cur = conn.execute(
+                    "UPDATE playoff_odds_daily SET title_probability = %s "
+                    "WHERE league_id = %s AND season = %s "
+                    "AND snap_date = %s AND roster_id = %s",
+                    (title_pct, str(league_id), int(season), today,
+                     roster_id),
+                )
+                updated += int(getattr(cur, "rowcount", 0) or 0)
+        return updated
+    except Exception:
+        import logging
+        logging.getLogger(__name__).debug(
+            "playoff_odds_history: title backfill failed", exc_info=True)
+        return 0
+
+
 def _rank(rows: List[dict]) -> Dict[str, int]:
     """roster_id -> 1..N rank by (playoff prob desc, avg final wins desc)."""
     ordered = sorted(
@@ -263,6 +322,7 @@ def record_and_movement(
                 "avg_final_wins": o.get("avg_final_wins"),
                 "avg_final_losses": o.get("avg_final_losses"),
                 "num_simulations": o.get("n_sims") or 10000,
+                "title_probability": o.get("title_pct"),
             }
             for o in odds
             if o.get("roster_id") is not None
@@ -281,10 +341,10 @@ def record_and_movement(
                             playoff_probability, first_seed_probability,
                             bye_probability, miss_playoffs_probability,
                             avg_final_wins, avg_final_losses, num_simulations,
-                            calculated_at
+                            title_probability, calculated_at
                         ) VALUES (
                             %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                            CURRENT_TIMESTAMP
+                            %s, CURRENT_TIMESTAMP
                         )
                         ON CONFLICT (league_id, season, week, roster_id)
                         DO UPDATE SET
@@ -299,6 +359,9 @@ def record_and_movement(
                             avg_final_wins = EXCLUDED.avg_final_wins,
                             avg_final_losses = EXCLUDED.avg_final_losses,
                             num_simulations = EXCLUDED.num_simulations,
+                            title_probability = COALESCE(
+                                EXCLUDED.title_probability,
+                                playoff_odds.title_probability),
                             calculated_at = CURRENT_TIMESTAMP
                         """,
                         (
@@ -308,6 +371,7 @@ def record_and_movement(
                             r["first_seed_probability"], r["bye_probability"],
                             r["miss_playoffs_probability"], r["avg_final_wins"],
                             r["avg_final_losses"], r["num_simulations"],
+                            r["title_probability"],
                         ),
                     )
 
