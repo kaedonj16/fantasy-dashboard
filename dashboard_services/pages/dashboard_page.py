@@ -3193,8 +3193,13 @@ def _dash_generic_fill_script(platform, season, league_id) -> str:
     and coachmark scripts must).
 
     The loop never strands a section: retries continue on a capped
-    backoff until the section is ready, the loop re-arms immediately
-    when the tab becomes visible or regains focus, and after a minute
+    backoff until the section is ready, a ready answer is always
+    swapped into the mount the document holds at answer time (a swap
+    during the fetch may have replaced the captured node), the loop
+    re-arms immediately when the tab becomes visible, regains focus
+    or is restored on pageshow -- scanning the document for mounts
+    actually present, not only sections still marked pending -- and
+    after a minute
     of trying a mount with a loading placeholder shows a failure note
     with a Retry button instead of loading forever (retries continue
     behind it, and a late success still swaps the section in). The
@@ -3288,18 +3293,27 @@ def _dash_generic_fill_script(platform, season, league_id) -> str:
         flying[section] = false;
         if (d && d.ready) {{
           if (section === 'hero' && !(d.html || '') && viewerSignedIn()) {{
-            if (attempt < 6) retry(section, attempt);
             // A per-request viewer miss on the section API must not
             // make the generic league hero terminal for a signed-in
             // viewer: keep the section pending and retry instead of
             // unwrapping to the generic strip for good. Past the
             // attempt cap the chain stops with the section still
-            // pending, so a rearm (visibility / focus /
+            // pending, so a rearm (visibility / focus / pageshow /
             // brRunDashboardFills) restarts it and can still land
             // the viewer's own hero.
-            retry(section, attempt);
+            if (attempt < 6) retry(section, attempt);
             return;
           }}
+          // A swap that landed while this fetch was in flight can
+          // have replaced the mount node (the transplant carries a
+          // CLONE of it into the fresh tree): swapping into the
+          // captured node would paint the filled section onto a
+          // detached subtree and strand the live mount -- painted
+          // generic, marked done, and invisible to every retry.
+          // Always swap into the mount the document holds NOW.
+          var liveMount = document.querySelector(
+            '[data-dash-section="' + section + '"]');
+          if (liveMount) mount = liveMount;
           pending[section] = false;
           swapIn(section, mount, d.html || '');
           notifyFillWaiters();
@@ -3312,8 +3326,21 @@ def _dash_generic_fill_script(platform, season, league_id) -> str:
         retry(section, attempt);
       }});
   }}
+  // Rearm is mount-driven, not pending-driven: a section whose
+  // mount is on the page but which this loop believes is done (its
+  // fill landed on a mount a swap had already replaced, or a swap
+  // reintroduced a mount after the fill completed) is stranded
+  // forever if rearm only restarts sections still marked pending.
+  // Scan the document for mounts actually present, the same rule
+  // brRunDashboardFills applies, and restart any of them.
   function rearm() {{
-    Object.keys(pending).forEach(function(section) {{
+    SECTIONS.forEach(function(section) {{
+      var mount = document.querySelector(
+        '[data-dash-section="' + section + '"]');
+      if (mount && !pending[section]) {{
+        pending[section] = true;
+        startedAt[section] = 0;
+      }}
       if (pending[section]) fill(section, 0);
     }});
   }}
@@ -3321,6 +3348,7 @@ def _dash_generic_fill_script(platform, season, league_id) -> str:
     if (!document.hidden) rearm();
   }});
   window.addEventListener('focus', rearm);
+  window.addEventListener('pageshow', rearm);
   document.addEventListener('click', function(e) {{
     var btn = e.target && e.target.closest
       ? e.target.closest('[data-dash-retry]') : null;
@@ -3336,15 +3364,7 @@ def _dash_generic_fill_script(platform, season, league_id) -> str:
   // document and restart fills for whatever mounts are actually
   // present. Idempotent; resolves once no section is pending.
   window.brRunDashboardFills = function() {{
-    SECTIONS.forEach(function(section) {{
-      var mount = document.querySelector(
-        '[data-dash-section="' + section + '"]');
-      if (mount && !pending[section]) {{
-        pending[section] = true;
-        startedAt[section] = 0;
-      }}
-      if (pending[section]) fill(section, 0);
-    }});
+    rearm();
     if (!anyPending()) return Promise.resolve();
     return new Promise(function(resolve) {{ fillWaiters.push(resolve); }});
   }};
@@ -3465,6 +3485,11 @@ def _dash_injury_fill_script(platform, season, league_id) -> str:
         flying = false;
         if (d && d.ready) {{
           done = true;
+          // A swap during the fetch can have replaced the mount
+          // node: act on the LIVE mount, never the detached one
+          // this closure captured (see the generic fill's rule).
+          var live = document.getElementById('dashInjuryWatch');
+          if (live && live.hasAttribute('data-dash-section')) mount = live;
           if (d.html) {{
             var t = document.createElement('div');
             t.innerHTML = d.html;
@@ -3478,11 +3503,16 @@ def _dash_injury_fill_script(platform, season, league_id) -> str:
       }})
       .catch(function() {{ flying = false; retry(attempt); }});
   }}
-  function rearm() {{ if (!done) attemptFill(0); }}
+  function rearm() {{
+    var live = document.getElementById('dashInjuryWatch');
+    if (live && live.hasAttribute('data-dash-section')) mount = live;
+    if (!done) attemptFill(0);
+  }}
   document.addEventListener('visibilitychange', function() {{
     if (!document.hidden) rearm();
   }});
   window.addEventListener('focus', rearm);
+  window.addEventListener('pageshow', rearm);
   document.addEventListener('click', function(e) {{
     var btn = e.target && e.target.closest
       ? e.target.closest('[data-dash-retry-injury]') : null;

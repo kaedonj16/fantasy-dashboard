@@ -535,6 +535,132 @@ def test_refresh_swap_never_unfills_dashboard_node():
     assert res.returncode == 0, res.stderr or res.stdout
 
 
+_SCENARIO_STRANDED_SWAP = r"""
+async function main() {
+  // (f) The hero fill is IN FLIGHT (its section fetch is the slow
+  // one) when a refresh swap replaces an ancestor of the hero mount:
+  // the fresh main column carries one extra card, so the walk swaps
+  // the whole column unit and the live hero mount node is replaced
+  // by the transplant's clone. The hero answer then lands, ready,
+  // with the viewer's strip. It must fill the LIVE mount -- swapping
+  // into the captured (now detached) mount and marking the section
+  // done strands the generic hero on screen with no chain left to
+  // retry it, which is the reported "hero stays in the generic info".
+  var heroRelease = null;
+  globalThis.fetch = function (url) {
+    var sec = /[?&]section=([a-z_]+)/.exec(url)[1];
+    if (sec === 'hero') {
+      return new Promise(function (resolve) {
+        heroRelease = function () {
+          resolve({ json: function () {
+            return Promise.resolve({ ready: true, html: SECTION_HTML.hero });
+          } });
+        };
+      });
+    }
+    return Promise.resolve({ json: function () {
+      return Promise.resolve({ ready: true, html: SECTION_HTML[sec] || '' });
+    } });
+  };
+  setLive(makeRoot('1000', GENERIC_BODY), 'v1:1:1:u1:r1');
+  eval(FILL_JS);
+  await flush(50);
+  if (!document.querySelector('[data-dash-section="hero"]'))
+    fail(2, 'hero mount missing while its fill is in flight');
+  if (byId('dash-sec-matchup').textContent.indexOf('MY MATCHUP 100-90') < 0)
+    fail(3, 'matchup did not fill before the swap');
+
+  // Fresh generic document: same mounts, one EXTRA card in the main
+  // column (a section the warmed build adds), standings updated.
+  var freshBody = GENERIC_BODY
+    .replace('<section class="os-card" id="dash-sec-standings">',
+             '<section class="os-card" id="dash-sec-extra"><div>EXTRA CARD</div></section>'
+             + '<section class="os-card" id="dash-sec-standings">')
+    .replace('Standings OLD', 'Standings NEW');
+  FRESH = makeRoot('2000', freshBody);
+  var stats = window.brSwapChangedSections('<html></html>');
+  if (!stats) fail(4, 'mid-flight swap returned null');
+  if (!document.querySelector('[data-dash-section="hero"]'))
+    fail(5, 'hero mount vanished in the swap instead of being carried over');
+
+  // The in-flight hero answer now lands with the viewer's strip.
+  heroRelease();
+  await flush(50);
+  var strip = document.querySelector('.os-hero-strip');
+  if (!strip || strip.textContent.indexOf('MY TEAM') < 0)
+    fail(6, 'hero fill landed on a detached mount: live hero stays generic ('
+      + (strip ? strip.textContent : 'no strip') + ')');
+  if (document.querySelector('[data-dash-section="hero"]'))
+    fail(7, 'hero mount remains after its fill landed');
+  process.exit(0);
+}
+main().catch(function (e) { console.error('FAIL: exception: ' + (e && e.stack || e)); process.exit(30); });
+"""
+
+_SCENARIO_REARM_STRANDED = r"""
+async function main() {
+  // (g) A hero mount that lands AFTER the fill loop marked the hero
+  // done (a swap reintroduced it, the loop's pending flag is false)
+  // must still be picked up when the user returns to the tab: the
+  // fill script's own re-arm (focus / visibility / pageshow) has to
+  // scan the document for mounts, not only restart the sections it
+  // still believes are pending.
+  var DOC_L = {}, WIN_L = {};
+  document.addEventListener = function (t, f) { (DOC_L[t] = DOC_L[t] || []).push(f); };
+  window.addEventListener = function (t, f) { (WIN_L[t] = WIN_L[t] || []).push(f); };
+  function fire(map, t, ev) { (map[t] || []).slice().forEach(function (f) { f(ev || {}); }); }
+
+  setLive(makeRoot('1000', GENERIC_BODY), 'v1:1:1:u1:r1');
+  eval(FILL_JS);
+  await flush(50);
+  if (mounts().length !== 0) fail(2, 'mounts remain after the first fills');
+  if (document.querySelector('.os-hero-strip').textContent.indexOf('MY TEAM') < 0)
+    fail(3, 'hero did not fill on first paint');
+
+  // The filled strip is replaced by a fresh generic hero mount (the
+  // swap-stranded state): the loop believes hero is done.
+  var strip = document.querySelector('.os-hero-strip');
+  var m = document.createElement('div');
+  m.setAttribute('data-dash-section', 'hero');
+  m.innerHTML = '<section class="os-hero-strip">'
+    + '<div class="os-hero-strip-name">Season Hub</div></section>';
+  strip.replaceWith(m);
+  if (!document.querySelector('[data-dash-section="hero"]'))
+    fail(4, 'stranded hero mount was not installed');
+
+  // Returning to the tab (pageshow / focus / visibility) must re-arm
+  // the fill for the mount that is actually on the page.
+  fire(WIN_L, 'pageshow', { persisted: true });
+  fire(WIN_L, 'focus');
+  fire(DOC_L, 'visibilitychange');
+  await flush(50);
+  if (document.querySelector('[data-dash-section="hero"]'))
+    fail(5, 're-arm ignored a live hero mount the loop marked done');
+  var strip2 = document.querySelector('.os-hero-strip');
+  if (!strip2 || strip2.textContent.indexOf('MY TEAM') < 0)
+    fail(6, 're-armed hero fill did not land the viewer strip');
+  process.exit(0);
+}
+main().catch(function (e) { console.error('FAIL: exception: ' + (e && e.stack || e)); process.exit(30); });
+"""
+
+
+@pytest.mark.skipif(os.environ.get("SKIP_NODE") == "1", reason="node skipped")
+def test_hero_fill_survives_midflight_swap_node():
+    if shutil.which("node") is None:
+        pytest.skip("Node.js not available")
+    res = _run_node(_SCENARIO_STRANDED_SWAP)
+    assert res.returncode == 0, res.stderr or res.stdout
+
+
+@pytest.mark.skipif(os.environ.get("SKIP_NODE") == "1", reason="node skipped")
+def test_rearm_rescans_for_stranded_mounts_node():
+    if shutil.which("node") is None:
+        pytest.skip("Node.js not available")
+    res = _run_node(_SCENARIO_REARM_STRANDED)
+    assert res.returncode == 0, res.stderr or res.stdout
+
+
 @pytest.mark.skipif(os.environ.get("SKIP_NODE") == "1", reason="node skipped")
 def test_hero_empty_not_terminal_and_fill_gate_node():
     if shutil.which("node") is None:

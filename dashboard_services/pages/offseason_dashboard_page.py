@@ -517,6 +517,14 @@ def _offseason_generic_fill_script(platform, season, league_id) -> str:
             if (attempt < 6) retry(section, attempt);
             return;
           }}
+          // Same rule as the in-season fill: a swap during the
+          // fetch can have replaced the mount node, so swap into
+          // the mount the document holds NOW, never the captured
+          // (detached) one -- that strands the live mount generic
+          // with the section marked done.
+          var liveMount = document.querySelector(
+            '[data-dash-section="' + section + '"]');
+          if (liveMount) mount = liveMount;
           pending[section] = false;
           swapIn(section, mount, d.html || '');
           notifyFillWaiters();
@@ -529,18 +537,10 @@ def _offseason_generic_fill_script(platform, season, league_id) -> str:
         retry(section, attempt);
       }});
   }}
+  // Mount-driven rearm, mirroring the in-season fill: scan the
+  // document for mounts actually present and restart any of them,
+  // including ones this loop believes are done.
   function rearm() {{
-    Object.keys(pending).forEach(function(section) {{
-      if (pending[section]) fill(section, 0);
-    }});
-  }}
-  document.addEventListener('visibilitychange', function() {{
-    if (!document.hidden) rearm();
-  }});
-  window.addEventListener('focus', rearm);
-  // Re-arm + in-place refresh surface for the refresh machinery
-  // (app.js), mirroring the in-season fill script's contract.
-  window.brRunDashboardFills = function() {{
     SECTIONS.forEach(function(section) {{
       var mount = document.querySelector(
         '[data-dash-section="' + section + '"]');
@@ -550,6 +550,16 @@ def _offseason_generic_fill_script(platform, season, league_id) -> str:
       }}
       if (pending[section]) fill(section, 0);
     }});
+  }}
+  document.addEventListener('visibilitychange', function() {{
+    if (!document.hidden) rearm();
+  }});
+  window.addEventListener('focus', rearm);
+  window.addEventListener('pageshow', rearm);
+  // Re-arm + in-place refresh surface for the refresh machinery
+  // (app.js), mirroring the in-season fill script's contract.
+  window.brRunDashboardFills = function() {{
+    rearm();
     if (!anyPending()) return Promise.resolve();
     return new Promise(function(resolve) {{ fillWaiters.push(resolve); }});
   }};
