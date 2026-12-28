@@ -240,3 +240,121 @@ def test_carousel_and_league_scores_labels_agree(monkeypatch, extra, banner, tag
     assert name in banner
     if not name.startswith("Round"):
         assert name in tag
+
+
+# ── blackedraw real shape: losers p counts from the bottom ───────────
+# Kaedon, 2026-12-28: blackedraw (Sleeper league 1312067280816832512,
+# 10 rosters) showed its Week 16 toilet-bowl game -- roster 6
+# (113.32) vs roster 4 (122.82) -- under a "3RD PLACE GAME" banner.
+# Sleeper's losers-bracket ``p`` counts from the BOTTOM of the
+# standings (the loser advances toward last place: in Week 15
+# roster 6 outscored roster 9 yet Sleeper recorded w=9, l=6), so
+# losers p=3 in a 10-team league decides 7th/8th and its loser
+# finishes 8th -- the 8th place game. The winners-bracket ``p`` is a
+# true overall place and must stay verbatim. Both bracket payloads
+# below are the league's real 2026 shapes.
+
+BLACKEDRAW_WINNERS = [
+    {"m": 1, "r": 1, "t1": 10, "t2": 8, "w": 8, "l": 10},
+    {"m": 2, "r": 1, "t1": 5, "t2": 1, "w": 5, "l": 1},
+    {"m": 3, "r": 2, "t1": 2, "t2": 8, "t2_from": {"w": 1},
+     "w": None, "l": None},
+    {"m": 4, "r": 2, "t1": 7, "t2": 5, "t2_from": {"w": 2},
+     "w": None, "l": None},
+    {"m": 5, "r": 2, "p": 5, "t1": 10, "t2": 1,
+     "t1_from": {"l": 1}, "t2_from": {"l": 2}, "w": None, "l": None},
+    {"m": 6, "r": 3, "p": 1, "t1": None, "t2": None,
+     "t1_from": {"w": 3}, "t2_from": {"w": 4}, "w": None, "l": None},
+    {"m": 7, "r": 3, "p": 3, "t1": None, "t2": None,
+     "t1_from": {"l": 3}, "t2_from": {"l": 4}, "w": None, "l": None},
+]
+
+BLACKEDRAW_LOSERS = [
+    {"m": 1, "r": 1, "l": 6, "w": 9, "t1": 6, "t2": 9},
+    {"m": 2, "r": 1, "l": 4, "w": 3, "t1": 4, "t2": 3},
+    {"p": 1, "m": 3, "r": 2, "t1": 9, "t2": 3,
+     "t1_from": {"w": 1}, "t2_from": {"w": 2}},
+    {"p": 3, "m": 4, "r": 2, "t1": 6, "t2": 4,
+     "t1_from": {"l": 1}, "t2_from": {"l": 2}},
+]
+
+
+def _blackedraw_preview(week):
+    from dashboard_services.matchups import build_matchup_preview
+
+    brackets = {"winners": BLACKEDRAW_WINNERS, "losers": BLACKEDRAW_LOSERS}
+    users = [{"user_id": f"o{i}", "roster_id": i, "display_name": f"U{i}"}
+             for i in range(1, 11)]
+    with mock.patch("dashboard_services.matchups.get_matchups",
+                    return_value=_rows([(2, 8), (7, 5), (10, 1),
+                                        (9, 3), (6, 4)])), \
+            mock.patch("dashboard_services.matchups.get_rosters",
+                       return_value=_rosters()), \
+            mock.patch("dashboard_services.matchups.get_users",
+                       return_value=users), \
+            mock.patch("dashboard_services.matchups.get_league_settings",
+                       return_value={"playoff_week_start": 15}), \
+            mock.patch("dashboard_services.matchups.get_league",
+                       return_value={}), \
+            mock.patch("dashboard_services.matchups.get_bracket",
+                       side_effect=lambda p, l, k, s: brackets[k]), \
+            mock.patch("dashboard_services.matchups.team_avatar",
+                       return_value=""):
+        return build_matchup_preview(
+            league_id="1312067280816832512", week=week,
+            roster_map=_ROSTER_MAP, players_map=_PLAYERS,
+            season="2026", platform="sleeper",
+            league_settings={"playoff_week_start": 15},
+        )
+
+
+def _game(preview, kind, rids):
+    for m in preview:
+        if m.get("bracket") != kind:
+            continue
+        pair = {str((m.get("left") or {}).get("roster_id")),
+                str((m.get("right") or {}).get("roster_id"))}
+        if pair == {str(r) for r in rids}:
+            return m
+    raise AssertionError(f"no {kind} game for {rids}")
+
+
+def test_blackedraw_toilet_p3_is_the_8th_place_game():
+    game = _game(_blackedraw_preview(16), "losers", (6, 4))
+    # Translated at stamp time: 10 rosters + 1 - p3 = 8th place.
+    assert game["placement"] == 8
+    assert matchup_round_name(game) == "8th Place"
+    assert matchup_bracket_tag(game) == "8th Place"
+
+
+def test_blackedraw_toilet_final_stamps_no_placement():
+    game = _game(_blackedraw_preview(16), "losers", (9, 3))
+    # p=1 in the losers bracket is the last-place game: no placement
+    # stamp, so round naming calls it the Toilet Bowl Final.
+    assert game["placement"] is None
+    assert matchup_round_name(game) == "Final"
+    assert matchup_bracket_tag(game) == "Toilet Bowl Final"
+
+
+def test_blackedraw_winners_placements_stay_true_places():
+    preview16 = _blackedraw_preview(16)
+    fifth = _game(preview16, "winners", (10, 1))
+    assert fifth["placement"] == 5
+    assert matchup_round_name(fifth) == "5th Place"
+    semi = _game(preview16, "winners", (2, 8))
+    assert matchup_bracket_tag(semi) == "Semifinals"
+    preview17 = _blackedraw_preview(17)
+    by_mid = {m["matchup_id"]: m for m in preview17
+              if m.get("bracket") == "winners"}
+    assert matchup_round_name(by_mid[7]) == "3rd Place"
+    assert matchup_bracket_tag(by_mid[7]) == "3rd Place"
+    assert matchup_round_name(by_mid[6]) == "Championship"
+
+
+def test_blackedraw_banner_reads_8th_place_game(monkeypatch):
+    import tests.test_matchup_game_sheet as gs
+
+    game = _game(_blackedraw_preview(16), "losers", (6, 4))
+    html = gs._render_slide(monkeypatch, {}, game)
+    assert ">8th Place Game<" in html
+    assert "3rd Place Game" not in html

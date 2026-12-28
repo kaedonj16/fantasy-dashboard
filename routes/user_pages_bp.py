@@ -7694,11 +7694,15 @@ def api_matchup_win_graph():
     # Brief in-process cache: the rebuild walks every captured play
     # through the win-prob model, and a hub full of viewers expanding the
     # same matchup should not each pay for it. Live data still refreshes
-    # within the moments cache's own cadence.
+    # within the moments cache's own cadence. Entries carry their own
+    # TTL: live graphs keep the brief TTL, FINAL graphs (whose play set
+    # is the corrected, closed set) cache for hours -- re-running the
+    # full rebuild 45s after a final graph was built was a pure tax on
+    # opening it (Kaedon, 2026-12-28: the graph was slow to open).
     import time as _time
     cache_key = (platform, str(resolved_league_id), season, week, left_rid, right_rid)
     hit = _WIN_GRAPH_CACHE.get(cache_key)
-    if hit and (_time.time() - hit[0]) < _WIN_GRAPH_TTL_S:
+    if hit and (_time.time() - hit[0]) < hit[2]:
         return jsonify(hit[1])
 
     # Final = every starter's game is final; anything else is live and
@@ -7735,7 +7739,7 @@ def api_matchup_win_graph():
         return _unavailable()
     if not series:
         body = {"available": False, "points": []}
-        _WIN_GRAPH_CACHE[cache_key] = (_time.time(), body)
+        _WIN_GRAPH_CACHE[cache_key] = (_time.time(), body, _WIN_GRAPH_TTL_S)
         return jsonify(body)
 
     players_index = ctx.get("players_index") or {}
@@ -7760,6 +7764,12 @@ def api_matchup_win_graph():
             "x": p["x"], "window": p["window"], "ts": p["ts"],
             "left_prob": p["left_prob"],
             "left_pts": p["left_pts"], "right_pts": p["right_pts"],
+            # The key-play popover's "+x.x%" delta reads the point's
+            # recorded play-points-only swing (client gates on
+            # p.swing != null). Dropping it here silently killed the
+            # delta: the series carries it, the client renders it,
+            # but the payload never did (Kaedon, 2026-12-28).
+            "swing": p.get("swing"),
         }
         key = p.get("key")
         if key:
@@ -7789,12 +7799,21 @@ def api_matchup_win_graph():
         },
         "points": points,
     }
-    _WIN_GRAPH_CACHE[cache_key] = (_time.time(), body)
+    _WIN_GRAPH_CACHE[cache_key] = (
+        _time.time(), body,
+        _WIN_GRAPH_FINAL_TTL_S if _is_final else _WIN_GRAPH_TTL_S)
     return jsonify(body)
 
 
 _WIN_GRAPH_CACHE: dict = {}
 _WIN_GRAPH_TTL_S = 45
+# Final graphs rebuild from the week's corrected play set, which no
+# longer changes once the matchup is final, so they may be cached far
+# longer than live ones: 6h covers a full day of look-backs at a final
+# matchup without re-running the per-play rebuild, and the in-process
+# cache dies with the worker long before it could pin a stale line
+# across days.
+_WIN_GRAPH_FINAL_TTL_S = 6 * 60 * 60
 
 
 @user_pages_bp.route("/watchlist")

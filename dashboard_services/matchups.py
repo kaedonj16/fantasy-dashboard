@@ -1551,6 +1551,35 @@ def build_matchup_preview(
 
                     return None
 
+                def _placement_for(b: dict) -> Optional[int]:
+                    """The overall placement this game decides, or None.
+
+                    Winners bracket: Sleeper's ``p`` IS the overall
+                    place (p=3 is the 3rd-place game, p=5 the 5th,
+                    p=1 the championship), stamped verbatim. Losers
+                    bracket: ``p`` counts from the BOTTOM of the
+                    standings -- the loser advances toward last place,
+                    so p=1 is the last-place game and a p>1 game
+                    decides places (N-p) / (N+1-p), its loser taking
+                    the worse one (N+1-p), which is the place the game
+                    is named for (Kaedon, 2026-12-28: blackedraw's
+                    losers p=3 game in a 10-team league is the 8th
+                    place game, not the 3rd place game). A losers p=1
+                    stamps NO placement: round naming calls that game
+                    the Toilet Bowl Final. Translating needs the
+                    league's roster count; without it stamp nothing
+                    (fail closed, never guess a place).
+                    """
+                    p = _to_int(b.get("p"))
+                    if p is None:
+                        return None
+                    if bracket_kind != "losers":
+                        return p
+                    if p <= 1 or not num_teams:
+                        return None
+                    translated = num_teams + 1 - p
+                    return translated if translated > 1 else None
+
                 out_matches: List[dict] = []
                 for b in bracket_list:
                     if _to_int(b.get("r")) != current_round:
@@ -1597,9 +1626,11 @@ def build_matchup_preview(
                         "matchup_id": mid,
                         # Bracket provenance for tag rendering (League
                         # Scores cards): which bracket this game belongs
-                        # to, its round, and its placement when the
-                        # provider records one (Sleeper's ``p`` on
-                        # placement games, e.g. 3rd/5th Place).
+                        # to, its round, and the overall placement it
+                        # decides when the provider records one (see
+                        # _placement_for: a winners ``p`` verbatim, a
+                        # losers ``p`` translated from the bottom of
+                        # the standings, e.g. 3rd/5th vs 8th Place).
                         "bracket": bracket_kind,
                         "bracket_round": current_round,
                         # Round span provenance for settlement gates
@@ -1618,7 +1649,7 @@ def build_matchup_preview(
                         # only names Semifinals/Championship/Final off
                         # a confirmed total, never a counted guess.
                         "bracket_total_rounds": bracket_total_rounds,
-                        "placement": _to_int(b.get("p")),
+                        "placement": _placement_for(b),
                         "left": left,
                         "right": right,
                     })
@@ -3369,6 +3400,10 @@ def _wpg_panel_html() -> str:
     labels = "".join(f"<span>{label}</span>" for label in _WPG_WINDOW_LABELS)
     return (
         '<div class="m-wpg-panel" hidden><div class="m-wpg-panel-in">'
+        # Instant-open loading line: the click expands the panel at
+        # once with this inside while the series fetch is in flight;
+        # CSS shows it only under .m-wpg--loading (Kaedon, 2026-12-28).
+        '<div class="m-wpg-loading">Loading…</div>'
         '<div class="m-wpg-stage"><div class="m-wpg-chart"></div>'
         '<div class="m-wpg-pop" hidden></div></div>'
         # Window time labels sit ABOVE the percentage row
@@ -5015,9 +5050,12 @@ def matchup_round_name(matchup) -> Optional[str]:
 
     Fail-closed: with no confirmed total the name stays "Round N" --
     a semifinal/final claim is never manufactured from a partial
-    bracket. A recorded placement (the site's own bracket naming,
-    e.g. Sleeper's ``p``) reads "3rd Place" instead and is never
-    overridden by the round names.
+    bracket. A recorded placement reads "3rd Place" instead and is
+    never overridden by the round names. The stamp is always an
+    OVERALL place: ``build_matchup_preview`` translates a losers
+    bracket's from-the-bottom ``p`` before stamping (see
+    ``_placement_for``), so a toilet-bowl placement game can never
+    borrow a winners-bracket place.
     """
     if not isinstance(matchup, dict):
         return None

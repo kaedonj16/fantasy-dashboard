@@ -19136,6 +19136,29 @@ a.signed-home-league:hover {
     text-align: right;
 }
 
+/* Instant-open loading line (Kaedon 2026-12-28: the graph took a
+   long time to be usable and opened with a delay): a click now
+   expands the panel immediately with this muted line inside while
+   the series fetch is in flight; the chart replaces it when the
+   data lands. The static window labels and the (still empty)
+   legend stay hidden until then so the panel never half-paints. */
+.m-wpg-loading {
+    display: none;
+    padding: 14px 0 10px;
+    color: var(--text-muted);
+    font-size: 12px;
+    text-align: center;
+}
+
+.m-wpg--loading .m-wpg-loading {
+    display: block;
+}
+
+.m-wpg--loading .m-wpg-windows,
+.m-wpg--loading .m-wpg-legend {
+    visibility: hidden;
+}
+
 /* Graph popovers: all detail lives here. Navy card, sky tint only on the
    boosted team's percentage in a key popover. The tail is a rotated square
    positioned in px by JS (--tail-x) so it lands on the scrubbed point. */
