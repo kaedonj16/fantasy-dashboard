@@ -1875,17 +1875,17 @@ def build_ros_rankings_body(ros_payload: dict, value_table: list[dict],
 
     ``ros_payload`` is utils.ros_rankings.load_ros_map's output; player
     names / teams come from the model value table, the same rows the
-    dynasty hub reads. Overall order: ROS value over replacement at the
-    requested league shape (``league_type`` 1QB/Superflex x
-    ``league_size`` teams; 1QB 12-team by default), slot-filled so each
+    dynasty hub reads. Overall order: projected PPG over the remaining
+    window (Kaedon's settled ROS doctrine; the claims audit of
+    2026-12-28 retired the VOR slot allocation and the 1QB QB
+    calibration that used to reorder this list), slot-filled so each
     position's players appear in factor-model order
-    (utils.ros_rankings.order_overall). The ordering recomputes from
-    the replacement-level logic per shape: in Superflex the QB
-    replacement line drops to the deep QB2 band and quarterbacks rise
-    legitimately; in 1QB the streaming line plus the QB calibration
-    hold them in the 20s. Position order: the ROS factor model within
-    the position. The page is a plain ranked list: no ROS value and no
-    ROS PPG is displayed (Kaedon, 2026-11-22).
+    (utils.ros_rankings.order_overall). Projected PPG is
+    format-independent, so the ``league_type`` / ``league_size``
+    arguments no longer move the overall order. Position order: the
+    ROS factor model within the position. The page is a plain ranked
+    list: no ROS value and no ROS PPG is displayed (Kaedon,
+    2026-11-22).
     """
     league_type = "sf" if str(league_type or "").lower() == "sf" else "1qb"
     try:
@@ -1914,8 +1914,8 @@ def build_ros_rankings_body(ros_payload: dict, value_table: list[dict],
             continue
         if not pos_filter and pos in ("DEF", "K"):
             # Defenses and kickers rank on their own pages only: the
-            # Overall board is the skill positions' VOR order, and a
-            # streaming slot has no replacement line in it.
+            # Overall board is the skill positions' PPG order, and a
+            # streaming slot does not belong in it.
             continue
         rows.append({
             "id": str(pid),
@@ -1925,56 +1925,24 @@ def build_ros_rankings_body(ros_payload: dict, value_table: list[dict],
             **fields,
         })
 
-    # Replacement PPG per position from the ROS pool at the requested
-    # league shape, via the shared ROS convention in
-    # utils/ros_rankings.py: the same replacement map the /players All
-    # view uses, including the 1QB QB streaming level, the Superflex
-    # scarcity line, and the flex-aware RB/WR/TE lines (all of which
-    # move with team size). The VOR below is per game (Kaedon,
-    # 2026-12-08): PPG minus the replacement line, no games
-    # multiplier, matching ros_vor_per_game in utils/ros_rankings.py —
-    # the overall order states a per-game order, so a bye player is
-    # not charged for the missed week here either.
-    repl: dict = {}
     if not pos_filter:
-        from utils.ros_rankings import order_overall, ros_replacement_map
+        from utils.ros_rankings import order_overall
 
-        by_pos: dict = {}
-        for r in rows:
-            if r.get("ros_ppg") is not None:
-                by_pos.setdefault(r["position"], []).append(float(r["ros_ppg"]))
-        # The 1QB QB line is the streaming replacement: it reads the
-        # QB pool's weekly series (stamped by the builder as
-        # ros_weekly), sorted by ROS PPG descending to parallel the
-        # sorted PPGs. Rows from a payload without series simply omit
-        # them and the shared function uses its best-of fallback.
-        qb_rows = sorted(
-            (r for r in rows
-             if r["position"] == "QB" and r.get("ros_ppg") is not None),
-            key=lambda r: -float(r["ros_ppg"]))
-        repl = ros_replacement_map(
-            by_pos, league_size, league_type,
-            qb_weekly_series_desc=[r.get("ros_weekly") for r in qb_rows])
-        for r in rows:
-            base = repl.get(r["position"])
-            r["_vor"] = (float(r["ros_ppg"]) - base
-                         if base is not None and r.get("ros_ppg") is not None
-                         else 0.0)
         # No guest-only floor (2026-11-20 audit D3): this branch used to
         # drop ros_games < 2.0 and VOR < 0 on the overall board only,
         # which silently cut 60 of the 140 pool players (including
         # Mahomes) while the /players ROS All view, reading the same
         # map, listed everyone. One computation, every surface reads
-        # the same pool: the overall list is the full eligible pool, so
-        # sub-replacement players land at the bottom, which is the
-        # honest order. The order itself is the shared slot-fill
-        # (utils.ros_rankings.order_overall): VOR decides which slots
-        # each position occupies, and each position's players fill
-        # their slots in factor order, so within-position order here
-        # always matches the position pages. A final monotonicity pass
-        # refills each position's slots in ros_pos_rank order, so a
-        # tie the fill and the rank assignment break differently can
-        # never put a lower-ranked player above his position mate.
+        # the same pool: the overall list is the full eligible pool.
+        # The order itself is the shared slot-fill
+        # (utils.ros_rankings.order_overall): projected PPG decides
+        # which slots each position occupies, and each position's
+        # players fill their slots in factor order, so within-position
+        # order here always matches the position pages. A final
+        # monotonicity pass refills each position's slots in
+        # ros_pos_rank order, so a tie the fill and the rank
+        # assignment break differently can never put a lower-ranked
+        # player above his position mate.
         rows = order_overall(rows, league_type=league_type)
     else:
         # Position order is the factor model (ros_score, stamped by

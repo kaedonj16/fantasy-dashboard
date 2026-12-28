@@ -1380,8 +1380,8 @@ def test_ros_vor_per_game_ignores_games_left():
 def test_overall_fill_bye_star_keeps_his_slot():
     # The Javonte Williams shape (2026-12-08): a star whose team has
     # a bye inside the window holds the exact overall slot his
-    # fuller-window twin holds, because the fill reads per-game VOR.
-    # Under the old VOR-total fill his slot fell behind backs priced
+    # fuller-window twin holds, because the fill reads per-game PPG.
+    # Under a totals fill his slot fell behind backs priced
     # points per game below him, purely for the missed week.
     def overall_order(pool):
         vor = ros_vor_per_game(pool, pos, 12, "1qb")["all"]
@@ -1408,6 +1408,57 @@ def test_overall_fill_bye_star_keeps_his_slot():
     byed = overall_order(pool)
     assert byed == full
     assert byed.index("rb0") == full.index("rb0")
+
+
+def test_overall_order_is_projected_ppg_order():
+    # Claims audit (2026-12-28): the All view states the ROS claim
+    # literally — most projected PPG over the window, in order. The
+    # old VOR allocation plus the 1QB calibration put this pool's
+    # QB1 (26.0 PPG, the pool's best rate) behind the RB1 on VOR and
+    # then walked him to rank 24; now he leads the board in BOTH
+    # formats, and the two formats read the identical list.
+    pool, pos = _vor_pool()
+    vor = ros_vor_per_game(pool, pos, 12, "1qb")["all"]
+    rows = [{
+        "pid": pid, "name": pid, "position": pos[pid],
+        "_vor": vor[pid], "ros_score": fields["ros_ppg"],
+        "ros_total": fields["ros_total"],
+        "ros_ppg": fields["ros_ppg"],
+        "ros_pos_rank": None,
+    } for pid, fields in pool.items()]
+    by_pos = {}
+    for r in rows:
+        by_pos.setdefault(r["position"], []).append(r)
+    for members in by_pos.values():
+        members.sort(key=lambda r: -r["ros_ppg"])
+        for i, r in enumerate(members, 1):
+            r["ros_pos_rank"] = i
+    out_1qb = [r["pid"] for r in order_overall(rows, "1qb")]
+    out_sf = [r["pid"] for r in order_overall(rows, "sf")]
+    assert out_1qb[0] == "qb0"
+    assert out_1qb == out_sf
+    # The whole list is the PPG allocation: sorting the output by
+    # PPG can only swap players within a position (the slot refill),
+    # never across positions.
+    ppgs = [pool[pid]["ros_ppg"] for pid in out_1qb]
+    assert ppgs == sorted(ppgs, reverse=True)
+
+
+def test_ppg_tier_thresholds_shape_and_scale():
+    from utils.ros_rankings import compute_ros_ppg_tier_thresholds
+    pool, pos = _clustered_vor_pool()
+    out = compute_ros_ppg_tier_thresholds(pool, pos)
+    assert set(out) == {"all", "stretch", "playoffs"}
+    assert set(out["all"]) == {"1qb", "sf"}
+    assert set(out["all"]["1qb"]) == {"8", "10", "12", "14"}
+    t = out["all"]["1qb"]["10"]
+    assert t and t == sorted(t, reverse=True)
+    # Thresholds live on the PPG scale: the pool's max PPG (QB1,
+    # 30.0) bounds the top threshold — no replacement line involved.
+    assert max(t) <= 30.0
+    # PPG is format-independent: every league shape reads the same
+    # breaks (the nested shape is kept for the client's lookup).
+    assert out["all"]["1qb"]["10"] == out["all"]["sf"]["12"]
 
 
 def _tier_of(thresholds, value):
@@ -1533,10 +1584,11 @@ def _rankings_js():
 def test_rankings_js_all_view_tiers_come_from_the_displayed_list():
     js = _rankings_js()
     assert "function prRosViewTierMap(ordered)" in js
-    # The tier value is the scalar the active view orders by: VOR for
-    # the All view, the factor score for a filtered full-window view,
-    # the window total for a filtered sub-window view.
-    assert "if (prPosFilters.size === 0) return prRosVor(p);" in js
+    # The tier value is the scalar the active view orders by:
+    # projected PPG for the All view, the factor score for a filtered
+    # full-window view, the window total for a filtered sub-window
+    # view.
+    assert "if (prPosFilters.size === 0) return prRosVal(p, 'ppg');" in js
     assert ("return prRosWindow === 'all' ? prRosVal(p, 'score') "
             ": prRosVal(p, 'total');") in js
     # prRender derives the map from the final ordered list for every
@@ -1547,7 +1599,7 @@ def test_rankings_js_all_view_tiers_come_from_the_displayed_list():
     # threshold lookup, which now only serves out-of-render callers.
     get_tier = js[js.index("function prGetTier(p)"):]
     assert get_tier.index("prRosTierMapCache") < get_tier.index(
-        "prTierThresholdsRosVor[prRosWindow]")
+        "prTierThresholdsRosPpg[prRosWindow]")
     assert get_tier.index("prRosTierMapCache") < get_tier.index(
         "prTierThresholdsRos[prRosWindow]")
 
@@ -1596,9 +1648,11 @@ for (i = 0; i < 15; i++) pool.push(mk('te' + i, 'TE' + i, 'TE', 18 - 3.4 * Math.
 pool.push(mk('qb0', 'QB One', 'QB', 31, 6.2));
 for (i = 1; i < 20; i++) pool.push(mk('qb' + i, 'QB' + i, 'QB', 24 - 0.3 * (i - 1), 6));
 prAllPlayers = pool;
-// Displayed order: non-QBs by PPG desc (the slot-fill shape), QB One
-// walked down to #24 by the 1QB calibration, the other QBs behind him
-// in PPG order -- the Burrow geometry from the screenshot.
+// Displayed order: non-QBs by PPG desc (the slot-fill shape), with
+// QB One spliced down at #24 and the other QBs behind him in PPG
+// order -- the old Burrow geometry from the screenshot, kept as a
+// stress case: the tier value (PPG) is non-monotonic down this list
+// by construction, and the labels must still come out sequential.
 var nonQb = pool.filter(function(x) { return x.position !== 'QB'; })
   .sort(function(a, b) { return b.ros_ppg - a.ros_ppg; });
 var qbs = pool.filter(function(x) { return x.position === 'QB'; })
@@ -1667,10 +1721,13 @@ prPosFilters = new Set();
 // must move later and the invariants must still hold.
 var wr0 = pool.filter(function(x) { return x.id === 'wr0'; })[0];
 var wrTierBefore = map1['wr0'];
-wr0.ros_ppg = 12; wr0.ros_total = 12 * wr0.ros_games;
+// Slash all the way to 4 PPG: on the PPG scale the pool's only
+// real drop-offs sit at the bottom TE/WR cluster breaks, so a
+// mid-pack slash (12 PPG) stays inside the top tier's long tail.
+wr0.ros_ppg = 4; wr0.ros_total = 4 * wr0.ros_games;
 _prRosReplCache = { key: null, map: {} };
 var ordered2 = ordered.slice().sort(function(a, b) {
-  return (prRosVor(b) || 0) - (prRosVor(a) || 0);
+  return (prRosVal(b, 'ppg') || 0) - (prRosVal(a, 'ppg') || 0);
 });
 var map2 = prRosViewTierMap(ordered2);
 var inv2 = invariants(ordered2, map2);
@@ -1685,8 +1742,8 @@ def test_ros_all_tier_map_labels_are_sequential_on_the_displayed_list():
     # Labels strictly sequential down the board, no tier under the
     # shipped 3-player minimum except a possible tail tier.
     assert out["sequential1"] and out["small1"] == []
-    # The calibrated QB1 at #24 is NOT a one-man tier: he shares his
-    # tier with at least two neighbours.
+    # The QB1 spliced down at #24 is NOT a one-man tier: he shares
+    # his tier with at least two neighbours.
     assert out["qb1TierSize"] >= 3
     # A format switch reprices the QBs (SF VOR strictly higher) and
     # the recomputed map follows the SF-shaped list: QB1 is T1 at the
@@ -1743,13 +1800,13 @@ def test_slim_payload_keeps_ros_fields_and_blocks():
     assert out["tier_thresholds_ros"]["playoffs"] == [30.0]
 
 
-def test_slim_payload_keeps_vor_tier_block():
+def test_slim_payload_keeps_ppg_tier_block():
     from dashboard_services.league_players_board import slim_rankings_payload
 
     payload = {"players": [],
-               "tier_thresholds_ros_vor": {"all": {"1qb": {"10": [50.0, 30.0]}}}}
+               "tier_thresholds_ros_ppg": {"all": {"1qb": {"10": [50.0, 30.0]}}}}
     out = slim_rankings_payload(payload)
-    assert out["tier_thresholds_ros_vor"]["all"]["1qb"]["10"] == [50.0, 30.0]
+    assert out["tier_thresholds_ros_ppg"]["all"]["1qb"]["10"] == [50.0, 30.0]
 
 
 # ── Public pages ────────────────────────────────────────────────────────────
@@ -1799,12 +1856,11 @@ def test_public_position_page_orders_by_model_score():
     assert body.index("Back Two") < body.index("Back One")
 
 
-def test_public_overall_page_discounts_qb1_in_1qb():
-    # 20 QBs: under the old 1.5x index the replacement QB was QB19
-    # (19.7 PPG) and QB1's VOR (44.1) beat the 20-PPG back's (42.0).
-    # This payload carries no weekly series, so the derived streaming
-    # line uses its best-of fallback, the mean of QB13 and QB14
-    # (21.625 PPG); QB1's VOR is ~30.6, and the back orders ahead.
+def test_public_overall_page_qb1_leads_on_ppg():
+    # Claims audit (2026-12-28): the overall order is projected PPG,
+    # full stop — no replacement line, no QB calibration. QB1's
+    # 26.0 PPG is the pool's best per-game line, so he leads the
+    # board ahead of the 24.0-PPG Back 1.
     from dashboard_services.pages.dynasty_pages import build_ros_rankings_body
 
     players, table = {}, []
@@ -1824,23 +1880,15 @@ def test_public_overall_page_discounts_qb1_in_1qb():
     payload = {"players": players, "window": {"start_week": 11, "end_week": 17},
                "updated": "November 09, 2026"}
     body = build_ros_rankings_body(payload, table, position=None)
-    # "Back 3" is the 20.0-PPG back: ahead of "Quarterback 1" under
-    # the streaming replacement (under the old index line QB1's
-    # VOR beat his).
-    assert body.index("Back 3") < body.index("Quarterback 1")
+    assert body.index("Quarterback 1") < body.index("Back 1")
     assert body.index("Back 1") < body.index("Back 3")
 
 
 def _floor_payload():
-    """Fixture shaped like the old overall board's forward-floor cases.
-
-    Replacement lines are pinned by monkeypatch in the tests below
-    (RB 10.0, WR 12.0), so every VOR sign is deterministic:
-    wilson (1.1 PPG x 0.9 games) is below replacement AND under the
-    games floor; puka (16.0 PPG x 0.8 games) is above replacement but
-    under the games floor; negvor (5.0 PPG x 7 games) clears the games
-    floor but is below replacement; the rest clear both.
-    """
+    """Fixture shaped like the old overall board's forward-floor cases:
+    wilson (1.1 PPG x 0.9 games) and negvor (5.0 PPG x 7 games) are
+    the low-PPG backs, puka (16.0 PPG x 0.8 games) the short-slate
+    elite receiver; the rest are full-slate starters."""
     players = {
         "wilson": {"ros_ppg": 1.1, "ros_total": 1.0, "ros_games": 0.9,
                    "ros_sched_rank": 9, "ros_pos_rank": 3},
@@ -1878,33 +1926,34 @@ def test_public_overall_page_has_no_guest_only_floor(monkeypatch):
     # Audit D3: the overall board used to drop ros_games < 2.0 and
     # VOR < 0 on the guest page only (60 of 140 pool players, Mahomes
     # included), while /players ROS All listed the same pool in full.
-    # The guest overall now shows the full eligible pool in VOR order:
-    # sub-replacement and short-slate players land at the bottom.
+    # The guest overall shows the full eligible pool; since the
+    # 2026-12-28 claims audit the order is projected PPG, so
+    # short-slate and low-PPG players land at the bottom.
     from dashboard_services.pages.dynasty_pages import build_ros_rankings_body
 
-    _pin_replacement(monkeypatch)
     payload, table = _floor_payload()
     body = build_ros_rankings_body(payload, table, position=None)
     for name in ("Keeper Back", "Wideout Alpha", "Wideout Beta",
                  "Wilson Fillin", "Puka Elite", "Below Replacement Back"):
         assert name in body
-    # VOR slots (RB line 10.0, WR line 12.0): alpha +56, keeper +35,
-    # beta +12, puka +3.2, wilson -8.0, negvor -35, so the position
-    # sequence is WR, RB, WR, WR, RB, RB. This fixture carries no
-    # factor scores, so each position fills its slots in ROS-total
-    # order (keeper 105, negvor 35, wilson 1.0): negvor takes the
-    # second RB slot ahead of wilson despite the lower VOR.
-    order = ["Wideout Alpha", "Keeper Back", "Wideout Beta", "Puka Elite",
+    # PPG slots: alpha 20.0, puka 16.0, keeper 15.0, beta 14.0,
+    # negvor 5.0, wilson 1.1, so the position sequence is
+    # WR, WR, RB, WR, RB, RB. This fixture carries no factor
+    # scores, so each position fills its slots in ROS-total order
+    # (alpha 140, beta 84, puka 13.1): beta takes the second WR
+    # slot ahead of puka despite the lower PPG.
+    order = ["Wideout Alpha", "Wideout Beta", "Keeper Back", "Puka Elite",
              "Below Replacement Back", "Wilson Fillin"]
     idx = [body.index(n) for n in order]
     assert idx == sorted(idx)
 
 
 def _slot_fill_rows():
-    """Mixed pool where VOR and the factor model disagree inside RB:
-    the Javonte-shaped back owns the higher VOR (38.6 on a higher PPG
-    x games), the Chuba-shaped back owns the higher factor score
-    (0.670, RB1) on a 0.1-lower VOR."""
+    """Mixed pool where PPG and the factor model disagree inside RB:
+    the Javonte-shaped back owns the higher PPG (17.02), the
+    Chuba-shaped back owns the higher factor score (0.670, RB1) on
+    the lower PPG. The _vor values are legacy payload baggage; the
+    overall order no longer reads them."""
     def row(name, pos, vor, score, rank, total, ppg):
         return {"name": name, "position": pos, "_vor": vor,
                 "ros_score": score, "ros_pos_rank": rank,
@@ -1925,12 +1974,12 @@ def _slot_fill_rows():
 def test_order_overall_slot_fills_factor_order():
     rows = _slot_fill_rows()
     out = order_overall(rows)
-    # The slots each position occupies are exactly the pure-VOR slots:
-    # the position sequence of the combined list is unchanged.
-    pure = sorted(rows, key=lambda r: -r["_vor"])
+    # The slots each position occupies are exactly the pure-PPG
+    # slots: the position sequence of the combined list is unchanged.
+    pure = sorted(rows, key=lambda r: -r["ros_ppg"])
     assert [r["position"] for r in out] == [r["position"] for r in pure]
     # Inside RB the factor winner fills the first RB slot even though
-    # his VOR is 0.1 lower: the All view now agrees with the RB page.
+    # his PPG is lower: the All view agrees with the RB page.
     names = [r["name"] for r in out]
     assert names.index("Back Score") < names.index("Back Vor")
 
@@ -1946,12 +1995,12 @@ def test_order_overall_matches_position_rank_within_every_position():
 
 
 def test_order_overall_monotonicity_guard_fixes_tiebreak_inversion():
-    # The McBride shape: TE2 owns the higher VOR total (and the
-    # higher ROS total) on more expected games, TE1 owns the better
-    # per-game line. Their factor scores and PPGs are exactly tied,
-    # so the rank assignment breaks the tie by player id (TE1 first)
-    # while the slot-fill breaks it by name (TE2's name sorts first)
-    # — without the guard the combined board prints TE2 above TE1.
+    # The McBride shape: TE2 owns the higher ROS total, TE1 owns the
+    # better per-game line. Their factor scores and PPGs are exactly
+    # tied, so the rank assignment breaks the tie by player id (TE1
+    # first) while the PPG slot allocation breaks it by ROS total
+    # (TE2 first) — without the guard the combined board prints TE2
+    # above TE1.
     def row(name, pos, vor, score, rank, total, ppg):
         return {"name": name, "position": pos, "_vor": vor,
                 "ros_score": score, "ros_pos_rank": rank,
@@ -1965,13 +2014,13 @@ def test_order_overall_monotonicity_guard_fixes_tiebreak_inversion():
     ]
     out = order_overall(rows)
     names = [r["name"] for r in out]
-    # TE1 sits above TE2 even though TE2 has the higher VOR total.
+    # TE1 sits above TE2 even though TE2 won the PPG-tie slot first.
     assert names.index("Zed Anchor") < names.index("Aaron Spike")
-    assert names == ["Qb One", "Zed Anchor", "Back One",
-                     "Aaron Spike", "Wideout One"]
+    assert names == ["Qb One", "Back One", "Wideout One",
+                     "Zed Anchor", "Aaron Spike"]
     # The guard only permutes inside a position's own slots: the
-    # position sequence is still exactly the pure-VOR sequence.
-    pure = sorted(rows, key=lambda r: -r["_vor"])
+    # position sequence is still exactly the pure-PPG sequence.
+    pure = sorted(rows, key=lambda r: (-r["ros_ppg"], -r["ros_total"]))
     assert [r["position"] for r in out] == [r["position"] for r in pure]
 
 
@@ -1987,11 +2036,11 @@ def test_order_overall_monotonicity_skips_positions_without_ranks():
         row("Wideout One", "WR", 20.0, 70.0, 12.0),
     ]
     out = order_overall(rows)
-    # No factor scores, so the fill is ROS-total order: Back High
-    # takes the first RB slot despite Back Low's higher VOR, and the
-    # guard does not second-guess it without ranks.
-    assert [r["name"] for r in out] == ["Back High", "Back Low",
-                                        "Wideout One"]
+    # PPG allocates the slots (Back High 15.0, Wideout 12.0, Back
+    # Low 10.0); with no factor scores the RB fill is ROS-total
+    # order, and the guard does not second-guess it without ranks.
+    assert [r["name"] for r in out] == ["Back High", "Wideout One",
+                                        "Back Low"]
 
 
 def _label_crossing_pool():
@@ -2047,14 +2096,12 @@ def test_pos_rank_follows_guarded_score_not_total():
 
 
 def test_pos_rank_consistent_after_format_reslot():
-    # The label the board prints is the build-time stamp; a format
-    # switch re-slots the OVERALL list (the replacement line moves,
-    # so the VOR inputs are recomputed per format) but must never
-    # change a positional rank or break its monotonicity inside a
-    # position. The two replacement lines below stand in for
-    # ros_replacement_map's 1QB streaming vs Superflex scarcity
-    # outputs on a full pool (the map itself is pinned by
-    # test_ros_replacement_definitions).
+    # The label the board prints is the build-time stamp. Since the
+    # 2026-12-28 claims audit the overall order is projected PPG in
+    # every format (no replacement line feeds it), so a format
+    # switch must NOT re-slot the combined list at all — and it must
+    # never change a positional rank or break its monotonicity
+    # inside a position.
     pool, pos, scores = _label_crossing_pool()
     extra = {
         "r1": ("RB", 22.0, 6.0, 132.0), "r2": ("RB", 18.0, 6.5, 117.0),
@@ -2075,23 +2122,19 @@ def test_pos_rank_consistent_after_format_reslot():
     assign_ros_ranks(pool, pos, model_scores=scores)
     stamps = {pid: f["ros_pos_rank"] for pid, f in pool.items()}
 
-    def _rows(repl):
+    def _rows():
         return [{"id": pid, "name": pid, "position": pos[pid],
                  "ros_ppg": f["ros_ppg"], "ros_games": f["ros_games"],
                  "ros_total": f["ros_total"], "ros_score": scores[pid],
-                 "ros_pos_rank": f["ros_pos_rank"],
-                 "_vor": (f["ros_ppg"] - repl[pos[pid]]) * f["ros_games"]}
+                 "ros_pos_rank": f["ros_pos_rank"]}
                 for pid, f in pool.items()]
 
-    repl_1qb = {"QB": 19.5, "RB": 10.0, "WR": 10.0, "TE": 10.0}
-    repl_sf = {"QB": 12.0, "RB": 10.0, "WR": 10.0, "TE": 10.0}
-    out_1qb = order_overall(_rows(repl_1qb), league_type="1qb")
-    out_sf = order_overall(_rows(repl_sf), league_type="sf")
-    # The formats really do re-slot: QB1 rises from mid-board in 1QB
-    # to the top in Superflex.
-    idx_1qb = [r["id"] for r in out_1qb].index("q1")
-    idx_sf = [r["id"] for r in out_sf].index("q1")
-    assert idx_sf < idx_1qb
+    out_1qb = order_overall(_rows(), league_type="1qb")
+    out_sf = order_overall(_rows(), league_type="sf")
+    # Identical combined order in both formats, QB1 (27.0 PPG, the
+    # pool's best) on top in each.
+    assert [r["id"] for r in out_1qb] == [r["id"] for r in out_sf]
+    assert out_1qb[0]["id"] == "q1"
     for out in (out_1qb, out_sf):
         # Stamps are untouched by the re-slot...
         assert {r["id"]: r["ros_pos_rank"] for r in out} == stamps
@@ -2327,20 +2370,20 @@ def test_rankings_js_ros_mode():
 
 def test_rankings_js_ros_all_view_slot_fills():
     # The /players board mirrors the guest page's slot-fill rule
-    # (utils.ros_rankings.order_overall): its All view re-fills the VOR
-    # slots in position-view order, in both the displayed list and the
-    # overall rank numbers, so the two surfaces cannot disagree inside
-    # a position.
+    # (utils.ros_rankings.order_overall): its All view re-fills the
+    # projected-PPG slots in position-view order, in both the
+    # displayed list and the overall rank numbers, so the two
+    # surfaces cannot disagree inside a position.
     js = open(os.path.join(_ROOT, "static", "rankings.js"), encoding="utf-8").read()
     assert "function prRosSlotFillOrder" in js
     assert "function prRosPosViewCmp" in js
     assert "mirroring order_overall in" in js and "utils/ros_rankings.py" in js
-    # The 1QB QB calibration mirrors too (Kaedon, 2026-11-22: QB1 in
-    # the 20-30 band, QBs clustered within ~6 spots, max 5 in the top
-    # 50; Superflex is never calibrated).
+    # The 1QB QB calibration is retired (claims audit, 2026-12-28):
+    # the function stays in the file as the record of the old rule,
+    # but the slot fill must not call it — the All view is PPG order
+    # in both formats now.
     assert "function prRosApplyQbCalibration" in js
-    assert "PR_ROS_QB_CLUSTER_GAP = 6" in js
-    assert "prLeagueType !== 'sf'" in js
+    assert "prRosApplyQbCalibration(filled)" not in js
     # The positional-rank monotonicity guard mirrors too, in both
     # formats: it enforces the printed rank order inside the fill.
     assert "function prRosApplyPositionMonotonicity" in js
@@ -2352,14 +2395,14 @@ def test_rankings_js_ros_all_view_slot_fills():
     assert "rows = order_overall(rows, league_type=league_type)" in pages
 
 
-def test_rankings_js_ros_all_view_uses_vor():
+def test_rankings_js_ros_all_view_uses_ppg():
     js = open(os.path.join(_ROOT, "static", "rankings.js"), encoding="utf-8").read()
-    # All-view tiers come from the payload's VOR thresholds (internal
+    # All-view tiers come from the payload's PPG thresholds (internal
     # ordering only). The board is a plain ranked list in ROS mode:
     # no ROS Value / ROS PPG sort meta, labels or cells remain, and
     # the pr-ros-plain class drives the hidden columns.
-    assert "prTierThresholdsRosVor" in js
-    assert "tier_thresholds_ros_vor" in js
+    assert "prTierThresholdsRosPpg" in js
+    assert "tier_thresholds_ros_ppg" in js
     assert "ros_value" not in js and "ROS Value" not in js
     assert "valueLabel" not in js and "ppgLabel" not in js
     assert "label: 'ROS PPG'" not in js and "label: 'ROS Pts'" not in js
@@ -2381,10 +2424,10 @@ def test_rankings_js_ros_all_view_uses_vor():
     # The pinned PPG-grid line stays byte-for-byte (a pin test guards it).
     assert ("const valueMeta = (sortBy === 'ppg' || sortBy === 'total_pts') "
             "? PR_SORT_META.rank : sortMeta;") in js
-    # app.py stamps the VOR tier block onto the payload next to the
+    # app.py stamps the PPG tier block onto the payload next to the
     # positional one.
     app_src = open(os.path.join(_ROOT, "app.py"), encoding="utf-8").read()
-    assert 'payload["tier_thresholds_ros_vor"]' in app_src
+    assert 'payload["tier_thresholds_ros_ppg"]' in app_src
 
 
 # ── 1QB QB calibration + plain list + settings + precomputed cache ─────────
@@ -2474,9 +2517,7 @@ def test_qb_calibration_never_touches_sf_or_small_pools():
 
 def _settings_pool():
     """Synthetic 76-player pool for the guest settings shape check:
-    20 QBs with a clear #1 (a realistic QB pool depth, so the
-    Superflex replacement line has a deep QB2 band to fall to),
-    deep RB/WR pools, 6 TEs."""
+    20 QBs with a clear #1, deep RB/WR pools, 6 TEs."""
     players, table = {}, []
 
     def add(pid, name, pos, ppg, rank):
@@ -2505,31 +2546,27 @@ def _overall_names(body):
     return re.findall(r'rnk-player-link"[^>]*>([^<]+)</a>', body)
 
 
-def test_guest_settings_1qb_holds_qbs_sf_lets_them_rise():
+def test_guest_settings_formats_read_the_same_ppg_order():
+    # Claims audit (2026-12-28): the overall order is projected PPG
+    # in every format — the 1QB QB calibration and the Superflex
+    # replacement repricing are both retired, so the settings
+    # control no longer re-slots the combined list. QB1's 28.0 PPG
+    # is the pool's best per-game line and leads both shapes.
     from dashboard_services.pages.dynasty_pages import build_ros_rankings_body
 
     payload, table = _settings_pool()
     body_1qb = build_ros_rankings_body(payload, table, position=None)
     names_1qb = _overall_names(body_1qb)
-    qb_ranks_1qb = [i + 1 for i, n in enumerate(names_1qb)
-                    if n.startswith("Quarterback")]
-    assert 20 <= qb_ranks_1qb[0] <= 30
-    assert sum(1 for r in qb_ranks_1qb if r <= 50) <= 5
-    # The cluster binds the group inside the top 50; the cap exiles
-    # the rest below it by design, so their gap to QB5 is the cap
-    # working, not a cluster break.
-    in50 = [r for r in qb_ranks_1qb if r <= 50]
-    assert all(b - a <= 6 for a, b in zip(in50, in50[1:]))
-
     body_sf = build_ros_rankings_body(
         payload, table, position=None, league_type="sf", league_size=12)
     names_sf = _overall_names(body_sf)
-    qb_ranks_sf = [i + 1 for i, n in enumerate(names_sf)
-                   if n.startswith("Quarterback")]
-    # Superflex: ~24 QBs start, the replacement line drops to the
-    # deep QB2 band, and the top quarterbacks rise legitimately.
-    assert qb_ranks_sf[0] <= 5
-    assert qb_ranks_sf[0] < qb_ranks_1qb[0]
+    assert names_1qb == names_sf
+    assert names_1qb[0] == "Quarterback 1"
+    qb_ranks = [i + 1 for i, n in enumerate(names_1qb)
+                if n.startswith("Quarterback")]
+    # The QB run is pure PPG interleave: QB1-QB12 (28.0 down to
+    # 21.4) all sit above the best back (21.0).
+    assert qb_ranks[:12] == list(range(1, 13))
 
 
 def test_guest_pages_are_plain_lists_with_settings_control():
@@ -2566,7 +2603,7 @@ def test_ros_disk_cache_roundtrip_and_signature_gate(tmp_path, monkeypatch):
                       ("projections_s2026_w11.json", 2.5)))
     payload = {"players": {"1": {"ros_ppg": 20.0}},
                "window": {"start_week": 11, "end_week": 17},
-               "tier_thresholds_ros": {}, "tier_thresholds_ros_vor": {},
+               "tier_thresholds_ros": {}, "tier_thresholds_ros_ppg": {},
                "updated": "November 22, 2026"}
     assert rr._read_ros_disk_cache(2026, key) is None
     rr._write_ros_disk_cache(2026, key, payload)
@@ -2587,7 +2624,7 @@ def test_ros_disk_cache_build_version_invalidates_pre_guard_payload(
     sig = (("sleeper_stats_s2026_w10.json", 1.5),)
     payload = {"players": {"1": {"ros_ppg": 20.0}},
                "window": {"start_week": 11, "end_week": 17},
-               "tier_thresholds_ros": {}, "tier_thresholds_ros_vor": {},
+               "tier_thresholds_ros": {}, "tier_thresholds_ros_ppg": {},
                "updated": "November 22, 2026"}
     old_key = (2026, 11, sig)
     rr._write_ros_disk_cache(2026, old_key, payload)
@@ -2604,7 +2641,7 @@ def test_load_ros_map_serves_precomputed_disk_cache(tmp_path, monkeypatch):
     monkeypatch.setattr("utils.data_cache.CACHE_DIR", str(tmp_path))
     payload = {"players": {"1": {"ros_ppg": 20.0, "ros_total": 120.0}},
                "window": {"start_week": 11, "end_week": 17},
-               "tier_thresholds_ros": {}, "tier_thresholds_ros_vor": {},
+               "tier_thresholds_ros": {}, "tier_thresholds_ros_ppg": {},
                "updated": "November 22, 2026"}
     builds = {"n": 0}
 
@@ -2643,7 +2680,7 @@ def test_load_ros_map_serves_precomputed_disk_cache(tmp_path, monkeypatch):
 def _last_good_payload(start_week=11):
     return {"players": {"1": {"ros_ppg": 20.0, "ros_total": 120.0}},
             "window": {"start_week": start_week, "end_week": 17},
-            "tier_thresholds_ros": {}, "tier_thresholds_ros_vor": {},
+            "tier_thresholds_ros": {}, "tier_thresholds_ros_ppg": {},
             "updated": "November 22, 2026"}
 
 

@@ -118,36 +118,29 @@ at each position's small schedule weight, with its z-score
 contribution capped at +/-1.0: near-week opponents are already priced
 into the projections, so only the far slate carries new information.
 
-Cross-position order (the All view) is by VOR per game: window PPG minus
-the replacement PPG at his position, with the replacement convention in
-ros_replacement_map below. Games left is NOT multiplied in (Kaedon,
-2026-12-08: the ranking states a per-game order end to end — the
-positional score went per-game the same day, and a VOR total here
-would have kept charging a bye player for the missed week in the
-overall order alone; graded at least even against the totals fill on
-the 2022-2025 harness, OVERALL_FILL_PERGAME_2026-12-08.md in
-~/workspace/ros-rankings/). The All view
-slot-fills that order (order_overall): VOR decides which slots each
-position occupies, and each position's players fill their slots in
-factor order, so within-position order on the All view always matches
-the position views. The All view's tier dividers
-are computed from those per-game VOR values (compute_ros_vor_tier_thresholds), NOT
-from the positional totals: a mixed list keyed to raw totals stamps each
-player with his own position's scale, so the dividers repeat and run out
-of order (a QB whose raw total is elite-scale but whose VOR is mid-pack
-reads T1 in the middle of the list).
-
-1QB overall calibration (Kaedon, 2026-11-22): the slot-filled 1QB
-order then passes through apply_qb_calibration, which enforces his
-standing shape for the combined list: QB1 no higher than the 20-30
-band (a quarterback the VOR order would place above it is set at
-rank 24), quarterbacks slot as a cluster (each QB within ~6 spots of
-the previous QB), and at most 5 QBs sit in the top 50. In 1QB a
-quarterback's raw points edge overstates his overall rank because
-every team starts exactly one and the streaming pool is deep; the
-calibration is the owner's explicit placement rule for the overall
-list, applied on top of the VOR slots, and it never touches the
-positional lists or Superflex orders.
+Cross-position order (the All view) is by projected PPG over the
+remaining window, full stop (Kaedon, settled doctrine: "ROS Top 50 by
+projected PPG over remaining window; games left is a muted note, never
+ordering"). It was VOR per game until the claims audit (2026-12-28):
+Phase 2 graded the six posted 2026 editions and ordering the same 50
+players by raw forward PPG beat the posted VOR order in 4 of 6
+(Spearman +0.431 vs +0.274 Nov 25, +0.269 vs +0.028 Dec 8, +0.188 vs
++0.066 Dec 16), and the VOR slot allocation plus the 1QB QB
+calibration structurally buried quarterbacks — the #1-2 PPG player in
+4 of 6 windows sat at #50, #46, #28, or off the board, contradicting
+the published claim. The All view slot-fills the PPG order
+(order_overall): PPG decides which slots each position occupies, and
+each position's players fill their slots in positional-rank order, so
+within-position order on the All view always matches the position
+views. Games left is NOT multiplied in (Kaedon, 2026-12-08: the
+ranking states a per-game order end to end). The All view's tier
+dividers are computed from the window PPG values themselves
+(compute_ros_ppg_tier_thresholds), the same scale the list orders by.
+The replacement/VOR machinery (ros_replacement_map, ros_vor_per_game)
+remains for the reads that still use it, but it no longer orders the
+All view, and the 1QB QB calibration (apply_qb_calibration) is retired
+from the order path: a calibration that walks QB1 to rank 24 cannot
+coexist with a ranking whose claim is PPG order.
 
 Display (Kaedon, 2026-11-22): ROS surfaces are a plain ranked list.
 No ROS value and no ROS PPG number is displayed on any ROS surface
@@ -1499,7 +1492,7 @@ def _apply_position_monotonicity(rows: List[dict]) -> List[dict]:
     Week 11 pool). This final pass makes the invariant structural
     instead of coincidental: for each position, the slots it occupies
     (ascending) are refilled by its players sorted by ros_pos_rank.
-    Slot sets never change, so the VOR allocation is preserved
+    Slot sets never change, so the PPG allocation is preserved
     exactly, and wherever the fill already
     agrees with the ranks the pass is a no-op. A position whose rows
     do not all carry ros_pos_rank keeps its fill order (a partial
@@ -1521,7 +1514,13 @@ def _apply_position_monotonicity(rows: List[dict]) -> List[dict]:
     return out
 
 
+
 # ── 1QB overall QB calibration (Kaedon, 2026-11-22) ────────────────────────
+# RETIRED from the order path by the claims audit (2026-12-28): the
+# All view now orders by projected PPG (see order_overall), and a
+# calibration that walks QB1 down to rank 24 contradicts that claim.
+# The function is kept (and unit-tested) as the record of the old
+# placement rule; nothing in the order path calls it anymore.
 # Standing shape for the 1QB Overall list: QB1 lands in the 20-30
 # band, quarterbacks slot as a cluster (each within ~6 spots of the
 # previous QB), and at most 5 QBs sit in the top 50. A quarterback the
@@ -1600,38 +1599,43 @@ def apply_qb_calibration(rows: List[dict], league_type: str = "1qb") -> List[dic
 
 
 def order_overall(rows: List[dict], league_type: str = "1qb") -> List[dict]:
-    """Overall (All-view) order for ROS rows: VOR slot-fill.
+    """Overall (All-view) order for ROS rows: projected-PPG slot-fill.
 
-    Pure VOR sorting decides WHICH slots each position occupies in the
-    combined list (the cross-position allocation is exactly what pure
-    VOR sorting produces), but each position's slots are filled by that
-    position's players in factor order (ros_score desc, the position
-    view's order, the order ros_pos_rank follows), so the relative
-    order inside a position on the overall board always matches the
-    position board. Pure VOR disagreed with the factor model inside
-    positions (Chuba Hubbard, RB8 by score, sat below Javonte Williams,
-    RB10, on the All page over a 0.1 VOR gap), which read as a
-    contradiction between two pages carrying the same ranking.
+    The combined list states the site's ROS claim literally: the most
+    projected points per game over the remaining window, in order
+    (Kaedon's settled doctrine; claims audit 2026-12-28 retired the
+    VOR slot allocation and the 1QB QB calibration that used to sit
+    on top of it — see the module docstring for the graded evidence).
+    Pure PPG sorting decides WHICH slots each position occupies, but
+    each position's slots are filled by that position's players in
+    factor order (ros_score desc, the position view's order, the
+    order ros_pos_rank follows), so the relative order inside a
+    position on the overall board always matches the position board.
+    Pure PPG disagreed with the factor model inside positions on
+    sub-windows (where the position view orders by window total), the
+    same contradiction the old VOR fill had (Chuba Hubbard, RB8 by
+    score, below Javonte Williams, RB10, on the All page), so the
+    slot-fill shape is kept with PPG as the allocating metric.
 
     A monotonicity pass (_apply_position_monotonicity) refills each
     position's slots in ros_pos_rank order, so a tie the fill and the
     rank assignment break differently can never put a lower-ranked
-    player above his position mate on the combined board. In 1QB the
-    calibrated QB shape (apply_qb_calibration) is then applied: it is
-    the one sanctioned deviation from the raw VOR slots, and it moves
-    quarterbacks only.
+    player above his position mate on the combined board.
 
-    Rows are dicts carrying "position", "_vor" (the per-game VOR at
-    the surface's replacement defaults), "ros_score", "ros_total",
-    "ros_ppg" and "name". A pool whose rows carry no factor scores
-    fills in ROS-total order, the position views' own fallback. The
-    /players board mirrors this rule in JS (prRosSlotFillOrder in
-    static/rankings.js).
+    ``league_type`` is accepted for call-site compatibility and no
+    longer affects the order: projected PPG is a format-independent
+    number, so 1QB and Superflex read the same combined list (their
+    position views were already identical).
+
+    Rows are dicts carrying "position", "ros_score", "ros_total",
+    "ros_ppg" (the surface window's projected PPG) and "name". A pool
+    whose rows carry no factor scores fills in ROS-total order, the
+    position views' own fallback. The /players board mirrors this
+    rule in JS (prRosSlotFillOrder in static/rankings.js).
     """
-    def _vor_key(r: dict):
-        return (-float(r.get("_vor") or 0.0),
+    def _ppg_key(r: dict):
+        return (-float(r.get("ros_ppg") or 0.0),
                 -float(r.get("ros_total") or 0),
-                -float(r.get("ros_ppg") or 0),
                 str(r.get("name") or ""))
 
     def _score_key(r: dict):
@@ -1654,13 +1658,38 @@ def order_overall(rows: List[dict], league_type: str = "1qb") -> List[dict]:
         queues[pos] = sorted(members, key=key)
     out: List[dict] = []
     cursor: Dict[str, int] = {}
-    for r in sorted(rows, key=_vor_key):
+    for r in sorted(rows, key=_ppg_key):
         pos = str(r.get("position") or "").upper()
         i = cursor.get(pos, 0)
         out.append(queues[pos][i])
         cursor[pos] = i + 1
-    return apply_qb_calibration(
-        _apply_position_monotonicity(out), league_type)
+    return _apply_position_monotonicity(out)
+
+
+def compute_ros_ppg_tier_thresholds(ros_by_pid: Dict[str, dict],
+                                    positions_by_pid: Dict[str, str]) -> dict:
+    """Tier thresholds for the All view, computed on window PPG.
+
+    The All view orders by projected PPG over the window (claims
+    audit, 2026-12-28), so its dividers are thresholds on that same
+    PPG: one monotonic T1..Tn sequence for the mixed list. PPG is a
+    format-independent number, so the breaks are identical across
+    league types and sizes; the nested shape is kept so the client's
+    lookup path is unchanged:
+    {"all": {"1qb": {"10": [...]}, "sf": {...}}, "stretch": ..., ...}.
+    """
+    out: dict = {}
+    for window_key, prefix in _WINDOW_PREFIXES:
+        ppg_key = f"{prefix}_ppg"
+        rows = [(positions_by_pid.get(pid), float(fields[ppg_key]))
+                for pid, fields in ros_by_pid.items() if ppg_key in fields]
+        thresholds = _ros_tier_thresholds_for_values(rows)
+        out[window_key] = {
+            league_type: {str(size): list(thresholds)
+                          for size in ROS_LEAGUE_SIZES}
+            for league_type in ROS_LEAGUE_TYPES
+        }
+    return out
 
 
 def compute_ros_vor_tier_thresholds(ros_by_pid: Dict[str, dict],
@@ -1727,7 +1756,12 @@ _ROS_LAST_GOOD: dict = {"key": None, "payload": None}
 # v8: Phase 3 availability legs (2026-12-28): the availability cap,
 # the return discount and games-weighted shrinkage on the season
 # anchor (see the availability section note at shrunk_season_ppg).
-ROS_BUILD_VERSION = 8
+# v9: the All view orders by projected PPG (claims audit,
+# 2026-12-28): the VOR slot allocation and the 1QB QB calibration
+# leave the order path, and the All-view tier thresholds rebuild
+# on the PPG scale (tier_thresholds_ros_ppg replaces
+# tier_thresholds_ros_vor in the payload).
+ROS_BUILD_VERSION = 9
 
 
 def _ros_disk_cache_path(season: int) -> str:
@@ -1938,7 +1972,7 @@ def load_ros_map(season: Optional[int] = None) -> dict:
     """The full ROS payload block: per-player fields + window + thresholds.
 
     Returns {"players": {pid: fields}, "window": {"start_week", "end_week"},
-    "tier_thresholds_ros": {...}, "tier_thresholds_ros_vor": {...},
+    "tier_thresholds_ros": {...}, "tier_thresholds_ros_ppg": {...},
     "updated": "Month D, YYYY"}. Empty players
     when the window has closed (past Week 17) or the cached feeds are not
     there yet: the board then simply has no ROS rows, never fabricated ones.
@@ -1958,7 +1992,7 @@ def load_ros_map(season: Optional[int] = None) -> dict:
             season = int((get_nfl_state() or {}).get("season") or date.today().year)
         season = int(season)
     except Exception:
-        return {"players": {}, "window": None, "tier_thresholds_ros": {}, "tier_thresholds_ros_vor": {},
+        return {"players": {}, "window": None, "tier_thresholds_ros": {}, "tier_thresholds_ros_ppg": {},
                 "updated": None}
     try:
         from utils.season_qualification import qualification_policy
@@ -1970,7 +2004,7 @@ def load_ros_map(season: Optional[int] = None) -> dict:
     if start_week > ROS_END_WEEK:
         return {"players": {}, "window": {"start_week": start_week,
                                           "end_week": ROS_END_WEEK},
-                "tier_thresholds_ros": {}, "tier_thresholds_ros_vor": {},
+                "tier_thresholds_ros": {}, "tier_thresholds_ros_ppg": {},
                 "updated": updated}
 
     key = (season, start_week, ROS_BUILD_VERSION,
@@ -2002,7 +2036,7 @@ def load_ros_map(season: Optional[int] = None) -> dict:
             # the next request retries.
             return {"players": {}, "window": {"start_week": start_week,
                                               "end_week": ROS_END_WEEK},
-                    "tier_thresholds_ros": {}, "tier_thresholds_ros_vor": {},
+                    "tier_thresholds_ros": {}, "tier_thresholds_ros_ppg": {},
                     "updated": updated}
     _ROS_CACHE["key"] = key
     _ROS_CACHE["payload"] = payload
@@ -2462,7 +2496,7 @@ def _build_ros_map(season: int, start_week: int, updated: str) -> Optional[dict]
             "players": ros_by_pid,
             "window": {"start_week": start_week, "end_week": ROS_END_WEEK},
             "tier_thresholds_ros": compute_ros_tier_thresholds(_skill_ros, _skill_pos),
-            "tier_thresholds_ros_vor": compute_ros_vor_tier_thresholds(_skill_ros, _skill_pos),
+            "tier_thresholds_ros_ppg": compute_ros_ppg_tier_thresholds(_skill_ros, _skill_pos),
             "updated": updated,
         }
     except Exception:

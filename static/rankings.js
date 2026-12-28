@@ -326,7 +326,7 @@ var prRosWindowInfo = null; // {start_week, end_week} from the payload's ros_win
 var prRosPlayoffInfo = (typeof window !== 'undefined' && window.__rosPlayoff) || null; // active league's playoff window, when the page carries one
 var prRosWindowTouched = false; // user picked a ROS window by hand; the playoff default never overrides a manual pick
 var prTierThresholdsRos = {}; // {all: [...], stretch: [...], playoffs: [...]} on ROS totals
-var prTierThresholdsRosVor = {}; // {window: {1qb|sf: {size: [...]}}} on VOR per game (All view)
+var prTierThresholdsRosPpg = {}; // {window: {1qb|sf: {size: [...]}}} on window PPG (All view)
 // Default direction when a sort key is first chosen (AM-table convention:
 // names, ages, ADPs and ranks ascend; values and point totals descend).
 var PR_SORT_DIRS = { value: 'desc', adp: 'asc', age: 'asc', pos_rank: 'asc', ppg: 'desc', total_pts: 'desc', name: 'asc', ros_total: 'desc', ros_ppg: 'desc' };
@@ -497,15 +497,18 @@ function prSortBase(a, b, sortBy) {
   if (sortBy === 'total_pts') { var aT = a.total_pts_raw != null ? a.total_pts_raw : a.total_pts, bT = b.total_pts_raw != null ? b.total_pts_raw : b.total_pts; return (aT != null ? aT : -1) - (bT != null ? bT : -1); }
   if (sortBy === 'ros_ppg')   { var aR = prRosVal(a, 'ppg'), bR = prRosVal(b, 'ppg'); return (aR != null ? aR : -1) - (bR != null ? bR : -1); }
   if (sortBy === 'ros_total') {
-    // All-positions view: order by value over replacement per game for
-    // the active window (the spec's cross-position ROS ordering). prRender
-    // then slot-fills that order (prRosSlotFillOrder) so each position
-    // keeps its position-view order inside the combined list. A single
-    // position filter in the full window orders by the factor model
-    // (ros_score, which is what ros_pos_rank ranks); the sub-windows
-    // keep the window total as their order.
+    // All-positions view: order by projected PPG for the active
+    // window (the settled ROS doctrine: most projected points per
+    // game over the remaining window, in order; the claims audit of
+    // 2026-12-28 retired the VOR cross-position order and the 1QB QB
+    // calibration). prRender then slot-fills that order
+    // (prRosSlotFillOrder) so each position keeps its position-view
+    // order inside the combined list. A single position filter in
+    // the full window orders by the factor model (ros_score, which
+    // is what ros_pos_rank ranks); the sub-windows keep the window
+    // total as their order.
     if (prScoringType === 'ros' && prPosFilters.size === 0) {
-      var aV = prRosVor(a), bV = prRosVor(b);
+      var aV = prRosVal(a, 'ppg'), bV = prRosVal(b, 'ppg');
       if (aV != null && bV != null) return aV - bV;
     }
     if (prScoringType === 'ros' && prRosWindow === 'all' && prPosFilters.size > 0) {
@@ -848,9 +851,10 @@ function prRosReplacementMap() {
 function prRosVor(p) {
   // Per-game VOR (Kaedon, 2026-12-08): PPG minus the replacement
   // line, no games multiplier — mirrors ros_vor_per_game in
-  // utils/ros_rankings.py. Games left is display information only;
-  // the All-view order states a per-game order, so a bye player is
-  // not charged for the missed week.
+  // utils/ros_rankings.py. RETIRED from the All-view order and tier
+  // reads by the claims audit (2026-12-28): the combined list now
+  // orders by projected PPG itself. Kept as the record of the old
+  // cross-position metric; no ordering path calls it anymore.
   var ppg = prRosVal(p, 'ppg');
   if (ppg == null) return null;
   var repl = prRosReplacementMap()[p.position];
@@ -861,12 +865,15 @@ function prRosVor(p) {
 // every ROS view (Kaedon's rule, 2026-11-23: tiers derive from the
 // ranking mode and window on screen, never from another view's
 // numbers). Two shipped paths violated it:
-//  - All view: the list is slot-filled and QB-calibrated, so a
-//    player's raw VOR is not monotonic down the board: 1QB
-//    calibration walks QB1 ~20 slots down from his VOR slot with his
-//    VOR untouched, so looking his tier up by VOR value against the
-//    server's tier_thresholds_ros_vor stamped Burrow T2 in the middle
-//    of a T5 neighbourhood -- a one-man tier, skipped labels.
+//  - All view (historical, pre-2026-12-28): the list was slot-filled
+//    by VOR and QB-calibrated, so a player's raw VOR was not
+//    monotonic down the board: 1QB calibration walked QB1 ~20 slots
+//    down from his VOR slot with his VOR untouched, so looking his
+//    tier up by VOR value against the server's VOR thresholds
+//    stamped Burrow T2 in the middle of a T5 neighbourhood -- a
+//    one-man tier, skipped labels. The PPG order retired both the
+//    calibration and the VOR tier scale; the displayed-list
+//    derivation below remains the guard for every view.
 //  - Position views: the server thresholds (tier_thresholds_ros) are
 //    computed on the POOLED list -- every position's scores/totals
 //    mixed -- so a single-position list got another view's breaks:
@@ -883,10 +890,10 @@ function prRosVor(p) {
 // no dividers. Returns {playerId: tier}.
 // The value each view tiers by is the scalar that view orders by,
 // mirroring prSortBase's ros_total branches: the All view slot-fills
-// a VOR order, a filtered full-window view orders by the factor
-// score, a filtered sub-window view by the window total.
+// a projected-PPG order, a filtered full-window view orders by the
+// factor score, a filtered sub-window view by the window total.
 function prRosTierVal(p) {
-  if (prPosFilters.size === 0) return prRosVor(p);
+  if (prPosFilters.size === 0) return prRosVal(p, 'ppg');
   return prRosWindow === 'all' ? prRosVal(p, 'score') : prRosVal(p, 'total');
 }
 var prRosTierMapCache = null;
@@ -929,14 +936,17 @@ function prRosViewTierMap(ordered) {
   return map;
 }
 // Overall (All-view) order: slot-fill, mirroring order_overall in
-// utils/ros_rankings.py. Pure VOR sorting decides WHICH slots each
-// position occupies in the combined list, but each position's slots
-// are filled by that position's players in position-view order, so the
-// relative order inside a position on the All board always matches the
-// position board. Pure VOR disagreed with the factor model inside
-// positions (Hubbard over Williams on the RB board, Williams over
-// Hubbard on the All board), which read as a contradiction between
-// two views of the same ranking.
+// utils/ros_rankings.py. Pure projected-PPG sorting decides WHICH
+// slots each position occupies in the combined list, but each
+// position's slots are filled by that position's players in
+// position-view order, so the relative order inside a position on
+// the All board always matches the position board. Pure PPG
+// disagreed with the factor model inside positions on sub-windows
+// (Hubbard over Williams on the RB board, Williams over Hubbard on
+// the All board), which read as a contradiction between two views
+// of the same ranking. (Until the claims audit of 2026-12-28 the
+// allocating metric was VOR per game, with a 1QB QB calibration on
+// top; both are retired — the board's claim is PPG order.)
 function prRosPosViewCmp(a, b) {
   // Position-view order for the active window: the full window orders
   // by the factor model (ros_score), the sub-windows by window total,
@@ -962,18 +972,12 @@ function prRosSlotFillOrder(players) {
     return queues[p.position][i];
   });
   // Both formats: the positional-rank monotonicity guard, mirroring
-  // _apply_position_monotonicity in utils/ros_rankings.py.
-  var filled = prRosApplyPositionMonotonicity(ordered);
-  // 1QB only: the QB calibration, mirroring apply_qb_calibration in
-  // utils/ros_rankings.py. In 1QB only ~12 quarterbacks start and the
-  // streaming replacement sits close to the mid-tier starters, so a
-  // quarterback's edge over replacement is small next to RB/WR/TE
-  // scarcity: QB1 slots in the 20-30 band, the QBs cluster within
-  // ~6 spots of each other, and at most 5 sit in the top 50.
-  // Superflex starts ~24 quarterbacks, replacement is far worse, and
-  // quarterbacks legitimately rise: no calibration there.
-  if (prLeagueType !== 'sf') filled = prRosApplyQbCalibration(filled);
-  return filled;
+  // _apply_position_monotonicity in utils/ros_rankings.py. No QB
+  // calibration anymore (claims audit, 2026-12-28): the combined
+  // list is projected-PPG order in both formats, so a quarterback
+  // with the window's best PPG sits at #1, not walked down to a
+  // placement band.
+  return prRosApplyPositionMonotonicity(ordered);
 }
 var PR_ROS_QB1_TARGET_RANK = 24;
 var PR_ROS_QB_BAND_TOP = 20;
@@ -981,6 +985,9 @@ var PR_ROS_QB_CLUSTER_GAP = 6;
 var PR_ROS_QB_TOP50_CAP = 5;
 var PR_ROS_CALIBRATION_MIN_POOL = 50;
 function prRosApplyQbCalibration(ordered) {
+  // RETIRED (claims audit, 2026-12-28): prRosSlotFillOrder no longer
+  // calls this — the All view is projected-PPG order now. Kept as
+  // the record of the old 1QB placement rule.
   // Slot assignment, mirroring apply_qb_calibration in
   // utils/ros_rankings.py: each QB gets a slot in positional order
   // (QB1 at the target rank when the VOR order elevated him above
@@ -2641,18 +2648,17 @@ function prGetTier(p) {
     // Every ROS view: prRender computes the tier breaks from the
     // displayed list itself and caches them in prRosTierMapCache --
     // see prRosViewTierMap for why neither server threshold table can
-    // label these lists (the All list is QB-calibrated out of VOR
-    // order; the position thresholds are computed on the pooled list,
-    // not the position's own). The threshold lookups below only
-    // remain for a caller outside prRender.
+    // label these lists (the position thresholds are computed on
+    // the pooled list, not the position's own). The threshold
+    // lookups below only remain for a caller outside prRender.
     if (prRosTierMapCache) {
       const ct = prRosTierMapCache[String(p.id)];
       return ct != null ? ct : null;
     }
     if (prPosFilters.size === 0) {
-      const vtbl = (((prTierThresholdsRosVor[prRosWindow] || {})[lt] || {})[String(prLeagueSize || 10)]) || [];
+      const vtbl = (((prTierThresholdsRosPpg[prRosWindow] || {})[lt] || {})[String(prLeagueSize || 10)]) || [];
       if (!vtbl.length) return null;
-      const vv = prRosVor(p);
+      const vv = prRosVal(p, 'ppg');
       if (vv == null) return null;
       for (let i = 0; i < vtbl.length; i++) {
         if (vv >= vtbl[i]) return i + 1;
@@ -2809,7 +2815,7 @@ return Promise.all([
   prTierThresholds = (!Array.isArray(resp) && resp.tier_thresholds) ? resp.tier_thresholds : {};
   prTierThresholdsRedraft = (!Array.isArray(resp) && resp.tier_thresholds_redraft) ? resp.tier_thresholds_redraft : {};
   prTierThresholdsRos = (!Array.isArray(resp) && resp.tier_thresholds_ros) ? resp.tier_thresholds_ros : {};
-  prTierThresholdsRosVor = (!Array.isArray(resp) && resp.tier_thresholds_ros_vor) ? resp.tier_thresholds_ros_vor : {};
+  prTierThresholdsRosPpg = (!Array.isArray(resp) && resp.tier_thresholds_ros_ppg) ? resp.tier_thresholds_ros_ppg : {};
   prRosWindowInfo = (!Array.isArray(resp) && resp.ros_window) ? resp.ros_window : null;
   // Playoff mode default: the active league's playoffs have started,
   // so the ROS board opens on the playoff window (ordering by the
