@@ -108,6 +108,20 @@ def _slim_projection(projection: Any) -> Optional[dict]:
     return compact
 
 
+def _br_tag_for(player: Mapping[str, Any]) -> Optional[dict]:
+    """The player's live BR tag (Buy / Fade / Upside Shot), or None.
+
+    Display only: the tag is read here, at payload slimming, and is
+    never fed back into value, VOR, or rank computation anywhere.
+    Fails open to None so the tag layer can never break the board.
+    """
+    try:
+        from dashboard_services.br_tags import get_live_tag
+        return get_live_tag(player.get("id"))
+    except Exception:
+        return None
+
+
 def slim_board_player(player: Mapping[str, Any], *, is_superflex: bool) -> Optional[dict]:
     """One cheat-sheet row, or None when the player cannot appear on the board."""
     pos = str(player.get("position") or "").upper()
@@ -138,6 +152,9 @@ def slim_board_player(player: Mapping[str, Any], *, is_superflex: bool) -> Optio
     if player.get("id") is not None:
         row["id"] = player.get("id")
     row["position"] = pos
+    tag = _br_tag_for(player)
+    if tag is not None:
+        row["br_tag"] = tag
     return row
 
 
@@ -151,6 +168,13 @@ def slim_board_payload(payload: Mapping[str, Any], *, is_superflex: bool) -> dic
         if row is not None:
             players.append(row)
     out = {"players": players}
+    try:
+        from dashboard_services.br_tags import live_edition_stamp
+        stamp = live_edition_stamp()
+    except Exception:
+        stamp = None
+    if stamp is not None:
+        out["br_tag_edition"] = stamp
     options = payload.get("adp_source_options")
     if options:
         out["adp_source_options"] = options
@@ -408,6 +432,9 @@ def slim_draft_player(player: Mapping[str, Any]) -> dict:
         value = player.get(key)
         if value is not None:
             row[key] = value
+    tag = _br_tag_for(player)
+    if tag is not None:
+        row["br_tag"] = tag
     return row
 
 

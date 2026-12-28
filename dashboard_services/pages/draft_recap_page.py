@@ -146,6 +146,7 @@ _CSS = """
 .drc-row .drc-pcell{flex:1;min-width:0}
 .drc-rstats{display:flex;flex-direction:column;text-align:right;line-height:1.2;font-weight:700;color:var(--text);font-size:13px}
 .drc-rsub{font-size:11.5px;color:var(--text-muted);font-weight:600}
+.drc-brcall{font-size:11.5px;color:var(--accent);font-weight:700}
 .drc-rdelta{display:flex;flex-direction:column;align-items:flex-end;gap:3px;min-width:74px}
 .drc-big{font-size:19px;font-weight:800}
 .drc-roundstrip{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
@@ -322,7 +323,28 @@ def _team_table(payload):
             f'<tbody>{"".join(rows)}</tbody></table></div></div>')
 
 
-def _pick_row(i, r, mode):
+def _br_called_line(r, season):
+    """The frozen BR call on this pick, graded on the recap's own
+    verdict bands. Empty when the pick carried no tag: drafts held
+    before an edition existed for their season show nothing."""
+    try:
+        if not season or r.get("injury_exempt"):
+            return ""
+        from dashboard_services import br_tags
+        tag = br_tags.tag_for_season(r.get("player_id"), int(season))
+        if not tag:
+            return ""
+        from utils.br_tag_grading import grade_tag_at_pick
+        grade = grade_tag_at_pick(tag.get("verb"), r.get("verdict"),
+                                   delta=r.get("delta_pick"))
+        outcome = grade if grade else "pending"
+        return (f'<span class="drc-brcall">BR called it: '
+                f'{_esc(tag.get("verb"))} · {_esc(outcome)}</span>')
+    except Exception:
+        return ""
+
+
+def _pick_row(i, r, mode, season=None):
     d = r["delta_pick"]
     v, vc = _verdict_of(r)
     fin = _finish_of(r, mode)
@@ -331,6 +353,9 @@ def _pick_row(i, r, mode):
     if r.get("delta_adp") is not None:
         da = r["delta_adp"]
         vs_adp = f'<span class="drc-rsub">vs ADP {"+" if da > 0 else ""}{da}</span>'
+    br_line = _br_called_line(r, season)
+    if br_line:
+        vs_adp = (vs_adp + " " if vs_adp else "") + br_line
     return (f'<div class="drc-row">'
             f'<span class="drc-rk">{i}</span>'
             f'<div class="drc-pcell">{_avatar(r, 34)}<div class="drc-pmeta">'
@@ -351,7 +376,8 @@ def _story(payload):
     busts = lists.get("busts") or []
 
     def _lst(title, items):
-        body = "".join(_pick_row(i + 1, r, mode) for i, r in enumerate(items))
+        body = "".join(_pick_row(i + 1, r, mode, season=payload.get("season"))
+                       for i, r in enumerate(items))
         return (f'<div class="drc-listcard"><div class="drc-listhead">{_esc(title)}</div>'
                 f'{body}</div>')
 

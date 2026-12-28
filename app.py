@@ -2269,6 +2269,14 @@ except Exception as e:
     logger.warning("[draft-db-bp] skipped: %s", e)
 
 try:
+    from routes.br_tags_bp import br_tags_bp
+
+    app.register_blueprint(br_tags_bp)
+    logger.info("[br-tags-bp] registered")
+except Exception as e:
+    logger.warning("[br-tags-bp] skipped: %s", e)
+
+try:
     from routes.players_bp import players_bp
 
     app.register_blueprint(players_bp)
