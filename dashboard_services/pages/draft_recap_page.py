@@ -338,8 +338,10 @@ def _br_called_line(r, season):
         grade = grade_tag_at_pick(tag.get("verb"), r.get("verdict"),
                                    delta=r.get("delta_pick"))
         outcome = grade if grade else "pending"
+        # Draft-surface display verb: data "Buy" reads "Target".
+        dverb = "Target" if tag.get("verb") == "Buy" else tag.get("verb")
         return (f'<span class="drc-brcall">BR called it: '
-                f'{_esc(tag.get("verb"))} · {_esc(outcome)}</span>')
+                f'{_esc(dverb)} · {_esc(outcome)}</span>')
     except Exception:
         return ""
 

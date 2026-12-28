@@ -929,7 +929,7 @@ _CHEAT_HTML = r"""
     <div class="otc-day-filters cs-tagf" id="csTagF" role="group" aria-label="Filter by BR take">
       <span class="cs-clabel">BR take:</span>
       <button type="button" class="otc-day-filter" data-tag="Fade" aria-pressed="false">Fade</button>
-      <button type="button" class="otc-day-filter" data-tag="Buy" aria-pressed="false">Buy</button>
+      <button type="button" class="otc-day-filter" data-tag="Buy" aria-pressed="false">Target</button>
       <button type="button" class="otc-day-filter" data-tag="Upside Shot" aria-pressed="false">Upside Shot</button>
     </div>
   </div>

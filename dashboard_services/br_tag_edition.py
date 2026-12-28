@@ -38,6 +38,17 @@ predictive, evidence-backed, and NEVER obvious.
   (role composition) needs at least 2 of 4 fragility signals and
   is vetoed by elite receiving efficiency; a one-leg Fade on a
   consensus-expensive player never prints.
+- Price anchoring (Kaedon directive, 2026-12-28 follow-up): EVERY
+  call of every type is based on the player's CURRENT draft price
+  and value. Each call carries a cost stamp captured at generation
+  (redraft ADP + positional cost rank from the newest Sleeper
+  season file, plus FantasyCalc trade-market value where the site
+  has it), printed in the evidence and stored in the ledger. No
+  cost stamp, no call. A Fade additionally must be price-relative:
+  it prints only when the player is priced at least one full tier
+  ABOVE his sustainability-adjusted outlook (prior PPG with the
+  TD surplus removed, the backtest's adjusted rank). A flawed
+  profile that is already cheap is not a Fade.
 - Backtest (2024 data -> 2025 tags, graded on 2025, see
   scripts/backtest_br_tags.py): Fade 2 hit / 2 partial / 0 miss
   vs a 37% same-cost baseline hit rate; Upside 70% vs 63%
@@ -147,7 +158,11 @@ def _role_growing(result: Mapping[str, Any]) -> Optional[bool]:
         return None
 
 
-def _fade_from_traits(results: Mapping[str, dict], notes: list) -> list:
+def _fade_from_traits(results: Mapping[str, dict], notes: list,
+                      feats: Optional[Mapping] = None,
+                      cost: Optional[Mapping] = None,
+                      cost_rank: Optional[Mapping] = None,
+                      market: Optional[Mapping] = None) -> list:
     calls = []
     for pid, r in results.items():
         if "TD-Propped" not in (r.get("prod_traits") or []):
@@ -181,7 +196,7 @@ def _fade_from_traits(results: Mapping[str, dict], notes: list) -> list:
         evidence.append(
             f"Healthy-sample PPG already down {abs(float(decay)) * 100:.0f}% "
             "on the same role")
-        calls.append({
+        call = {
             "player_id": pid, "name": r.get("name"),
             "position": r.get("position"), "team": r.get("team"),
             "verb": "Fade",
@@ -192,7 +207,18 @@ def _fade_from_traits(results: Mapping[str, dict], notes: list) -> list:
                         "in camp, or the TD rate normalizes while PPG "
                         "holds over the first 4 weeks"),
             "legs": ["td_propped_trait", "perf_declining"],
-        })
+        }
+        # Price anchoring: a TD-Propped profile alone is not a Fade.
+        # Without the price gate's inputs the call cannot print.
+        if feats is None or cost is None or cost_rank is None:
+            notes.append(
+                f"fade blocked (price gate inputs unavailable): "
+                f"{r.get('name')}")
+            continue
+        if not fade_price_gate(call, feats, cost, cost_rank,
+                               market or {}, notes):
+            continue
+        calls.append(call)
     return calls
 
 
@@ -331,7 +357,13 @@ def _startup_adp(notes: list) -> dict:
     return out
 
 
-def _upside_from_traits(results: Mapping[str, dict], notes: list) -> list:
+def _upside_from_traits(results: Mapping[str, dict], notes: list,
+                        cost: Optional[Mapping] = None,
+                        cost_rank: Optional[Mapping] = None,
+                        market: Optional[Mapping] = None) -> list:
+    rd_cost = cost or {}
+    rd_rank = cost_rank or {}
+    rd_market = market or {}
     adp = _startup_adp(notes)
     if not adp:
         notes.append("upside provider: no ADP snapshot file")
@@ -375,7 +407,8 @@ def _upside_from_traits(results: Mapping[str, dict], notes: list) -> list:
             "trigger": ("Changes if the path closes (the starter ahead "
                         "extends, or the team drafts/signs over him) "
                         "or his cost rises out of the late band"),
-            "cost": {"startup_adp": cost},
+            "cost": {"startup_adp": cost, **cost_stamp(
+                pid, rd_cost, rd_rank, rd_market)},
             "legs": ["cost_gate", "flash"],
         })
     return calls
@@ -461,6 +494,81 @@ def redraft_cost(season: int, notes: list) -> dict:
         if 0 < adp < 900:
             out[str(pid)] = adp
     return out
+
+
+def redraft_cost_source(season: int) -> Optional[str]:
+    """Basename of the Sleeper season file redraft_cost() reads for
+    ``season`` (the newest by name, i.e. the latest-dated snapshot):
+    the edition's cost basis, stamped so 'current price' is
+    auditable rather than asserted."""
+    import glob
+    files = sorted(glob.glob(os.path.join(
+        BASE_DIR, "cache", f"sleeper_season_proj_v2_{season}_*.json")))
+    return os.path.basename(files[-1]) if files else None
+
+
+def market_values(notes: list):
+    """({player_id: FantasyCalc trade-market row}, stamp) from the
+    site's external market file (data/fantasycalc_api_values.csv,
+    refreshed by the external values scraper). {} with a note when
+    the file is absent: market fields then stay off the cost stamp,
+    they are never guessed."""
+    import csv
+    from datetime import date as _date
+    path = os.path.join(BASE_DIR, "data", "fantasycalc_api_values.csv")
+    if not os.path.exists(path):
+        notes.append("market values file absent: cost stamps carry "
+                     "ADP only this edition")
+        return {}, {}
+    out = {}
+    try:
+        with open(path, "r", encoding="utf-8", newline="") as fh:
+            for row in csv.DictReader(fh):
+                pid = str(row.get("sleeper_id") or "")
+                if not pid:
+                    continue
+                def _f(key):
+                    try:
+                        return float(row.get(key))
+                    except (TypeError, ValueError):
+                        return None
+                def _i(key):
+                    v = _f(key)
+                    return int(v) if v is not None else None
+                out[pid] = {
+                    "market_value": _f("value"),
+                    "market_overall_rank": _i("overall_rank"),
+                    "market_pos_rank": _i("position_rank"),
+                    "market_redraft_value": _f("redraft_value"),
+                }
+        stamp = {"source": "fantasycalc_api_values.csv",
+                 "as_of": _date.fromtimestamp(
+                     os.path.getmtime(path)).isoformat()}
+    except Exception as exc:
+        notes.append(f"market values unreadable: {type(exc).__name__}")
+        return {}, {}
+    return out, stamp
+
+
+def cost_stamp(pid: str, cost: Mapping, cost_rank: Mapping,
+               market: Mapping) -> dict:
+    """The current-price stamp every call must carry (Kaedon
+    directive): redraft ADP + positional cost rank from the newest
+    Sleeper season file, plus FantasyCalc trade-market value where
+    the site has a row for the player."""
+    stamp: dict = {}
+    adp = cost.get(str(pid))
+    if adp is not None:
+        stamp["adp"] = round(float(adp), 1)
+    crank = cost_rank.get(str(pid))
+    if crank is not None:
+        stamp["cost_rank"] = crank
+    m = market.get(str(pid)) or {}
+    if m.get("market_value") is not None:
+        stamp["market_value"] = m["market_value"]
+        stamp["market_pos_rank"] = m.get("market_pos_rank")
+        stamp["market_overall_rank"] = m.get("market_overall_rank")
+    return stamp
 
 
 def _cost_ranks(cost: Mapping[str, float], index: Mapping) -> dict:
@@ -562,6 +670,17 @@ def stats_features(agg: Mapping, weekly: Mapping, index: Mapping,
         for i, f in enumerate(group, 1):
             f["finish_rank"] = i
         pos_ppgs[pos] = sorted(f["ppg"] for f in group)
+    # Sustainability-adjusted outlook (the backtest's adjusted rank):
+    # PPG with the TD surplus removed (a negative surplus adds back),
+    # ranked within the position. This is the outlook a Fade's price
+    # is tested against.
+    for pos in ("QB", "RB", "WR", "TE"):
+        group = [f for f in feats.values()
+                 if f["pos"] == pos and f["gp"] >= 6 and "td_over" in f]
+        for f in group:
+            f["adj_ppg"] = f["ppg"] - f["td_over"] * 6.0 / f["gp"]
+        for i, f in enumerate(sorted(group, key=lambda f: -f["adj_ppg"]), 1):
+            f["adj_rank"] = i
     return feats, pos_ppgs
 
 
@@ -591,10 +710,77 @@ UPSIDE_ADP = 109.0        # round 10+ in a 12-team draft
 STARTER_WINDOW = {"QB": 18.0, "RB": 13.0, "WR": 13.0, "TE": 10.0}
 
 
+def fade_price_gate(call: dict, feats: Mapping, cost: Mapping,
+                    cost_rank: Mapping, market: Mapping,
+                    notes: list) -> bool:
+    """Price anchoring for every Fade (Kaedon directive): a Fade is
+    a price-relative claim, never a profile-only one. It prints only
+    when ALL of these hold, tested against the CURRENT price:
+
+    - a verifiable cost stamp exists (ADP + positional cost rank);
+    - he is priced popular: cost rank inside the top
+      FADE_POPULAR_RANK at his position (a flawed profile that is
+      already cheap has nothing to fade);
+    - the price sits above his sustainability-adjusted outlook by
+      the spec's one-full-tier margin, in either of the backtest's
+      two tuned forms: (i) his TD-adjusted outlook tier (PPG with
+      the TD surplus removed) is at least one full tier below his
+      cost tier, or (ii) the call carries the receiving-led leg and
+      his cost tier is top-2, the structural form the backtest
+      validated for that leg (the fragility stack IS the
+      sustainability adjustment there).
+
+    On a pass the full cost stamp (ADP, cost rank, market value) is
+    attached to the call and a price note is set for the evidence.
+    """
+    pid = str(call["player_id"])
+    pos = str(call.get("position") or "").upper()
+    adp = cost.get(pid)
+    crank = cost_rank.get(pid)
+    if adp is None or crank is None:
+        notes.append(
+            f"fade blocked (no verifiable cost): {call.get('name')}")
+        return False
+    if crank > FADE_POPULAR_RANK:
+        notes.append(
+            f"fade blocked (not priced popular, nothing to fade at "
+            f"that price): {call.get('name')} {pos}{crank}")
+        return False
+    f = feats.get(pid) or {}
+    adj_rank = f.get("adj_rank")
+    ctier = _tier(crank)
+    adj_tier = _tier(adj_rank)
+    form_i = (adj_tier is not None and ctier is not None
+              and adj_tier >= ctier + 1)
+    form_ii = ("receiving_led_role" in (call.get("legs") or [])
+               and ctier is not None and ctier <= 2)
+    if not (form_i or form_ii):
+        notes.append(
+            f"fade blocked (price does not sit a full tier above "
+            f"the sustainability-adjusted outlook): "
+            f"{call.get('name')} cost {pos}{crank} (tier {ctier}), "
+            f"adjusted outlook rank {adj_rank} (tier {adj_tier})")
+        return False
+    call["cost"] = cost_stamp(pid, cost, cost_rank, market)
+    if form_i:
+        call["price_note"] = (
+            f"TD-adjusted outlook {pos}{adj_rank}, a full tier "
+            f"below the price")
+    else:
+        call["price_note"] = (
+            "a top-tier price on a receiving-led profile the "
+            "rushing evidence does not support")
+    return True
+
+
 def buy_gate(call: dict, feats: Mapping, pos_ppgs: Mapping,
-             cost: Mapping, cost_rank: Mapping, notes: list) -> bool:
+             cost: Mapping, cost_rank: Mapping, notes: list,
+             market: Optional[Mapping] = None) -> bool:
     """Anti-obvious + consensus-disagreement gates for every Buy.
-    Returns False (with a note) when the call may not print."""
+    Returns False (with a note) when the call may not print. The
+    disagreement margin is computed against the CURRENT price: the
+    cost map is the newest Sleeper season file at generation time
+    (see the edition's costBasis stamp)."""
     pid = str(call["player_id"])
     pos = str(call.get("position") or "").upper()
     adp = cost.get(pid)
@@ -619,24 +805,24 @@ def buy_gate(call: dict, feats: Mapping, pos_ppgs: Mapping,
             f"full tier): {call.get('name')} outlook tier {otier}, "
             f"cost tier {ctier}")
         return False
-    call["cost"] = {"adp": round(adp, 1), "cost_rank": crank}
+    call["cost"] = cost_stamp(pid, cost, cost_rank, market or {})
     if otier <= ctier - 2:
         call["confidence"] = "High"
     return True
 
 
 def _fade_from_stats(feats: Mapping, weekly: Mapping, cost: Mapping,
-                     cost_rank: Mapping, notes: list) -> list:
+                     cost_rank: Mapping, notes: list,
+                     market: Optional[Mapping] = None) -> list:
     """The receiving-led RB leg (Chase Brown archetype), backtest
     tuned: popular cost, receiving-led production, at least 2 of 4
     fragility signals, vetoed by elite receiving efficiency (that
-    production is real, not fragile checkdowns)."""
+    production is real, not fragile checkdowns). Every candidate
+    then passes fade_price_gate: priced popular AND priced above
+    his sustainability-adjusted outlook by the margin."""
     calls = []
     for pid, f in feats.items():
         if f["pos"] != "RB":
-            continue
-        crank = cost_rank.get(pid)
-        if crank is None or crank > FADE_POPULAR_RANK:
             continue
         if f["gp"] < 6 or f["opp"] < 50 or f["rec_share"] < 0.40:
             continue
@@ -665,7 +851,7 @@ def _fade_from_stats(feats: Mapping, weekly: Mapping, cost: Mapping,
             f"Receiving drove {f['rec_share']:.0%} of his PPR "
             "production; the rushing profile does not support the price",
         ] + signals[:2]
-        calls.append({
+        call = {
             "player_id": pid, "name": f.get("name"), "position": "RB",
             "team": f.get("team"), "verb": "Fade",
             "confidence": "High" if len(signals) >= 3 else "Medium",
@@ -674,16 +860,23 @@ def _fade_from_stats(feats: Mapping, weekly: Mapping, cost: Mapping,
                         "jumps in camp, or the receiving share falls "
                         "while production holds"),
             "legs": ["receiving_led_role"],
-            "cost": {"adp": round(cost[pid], 1), "cost_rank": crank},
-        })
+        }
+        if not fade_price_gate(call, feats, cost, cost_rank,
+                               market or {}, notes):
+            continue
+        calls.append(call)
     return calls
 
 
 def _upside_from_stats(feats: Mapping, weekly: Mapping, cost: Mapping,
-                       inherit_ids: set, notes: list) -> list:
+                       inherit_ids: set, notes: list,
+                       cost_rank: Optional[Mapping] = None,
+                       market: Optional[Mapping] = None) -> list:
     """Window-flash Upside from real weekly stats: late cost, young,
     a 6-week starter-level window already on film, and a path
-    (Tracker inheritance into his room, any size)."""
+    (Tracker inheritance into his room, any size). The cost gate
+    reads the CURRENT price map, and grading is against the same
+    current-price cost band (see the backtest baselines)."""
     calls = []
     for pid, f in feats.items():
         pos = f["pos"]
@@ -715,7 +908,7 @@ def _upside_from_stats(feats: Mapping, weekly: Mapping, cost: Mapping,
             "trigger": ("Changes if the path closes (the team drafts "
                         "or signs over him) or his cost rises out of "
                         "the late band"),
-            "cost": {"adp": round(adp, 1)},
+            "cost": cost_stamp(pid, cost, cost_rank or {}, market or {}),
             "legs": ["cost_gate", "flash_window", "path_inheritance"],
         })
     return calls
@@ -723,11 +916,44 @@ def _upside_from_stats(feats: Mapping, weekly: Mapping, cost: Mapping,
 
 # ── Edition assembly ────────────────────────────────────────────────
 
+def _cost_evidence_line(call: Mapping) -> Optional[str]:
+    """The printed price line every call carries: current cost from
+    the stamp, the market value where the site has one, and the
+    gate's price note when one was set (Fade disagreement, Buy
+    outlook-vs-price)."""
+    stamp = call.get("cost") or {}
+    pos = str(call.get("position") or "").upper()
+    parts = []
+    if stamp.get("adp") is not None and stamp.get("cost_rank") is not None:
+        parts.append(
+            f"Costs {pos}{stamp['cost_rank']} (ADP {stamp['adp']:.0f})")
+    elif stamp.get("adp") is not None:
+        parts.append(f"Costs ADP {stamp['adp']:.0f}")
+    elif stamp.get("startup_adp") is not None:
+        parts.append(
+            f"Costs startup ADP {stamp['startup_adp']:.0f}")
+    if stamp.get("market_value") is not None:
+        mv = f"trade-market value {stamp['market_value']:,.0f}"
+        if stamp.get("market_pos_rank") is not None:
+            mv += f" ({pos}{stamp['market_pos_rank']})"
+        parts.append(mv)
+    if call.get("price_note"):
+        parts.append(str(call["price_note"]))
+    return "; ".join(parts) if parts else None
+
+
 def generate_edition(season: int, as_of: str, expiry: str,
-                     stats=None, cost=None) -> dict:
+                     stats=None, cost=None, revision: int = 1) -> dict:
     """Run every provider, apply the v2 logic gates and precedence,
     return (edition, notes). ``stats``/``cost`` are injectable for
-    tests: stats = (agg, weekly), cost = {player_id: adp}."""
+    tests: stats = (agg, weekly), cost = {player_id: adp}.
+
+    Price anchoring is enforced at assembly: a call that reaches
+    this point without a current cost stamp (ADP or startup ADP)
+    is dropped with a note, and every surviving call gets its cost
+    printed as an evidence line. A regeneration with gate changes
+    is a NEW edition (``revision`` > 1 names it ``<season>-preseason
+    -rN``); frozen editions are never edited in place."""
     notes: list = []
     results = trait_candidates(notes)
     if not results:
@@ -740,8 +966,11 @@ def generate_edition(season: int, as_of: str, expiry: str,
         agg, weekly = season_stats(season - 1, notes)
     else:
         agg, weekly = stats
+    cost_source = None
     if cost is None:
         cost = redraft_cost(season - 1, notes)
+        cost_source = redraft_cost_source(season - 1)
+    market, market_stamp = market_values(notes)
     feats, pos_ppgs = ({}, {})
     if agg:
         feats, pos_ppgs = stats_features(agg, weekly, index,
@@ -754,28 +983,55 @@ def generate_edition(season: int, as_of: str, expiry: str,
         if pid and slot.get("summed_pts", 0) > 0:
             inherit_ids.add(pid)
     candidates = []
-    candidates += _fade_from_traits(results, notes)
-    candidates += _fade_from_stats(feats, weekly, cost, cost_rank, notes)
+    candidates += _fade_from_traits(results, notes, feats, cost,
+                                    cost_rank, market)
+    candidates += _fade_from_stats(feats, weekly, cost, cost_rank,
+                                   notes, market)
     buys = _buy_from_traits(results, notes) + _buy_from_tracker(notes)
     buys = [c for c in buys
-            if buy_gate(c, feats, pos_ppgs, cost, cost_rank, notes)]
+            if buy_gate(c, feats, pos_ppgs, cost, cost_rank, notes,
+                        market)]
     candidates += buys
-    candidates += _upside_from_traits(results, notes)
+    candidates += _upside_from_traits(results, notes, cost, cost_rank,
+                                      market)
     candidates += _upside_from_stats(feats, weekly, cost, inherit_ids,
-                                     notes)
+                                     notes, cost_rank, market)
     precedence = {"Fade": 0, "Buy": 1, "Upside Shot": 2}
     by_player: dict = {}
     for call in sorted(candidates,
                        key=lambda c: precedence.get(c["verb"], 9)):
         by_player.setdefault(str(call["player_id"]), call)
-    calls = sorted(by_player.values(),
-                   key=lambda c: (precedence.get(c["verb"], 9),
-                                  str(c.get("name") or "")))
+    calls = []
+    for call in by_player.values():
+        stamp = call.get("cost") or {}
+        if stamp.get("adp") is None and stamp.get("startup_adp") is None:
+            notes.append(
+                f"call dropped at assembly (no current cost stamp): "
+                f"{call.get('verb')} {call.get('name')}")
+            continue
+        if not any("ADP" in str(e) for e in call.get("evidence") or []):
+            line = _cost_evidence_line(call)
+            if line:
+                call["evidence"] = list(call.get("evidence") or []) + [line]
+        call.pop("price_note", None)
+        call.pop("outlook_ppg", None)
+        call.pop("summed_pts", None)
+        calls.append(call)
+    calls.sort(key=lambda c: (precedence.get(c["verb"], 9),
+                              str(c.get("name") or "")))
+    edition_id = f"{season}-preseason"
+    if revision and int(revision) > 1:
+        edition_id += f"-r{int(revision)}"
     edition = {
-        "edition": f"{season}-preseason",
+        "edition": edition_id,
         "season": int(season),
         "asOf": as_of,
         "expiry": expiry,
+        "costBasis": {
+            "adp_season": int(season) - 1,
+            "adp_source": cost_source,
+            "market": market_stamp,
+        },
         "calls": calls,
     }
     return edition, notes

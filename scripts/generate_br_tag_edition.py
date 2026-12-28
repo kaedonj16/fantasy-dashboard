@@ -25,6 +25,11 @@ def main() -> int:
     ap.add_argument("--as-of", default=None)
     ap.add_argument("--expiry", default=None,
                     help="Week 1 date of the edition season (YYYY-MM-DD)")
+    ap.add_argument("--revision", type=int, default=1,
+                    help="edition revision: >1 freezes a NEW edition "
+                         "(<season>-preseason-rN) instead of replacing "
+                         "the frozen original; use when gate changes "
+                         "regenerate an existing season's edition")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--print-json", action="store_true",
                     help="also print the full edition JSON (for "
@@ -38,7 +43,8 @@ def main() -> int:
     expiry = args.expiry or f"{args.season}-09-09"
 
     from dashboard_services.br_tag_edition import generate_edition, write_edition
-    edition, notes = generate_edition(args.season, as_of, expiry)
+    edition, notes = generate_edition(args.season, as_of, expiry,
+                                      revision=args.revision)
     for note in notes:
         print(f"note: {note}")
     by_verb: dict = {}
@@ -47,9 +53,12 @@ def main() -> int:
     print(json.dumps({"edition": edition["edition"], "calls": len(edition["calls"]),
                       "by_verb": by_verb}, indent=1))
     for call in edition["calls"]:
+        cst = call.get("cost") or {}
         print(f"  {call['verb']:12s} {call.get('name')} ({call.get('position')}, "
               f"{call.get('team')}) [{call.get('confidence')}] "
-              f"legs={','.join(call.get('legs') or [])}")
+              f"legs={','.join(call.get('legs') or [])} "
+              f"cost_adp={cst.get('adp')} cost_rank={cst.get('cost_rank')} "
+              f"market={cst.get('market_value')}")
     if args.print_json:
         print("EDITION_JSON_BEGIN")
         print(json.dumps(edition))

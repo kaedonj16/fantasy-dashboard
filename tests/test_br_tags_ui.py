@@ -89,6 +89,29 @@ def test_draft_db_chip_and_filter():
         "dashboard_services", "pages", "draft_recap_page.py")
 
 
+def test_draft_surfaces_display_target_not_buy():
+    # Kaedon (2026-12-28): drafting isn't buying. The DATA verb
+    # stays "Buy"; every DRAFT surface displays "Target".
+    core = _read("static", "draft_board_core.js")
+    assert "function brTagDisplayVerb(verb)" in core
+    assert "verb === 'Buy' ? 'Target' : verb" in core
+    assert "brTagDisplayVerb: brTagDisplayVerb" in core
+    room = _read("static", "draft_room.js")
+    assert "_brVerb(x.tag.verb)" in room  # feed callout + recap rows
+    page = _read("dashboard_services", "pages", "cheat_sheet_page.py")
+    # Filter keeps the data value, shows the draft label.
+    assert 'data-tag="Buy" aria-pressed="false">Target</button>' in page
+    bp = _read("routes", "draft_db_bp.py")
+    assert "tag.verb === 'Buy' ? 'Target' : tag.verb" in bp
+    assert 'data-v="buy">Target</button>' in bp
+    assert "buy: 'Target'" in bp
+    recap = _read("dashboard_services", "pages", "draft_recap_page.py")
+    assert '"Target" if tag.get("verb") == "Buy"' in recap
+    # Data layer untouched: the store still speaks "Buy".
+    store = _read("dashboard_services", "br_tags.py")
+    assert 'VERBS = ("Fade", "Buy", "Upside Shot")' in store
+
+
 def test_player_modal_strip():
     js = _read("static", "player_modal.js")
     assert 'id="pmBrTagStrip"' in js

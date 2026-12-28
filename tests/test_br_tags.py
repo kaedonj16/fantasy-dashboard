@@ -106,15 +106,23 @@ def test_td_fade_requires_plausible_decay_corroboration():
             "prod_traits": ["TD-Propped"], "primary": "Volume Play",
             "ppg_rank": 8, "snap_last4_h": 60.0, "snap_h": 61.0,
             "td_oe": 3.0, "tdoe_pct": 0.95}
+    # Price-gate inputs under which the call may print: cost RB14
+    # (tier 2), TD-adjusted outlook RB30 (tier 3), a full tier below.
+    feats = {"p1": {"pos": "RB", "adj_rank": 30}}
+    cost, crank = {"p1": 30.0}, {"p1": 14}
     # A -1653% "decline" is a ratio artifact, not corroboration.
     notes = []
     assert gen._fade_from_traits(
-        {"p1": {**base, "ppg_decay_h": -16.53}}, notes) == []
+        {"p1": {**base, "ppg_decay_h": -16.53}}, notes,
+        feats, cost, crank) == []
     assert any("no corroboration" in n for n in notes)
     # A sane fractional decline corroborates.
     calls = gen._fade_from_traits(
-        {"p1": {**base, "ppg_decay_h": -0.20}}, [])
+        {"p1": {**base, "ppg_decay_h": -0.20}}, [], feats, cost, crank)
     assert len(calls) == 1 and "down 20%" in calls[0]["evidence"][2]
+    # The call carries the full current cost stamp.
+    assert calls[0]["cost"]["adp"] == 30.0
+    assert calls[0]["cost"]["cost_rank"] == 14
 
 
 def test_store_lives_inside_the_package_not_repo_data():
@@ -303,6 +311,102 @@ def test_upside_from_stats_needs_path():
     # Cost inside round 10: not an Upside Shot.
     assert gen._upside_from_stats(feats, weekly, {"p1": 60.0},
                                   {"p1"}, []) == []
+
+
+# ── Price anchoring (Kaedon directive, 2026-12-28 follow-up) ───────
+
+def _fade_call(pid="p1", legs=("td_propped_trait",)):
+    return {"player_id": pid, "name": "Fader", "position": "RB",
+            "verb": "Fade", "legs": list(legs), "evidence": ["profile"]}
+
+
+def test_fade_price_gate_blocks_without_cost():
+    import dashboard_services.br_tag_edition as gen
+    notes = []
+    assert not gen.fade_price_gate(
+        _fade_call(), {"p1": {"adj_rank": 40}}, {}, {}, {}, notes)
+    assert any("no verifiable cost" in n for n in notes)
+
+
+def test_fade_price_gate_blocks_when_price_agrees_with_outlook():
+    import dashboard_services.br_tag_edition as gen
+    # Cost RB14 (tier 2), TD-adjusted outlook RB17 (tier 2): the
+    # market already prices the flaw. Nothing to fade.
+    notes = []
+    assert not gen.fade_price_gate(
+        _fade_call(), {"p1": {"adj_rank": 17}},
+        {"p1": 30.0}, {"p1": 14}, {}, notes)
+    assert any("full tier above" in n for n in notes)
+
+
+def test_fade_price_gate_blocks_cheap_profile():
+    import dashboard_services.br_tag_edition as gen
+    # Adjusted outlook is deep, but so is the price (RB40): a flawed
+    # profile that is already cheap is not a Fade.
+    assert not gen.fade_price_gate(
+        _fade_call(), {"p1": {"adj_rank": 60}},
+        {"p1": 150.0}, {"p1": 40}, {}, [])
+
+
+def test_fade_price_gate_passes_and_stamps_market():
+    import dashboard_services.br_tag_edition as gen
+    call = _fade_call()
+    market = {"p1": {"market_value": 4321.0, "market_pos_rank": 11,
+                     "market_overall_rank": 40}}
+    assert gen.fade_price_gate(
+        call, {"p1": {"adj_rank": 30}}, {"p1": 30.0}, {"p1": 14},
+        market, [])
+    assert call["cost"] == {"adp": 30.0, "cost_rank": 14,
+                            "market_value": 4321.0,
+                            "market_pos_rank": 11,
+                            "market_overall_rank": 40}
+    assert "full tier below" in call["price_note"]
+
+
+def test_fade_price_gate_receiving_led_structural_form():
+    import dashboard_services.br_tag_edition as gen
+    # The Chase Brown form: receiving-led leg, cost tier 1, the
+    # TD-adjusted outlook inside the cost tier. The backtest's
+    # structural price form passes it; a tier-3 price would not.
+    call = _fade_call(legs=("receiving_led_role",))
+    assert gen.fade_price_gate(
+        call, {"p1": {"adj_rank": 12}}, {"p1": 13.8}, {"p1": 8}, {}, [])
+    call2 = _fade_call(legs=("receiving_led_role",))
+    assert not gen.fade_price_gate(
+        call2, {"p1": {"adj_rank": 12}}, {"p1": 90.0}, {"p1": 30},
+        {}, [])
+
+
+def test_cost_stamp_and_evidence_line():
+    import dashboard_services.br_tag_edition as gen
+    stamp = gen.cost_stamp(
+        "p1", {"p1": 13.8}, {"p1": 8},
+        {"p1": {"market_value": 2779.0, "market_pos_rank": 20,
+                "market_overall_rank": 55}})
+    assert stamp == {"adp": 13.8, "cost_rank": 8,
+                     "market_value": 2779.0, "market_pos_rank": 20,
+                     "market_overall_rank": 55}
+    call = {"position": "RB", "cost": stamp,
+            "price_note": "a top-tier price on a receiving-led profile"}
+    line = gen._cost_evidence_line(call)
+    assert "Costs RB8 (ADP 14)" in line
+    assert "trade-market value 2,779 (RB20)" in line
+    assert "receiving-led" in line
+
+
+def test_generate_edition_every_call_price_stamped(monkeypatch):
+    import dashboard_services.br_tag_edition as gen
+    monkeypatch.setattr(gen, "trait_candidates", lambda notes: {})
+    edition, _notes = gen.generate_edition(
+        2027, "2026-12-28", "2027-09-09",
+        stats=_injected_stats_and_cost(gen)[0],
+        cost=_injected_stats_and_cost(gen)[1])
+    assert edition["costBasis"]["adp_season"] == 2026
+    for call in edition["calls"]:
+        stamp = call.get("cost") or {}
+        assert stamp.get("adp") is not None or \
+            stamp.get("startup_adp") is not None
+        assert any("ADP" in str(e) for e in call["evidence"])
 
 
 # ── Grading ──────────────────────────────────────────────────────────

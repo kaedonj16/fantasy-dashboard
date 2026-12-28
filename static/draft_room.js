@@ -6194,13 +6194,20 @@ if (typeof window !== 'undefined') {
   // line per tagged pick, quieter than a normal feed entry. Verb,
   // player, and a few words of evidence; the full case lives in the
   // player modal, never in the feed.
+  // Draft-surface display verb: the data verb "Buy" reads "Target"
+  // here (drafting isn't buying); Fade / Upside Shot unchanged.
+  function _brVerb(verb){
+    return (window.DraftBoardCore && DraftBoardCore.brTagDisplayVerb)
+      ? DraftBoardCore.brTagDisplayVerb(verb)
+      : (verb === 'Buy' ? 'Target' : verb);
+  }
   function _brCalloutsHtml(allTeams){
     var tagged = _brTaggedPicks(allTeams);
     if (!tagged.length) return '';
     return tagged.map(function(x){
       var ev = String((x.tag.evidence || [])[0] || '').split(/[.,;]/)[0];
       var words = ev.split(/\s+/).filter(Boolean).slice(0, 6).join(' ');
-      return '<div class="dr-br-callout">BR ' + esc(x.tag.verb) + ' &middot; <b>' + esc(x.name) + '</b>'
+      return '<div class="dr-br-callout">BR ' + esc(_brVerb(x.tag.verb)) + ' &middot; <b>' + esc(x.name) + '</b>'
         + (words ? ' &middot; ' + esc(words) : '') + '</div>';
     }).join('');
   }
@@ -6215,7 +6222,7 @@ if (typeof window !== 'undefined') {
       return '<div class="dr-recap-row">'
         + '<span class="dr-recap-pos" style="background:' + slotColor(x.pos) + '">' + esc(x.pos || '-') + '</span>'
         + '<span class="dr-recap-main"><span class="dr-recap-name">' + esc(x.name) + '</span>'
-        + '<span class="dr-recap-sub">' + esc(x.team) + ' &middot; ' + rx(x.pn) + ' &middot; BR ' + esc(x.tag.verb) + ' (' + esc(x.tag.confidence || 'Medium') + ')</span></span>'
+        + '<span class="dr-recap-sub">' + esc(x.team) + ' &middot; ' + rx(x.pn) + ' &middot; BR ' + esc(_brVerb(x.tag.verb)) + ' (' + esc(x.tag.confidence || 'Medium') + ')</span></span>'
         + '<span class="dr-recap-ps" style="color:var(--text-muted)">Pending</span>'
         + '</div>';
     }).join('');
