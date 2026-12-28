@@ -112,7 +112,7 @@ from __future__ import annotations
 from typing import Dict, List, Optional
 
 from utils.draft import dr_rookie_team_score
-from utils.draft_recap import performance_grade, rank_values
+from utils.draft_recap import grade_performance_pool
 
 CORE_POSITIONS = ("QB", "RB", "WR", "TE")
 
@@ -1132,28 +1132,18 @@ def build_grade_summary(picks: List[dict], adp_map: Dict[str, float],
                              "zero_games": True})
             else:
                 rows.append({**p, "pos": pos, "ppg": ppg})
-        draft_counter: Dict[str, int] = {}
-        for r in rows:
-            draft_counter[r["pos"]] = draft_counter.get(r["pos"], 0) + 1
-            r["draft_pos_rank"] = draft_counter[r["pos"]]
-        pool_sizes = dict(draft_counter)
-        finish = {
-            pos: rank_values({str(r["player_id"]): r["ppg"] for r in rows
-                              if r["pos"] == pos})
-            for pos in CORE_POSITIONS
-        }
-        overall_finish = rank_values(
-            {str(r["player_id"]): r["ppg"] for r in rows})
+        # The pool math itself is the shared canonical computation
+        # (utils.draft_recap.grade_performance_pool): the live Draft
+        # Recap grades the same picks through the same helper, so the
+        # two surfaces cannot drift apart again.
+        graded = {g["player_id"]: g for g in grade_performance_pool(
+            rows, is_superflex=bool(is_superflex))}
         perf_rows = []
         for r in rows:
-            fin = finish.get(r["pos"], {}).get(str(r["player_id"]))
-            if fin is None:
+            g = graded.get(str(r["player_id"]))
+            if g is None:
                 continue
-            g = performance_grade(
-                r["draft_pos_rank"], fin, pool_sizes.get(r["pos"], 0),
-                r["pos"], is_superflex=bool(is_superflex),
-                overall_finish_rank=overall_finish.get(str(r["player_id"])),
-                pick_no=r.get("pick_no"))
+            r["draft_pos_rank"] = g["draft_pos_rank"]
             perf_rows.append({**r, "delta_pick": g["delta"],
                               "verdict": g["verdict"], "grade": g["letter"],
                               "score": g["score"]})

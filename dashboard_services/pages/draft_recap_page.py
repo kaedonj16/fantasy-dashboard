@@ -18,7 +18,8 @@ import json
 import logging
 
 from utils.core import esc as _esc
-from utils.draft_recap import CORE_POSITIONS, POS_COLORS, rank_values, verdict_for
+from utils.draft_recap import (
+    CORE_POSITIONS, POS_COLORS, VERDICT_COLORS, rank_values, verdict_for)
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +58,16 @@ def _delta_txt(d) -> str:
 
 
 def _finish_of(row, mode):
-    return row.get("class_finish") if mode == "rookie" else row.get("finish_ppg")
+    # Unified pool finish (claims audit, 2026-12-28): the graded finish
+    # is the within-drafted-pool rank in EVERY mode now (the payload
+    # stamps it as pool_finish and mirrors it into class_finish);
+    # finish_ppg stays the league-wide rank, used only where a line
+    # explicitly says "overall". The class_finish fallback covers
+    # payloads built before the unification.
+    fin = row.get("pool_finish")
+    if fin is None:
+        fin = row.get("class_finish")
+    return fin
 
 
 _INJURED_COLOR = "#64748b"  # slate, matches utils.draft_recap VERDICT_COLORS
@@ -65,10 +75,18 @@ _INJURED_COLOR = "#64748b"  # slate, matches utils.draft_recap VERDICT_COLORS
 
 def _verdict_of(row):
     """(label, color) for a row, honoring the injury exemption: an exempt
-    pick's delta is None (verdict_for would call it "No stats"), but its
-    verdict is "Injured" and it must read injured everywhere it appears."""
+    pick's delta is None, but its verdict is "Injured" and it must read
+    injured everywhere it appears. Otherwise the row's STORED verdict
+    rules: since the 2026-12-28 unification the payload grades through
+    the canonical pool computation, and a verdict cannot be re-derived
+    from the raw delta alone (the grade bands on the percentile-edge
+    score, not the delta). verdict_for survives only as the fallback
+    for rows that carry no stored verdict."""
     if row.get("injury_exempt") or row.get("verdict") == "Injured":
         return ("Injured", _INJURED_COLOR)
+    v = row.get("verdict")
+    if v:
+        return (v, VERDICT_COLORS.get(v, _INJURED_COLOR))
     return verdict_for(row.get("delta_pick"))
 
 
@@ -248,7 +266,7 @@ def _sup_cards(payload):
             "Biggest steal", steal, f'+{steal["delta_pick"]}',
             f'Drafted {steal["pos"]}{steal["draft_pos_rank"]}, finished '
             f'{steal["pos"]}{_finish_of(steal, mode)}',
-            verdict_for(steal["delta_pick"])[1]))
+            _verdict_of(steal)[1]))
     if bust:
         out.append(_card(
             "Biggest bust", bust, f'{bust["delta_pick"]}',
@@ -306,7 +324,7 @@ def _team_table(payload):
 
 def _pick_row(i, r, mode):
     d = r["delta_pick"]
-    v, vc = verdict_for(d)
+    v, vc = _verdict_of(r)
     fin = _finish_of(r, mode)
     sign = "+" if d and d > 0 else ""
     vs_adp = ""
@@ -348,7 +366,7 @@ def _story(payload):
             f'<span class="drc-pname">{_esc(r.get("name"))}</span>'
             f'<span class="drc-psub">{_esc(r.get("label"))} · {_esc(r.get("team"))}</span>'
             f'</div>{_pos_chip(r.get("pos"))}</div>'
-            f'<div class="drc-sup-v" style="color:{verdict_for(d)[1]}">{"+" if d > 0 else ""}{d}</div>'
+            f'<div class="drc-sup-v" style="color:{_verdict_of(r)[1]}">{"+" if d > 0 else ""}{d}</div>'
             f'<div class="drc-sup-s">{r["ppg"]:.1f} PPG · finished {r["pos"]}{fin}, '
             f'drafted {r["pos"]}{r["draft_pos_rank"]}</div></div>')
     rounds_html = ""
@@ -504,12 +522,14 @@ def _chart(payload):
                     else f"{_g} game, no points" if _g == 1
                     else f"{_g} games, no points")
             fins = r.get("injury_evidence") or "Injured"
-        elif mode == "rookie":
-            finl = f'{r["pos"]}{r.get("class_finish")} in class'
-            fins = f'{r["pos"]}{r.get("finish_ppg")} overall'
         else:
-            finl = f'{r["pos"]}{r.get("finish_ppg")}'
-            fins = f'#{fin[r["player_id"]]} of {len(rows)} drafted'
+            # One finish basis in every mode since the unification:
+            # the within-drafted-pool rank is the graded finish; the
+            # league-wide rank rides along as the "overall" line.
+            finl = f'{r["pos"]}{_finish_of(r, mode)} in class'
+            fins = (f'{r["pos"]}{r.get("finish_ppg")} overall'
+                    if r.get("finish_ppg") else
+                    f'#{fin[r["player_id"]]} of {len(rows)} drafted')
         tips[r["player_id"]] = {
             "name": r.get("name") or "", "pos": r.get("pos") or "",
             "nfl": r.get("nfl") or "", "pick": r.get("label") or "",
