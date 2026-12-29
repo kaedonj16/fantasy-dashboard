@@ -2,8 +2,10 @@
 
 The dual-handle slider and the mobile floating panel are gone from the
 modal: the Weeks group is a Full Season pill plus small numbers-only
-chips (1..W<max>) sharing the season-pill template, on ONE row with the
-inline WEEKS label and the readout/presets right-aligned. Chips toggle
+chips (1..W<max>) sharing the season-pill template, with the inline
+WEEKS label and the readout/presets right-aligned (the meta wraps to
+its own line when the row cannot fit at the modal's real inner width).
+Chips toggle
 individually, drag-paint adds or removes a run, unavailable weeks are
 disabled, and the selection travels to the API as a non-contiguous
 `weeks` set. These are source-contract tests in the style of
@@ -175,10 +177,12 @@ def test_selector_is_compact_inline_labels_one_spacing_rhythm():
     assert ctl and "gap: 7px" in ctl.group(1)
     pills = re.search(r"\.adv-time-group \.adv-metrics-season-pills\s*\{([^}]*)\}", CSS)
     assert pills and "margin-bottom: 0" in pills.group(1)
-    # Chips stay on one row at desktop; the readout/presets meta is
-    # right-aligned on that same row.
+    # Chips wrap inside their own container and the readout/presets meta
+    # is right-aligned; when the full set cannot share one line at the
+    # modal's real inner width, the meta wraps below instead of
+    # overlapping the last chips (see the wrap contract test below).
     chips = re.search(r"\.adv-week-chips\s*\{([^}]*)\}", CSS)
-    assert chips and "flex-wrap: nowrap" in chips.group(1) and "gap: 4px" in chips.group(1)
+    assert chips and "flex-wrap: wrap" in chips.group(1) and "gap: 4px" in chips.group(1)
     meta = re.search(r"\.adv-week-meta\s*\{([^}]*)\}", CSS)
     assert meta and "margin-left: auto" in meta.group(1)
 
@@ -192,6 +196,30 @@ def test_exactly_one_full_season_control_and_readout_is_plain_text():
     # Presets are wired from the meta block they live in.
     assert "document.getElementById('advWeekMeta')" in MODAL
     assert 'id="advWeekMeta"' in MODAL
+
+
+def test_selector_wraps_so_meta_never_overlaps_chips():
+    # Regression (#4036 follow-up): measured against the modal's real
+    # inner width (900px modal - 2x28px body padding = 844px; 788px left
+    # for the Weeks row after the label), Full Season + 16 chips + the
+    # meta block need ~812px. With nowrap rows the chips could not
+    # shrink (flex: 0 0 auto pills) and the fixed meta painted over the
+    # last chips. Every level of the row must wrap instead.
+    group = re.search(r"\.adv-time-group\s*\{([^}]*)\}", CSS)
+    assert group and "flex-wrap: wrap" in group.group(1)
+    chips = re.search(r"\.adv-week-chips\s*\{([^}]*)\}", CSS)
+    assert chips and "flex-wrap: wrap" in chips.group(1)
+    assert "flex: 1 1 auto" in chips.group(1) and "min-width: 0" in chips.group(1)
+    # The meta stays a fixed-size block: right-aligned via margin-left,
+    # so when it wraps it lands on its own line, never on the chips.
+    meta = re.search(r"\.adv-week-meta\s*\{([^}]*)\}", CSS)
+    assert meta and "flex: 0 0 auto" in meta.group(1)
+    assert "margin-left: auto" in meta.group(1)
+    # Season pills wrap cleanly inside the time group too: no nowrap
+    # hidden-scroll region clipping the last year.
+    pills = re.search(r"\.adv-time-group \.adv-metrics-season-pills\s*\{([^}]*)\}", CSS)
+    assert pills and "flex-wrap: wrap" in pills.group(1)
+    assert "overflow-x" not in pills.group(1) and "nowrap" not in pills.group(1)
 
 
 def test_sw_cache_bumped():
