@@ -159,8 +159,8 @@ def _expire_render_cache(appmod):
     cache = appmod._WEEKLY_WEEK_RENDER_CACHE
     assert len(cache) == 1
     key = next(iter(cache))
-    ts, payload, stored_etag = cache[key]
-    cache[key] = (ts - appmod._WEEKLY_WEEK_RENDER_TTL - 1.0, payload, stored_etag)
+    ts, payload, stored_etag, entry_ttl = cache[key]
+    cache[key] = (ts - entry_ttl - 1.0, payload, stored_etag, entry_ttl)
 
 
 def test_poll_after_window_rebuilds(weekly_week_env):

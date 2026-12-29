@@ -130,6 +130,66 @@ def get_json(namespace: str, key_parts, ttl_seconds: float) -> Optional[dict]:
     return {"ts": ts, "payload": envelope["payload"]}
 
 
+def claim(namespace: str, key_parts, lease_seconds: int) -> Optional[str]:
+    """Cross-worker build claim via Redis ``SET NX EX``.
+
+    Returns an opaque token when the caller won the claim, or None when
+    another worker already holds it OR the store is unavailable -- the
+    caller distinguishes "held" from "unavailable" via :func:`enabled`
+    and its own re-check of the payload cache, and must treat both as
+    best-effort signals, never as correctness gates.
+    """
+    if not enabled():
+        return None
+    client = _redis_client()
+    if client is None:
+        return None
+    import secrets as _secrets
+
+    token = _secrets.token_hex(16)
+    try:
+        won = client.set(make_key(namespace, key_parts), token,
+                         nx=True, ex=int(lease_seconds))
+    except Exception as exc:
+        _log_once("claim", f"Redis claim failed ({type(exc).__name__}); "
+                           "continuing without the shared claim")
+        return None
+    return token if won else None
+
+
+def claim_held(namespace: str, key_parts) -> bool:
+    """True when some worker currently holds the claim for this key."""
+    if not enabled():
+        return False
+    client = _redis_client()
+    if client is None:
+        return False
+    try:
+        return bool(client.exists(make_key(namespace, key_parts)))
+    except Exception:
+        return False
+
+
+def release_claim(namespace: str, key_parts, token: Optional[str]) -> bool:
+    """Release a claim this caller won. Token-checked: a claim whose
+    lease already expired and was re-won by another worker is left
+    alone. Never raises."""
+    if not token or not enabled():
+        return False
+    client = _redis_client()
+    if client is None:
+        return False
+    try:
+        current = client.get(make_key(namespace, key_parts))
+        if isinstance(current, bytes):
+            current = current.decode("utf-8")
+        if current != token:
+            return False
+        return bool(client.delete(make_key(namespace, key_parts)))
+    except Exception:
+        return False
+
+
 def set_json(namespace: str, key_parts, payload, ts: float,
              ttl_seconds: int) -> bool:
     """Store ``payload`` (JSON-round-trippable) with its build timestamp."""

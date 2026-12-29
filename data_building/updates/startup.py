@@ -161,12 +161,18 @@ def main():
         # busy worker's RSS was stranded freed memory in glibc arenas,
         # no cache store accounted for it) and were SIGKILLed. League
         # ctxs now hydrate from the Redis shared slice in seconds, so
-        # the recycle re-pay is small. 1500 + jitter 500 (Kaedon's call,
-        # Dec 22) restores frequent recycling; MALLOC_ARENA_MAX=2 is set
-        # in the web app env as the companion arena cap. Watch worker
-        # RSS in the periodic [memory] snapshots after deploy.
-        "--max-requests", "1500",
-        "--max-requests-jitter", "500",
+        # the recycle re-pay is small. 1500 + jitter 500 (Dec 23, paired
+        # with MALLOC_ARENA_MAX=2 in the web env) slowed the ratchet but
+        # did not bind in time: the Dec 29 watch showed workers still
+        # climbing +55-60 MiB/h with no plateau, and one worker was
+        # SIGKILLed at 1,028 MiB after ~11h at only ~680 requests --
+        # recycling at 1500 would have taken ~24h at that traffic mix.
+        # 750 + jitter 250 caps a worker's lifetime RSS around
+        # ~850-900 MiB at the current mix, and the Redis-hydrated ctx
+        # rebuild keeps each recycle cheap. Watch worker RSS in the
+        # periodic [memory] snapshots after deploy.
+        "--max-requests", "750",
+        "--max-requests-jitter", "250",
         "--preload",
         "--access-logfile", "-",
         "--error-logfile", "-",

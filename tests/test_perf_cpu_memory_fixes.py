@@ -85,13 +85,15 @@ def test_gunicorn_max_requests_recycles_before_ratchet_bites():
     # ratchet in the Dec 22 incident: workers crossed the 1.6 GB
     # guardrail in 15-40 min of active use and were SIGKILLed, with
     # ~1.1 GB of RSS in no cache store (glibc arena retention).
-    # 1500 + jitter 500 is Kaedon's Dec 22 call, paired with
-    # MALLOC_ARENA_MAX=2 in the web env. Pin it so the value never
-    # drifts silently again.
+    # 1500 + jitter 500 (Dec 23) slowed the ratchet but never bound in
+    # time: Dec 29 evidence showed +55-60 MiB/h with no plateau and a
+    # SIGKILL at 1,028 MiB after ~680 requests. 750 + jitter 250 makes
+    # recycling bind first. Pin it so the value never drifts silently.
     src = (ROOT / "data_building" / "updates" / "startup.py").read_text(encoding="utf-8")
-    assert '"--max-requests", "1500"' in src
-    assert '"--max-requests-jitter", "500"' in src
+    assert '"--max-requests", "750"' in src
+    assert '"--max-requests-jitter", "250"' in src
     assert '"--max-requests", "10000"' not in src
+    assert '"--max-requests", "1500"' not in src
 
 
 # ── P3: /api/league-players ETag caching ──────────────────────────────────────
