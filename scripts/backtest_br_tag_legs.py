@@ -118,7 +118,7 @@ def main():
         leg_rows = []
         for c in cands:
             if be.buy_gate(c, feats, pos_ppgs, cost, cost_rank,
-                           notes, {}):
+                           notes):
                 leg_rows.append(buy_grade(
                     str(c["player_id"]), c["position"],
                     cost_rank.get(str(c["player_id"])), feats_n,
@@ -142,7 +142,7 @@ def main():
 
         # Receiving-led Fade leg (production function).
         fcalls = be._fade_from_stats(feats, weekly, cost, cost_rank,
-                                     notes, {})
+                                     notes)
         f_rows = [fade_grade(feats[str(c["player_id"])],
                              feats_n.get(str(c["player_id"])))
                   for c in fcalls]
