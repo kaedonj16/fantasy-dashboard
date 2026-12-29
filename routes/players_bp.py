@@ -197,6 +197,7 @@ def api_player_advanced_metrics(player_id: str):
             get_player_career_metrics,
             get_available_seasons_for_player,
             get_player_weekly_adv_range,
+            parse_weeks_arg,
             get_available_metric_weeks,
             strip_premium_metrics,
             _normalize_position,
@@ -228,8 +229,14 @@ def api_player_advanced_metrics(player_id: str):
         _ws = request.args.get("week_start")
         _we = request.args.get("week_end")
         _wk = request.args.get("week")
+        _weeks_raw = request.args.get("weeks")
+        # Non-contiguous week set (weeks=5,9,10,11,12) from the modal chip
+        # selector: when present and valid it wins over the range params.
+        selected_weeks = None if is_multi_season else parse_weeks_arg(_weeks_raw)
         week_lo = week_hi = None
-        if not is_multi_season and _ws and _ws.isdigit() and _we and _we.isdigit():
+        if selected_weeks:
+            week_lo, week_hi = selected_weeks[0], selected_weeks[-1]
+        elif not is_multi_season and _ws and _ws.isdigit() and _we and _we.isdigit():
             week_lo, week_hi = int(_ws), int(_we)
             if week_lo > week_hi:
                 week_lo, week_hi = week_hi, week_lo
@@ -243,6 +250,7 @@ def api_player_advanced_metrics(player_id: str):
         # the 404/500 paths below are never cached.
         _am_cache_key = (
             "advanced", str(player_id), requested_raw, _ws, _we, _wk,
+            ",".join(str(w) for w in selected_weeks) if selected_weeks else None,
             (request.args.get("league_id") or "").strip(),
             (request.args.get("platform") or "sleeper").strip(),
             _request_has_pro(),
@@ -317,14 +325,22 @@ def api_player_advanced_metrics(player_id: str):
         # The weekly store only holds the new free metrics, so season-only tiles
         # (PFF grades, role score, usage) are intentionally absent in week view.
         active_week_start = active_week_end = None
+        active_weeks = None
         if week_lo is not None and not is_career_request and target_season:
-            wk_metrics = get_player_weekly_adv_range(
-                str(player_id), int(target_season), int(week_lo), int(week_hi))
+            if selected_weeks:
+                wk_metrics = get_player_weekly_adv_range(
+                    str(player_id), int(target_season), int(week_lo), int(week_hi),
+                    weeks=selected_weeks)
+            else:
+                wk_metrics = get_player_weekly_adv_range(
+                    str(player_id), int(target_season), int(week_lo), int(week_hi))
             if wk_metrics:
                 wk_metrics.setdefault("season", target_season)
                 wk_metrics.setdefault("as_of_date", None)
                 metrics = wk_metrics
                 active_week_start, active_week_end = int(week_lo), int(week_hi)
+                if selected_weeks:
+                    active_weeks = list(selected_weeks)
 
         if not metrics:
             return jsonify({
@@ -415,6 +431,7 @@ def api_player_advanced_metrics(player_id: str):
             "season": season_val,
             "week_start": active_week_start,
             "week_end": active_week_end,
+            "weeks": active_weeks,
             "available_seasons": available_seasons,
             "available_weeks": available_weeks,
             "selected_seasons": requested_seasons if is_multi_season else (
@@ -602,7 +619,8 @@ def api_player_metric_ranks(player_id: str):
     """
     try:
         from data_building.advanced_metrics import (
-            get_player_metric_ranks, get_player_weekly_metric_ranks, strip_premium_metrics)
+            get_player_metric_ranks, get_player_weekly_metric_ranks,
+            parse_weeks_arg, strip_premium_metrics)
         season = request.args.get("season")
         try:
             season = int(season) if season else None
@@ -617,6 +635,10 @@ def api_player_metric_ranks(player_id: str):
                 return None
         week_start = _int_arg("week_start")
         week_end = _int_arg("week_end")
+        # Non-contiguous week set wins over the range params when present.
+        selected_weeks = parse_weeks_arg(request.args.get("weeks"))
+        if selected_weeks:
+            week_start, week_end = selected_weeks[0], selected_weeks[-1]
 
         # Server response cache (300s, shared-store backed like the
         # sibling metrics routes): the payload varies by PRO status
@@ -627,6 +649,7 @@ def api_player_metric_ranks(player_id: str):
         _has_pro = _request_has_pro()
         _mr_cache_key = (
             "metric-ranks", str(player_id), season, week_start, week_end,
+            ",".join(str(w) for w in selected_weeks) if selected_weeks else None,
             (request.args.get("league_id") or "").strip(),
             (request.args.get("platform") or "sleeper").strip(),
             _has_pro,
@@ -638,8 +661,13 @@ def api_player_metric_ranks(player_id: str):
             return _mr_resp
 
         if season and week_start is not None and week_end is not None:
-            result = get_player_weekly_metric_ranks(
-                str(player_id), season, week_start, week_end)
+            if selected_weeks:
+                result = get_player_weekly_metric_ranks(
+                    str(player_id), season, week_start, week_end,
+                    weeks=selected_weeks)
+            else:
+                result = get_player_weekly_metric_ranks(
+                    str(player_id), season, week_start, week_end)
         else:
             result = get_player_metric_ranks(str(player_id), season=season)
             # VORP/WAR ranks are season-only (no week-range equivalent).

@@ -21,9 +21,12 @@ def test_week_selector_is_core_loaded_not_modal_lazy_loaded():
     assert "global._wkBarInit" in WEEK_RANGE
 
 
-def test_player_and_compare_selectors_still_use_shared_component():
-    assert "_wkBarBuild('advWkBar'" in MODAL
-    assert "_wkBarInit('advWkBar'" in MODAL
+def test_compare_selector_still_uses_shared_component_modal_uses_chips():
+    # The modal Advanced tab replaced the shared slider with week chips;
+    # Compare (and the AM page) keep the shared week bar.
+    assert "_wkBarBuild('advWkBar'" not in MODAL
+    assert "_wkBarInit('advWkBar'" not in MODAL
+    assert "adv-week-chip" in MODAL
     assert "_wkBarBuild('cmpWkBar'" in APP
     assert "_wkBarInit('cmpWkBar'" in APP
 

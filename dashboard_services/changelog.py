@@ -68,6 +68,13 @@ CHANGELOG = [
     {
         "date": "2026-12-28",
         "tag": "update",
+        "title": "Advanced Metrics: pick any weeks",
+        "text": "The player Advanced tab now has week chips: tap or drag across any weeks, even non-consecutive ones like W5 plus W9-12, and the metrics and ranks rebuild over exactly those weeks.",
+        "link": "/advanced-metrics"
+    },
+    {
+        "date": "2026-12-28",
+        "tag": "update",
         "title": "Panic Meter, now computed weekly",
         "text": "The Panic Meter board is now generated from real usage data every week: three-week trends in targets, carries and snaps, role flips, and matchup context, with injured players and fill-ins whose starter returned gated out. Every board freezes as published and grades itself on the next three weeks.",
         "link": "/guides/panic-meter-latest"

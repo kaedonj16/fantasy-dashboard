@@ -26806,10 +26806,10 @@ td.t-g, td.t-o, td.t-r { font-weight: 700; }
 
 /* ── Season/week time controls (labeled groups, side by side) ─────────────── */
 .adv-time-ctl {
-    display: grid;
-    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    display: flex;
+    flex-direction: column;
     gap: 14px;
-    align-items: start;
+    align-items: stretch;
     margin-bottom: 14px;
 }
 
@@ -26856,196 +26856,123 @@ td.t-g, td.t-o, td.t-r { font-weight: 700; }
     color: var(--text-muted);
 }
 
-/* ── Mobile week picker (Advanced tab) ──────────────────────────────────────
-   Desktop keeps the inline week bar. On phones the Weeks group swaps the bar
-   for a compact field the height of the season pills; tapping it floats a
-   panel over the tab content (no scrim, nothing reflows) hosting a second
-   instance of the shared week bar - restyled with round thumbs and week
-   bubbles - plus the range presets. */
+/* ── Week chip selector (Advanced tab) ───────────────────────────────────
+   The Weeks group is a wrapping row of week chips sharing the season-pill
+   template (same height, font, border, radius, active navy fill), led by
+   the Full Season pill. Unavailable weeks render muted and disabled.
+   Last 3 / Last 5 are small muted text presets; the readout under the row
+   spells the grouped selection. Selector sits directly on the modal
+   background: no card, no border. */
 .adv-time-wrap {
     position: relative;
 }
 
-.adv-wk-field,
-.adv-wk-panel {
-    display: none;
+.adv-week-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
 }
 
+.adv-week-chip:disabled {
+    opacity: 0.38;
+    cursor: default;
+    pointer-events: none;
+}
+
+.adv-week-meta {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.adv-week-readout {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-muted);
+}
+
+.adv-wk-presets {
+    display: inline-flex;
+    gap: 10px;
+}
+
+.adv-wk-preset {
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--text-muted);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.adv-wk-preset:hover {
+    color: var(--brand-blue);
+}
+
+.adv-wk-preset.active {
+    color: var(--brand-blue);
+    text-decoration: underline;
+}
+
+/* Phones: chips wrap eight per row inside the modal padding. */
 @media (max-width: 640px) {
-    .adv-time-group .adv-week-bar-row {
-        display: none;
+    .adv-week-chip {
+        flex: 0 0 calc((100% - 42px) / 8);
+        padding-left: 0;
+        padding-right: 0;
+        text-align: center;
+    }
+}
+
+/* ── Week-selector motion (motion only, never loops) ─────────────────────
+   Tapped pills/chips pop as the fill sweeps in; drag-painted chips fill
+   faster; on reload the metrics block fade-slides 4px and the metric bars
+   tween in. All of it is instant under prefers-reduced-motion. */
+@media (prefers-reduced-motion: no-preference) {
+    .adv-week-chip.adv-chip-pop,
+    .adv-week-full-btn.adv-chip-pop {
+        animation: advChipPop 160ms ease-out;
     }
 
-    .adv-wk-field {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 8px;
-        width: 100%;
-        padding: 4px 12px;
-        border: 1px solid var(--border-color);
-        border-radius: var(--radius-pill);
-        background: transparent;
-        color: var(--text);
-        font-size: 13px;
-        font-weight: 700;
-        line-height: 1.5;
-        cursor: pointer;
-        text-align: left;
+    .adv-week-chip.adv-chip-paint {
+        animation: advChipPop 120ms ease-out;
     }
 
-    .adv-wk-field.open {
-        border-color: var(--brand-blue);
+    .adv-week-readout {
+        animation: advReadoutFade 200ms ease-out;
     }
 
-    .adv-wk-field-chev {
-        color: var(--text-muted);
-        font-weight: 400;
-        transition: transform 0.15s;
+    #advancedMetricsContent.adv-metrics-in .adv-metrics-grid {
+        animation: advMetricsIn 350ms ease-out;
     }
 
-    .adv-wk-field.open .adv-wk-field-chev {
-        transform: rotate(-90deg);
+    #advancedMetricsContent.adv-metrics-in .pm-comp-bar {
+        transform-origin: left center;
+        animation: advBarIn 350ms ease-out;
     }
+}
 
-    .adv-wk-panel:not([hidden]) {
-        display: block;
-        position: absolute;
-        top: calc(100% + 6px);
-        left: 0;
-        right: 0;
-        z-index: 30;
-        background: var(--card);
-        border: 1px solid var(--border-color);
-        border-radius: 12px;
-        box-shadow: 0 14px 34px rgba(15, 23, 42, 0.18);
-        padding: 13px 14px 11px;
-    }
+@keyframes advChipPop {
+    0% { transform: scale(0.92); }
+    100% { transform: scale(1); }
+}
 
-    .adv-wk-presets {
-        display: flex;
-        gap: 7px;
-    }
+@keyframes advReadoutFade {
+    0% { opacity: 0.35; }
+    100% { opacity: 1; }
+}
 
-    .adv-wk-preset {
-        padding: 6px 11px;
-        border: 1px solid var(--border-color);
-        border-radius: var(--radius-pill);
-        background: transparent;
-        color: var(--text-muted);
-        font-size: 12.5px;
-        font-weight: 600;
-        cursor: pointer;
-    }
+@keyframes advMetricsIn {
+    0% { opacity: 0.55; transform: translateY(4px); }
+    100% { opacity: 1; transform: translateY(0); }
+}
 
-    .adv-wk-preset.active {
-        background: var(--brand-blue);
-        border-color: var(--brand-blue);
-        color: #fff;
-    }
-
-    /* Room above the track for the thumb bubbles. */
-    .adv-wk-panel-bar {
-        padding-top: 30px;
-    }
-
-    .adv-wk-panel .wk-bar-track {
-        margin: 0 15px;
-    }
-
-    .adv-wk-panel .wk-bar-ticks {
-        margin: 2px 15px 0;
-    }
-
-    /* Thin track + solid selected segment between the thumbs (the desktop
-       bar keeps its boxed selection outline). Track is 34px tall at this
-       breakpoint, so top/bottom 14px centres a 6px band on it. */
-    .adv-wk-panel .wk-bar-bg {
-        top: 14px;
-        bottom: 14px;
-        border-radius: 3px;
-    }
-
-    .adv-wk-panel .wk-bar-sel {
-        top: 14px;
-        bottom: 14px;
-        border: none;
-        border-radius: 3px;
-        background: var(--brand-blue);
-        min-width: 30px;
-    }
-
-    .adv-wk-panel .wk-bar-grip {
-        position: relative;
-        width: 30px;
-        height: 30px;
-        border-radius: 50%;
-        background: var(--brand-blue);
-        border: 2.5px solid #fff;
-        box-shadow: 0 1px 5px rgba(15, 23, 42, 0.35);
-    }
-
-    .adv-wk-panel .wk-bar-grip-l {
-        margin-left: -15px;
-    }
-
-    .adv-wk-panel .wk-bar-grip-r {
-        margin-right: -15px;
-    }
-
-    .adv-wk-panel .wk-bar-grip span {
-        display: none;
-    }
-
-    /* Week bubble above each thumb. The shared bar's paint() keeps
-       aria-valuenow live during drags, so the label tracks with no extra JS.
-       Theme-var colours keep it readable in dark mode too. */
-    .adv-wk-panel .wk-bar-grip::after {
-        content: 'W' attr(aria-valuenow);
-        position: absolute;
-        left: 50%;
-        bottom: calc(100% + 10px);
-        transform: translateX(-50%);
-        background: var(--text);
-        color: var(--bg);
-        font-size: 11.5px;
-        font-weight: 700;
-        line-height: 1.2;
-        padding: 3px 8px;
-        border-radius: 6px;
-        white-space: nowrap;
-        pointer-events: none;
-    }
-
-    .adv-wk-panel .wk-bar-grip::before {
-        content: '';
-        position: absolute;
-        left: 50%;
-        bottom: calc(100% + 2px);
-        transform: translateX(-50%);
-        border: 4px solid transparent;
-        border-top-color: var(--text);
-        pointer-events: none;
-    }
-
-    .adv-wk-panel-foot {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        margin-top: 10px;
-        font-size: 12px;
-        color: var(--text-muted);
-    }
-
-    .adv-wk-done {
-        padding: 4px 2px;
-        border: none;
-        background: none;
-        color: var(--brand-blue);
-        font-size: 13.5px;
-        font-weight: 800;
-        cursor: pointer;
-    }
+@keyframes advBarIn {
+    0% { transform: scaleX(0); }
+    100% { transform: scaleX(1); }
 }
 
 .cmp-week-bar-wrap {

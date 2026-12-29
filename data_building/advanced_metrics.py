@@ -3624,8 +3624,46 @@ def get_player_weekly_adv_series(player_id: str, season: int) -> List[Dict[str, 
     return out
 
 
+def _normalize_week_set(weeks) -> Optional[List[int]]:
+    """Sorted unique valid week numbers from a week-set argument, or None.
+
+    A week set (player-modal chip selector) aggregates over exactly those
+    weeks; None keeps the contiguous week_start/week_end behaviour.
+    """
+    if weeks is None:
+        return None
+    out = set()
+    for w in weeks:
+        try:
+            w = int(w)
+        except (TypeError, ValueError):
+            continue
+        if 1 <= w <= 18:
+            out.add(w)
+    return sorted(out) or None
+
+
+def parse_weeks_arg(raw) -> Optional[List[int]]:
+    """Parse a ``weeks=5,9,10,11,12`` query value into a normalized week
+    set (sorted, deduped, 1-18). Returns None when absent or unusable."""
+    if raw is None:
+        return None
+    parts = [p.strip() for p in str(raw).split(",") if p.strip() != ""]
+    if not parts or any(not p.lstrip("-").isdigit() for p in parts):
+        return None
+    return _normalize_week_set([int(p) for p in parts])
+
+
+def _week_filter_sql(column: str, weeks: Optional[List[int]], lo: int, hi: int):
+    """(sql, params) restricting ``column`` to a week set or a range."""
+    if weeks:
+        return f"{column} = ANY(%s)", [list(weeks)]
+    return f"{column} BETWEEN %s AND %s", [int(lo), int(hi)]
+
+
 def _get_player_weekly_usage_range(
-    player_id: str, season: int, week_start: int, week_end: int
+    player_id: str, season: int, week_start: int, week_end: int,
+    weeks: Optional[List[int]] = None,
 ) -> Dict[str, Any]:
     """Aggregate one player's usage-derived metrics over a week range.
 
@@ -3636,6 +3674,8 @@ def _get_player_weekly_usage_range(
     Returns {} when the player has no usage rows in the range.
     """
     lo, hi = (week_start, week_end) if week_start <= week_end else (week_end, week_start)
+    weeks = _normalize_week_set(weeks)
+    _wk_sql, _wk_params = _week_filter_sql("week", weeks, lo, hi)
     try:
         with get_conn() as conn:
             rows = conn.execute(
@@ -3643,8 +3683,8 @@ def _get_player_weekly_usage_range(
                 "carries, rush_yards, touches, target_share, ppr_pts, "
                 "rec_tds, rush_tds, rz_targets, rz_carries "
                 "FROM player_weekly_metrics "
-                "WHERE player_id = %s AND season = %s AND week BETWEEN %s AND %s",
-                (str(player_id), int(season), int(lo), int(hi)),
+                f"WHERE player_id = %s AND season = %s AND {_wk_sql}",
+                (str(player_id), int(season), *_wk_params),
             ).fetchall()
     except Exception:
         return {}
@@ -3736,7 +3776,8 @@ def _get_player_weekly_usage_range(
 
 
 def get_player_weekly_adv_range(
-    player_id: str, season: int, week_start: int, week_end: int
+    player_id: str, season: int, week_start: int, week_end: int,
+    weeks: Optional[List[int]] = None,
 ) -> Dict[str, Any]:
     """Aggregate one player's advanced metrics over an inclusive week range.
 
@@ -3745,15 +3786,24 @@ def get_player_weekly_adv_range(
     week's values exactly. Merges in usage-derived metrics from
     player_weekly_metrics so the week view shows the same breadth of metrics as
     the season view. Returns {} when the player has no rows in the range.
+
+    ``weeks`` (a non-contiguous week set from the player-modal chip
+    selector) wins over the range bounds: the identical aggregation runs
+    over exactly those weeks instead of every week in [week_start,
+    week_end].
     """
     init_weekly_advanced_metrics_db()
     lo, hi = (week_start, week_end) if week_start <= week_end else (week_end, week_start)
+    weeks = _normalize_week_set(weeks)
+    if weeks:
+        lo, hi = weeks[0], weeks[-1]
+    _wk_sql, _wk_params = _week_filter_sql("week", weeks, lo, hi)
     col_list = ", ".join(WEEKLY_ADV_METRIC_COLS + WEEKLY_ADV_WEIGHT_COLS)
     with get_conn() as conn:
         rows = conn.execute(
             f"SELECT position, week, {col_list} FROM player_weekly_advanced_metrics "
-            "WHERE player_id = %s AND season = %s AND week BETWEEN %s AND %s ORDER BY week",
-            (str(player_id), int(season), int(lo), int(hi)),
+            f"WHERE player_id = %s AND season = %s AND {_wk_sql} ORDER BY week",
+            (str(player_id), int(season), *_wk_params),
         ).fetchall()
     out: Dict[str, Any] = {}
     if rows:
@@ -3778,14 +3828,15 @@ def get_player_weekly_adv_range(
         out["position"] = rows[-1].get("position")
 
     # Merge in usage-derived metrics (snap/target share, volume, efficiency).
-    usage = _get_player_weekly_usage_range(player_id, season, lo, hi)
+    usage = _get_player_weekly_usage_range(player_id, season, lo, hi, weeks=weeks)
     for k, v in usage.items():
         out.setdefault(k, v)
     # Created Sep is retired as a display metric; Avg Sep Score replaces
     # it, computed over the range's qualified same-position pool.
     out.pop("ngs_created_separation", None)
     try:
-        _sep_score = _avg_sep_scores_for_range(int(season), int(lo), int(hi)).get(str(player_id))
+        _sep_score = _avg_sep_scores_for_range(
+            int(season), int(lo), int(hi), weeks=weeks).get(str(player_id))
     except Exception:
         _sep_score = None
     if _sep_score is not None:
@@ -5416,11 +5467,14 @@ def get_sep_score_leaderboard(
     return out[: int(limit)] if limit else out
 
 
-def _sep_range_pool(season: int, week_start: int, week_end: int) -> List[Dict[str, Any]]:
+def _sep_range_pool(season: int, week_start: int, week_end: int,
+                    weeks: Optional[List[int]] = None) -> List[Dict[str, Any]]:
     """Per-player week-range aggregates from the weekly advanced table:
     target-weighted ngs_avg_separation, summed w_targets, weeks played."""
     init_weekly_advanced_metrics_db()
     lo, hi = (week_start, week_end) if week_start <= week_end else (week_end, week_start)
+    weeks = _normalize_week_set(weeks)
+    _wk_sql, _wk_params = _week_filter_sql("week", weeks, lo, hi)
     with get_conn() as conn:
         rows = conn.execute(
             "SELECT player_id, position, "
@@ -5430,10 +5484,10 @@ def _sep_range_pool(season: int, week_start: int, week_end: int) -> List[Dict[st
             "SUM(w_targets) AS total_targets, "
             "COUNT(*) FILTER (WHERE ngs_avg_separation IS NOT NULL) AS weeks "
             "FROM player_weekly_advanced_metrics "
-            "WHERE season = %s AND week BETWEEN %s AND %s "
+            f"WHERE season = %s AND {_wk_sql} "
             "AND position IN ('WR', 'TE') "
             "GROUP BY player_id, position",
-            (int(season), int(lo), int(hi)),
+            (int(season), *_wk_params),
         ).fetchall()
     return [dict(r) for r in rows]
 
@@ -5466,21 +5520,25 @@ def _sep_last_n_pool(season: int, last_n_games: int) -> List[Dict[str, Any]]:
     return [dict(r) for r in rows]
 
 
-def _avg_sep_scores_for_range(season: int, week_start: int, week_end: int) -> Dict[str, float]:
+def _avg_sep_scores_for_range(season: int, week_start: int, week_end: int,
+                              weeks: Optional[List[int]] = None) -> Dict[str, float]:
     """{player_id: Avg Sep Score} over a week range (daily-cached). The
     pool gate scales with the range via the qualification policy, exactly
     like the other week-range rank gates."""
     from datetime import date as _date
     lo, hi = (week_start, week_end) if week_start <= week_end else (week_end, week_start)
-    key = (_date.today().isoformat(), int(season), int(lo), int(hi))
+    weeks = _normalize_week_set(weeks)
+    key = (_date.today().isoformat(), int(season), int(lo), int(hi),
+           tuple(weeks) if weeks else None)
     hit = _SEP_RANGE_SCORE_CACHE.get(key)
     if hit is not None:
         return hit
     from utils.season_qualification import qualification_policy
     gate = qualification_policy(
-        int(season), week_start=int(lo), week_end=int(hi),
+        int(season), week_start=int(lo), week_end=int(hi), weeks=weeks,
     ).minimum("total_targets", 15)
-    scores = _sep_scores_from_pool(_sep_range_pool(int(season), int(lo), int(hi)), gate)
+    scores = _sep_scores_from_pool(
+        _sep_range_pool(int(season), int(lo), int(hi), weeks=weeks), gate)
     for _k in [k for k in _SEP_RANGE_SCORE_CACHE if k[0] != key[0]]:
         _SEP_RANGE_SCORE_CACHE.pop(_k, None)
     _SEP_RANGE_SCORE_CACHE[key] = scores
@@ -6642,7 +6700,8 @@ def get_player_metric_ranks(player_id: str, season: Optional[int] = None) -> Dic
 
 
 def get_player_weekly_metric_ranks(
-    player_id: str, season: int, week_start: int, week_end: int
+    player_id: str, season: int, week_start: int, week_end: int,
+    weeks: Optional[List[int]] = None,
 ) -> Dict[str, Any]:
     """Position-relative ranks for one player over a week range.
 
@@ -6654,10 +6713,20 @@ def get_player_weekly_metric_ranks(
     among all players at the same position with a non-null value for the metric
     in the range; ties share a rank. Returns
     {position, season, week_start, week_end, ranks: {metric_key: rank}}.
+
+    ``weeks`` (a non-contiguous week set) wins over the range bounds: the
+    identical aggregation and qualification gate run over exactly those
+    weeks, and the result carries the set back as ``weeks``.
     """
     lo, hi = (week_start, week_end) if week_start <= week_end else (week_end, week_start)
+    weeks = _normalize_week_set(weeks)
+    _week_set = weeks  # the usage loop below rebinds the name `weeks`
+    if weeks:
+        lo, hi = weeks[0], weeks[-1]
+    _wk_sql, _wk_params = _week_filter_sql("week", weeks, lo, hi)
     from utils.season_qualification import qualification_policy
-    _policy = qualification_policy(int(season), week_start=int(lo), week_end=int(hi))
+    _policy = qualification_policy(
+        int(season), week_start=int(lo), week_end=int(hi), weeks=weeks)
     init_weekly_advanced_metrics_db()
     target = str(player_id)
 
@@ -6667,16 +6736,19 @@ def get_player_weekly_metric_ranks(
         for tbl in ("player_weekly_metrics", "player_weekly_advanced_metrics"):
             prow = conn.execute(
                 f"SELECT position FROM {tbl} "
-                "WHERE player_id = %s AND season = %s AND week BETWEEN %s AND %s "
+                f"WHERE player_id = %s AND season = %s AND {_wk_sql} "
                 "AND position IS NOT NULL ORDER BY week DESC LIMIT 1",
-                (target, int(season), int(lo), int(hi)),
+                (target, int(season), *_wk_params),
             ).fetchone()
             if prow and prow["position"]:
                 position = prow["position"]
                 break
     if not position:
-        return {"position": None, "season": season,
-                "week_start": lo, "week_end": hi, "ranks": {}}
+        _empty = {"position": None, "season": season,
+                  "week_start": lo, "week_end": hi, "ranks": {}}
+        if _week_set:
+            _empty["weeks"] = _week_set
+        return _empty
 
     # value_by_metric[metric][player_id] = aggregated value over the range.
     value_by_metric: Dict[str, Dict[str, float]] = {}
@@ -6696,9 +6768,9 @@ def get_player_weekly_metric_ranks(
             "SUM(ppr_pts) AS ppr_pts, AVG(snap_pct) AS snap_pct, "
             "AVG(target_share) AS target_share "
             "FROM player_weekly_metrics "
-            "WHERE season = %s AND week BETWEEN %s AND %s AND position = %s "
+            f"WHERE season = %s AND {_wk_sql} AND position = %s "
             "GROUP BY player_id",
-            (int(season), int(lo), int(hi), position),
+            (int(season), *_wk_params, position),
         ).fetchall()
 
     for r in usage_rows:
@@ -6761,9 +6833,9 @@ def get_player_weekly_metric_ranks(
             adv_rows = conn.execute(
                 "SELECT " + ", ".join(select_exprs) +
                 " FROM player_weekly_advanced_metrics "
-                "WHERE season = %s AND week BETWEEN %s AND %s AND position = %s "
+                f"WHERE season = %s AND {_wk_sql} AND position = %s "
                 "GROUP BY player_id",
-                (int(season), int(lo), int(hi), position),
+                (int(season), *_wk_params, position),
             ).fetchall()
         for r in adv_rows:
             d = dict(r)
@@ -6818,12 +6890,15 @@ def get_player_weekly_metric_ranks(
         str(player_id), int(season),
         fallback_note=_policy.note(),
         fallback_provisional=_policy.provisional)
-    return {"position": position, "season": season,
+    _out = {"position": position, "season": season,
             "week_start": lo, "week_end": hi, "ranks": ranks, "counts": counts,
             "bounds": bounds, "qualification": {
                 "games_min": _policy.games_min,
                 "completed_rounds": len(_policy.completed_weeks),
                 "provisional": _pprov, "note": _pnote}}
+    if _week_set:
+        _out["weeks"] = _week_set
+    return _out
 
 
 def get_top_role_players(position: Optional[str] = None, limit: int = 50) -> List[Dict[str, Any]]:
