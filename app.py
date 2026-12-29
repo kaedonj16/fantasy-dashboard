@@ -13156,8 +13156,34 @@ def _render_season_review_card(ctx: dict, viewer_roster_id, df_weekly, team_stat
         mine = fin[fin["owner"] == owner]
         if mine.empty:
             return ""
+        # The real df_weekly (build_tables) has NO "win" column: the
+        # weekly recap surfaces derive it as points vs points_against.
+        # Reading r["win"] raised KeyError on every real league, the
+        # outer except swallowed it, and the card never rendered --
+        # which left the dashboard's "View Your Recap" link pointing
+        # at a section that did not exist (Kaedon, 2026-12-29). Derive
+        # the same way; a stored "win" column, when present, still wins.
+        _has_win = "win" in fin.columns
+
+        def _win_of(_r):
+            if _has_win:
+                try:
+                    return float(_r["win"] or 0)
+                except (TypeError, ValueError):
+                    return 0.0
+            _p = float(_r["points"] or 0)
+            try:
+                _pa = float(_r.get("points_against"))
+            except (TypeError, ValueError):
+                return 0.0
+            if _p > _pa:
+                return 1.0
+            if _p == _pa:
+                return 0.5
+            return 0.0
+
         weekly = [
-            {"week": int(r["week"]), "points": float(r["points"] or 0), "win": float(r["win"] or 0)}
+            {"week": int(r["week"]), "points": float(r["points"] or 0), "win": _win_of(r)}
             for _, r in mine.iterrows()
         ]
 

@@ -921,19 +921,32 @@ def _dashboard_matchup_state(ctx: dict, *, last_final_week: int) -> dict:
                                 f" · {_plan_nm['last_round_label']} · Final")
                         _nomatch_link_text = "View recap"
                         _nomatch_href = "#dash-sec-season-review"
+                        # Compact (Kaedon, 2026-12-29: the four stacked
+                        # state lines made the card too tall): the ready
+                        # line and its link share ONE row, and the two
+                        # locked lines merge into one row. When the
+                        # tracker is actually live its link keeps its
+                        # own row instead of the merged locked text.
+                        _tracker_nm = _nm_tracker_line()
+                        if "os-section-link" in _tracker_nm:
+                            _locked_nm = (
+                                _nm_line(
+                                    "League Season Recap unlocks after "
+                                    "the Championship.", locked=True)
+                                + _tracker_nm)
+                        else:
+                            _locked_nm = _nm_line(
+                                "League Season Recap unlocks after the "
+                                "Championship. Offseason Tracker opens "
+                                "when NFL offseason mode starts.",
+                                locked=True)
                         _nomatch_extra = (
-                            _nm_line(
-                                "Your Recap is ready. It only covers "
-                                "your team, so it opens the moment you "
-                                "are eliminated.")
-                            + '<div class="os-matchup-next">'
+                            '<div class="os-matchup-next">'
+                            "Your Recap is ready. "
                             '<a class="os-section-link" '
                             'href="#dash-sec-season-review">'
                             "View Your Recap &rarr;</a></div>"
-                            + _nm_line(
-                                "League Season Recap unlocks after "
-                                "the Championship.", locked=True)
-                            + _nm_tracker_line()
+                            + _locked_nm
                         )
                     elif _state_nm == "season_over":
                         _nomatch_title = "Season Recap"
@@ -3175,7 +3188,14 @@ _DASH_AWARDS_PENDING_HTML = (
 # removes it when it renders empty for the viewer), so the mount itself
 # needs no chrome of its own.
 _DASH_GM_MOUNT_HTML = '<div data-dash-section="gm"></div>'
-_DASH_REVIEW_MOUNT_HTML = '<div data-dash-section="review"></div>'
+# The review mount carries the filled card's anchor id (same rule as
+# the risers mount below): the eliminated card's "View Your Recap"
+# link targets #dash-sec-season-review, and without the id on the
+# mount that link is dead until the review fill lands -- and forever
+# on any load where the fill is stranded. swapIn replaces the mount
+# with the filled section (same id), so it never duplicates.
+_DASH_REVIEW_MOUNT_HTML = (
+    '<div data-dash-section="review" id="dash-sec-season-review"></div>')
 # The risers mount carries the card's anchor id (like the matchup /
 # awards mounts carry theirs) so the "Risers" jump chip's target
 # exists from first paint; the filled card carries the same id.
