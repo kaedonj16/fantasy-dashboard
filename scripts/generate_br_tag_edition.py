@@ -30,6 +30,11 @@ def main() -> int:
                          "(<season>-preseason-rN) instead of replacing "
                          "the frozen original; use when gate changes "
                          "regenerate an existing season's edition")
+    ap.add_argument("--surface-from", default=None,
+                    help="YYYY-MM-DD: pin the date the edition starts "
+                         "surfacing on draft surfaces (default: the "
+                         "gate opens when the site's current NFL "
+                         "season reaches the edition's season)")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--print-json", action="store_true",
                     help="also print the full edition JSON (for "
@@ -44,7 +49,8 @@ def main() -> int:
 
     from dashboard_services.br_tag_edition import generate_edition, write_edition
     edition, notes = generate_edition(args.season, as_of, expiry,
-                                      revision=args.revision)
+                                      revision=args.revision,
+                                      surface_from=args.surface_from)
     for note in notes:
         print(f"note: {note}")
     by_verb: dict = {}

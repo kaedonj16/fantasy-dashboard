@@ -8,6 +8,7 @@ snapshot freeze (tag_at_pick, with the pre-migration fallback).
 """
 import json
 import os
+from datetime import date
 
 import pytest
 
@@ -51,8 +52,10 @@ def _write_current(store, edition):
     br_tags._cache.update(path=None, mtime=None, edition=None)
 
 
-def test_live_tag_and_stamp(store):
+def test_live_tag_and_stamp(store, monkeypatch):
     _write_current(store, _edition())
+    # The edition's season (2027) has opened its draft season.
+    monkeypatch.setattr(br_tags, "current_nfl_season", lambda: 2027)
     tag = br_tags.get_live_tag("12501")
     assert tag["verb"] == "Buy"
     assert tag["edition"] == "2027-preseason"
@@ -61,8 +64,11 @@ def test_live_tag_and_stamp(store):
     assert br_tags.get_live_tag("99999") is None
 
 
-def test_expired_edition_is_not_live_but_stays_on_record(store):
+def test_expired_edition_is_not_live_but_stays_on_record(store, monkeypatch):
     _write_current(store, _edition(expiry="2020-09-09"))
+    # Its season's draft window did open (gate is about the season,
+    # not the expiry): the historical record stays readable.
+    monkeypatch.setattr(br_tags, "current_nfl_season", lambda: 2027)
     assert br_tags.get_live_tag("12501") is None
     assert br_tags.live_edition_stamp() is None
     record = br_tags.tag_record("12501")
@@ -77,6 +83,129 @@ def test_no_edition_fails_open(store):
     assert br_tags.load_current_edition() is None
     assert br_tags.get_live_tag("12501") is None
     assert br_tags.live_tag_map() == {}
+
+
+# ── Draft-season surfacing gate ──────────────────────────────────────
+# Editions are forward-looking calls about their own season, made
+# months ahead (the 2027 edition is generated in December 2026).
+# Nothing surfaces until that season's draft season opens, which the
+# gate reads off the site's current NFL season (Sleeper state). The
+# data side (freeze, ledger, tag_at_pick source) is never gated.
+
+def _site_season(monkeypatch, season):
+    monkeypatch.setattr(br_tags, "current_nfl_season", lambda: season)
+
+
+def test_gate_closed_hides_next_season_edition(store, monkeypatch):
+    _write_current(store, _edition())  # 2027 edition, site still on 2026
+    _site_season(monkeypatch, 2026)
+    edition = br_tags.load_current_edition()
+    assert br_tags.edition_surface_open(edition) is False
+    # Every serving read returns exactly the no-call shape.
+    assert br_tags.get_live_tag("12501") is None
+    assert br_tags.live_tag_map() == {}
+    assert br_tags.live_edition_stamp() is None
+    assert br_tags.tag_record("12501") is None
+    assert br_tags.tag_for_season("12501", 2027) is None
+
+
+def test_gate_opens_when_site_season_reaches_edition_season(store,
+                                                            monkeypatch):
+    _write_current(store, _edition())
+    _site_season(monkeypatch, 2027)
+    assert br_tags.edition_surface_open(
+        br_tags.load_current_edition()) is True
+    assert br_tags.get_live_tag("12501")["verb"] == "Buy"
+    assert br_tags.live_tag_map()["12501"]["verb"] == "Buy"
+    assert br_tags.live_edition_stamp()["edition"] == "2027-preseason"
+    assert br_tags.tag_record("12501")["state"] == "live"
+
+
+def test_gate_is_per_edition_season(store, monkeypatch):
+    _write_current(store, _edition())  # current: 2027, gated at 2026
+    old = _edition(season=2026, expiry="2026-09-10", calls=[{
+        "player_id": "77001", "name": "Old Timer", "position": "RB",
+        "team": "TB", "verb": "Fade", "confidence": "High",
+        "evidence": ["TD-led"], "trigger": "role growth",
+    }])
+    (store / "editions" / "2026-preseason.json").write_text(
+        json.dumps(old))
+    _site_season(monkeypatch, 2026)
+    # The 2026 edition's season opened: its expired record still reads.
+    record = br_tags.tag_record("77001")
+    assert record["verb"] == "Fade"
+    assert record["state"] == "expired"
+    # The 2027 edition's season has not: no record at all.
+    assert br_tags.tag_record("12501") is None
+
+
+def test_surface_from_pin_is_authoritative(store, monkeypatch):
+    ed = _edition()
+    ed["surface_from"] = "2027-07-01"
+    _write_current(store, ed)
+    _site_season(monkeypatch, 2027)  # season reached, pin not yet
+    assert br_tags.edition_surface_open(ed, today=date(2027, 6, 30)) \
+        is False
+    assert br_tags.edition_surface_open(ed, today=date(2027, 7, 1)) \
+        is True
+    # A pin in the past opens even before the site season rolls.
+    ed2 = _edition()
+    ed2["surface_from"] = "2026-01-01"
+    _site_season(monkeypatch, 2026)
+    assert br_tags.edition_surface_open(ed2, today=date(2026, 6, 1)) \
+        is True
+
+
+def test_preview_override_opens_the_gate(store, monkeypatch):
+    _write_current(store, _edition())
+    _site_season(monkeypatch, 2026)
+    assert br_tags.get_live_tag("12501", preview=True)["verb"] == "Buy"
+    assert br_tags.live_tag_map(preview=True)["12501"]["verb"] == "Buy"
+    assert br_tags.live_edition_stamp(preview=True)["calls"] == 1
+    assert br_tags.tag_record("12501", preview=True)["state"] == "live"
+    # The env flag opens it for every serving read on the deployment.
+    monkeypatch.setenv(br_tags.PREVIEW_ENV, "1")
+    assert br_tags.preview_enabled() is True
+    assert br_tags.get_live_tag("12501")["verb"] == "Buy"
+    monkeypatch.setenv(br_tags.PREVIEW_ENV, "0")
+    assert br_tags.preview_enabled() is False
+    assert br_tags.get_live_tag("12501") is None
+
+
+def test_gate_never_blocks_the_data_side(store, monkeypatch):
+    import dashboard_services.br_tag_edition as gen
+    _site_season(monkeypatch, 2026)  # gate closed throughout
+    result = gen.write_edition(_edition())
+    assert result["ledger_added"] == 1
+    # Freezing published to the store and the ledger while gated...
+    assert br_tags.load_current_edition()["season"] == 2027
+    assert br_tags.load_edition("2027-preseason")["calls"]
+    assert len(br_tags.load_ledger()["entries"]) == 1
+    # ...and the tag_at_pick source (draft crawler) still reads it.
+    assert br_tags.edition_tag_map_for_season(2027)["12501"]["verb"] \
+        == "Buy"
+    # But nothing surfaces.
+    assert br_tags.get_live_tag("12501") is None
+
+
+def test_board_payload_is_quiet_while_gated(store, monkeypatch):
+    from dashboard_services import league_players_board as lpb
+    _write_current(store, _edition())
+    _site_season(monkeypatch, 2026)
+    player = {"id": "12501", "name": "Matthew Golden",
+              "position": "WR", "value": 5000}
+    row = lpb.slim_board_player(player, is_superflex=False)
+    assert "br_tag" not in row
+    payload = lpb.slim_board_payload({"players": [player]},
+                                     is_superflex=False)
+    assert "br_tag_edition" not in payload
+    assert "br_tag" not in payload["players"][0]
+    # And the same payload carries the tag once the gate opens.
+    _site_season(monkeypatch, 2027)
+    payload = lpb.slim_board_payload({"players": [player]},
+                                     is_superflex=False)
+    assert payload["players"][0]["br_tag"]["verb"] == "Buy"
+    assert payload["br_tag_edition"]["edition"] == "2027-preseason"
 
 
 # ── Slim payload attach ──────────────────────────────────────────────
@@ -799,3 +928,43 @@ def test_fade_workload_led_and_subthreshold_do_not_fire():
                           carry_share=0.50)}
     assert be._fade_from_stats(sub, {}, {"p1": 40.0}, {"p1": 8},
                                [], {}) == []
+def test_api_br_tag_route_respects_the_gate(store, monkeypatch):
+    flask = pytest.importorskip("flask")
+    from routes.br_tags_bp import br_tags_bp
+    _write_current(store, _edition())
+    _site_season(monkeypatch, 2026)
+    app = flask.Flask(__name__)
+    app.register_blueprint(br_tags_bp)
+    client = app.test_client()
+    # Gate closed: the modal API returns the no-call shape.
+    assert client.get("/api/br-tag/12501").get_json() == {
+        "tag": None, "edition": None}
+    # Gate open: the record and the edition stamp come back.
+    _site_season(monkeypatch, 2027)
+    body = client.get("/api/br-tag/12501").get_json()
+    assert body["tag"]["verb"] == "Buy"
+    assert body["tag"]["state"] == "live"
+    assert body["edition"]["edition"] == "2027-preseason"
+    # Preview env flag reopens a closed gate on this deployment.
+    _site_season(monkeypatch, 2026)
+    monkeypatch.setenv(br_tags.PREVIEW_ENV, "1")
+    body = client.get("/api/br-tag/12501").get_json()
+    assert body["tag"]["verb"] == "Buy"
+
+
+def test_generate_edition_surface_from_pin(monkeypatch):
+    import dashboard_services.br_tag_edition as gen
+    monkeypatch.setattr(gen, "trait_candidates", lambda notes: {})
+    stats, cost = _injected_stats_and_cost(gen)
+    pinned, _ = gen.generate_edition(
+        2027, "2026-12-28", "2027-09-09", stats=stats, cost=cost,
+        surface_from="2027-07-01")
+    assert pinned["surface_from"] == "2027-07-01"
+    # The pin governs the gate even when the site season has rolled.
+    assert br_tags.edition_surface_open(
+        pinned, today=date(2027, 6, 30)) is False
+    assert br_tags.edition_surface_open(
+        pinned, today=date(2027, 7, 1)) is True
+    unpinned, _ = gen.generate_edition(
+        2027, "2026-12-28", "2027-09-09", stats=stats, cost=cost)
+    assert "surface_from" not in unpinned
