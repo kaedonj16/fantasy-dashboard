@@ -64,6 +64,121 @@ def test_live_tag_and_stamp(store, monkeypatch):
     assert br_tags.get_live_tag("99999") is None
 
 
+# ── Modal display derivation ─────────────────────────────────────────
+# The player modal strip is the redraft treatment of a call. Its
+# display block is derived from the frozen record only: Buy reads
+# "Target", inheritance calls carry their succession pair, cost
+# figures come from the ADP side of the stamp, the dynasty
+# trade-market side never enters the block, and the projection
+# dumbbell exists only when a real projected positional finish
+# rides the record (proj_pos_rank) - never an invented one.
+
+def _watson_call(**over):
+    call = {
+        "player_id": "8167", "name": "Christian Watson",
+        "position": "WR", "team": "GB", "verb": "Buy",
+        "confidence": "High",
+        "evidence": [
+            "As of the 2026 offseason: Romeo Doubs leaves GB, vacating "
+            "20.9 opportunity points at WR.",
+            "Stage 2 Translation: inheritance +10.5 pts (first in the "
+            "inheritance order).",
+            "Inheritance of +10.5 opportunity points clears the "
+            "position noise band",
+            "Costs WR29 (ADP 67); trade-market value 4,455 (WR15)",
+        ],
+        "trigger": "Changes if the team adds a replacement who "
+                   "re-takes the vacated share.",
+        "legs": ["tracker_inheritance_summed"],
+        "cost": {"adp": 66.6, "cost_rank": 29, "market_value": 4455.0,
+                 "market_pos_rank": 15, "market_overall_rank": 27},
+    }
+    call.update(over)
+    return call
+
+
+def test_display_target_headline_succession_and_no_dynasty(store,
+                                                          monkeypatch):
+    _write_current(store, _edition(calls=[_watson_call()]))
+    _site_season(monkeypatch, 2027)
+    tag = br_tags.get_live_tag("8167")
+    disp = tag["display"]
+    assert disp["verb_label"] == "Target"
+    assert disp["headline"] == "Doubs leaves GB - first in line for his role"
+    assert disp["succession"] == {
+        "out_name": "Romeo Doubs", "out_team": "GB",
+        "heir_name": "Christian Watson", "order": "first"}
+    assert disp["cost"] == {"adp": 67, "pos_rank": 29, "pos": "WR"}
+    assert disp["cost_line"] == "Costs WR29 (ADP 67)"
+    # No projected finish is stamped on this record, so there is no
+    # dumbbell to draw - the strip must not invent one.
+    assert disp["picture"] is None
+    blob = json.dumps(disp)
+    assert "trade-market" not in blob
+    assert "4,455" not in blob and "4455" not in blob
+    assert disp["evidence_clean"] == [
+        "As of the 2026 offseason: Romeo Doubs leaves GB, vacating "
+        "20.9 opportunity points at WR.",
+        "Costs WR29 (ADP 67)",
+    ]
+
+
+def test_display_picture_only_with_real_projection(store, monkeypatch):
+    call = _watson_call()
+    call["cost"] = {**call["cost"], "proj_pos_rank": 18}
+    _write_current(store, _edition(calls=[call]))
+    _site_season(monkeypatch, 2027)
+    disp = br_tags.get_live_tag("8167")["display"]
+    assert disp["picture"] == {
+        "proj_rank": 18, "adp_rank": 29, "adp": 67, "spots": 11}
+
+
+def test_display_injury_discount_headline(store, monkeypatch):
+    call = {
+        "player_id": "345", "name": "Aaron Rodgers", "position": "QB",
+        "team": "PIT", "verb": "Buy", "confidence": "Medium",
+        "evidence": [
+            "Missed 8 games in 2026; in the 10 he played he produced "
+            "15.5 PPG, QB19 by rate",
+            "Costs QB29 (ADP 229); trade-market value 112 (QB56)",
+        ],
+        "trigger": "Changes if he signs as a backup.",
+        "legs": ["injury_discount"],
+        "cost": {"adp": 228.8, "cost_rank": 29, "market_value": 112.0,
+                 "market_pos_rank": 56, "market_overall_rank": 328},
+    }
+    _write_current(store, _edition(calls=[call]))
+    _site_season(monkeypatch, 2027)
+    disp = br_tags.get_live_tag("345")["display"]
+    assert disp["headline"] == "Produced QB19 by rate - priced QB29"
+    assert disp["succession"] is None
+    assert disp["picture"] is None
+
+
+def test_display_receiving_led_fade_headline(store, monkeypatch):
+    call = {
+        "player_id": "9224", "name": "Chase Brown", "position": "RB",
+        "team": "CIN", "verb": "Fade", "confidence": "High",
+        "evidence": [
+            "Receiving drove 60% of his PPR production; the rushing "
+            "profile does not support the price",
+            "Costs RB8 (ADP 14); trade-market value 2,779 (RB20); a "
+            "top-tier price on a receiving-led profile",
+        ],
+        "trigger": "Changes if his rushing role jumps in camp.",
+        "legs": ["receiving_led_role"],
+        "cost": {"adp": 13.8, "cost_rank": 8, "market_value": 2779.0,
+                 "market_pos_rank": 20, "market_overall_rank": 60},
+    }
+    _write_current(store, _edition(calls=[call]))
+    _site_season(monkeypatch, 2027)
+    disp = br_tags.get_live_tag("9224")["display"]
+    assert disp["verb_label"] == "Fade"
+    assert disp["headline"] == "Priced RB8 on receiving-led production"
+    assert disp["evidence_clean"][-1] == (
+        "Costs RB8 (ADP 14); a top-tier price on a receiving-led profile")
+
+
 def test_expired_edition_is_not_live_but_stays_on_record(store, monkeypatch):
     _write_current(store, _edition(expiry="2020-09-09"))
     # Its season's draft window did open (gate is about the season,

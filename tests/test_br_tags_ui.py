@@ -116,6 +116,28 @@ def test_player_modal_strip():
     js = _read("static", "player_modal.js")
     assert 'id="pmBrTagStrip"' in js
     assert "/api/br-tag/" in js
-    assert "What would change this:" in js
+    # The redraft treatment (Kaedon, 2026-12-29): navy BR Target pill
+    # (Buy displays as Target in the modal, as on draft surfaces),
+    # the record's short headline on the collapsed line - never the
+    # raw first evidence line - and ONE picture panel on expand:
+    # succession chips and/or the projection dumbbell, both built
+    # from the server-derived display block.
+    assert "disp.verb_label" in js and "br-tag-pill" in js
+    assert "disp.headline" in js
+    assert "br-succ-chip" in js and "br-dumbbell" in js
+    assert "disp.picture" in js and "disp.succession" in js
+    assert "What changes this:" in js
+    assert "Redraft · As of" in js and "Expires" in js
+    # Dynasty trade-market value never renders in this strip: the
+    # renderer reads no market field off the tag payload.
+    assert "market_value" not in js and "market_pos_rank" not in js
     css = _read("static", "dashboard.css")
     assert ".br-tag-strip" in css
+    assert ".br-tag-pill" in css and "#122d4b" in css
+    assert ".br-dumbbell" in css and ".br-spots-tag" in css
+    start = css.index(".br-tag-strip {")
+    strip_css = css[start:css.index(".player-modal-header {", start)]
+    assert "999px" not in strip_css
+    # The boxy spots tag uses the small radius, not a pill radius.
+    spots = css[css.index(".br-spots-tag {"):]
+    assert "border-radius: 5px" in spots[:spots.index("}")]

@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 from datetime import date
 from typing import Any, Mapping, Optional
@@ -219,10 +220,158 @@ def _call_index(edition: Mapping[str, Any]) -> dict:
     return out
 
 
+# ── Modal display derivation ─────────────────────────────────────────
+#
+# The player modal strip is the REDRAFT treatment of a call (Buy reads
+# "Target" there, as on every draft surface). Its picture is built
+# from the record's own fields only: the succession pair and the
+# inheritance order are parsed out of the frozen evidence lines (the
+# same shapes br_tag_edition writes), the cost figures come from the
+# ADP side of the cost stamp, and the projection dumbbell renders
+# ONLY when a real projected positional finish rides the record
+# (proj_pos_rank, stamped by the projection-spine generation pass).
+# The dynasty trade-market side of the cost stamp (market_value /
+# market_*_rank) never enters this block, and no number is ever
+# derived from the market side.
+
+_DEPART_RE = re.compile(
+    r"^As of the \d{4} offseason: (.+?) leaves ([A-Z]{2,4}), vacating")
+_ORDER_RE = re.compile(
+    r"\((first|second|third|fourth) in the inheritance order\)")
+_PRODUCED_RE = re.compile(r"produced [\d.]+ PPG, (QB|RB|WR|TE)(\d+) by rate")
+_OUTLOOK_RE = re.compile(r"outlook (QB|RB|WR|TE)(\d+)")
+_RECV_LED_RE = re.compile(r"Receiving drove \d+% of his PPR production")
+_MARKET_CLAUSE_RE = re.compile(r";?\s*trade-market value[^;.]*")
+
+
+def _surname(name: Any) -> str:
+    parts = str(name or "").strip().split()
+    return parts[-1] if parts else ""
+
+
+def _clean_evidence(evidence: list) -> list:
+    """Evidence lines fit for the redraft strip: generation jargon
+    lines (Stage 2 translations, noise-band notes) dropped, and the
+    dynasty trade-market clause cut out of any line that carries
+    one. The frozen lines themselves are never edited."""
+    out = []
+    for raw in evidence or []:
+        line = str(raw or "").strip()
+        if not line:
+            continue
+        if line.startswith("Stage 2 Translation"):
+            continue
+        if "opportunity points clears the position noise band" in line:
+            continue
+        line = _MARKET_CLAUSE_RE.sub("", line).strip().rstrip(";").strip()
+        if line:
+            out.append(line)
+    return out
+
+
+def _display_block(call: Mapping[str, Any]) -> dict:
+    """Display fields for the modal strip, derived from the frozen
+    call alone. ``picture`` is None until a generation pass stamps a
+    projected positional finish onto the record: without one there
+    is no honest dumbbell, and the strip falls back to the cleaned
+    evidence lines instead of an invented projection."""
+    verb = call.get("verb")
+    pos = str(call.get("position") or "")
+    cost = call.get("cost") if isinstance(call.get("cost"), Mapping) else {}
+    try:
+        cost_rank = int(cost.get("cost_rank")) if cost.get(
+            "cost_rank") is not None else None
+    except (TypeError, ValueError):
+        cost_rank = None
+    try:
+        adp = int(round(float(cost.get("adp")))) if cost.get(
+            "adp") is not None else None
+    except (TypeError, ValueError):
+        adp = None
+    evidence = [str(e) for e in call.get("evidence") or []]
+    legs = [str(leg) for leg in call.get("legs") or []]
+
+    succession = None
+    headline = ""
+    if evidence and any("inheritance" in leg for leg in legs):
+        m = _DEPART_RE.match(evidence[0])
+        if m:
+            order = None
+            for line in evidence[1:]:
+                om = _ORDER_RE.search(line)
+                if om:
+                    order = om.group(1)
+                    break
+            succession = {
+                "out_name": m.group(1),
+                "out_team": m.group(2),
+                "heir_name": call.get("name"),
+                "order": order,
+            }
+            place = f"{order} in line" if order else "next in line"
+            headline = (f"{_surname(m.group(1))} leaves {m.group(2)}"
+                        f" - {place} for his role")
+    if not headline and evidence:
+        produced = None
+        for line in evidence:
+            produced = _PRODUCED_RE.search(line)
+            if produced:
+                break
+        if produced and cost_rank is not None:
+            headline = (f"Produced {produced.group(1)}{produced.group(2)}"
+                        f" by rate - priced {pos}{cost_rank}")
+        else:
+            outlook = None
+            for line in evidence:
+                outlook = _OUTLOOK_RE.search(line)
+                if outlook:
+                    break
+            if outlook and cost_rank is not None:
+                headline = (f"Priced {pos}{cost_rank} - outlook "
+                            f"{outlook.group(1)}{outlook.group(2)}")
+            elif cost_rank is not None and _RECV_LED_RE.search(evidence[0]):
+                headline = (f"Priced {pos}{cost_rank} on "
+                            f"receiving-led production")
+            else:
+                headline = evidence[0].split(";")[0].strip()
+    if len(headline) > 72:
+        headline = headline[:72].rsplit(" ", 1)[0].strip()
+
+    proj_raw = call.get("proj_pos_rank")
+    if proj_raw is None and isinstance(call.get("cost"), Mapping):
+        proj_raw = cost.get("proj_pos_rank", cost.get("proj_rank"))
+    picture = None
+    if proj_raw is not None and cost_rank is not None:
+        try:
+            proj_rank = int(proj_raw)
+            picture = {
+                "proj_rank": proj_rank,
+                "adp_rank": cost_rank,
+                "adp": adp,
+                "spots": cost_rank - proj_rank,
+            }
+        except (TypeError, ValueError):
+            picture = None
+
+    return {
+        "verb_label": "Target" if verb == "Buy" else verb,
+        "headline": headline,
+        "succession": succession,
+        "picture": picture,
+        "cost": {"adp": adp, "pos_rank": cost_rank, "pos": pos},
+        "cost_line": (f"Costs {pos}{cost_rank} (ADP {adp})"
+                      if cost_rank is not None and adp is not None
+                      else None),
+        "evidence_clean": _clean_evidence(evidence),
+    }
+
+
 def slim_tag(call: Mapping[str, Any], edition: Mapping[str, Any]) -> dict:
     """The payload form of a tag, exactly the spec's field shape.
     The cost stamp rides along: every call is price-anchored, and
-    surfaces/modal can show the price the call was made against."""
+    surfaces/modal can show the price the call was made against.
+    ``display`` is the modal strip's redraft treatment, derived in
+    _display_block from the same frozen call."""
     return {
         "verb": call.get("verb"),
         "confidence": call.get("confidence"),
@@ -232,6 +381,11 @@ def slim_tag(call: Mapping[str, Any], edition: Mapping[str, Any]) -> dict:
         "trigger": call.get("trigger"),
         "expiry": edition.get("expiry"),
         "cost": call.get("cost"),
+        "name": call.get("name"),
+        "position": call.get("position"),
+        "team": call.get("team"),
+        "legs": list(call.get("legs") or []),
+        "display": _display_block(call),
     }
 
 

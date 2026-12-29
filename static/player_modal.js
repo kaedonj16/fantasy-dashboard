@@ -1181,8 +1181,9 @@ function openPlayerModal(playerId, playerName, opts) {
   overlay.appendChild(modal);
   document.body.appendChild(overlay);
   // BR tag strip: the modal is the evidence home for every chip on
-  // every surface. One line under the header (verb, confidence, as
-  // of, first evidence line); expanding shows the full record. The
+  // every surface. One line under the header (BR Target pill,
+  // confidence, the record's short headline); expanding shows the
+  // picture panel built from the record's display fields. The
   // fetch is independent of the details payload and fails silent.
   try {
     fetch('/api/br-tag/' + encodeURIComponent(playerId))
@@ -1192,16 +1193,77 @@ function openPlayerModal(playerId, playerName, opts) {
         if (!host || !d || !d.tag) return;
         if (!document.getElementById('playerModal')) return;
         var t = d.tag;
+        var disp = t.display || {};
+        var pos = t.position || (disp.cost && disp.cost.pos) || '';
         var stateWord = t.state === 'live' ? '' : (t.state === 'graded' ? ' · Graded: ' + (t.outcome || '') : ' · Expired');
+        var verbLabel = disp.verb_label || (t.verb === 'Buy' ? 'Target' : t.verb || '');
+        var headline = disp.headline || ((disp.evidence_clean || [])[0] || '');
+        var targetIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3"/></svg>';
         var head = '<button type="button" class="br-tag-strip-head" aria-expanded="false">'
-          + '<span class="br-tag-strip-verb br-tag-' + (t.verb === 'Fade' ? 'fade' : t.verb === 'Buy' ? 'buy' : 'upside') + '">BR ' + _pmEsc(t.verb) + '</span>'
-          + '<span class="br-tag-strip-meta">' + _pmEsc(t.confidence || '') + ' confidence · as of ' + _pmEsc(t.asOf || '') + stateWord + '</span>'
-          + '<span class="br-tag-strip-ev">' + _pmEsc((t.evidence || [])[0] || '') + '</span>'
+          + '<span class="br-tag-pill">' + targetIcon + '<span class="br-tag-pill-br">BR</span><span class="br-tag-pill-verb">' + _pmEsc(verbLabel) + '</span></span>'
+          + '<span class="br-tag-strip-meta">' + _pmEsc(t.confidence || '') + '<span class="br-tag-meta-word"> confidence</span>' + stateWord + '</span>'
+          + '<span class="br-tag-strip-ev">' + _pmEsc(headline) + '</span>'
           + '<span class="br-tag-strip-caret">&#9660;</span></button>';
-        var body = '<div class="br-tag-strip-body" hidden>'
-          + (t.evidence || []).map(function (e) { return '<div class="br-tag-strip-line">' + _pmEsc(e) + '</div>'; }).join('')
-          + (t.trigger ? '<div class="br-tag-strip-line"><b>What would change this:</b> ' + _pmEsc(t.trigger) + '</div>' : '')
-          + (t.expiry ? '<div class="br-tag-strip-line"><b>Expires:</b> ' + _pmEsc(t.expiry) + '</div>' : '')
+        // Expanded panel: ONE picture, built only from the record's
+        // own display fields (server-derived in br_tags._display_block).
+        // The dynasty trade-market side of the cost stamp never
+        // reaches this renderer.
+        var pic = disp.picture || null;
+        var succ = disp.succession || null;
+        var panel = '';
+        if (succ || pic) {
+          panel += '<div class="br-tag-pic">';
+          if (succ) {
+            var spotsTag = '';
+            if (pic && pic.spots) {
+              spotsTag = '<span class="br-spots-tag">' + (pic.spots > 0 ? '+' : '') + pic.spots + ' spots</span>';
+            }
+            panel += '<div class="br-succ-line">'
+              + '<span class="br-succ-flow"><span class="br-succ-chip br-succ-out">' + _pmEsc(succ.out_name || '') + '<span class="br-succ-state">OUT</span></span>'
+              + '<svg class="br-succ-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M4 12h15M13 5l7 7-7 7"/></svg>'
+              + '<span class="br-succ-chip br-succ-heir">' + _pmEsc(succ.heir_name || t.name || '') + '<span class="br-succ-state">NEXT UP</span></span></span>'
+              + spotsTag + '</div>';
+          }
+          if (pic) {
+            var lo = Math.max(1, Math.min(pic.proj_rank, pic.adp_rank) - 8);
+            var hi = Math.max(pic.proj_rank, pic.adp_rank) + 11;
+            if (hi - lo < 24) hi = lo + 24;
+            var pct = function (r) { return ((r - lo) / (hi - lo) * 100).toFixed(1); };
+            var projPct = pct(pic.proj_rank), adpPct = pct(pic.adp_rank);
+            var segL = Math.min(projPct, adpPct), segW = Math.abs(projPct - adpPct);
+            var clampLbl = function (p) { return Math.max(13, Math.min(87, p)); };
+            var spotsTag2 = '';
+            if (!succ && pic.spots) {
+              spotsTag2 = '<div class="br-pic-spotsrow"><span class="br-spots-tag">' + (pic.spots > 0 ? '+' : '') + pic.spots + ' spots</span></div>';
+            }
+            panel += spotsTag2 + '<div class="br-dumbbell">'
+              + '<div class="br-db-label br-db-label-top" style="left:' + clampLbl(projPct) + '%"><b>Proj. ' + _pmEsc(pos) + pic.proj_rank + '</b><span>PROJECTED FINISH</span></div>'
+              + '<div class="br-db-track"><div class="br-db-seg" style="left:' + segL + '%;width:' + segW + '%"></div>'
+              + '<span class="br-db-dot br-db-dot-proj" style="left:' + projPct + '%"></span>'
+              + '<span class="br-db-dot br-db-dot-adp" style="left:' + adpPct + '%"></span></div>'
+              + '<div class="br-db-label br-db-label-bottom" style="left:' + clampLbl(adpPct) + '%"><span>DRAFT COST</span><b>ADP ' + _pmEsc(pos) + pic.adp_rank + (pic.adp ? ' · Pick ' + pic.adp : '') + '</b></div>'
+              + '<span class="br-db-end br-db-end-lo">' + _pmEsc(pos) + lo + '</span><span class="br-db-end br-db-end-hi">' + _pmEsc(pos) + hi + '</span>'
+              + '</div>';
+          } else if (succ && disp.cost_line) {
+            panel += '<div class="br-tag-costline">' + _pmEsc(disp.cost_line) + '</div>';
+          }
+          panel += '</div>';
+        } else {
+          panel = '<div class="br-tag-pic">'
+            + (disp.evidence_clean || []).map(function (e) { return '<div class="br-tag-strip-line">' + _pmEsc(e) + '</div>'; }).join('')
+            + '</div>';
+        }
+        var _fmtD = function (s) {
+          var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(s || ''));
+          if (!m) return String(s || '');
+          var months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+          return months[parseInt(m[2], 10) - 1] + ' ' + parseInt(m[3], 10) + ', ' + m[1];
+        };
+        var triggerText = String(t.trigger || '').replace(/^Changes if /, '');
+        var foot = '<div class="br-tag-foot">'
+          + (triggerText ? '<span class="br-tag-foot-trigger"><b>What changes this:</b> ' + _pmEsc(triggerText) + '</span>' : '<span></span>')
+          + '<span class="br-tag-foot-meta">Redraft · As of ' + _pmEsc(_fmtD(t.asOf)) + ' · Expires ' + _pmEsc(_fmtD(t.expiry)) + '</span></div>';
+        var body = '<div class="br-tag-strip-body" hidden>' + panel + foot
           + (t.outcome ? '<div class="br-tag-strip-line"><b>Outcome:</b> ' + _pmEsc(t.outcome) + (t.outcome_reason ? ' · ' + _pmEsc(t.outcome_reason) : '') + '</div>' : '')
           + '</div>';
         host.innerHTML = '<div class="br-tag-strip">' + head + body + '</div>';
