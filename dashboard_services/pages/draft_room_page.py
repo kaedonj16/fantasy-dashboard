@@ -595,7 +595,7 @@ _DRAFT_ROOM_HTML = r"""
       </div>
     </div>
 
-    <div class="dr-cols">
+    <div class="dr-cols" id="drCols">
       <section class="dr-panel dr-board-panel" aria-label="Draft board">
         <div class="dr-panel-head">
           <h2>Draft Board</h2>
@@ -683,6 +683,35 @@ _DRAFT_ROOM_HTML = r"""
           <div class="dr-feed" id="drLeagueFeed"></div>
         </section>
       </aside>
+    </div>
+    <!-- Completed-draft overview: a finished draft is a review page with a
+         single full-width column. The tab row swaps three panes in place:
+         Overview (board + slim summary bar), Draft Grades (the league
+         grades/recap panel) and My Team (the my-team panel). The board,
+         league and my-team panels are MOVED into these panes by
+         _applyCompleteLayout() in draft_room.js; live drafts never see
+         this container and keep the 3-column room untouched. The ghost
+         actions delegate to the complete bar's own buttons (Summary /
+         Deep Dive / Share) so their handlers and PRO gating are shared. -->
+    <div class="dr-cv" id="drCompleteView" style="display:none;">
+      <div class="dr-cv-tabrow">
+        <div class="dr-cv-tabs" role="tablist" aria-label="Completed draft views">
+          <button type="button" class="dr-cv-tab is-active" data-cvtab="overview" role="tab" aria-selected="true">Overview</button>
+          <button type="button" class="dr-cv-tab" data-cvtab="grades" role="tab" aria-selected="false">Draft Grades</button>
+          <button type="button" class="dr-cv-tab" data-cvtab="myteam" role="tab" aria-selected="false">My Team</button>
+        </div>
+        <div class="dr-cv-actions">
+          <button type="button" class="dr-cv-ghost" id="drCvSummaryBtn">Summary</button>
+          <button type="button" class="dr-cv-ghost" id="drCvDeepDiveBtn">Deep Dive</button>
+          <button type="button" class="dr-cv-ghost" id="drCvShareBtn">Share</button>
+        </div>
+      </div>
+      <div class="dr-cv-pane" id="drCvOverview">
+        <div id="drCvBoardMount"></div>
+        <div class="dr-sb" id="drSummaryBar" style="display:none;"></div>
+      </div>
+      <div class="dr-cv-pane" id="drCvGrades" style="display:none;"></div>
+      <div class="dr-cv-pane" id="drCvMyTeam" style="display:none;"></div>
     </div>
     <button type="button" class="dr-rail-open" id="drRailOpen" hidden>&#8249;&#8249;&nbsp; Queue / My Team</button>
   </div>

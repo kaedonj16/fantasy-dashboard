@@ -1523,6 +1523,94 @@
   .dr-msync-status { font-size:13px; color:var(--win); min-height:1.2em; margin:4px 0 0; }
   /* Complete-draft sidebar footer */
   #drCompleteBar { padding:10px; border-top:1px solid var(--border); display:flex; flex-direction:column; gap:7px; flex-shrink:0; }
+  /* ── Completed-draft overview (approved mock, ported by measurement) ──
+     A finished draft is one full-width column: a compact tab row under
+     the command bar, then the active pane. The command bar becomes a
+     standalone card again (its bottom edge normally belongs to the
+     progress strip, which complete mode removes). */
+  body.dr-is-complete .dr-cmdbar { border-radius: 14px; border-bottom: 1px solid var(--border); }
+  body.dr-is-complete #drRailOpen { display: none !important; }
+  .dr-cv-tabrow { display: flex; align-items: center; gap: 8px; margin: 8px 0; flex-wrap: wrap; }
+  .dr-cv-tabs { display: flex; background: var(--card); border: 1px solid var(--border);
+    border-radius: 8px; padding: 2px; gap: 2px; }
+  .dr-cv-tab { border: 0; background: transparent; padding: 5px 13px; border-radius: 6px;
+    font-family: inherit; font-weight: 700; font-size: 13px; color: var(--text-muted);
+    min-height: 28px; cursor: pointer; }
+  .dr-cv-tab.is-active { background: #122d4b; color: #fff; }
+  :root[data-theme="dark"] .dr-cv-tab.is-active { background: var(--accent,#38bdf8); color: #082f49; }
+  .dr-cv-actions { margin-left: auto; display: flex; gap: 4px; align-items: center; }
+  .dr-cv-ghost { border: 1px solid transparent; background: transparent; color: var(--text-muted);
+    font-family: inherit; font-weight: 700; font-size: 12px; padding: 5px 8px; border-radius: 6px;
+    min-height: 28px; cursor: pointer; }
+  .dr-cv-ghost:hover { background: var(--card); border-color: var(--border); color: var(--text); }
+  /* Overview summary bar: one slim card under the board. Grade block is a
+     fixed 148px, the metric grid takes the middle, the projection block
+     is a fixed 168px behind a divider, steals/reach get their own line. */
+  .dr-sb { background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+    box-shadow: var(--shadow-sm, 0 2px 8px rgba(15, 23, 42, 0.05)); margin-top: 8px; overflow: hidden; }
+  .dr-sb-top { display: flex; align-items: center; gap: 20px; padding: 10px 16px; }
+  .dr-sb-grade { display: flex; align-items: center; gap: 10px; flex: 0 0 148px; min-width: 0; }
+  .dr-sb-letter { font-size: 28px; font-weight: 900; line-height: 1; color: var(--text); }
+  .dr-sb-labels { display: flex; flex-direction: column; line-height: 1.3; min-width: 0; }
+  .dr-sb-labels .l1 { font-size: 12.5px; font-weight: 700; color: var(--text); white-space: nowrap; }
+  .dr-sb-labels .l2 { font-size: 11.5px; color: var(--text-muted); white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis; }
+  .dr-sb-metrics { flex: 1; min-width: 0; display: grid; gap: 18px; }
+  .dr-sb-metric { min-width: 0; }
+  .dr-sb-metric label { display: block; font-size: 11px; font-weight: 600; color: var(--text-muted);
+    white-space: nowrap; margin-bottom: 5px; }
+  .dr-sb-mrow { display: flex; align-items: center; gap: 6px; }
+  .dr-sb-bar { flex: 1; min-width: 44px; height: 5px; border-radius: 4px;
+    background: rgba(127,127,127,.18); overflow: hidden; }
+  .dr-sb-bar i { display: block; height: 100%; background: #60a5fa; }
+  .dr-sb-bar i.g { background: #22c55e; }
+  .dr-sb-metric b { font-size: 12px; color: var(--text); width: 20px; text-align: right; flex-shrink: 0;
+    font-variant-numeric: tabular-nums; }
+  .dr-sb-proj { flex: 0 0 168px; border-left: 1px solid var(--border); padding-left: 20px; }
+  .dr-sb-proj-big { font-size: 19px; font-weight: 800; color: var(--text); line-height: 1.15; white-space: nowrap; }
+  .dr-sb-proj-big span { font-size: 12px; font-weight: 700; }
+  .dr-sb-proj-sub { font-size: 11.5px; color: var(--text-muted); white-space: nowrap; margin-top: 2px; }
+  .dr-sb-proj-sub b { color: #d97706; }
+  .dr-sb-hl { border-top: 1px solid var(--border); padding: 8px 16px; font-size: 12px;
+    color: var(--text-muted); line-height: 1.45; }
+  .dr-sb-hl b { color: var(--text); }
+  .dr-sb-hl .steal { color: #16a34a; font-weight: 800; }
+  .dr-sb-hl .reach { color: #dc2626; font-weight: 800; }
+  /* Completed board cells: narrower because the padding is gone, not
+     because the content shrank. Headshot rail flush at the left edge
+     (46px, full height), text tight against it (no gap, 5px inset), no
+     right gutter, strip flush edge to edge, pick number inline in the
+     meta line. Scoped to complete mode; live cells keep the hybrid
+     grammar above. */
+  body.dr-is-complete .dr-cell { height: auto; min-height: 64px; }
+  body.dr-is-complete .dr-cell-top { gap: 0; min-height: 42px; }
+  body.dr-is-complete .dr-ph { width: 46px; }
+  /* dashboard.css still carries the retired board copy (.dr-ph absolute,
+     body offset by margin-left:58px, name padded right for the old pick
+     band); draft_room.css wins where both set a property, but margin-left
+     and the name's padding-right are set ONLY there, so complete mode
+     zeroes them or the text column collapses beside the headshot rail. */
+  body.dr-is-complete .dr-cell-body { padding: 4px 3px 4px 5px; align-self: stretch; margin-left: 0; }
+  body.dr-is-complete .dr-cell-name { font-size: 13px; line-height: 1.1; padding-right: 0;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  body.dr-is-complete .dr-cell-meta { font-size: 10.5px; margin-top: 2px; }
+  body.dr-is-complete .dr-cell-pickno { font-size: 10px; font-weight: 600; color: var(--text-muted); }
+  body.dr-is-complete .dr-cell-strip { min-height: 0; padding: 3px 6px; font-size: 10.5px; }
+  body.dr-is-complete .dr-cell-pairlab { font-size: 10.5px; }
+  body.dr-is-complete .dr-cell-psnum, body.dr-is-complete .dr-cell-valnum { font-size: 12px; }
+  /* Column headers: one shared single-line height, names clip instead
+     of wrapping to a second line. */
+  body.dr-is-complete .dr-colhead { flex-wrap: nowrap; white-space: nowrap; overflow: hidden; }
+  @media (max-width: 900px){
+    /* Summary bar stacks like the mock: grade + projection on the first
+       row, the metric grid wraps to its own full-width row under them. */
+    .dr-sb-top { flex-wrap: wrap; gap: 12px; padding: 10px 12px; }
+    .dr-sb-grade { flex: 1 1 auto; }
+    .dr-sb-metrics { order: 3; flex: 1 1 100%; gap: 10px; }
+    .dr-sb-metric label { font-size: 10px; }
+    .dr-sb-proj { flex: 0 0 auto; border-left: 0; padding-left: 0; margin-left: auto; }
+    .dr-sb-hl { padding: 8px 12px; }
+  }
   .dr-btn-deepdive { background:color-mix(in srgb, var(--accent) 12%, transparent); border-color:color-mix(in srgb, var(--accent) 35%, var(--border)); color:var(--accent); font-weight:700; display:flex; align-items:center; justify-content:center; }
   .dr-btn-deepdive:hover { background:color-mix(in srgb, var(--accent) 20%, transparent); }
   .dr-dd-prochip, .dr-sum-prolock { font-size:11px; font-weight:800; letter-spacing:.06em; background:var(--accent); color:var(--on-accent,#fff); border-radius:4px; padding:1px 5px; margin-left:7px; }
