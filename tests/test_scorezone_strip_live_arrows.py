@@ -21,6 +21,11 @@ Third follow-up (2026-12-13): the symmetric 40px left gutter read as a
 big empty gap before the first pill, so both strips now keep only the
 right arrow gutter, and the strip's expand step is gone entirely --
 tapping a strip selects it, tapping the selected strip clears it.
+Fourth follow-up (2026-12-28, mock Option B): the LIVE pill is gone.
+A live strip shows one 8px dot (the site's .rz-live-dot-sm) in a
+fixed-width gutter left of the score column, centered between the two
+rows; every card reserves the gutter so score columns align. Final /
+Leg / To play keep the inline pill, wording unchanged.
 Source-assertion style, matching test_scorezone_game_strip.py.
 """
 
@@ -43,7 +48,7 @@ def _css_block(selector):
     return DASHBOARD_CSS.split(selector, 1)[1].split("}", 1)[0]
 
 
-# ── Inline pill: status rides team A's row, after its score ────────────────
+# ── Live dot gutter + non-live pill after team A's score ───────────────────
 def test_status_no_longer_rides_the_second_row():
     item = _strip_item()
     # The old in-row status span is gone from the renderer and the CSS.
@@ -54,27 +59,35 @@ def test_status_no_longer_rides_the_second_row():
     assert item.count("stripStatus(ms)") == 1
 
 
-def test_inline_pill_markup_and_states():
+def test_live_dot_markup_and_nonlive_pill_states():
     item = _strip_item()
-    # Pill is built from the same stripStatus values, with a dot span.
+    # Live renders NO pill and no "Live" text: one shared live dot in
+    # the gutter, rendered only when the matchup is live.
+    assert "var pillCls = ms.state === 'final'" in item
+    assert "var liveDot = ms.state === 'live'" in item
+    assert '<span class="rz-live-dot-sm" aria-hidden="true"></span>' in item
+    assert '<span class="rz-mcs-gutter">' in item
+    # The gutter is unconditional markup (reserved on final / to-play /
+    # unknown cards too) between the names and scores columns.
+    assert item.index("rz-mcs-main") < item.index("rz-mcs-gutter") < item.index("rz-mcs-scores")
+    # Final / Leg / To play keep the pill, built from the same
+    # stripStatus values, with a dot span; the unknown state falls
+    # through to '' so a '–' matchup renders NO pill.
     assert '<span class="rz-mcs-pill' in item
     assert "rz-mcs-pill-dot" in item
-    # One pill class per real state; the unknown state falls through to
-    # '' so a '–' matchup renders NO pill.
-    assert "ms.state === 'live' ? ' is-live'" in item
     assert "ms.state === 'final' ? ' is-final'" in item
     assert "ms.state === 'toplay' ? ' is-toplay' : ''" in item
     assert "var pill = pillCls" in item
-    # The pill is inserted INSIDE the first row, after team A's score
-    # span (not as a direct child of the strip, where it used to sit
-    # over the top border).
-    row1 = item[item.index('<div class="rz-mcs-row">'):]
+    # The pill is inserted inside the scores column's first row, after
+    # team A's score span.
+    scores = item[item.index('<div class="rz-mcs-scores">'):]
+    row1 = scores[scores.index('<div class="rz-mcs-row">'):]
     row1 = row1[: row1.index("</div>")]
     assert "data-score-rid=\"' + ridA" in row1
     assert row1.index("data-score-rid=\"' + ridA") < row1.index("+ pill")
 
 
-def test_inline_pill_css_has_no_absolute_positioning():
+def test_dot_gutter_and_pill_css():
     pill = _css_block(".rz-mcs-pill {")
     assert "position: absolute" not in pill
     assert "top: -8px" not in pill
@@ -82,9 +95,19 @@ def test_inline_pill_css_has_no_absolute_positioning():
     assert "font-size: 11px" in pill and "font-weight: 700" in pill
     # The banned pill radius appears nowhere in the stylesheet.
     assert "border-radius: 999px" not in DASHBOARD_CSS
-    live = _css_block(".rz-mcs-pill.is-live {")
-    assert "var(--rz-live)" in live
-    assert "color-mix" in live  # green tint derived from the live token
+    # No dead live-pill styling survives.
+    assert ".rz-mcs-pill.is-live" not in DASHBOARD_CSS
+    # The gutter is one fixed-width column, dot centered in it.
+    gutter = _css_block(".rz-mcs-gutter {")
+    assert "flex: 0 0 8px" in gutter
+    assert "align-items: center" in gutter
+    # The dot reuses the site's live-dot spec and pulse verbatim, and
+    # sits in the reduced-motion hold list like its neighbors.
+    dot = _css_block(".rz-live-dot-sm {")
+    assert "width: 8px" in dot and "height: 8px" in dot
+    assert "background: var(--dot-live)" in dot
+    assert "animation: br-live-pulse 1.6s ease-out infinite" in dot
+    assert ".rz-nav-dot, .rz-live-dot-sm, .rz-fh-dot," in DASHBOARD_CSS
     strip = _css_block(".rz-mc-strip {")
     assert "position: relative" in strip
     assert "overflow: visible" in strip
