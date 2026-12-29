@@ -57,6 +57,27 @@ predictive, evidence-backed, and NEVER obvious.
   whatever his redraft ADP or his opportunity path says. The
   veto runs in both Upside providers and again at edition
   assembly, so no path into the tag bypasses it.
+- Upside Shot gate v2 (2026-12-29 discovery study, see the spec's
+  "Upside Shot discovery study" section): the v1 gate required a
+  6-week window AND a tracked departure path, and the two almost
+  never coincide (2 players in the 2023+ replication), which is
+  why the verb printed ~0 calls. The study re-ran every signal
+  family on 2020-2025 transitions against two outcomes
+  (starter-level production; finishing 2+ tiers above cost).
+  What replicated: the 6-week flash alone (35.3% starter-level,
+  n=119 graded) and Kaedon's own prospect grades - a top-10%
+  grade within his draft class at his position hit 30.3%
+  (n=122) and, paired with a 3-week starter-level flash, 41.8%
+  (n=67, above the pool in all six transitions). What failed:
+  the age-cliff heir (0/11), team changers into thin rooms
+  (12.0% vs 14.5% stayers), return-from-injury at late cost
+  (9.2%), and everything past ADP ~300 (pool 4.2%; even
+  top-10% prospect grades went 0/21 there). Gate v2 is
+  therefore: cost band ADP 109-300 (ceiling new), the age caps,
+  the elite veto, and EITHER the 6-week film flash (path no
+  longer required) OR the prospect crossover (top-10% class
+  grade + a 3-week flash). The union graded 40.6% starter-level
+  (n=69) at ~12 candidates per edition in the backtest frame.
 - Backtest (2024 data -> 2025 tags, graded on 2025, see
   scripts/backtest_br_tags.py): Fade 2 hit / 2 partial / 0 miss
   vs a 37% same-cost baseline hit rate; Upside 70% vs 63%
@@ -268,8 +289,9 @@ def _chart_transition(lines) -> Optional[tuple]:
     remaining room'), or None when no chart line parses. A step up
     means his own depth-chart rank improves into the opened room -
     the shape the 2026-12-28 pattern study (P14) found converts
-    at 67-71% vs 47% for an incumbent whose chart rank does not
-    move."""
+    at 69.8%, vs 46.2% (a same-cost-baseline rate) for an
+    incumbent whose chart rank does not move; since 2026-12-29
+    only the stepping-up shape can print a Buy."""
     for line in lines or []:
         m = _CHART_RE.search(str(line))
         if m:
@@ -337,20 +359,27 @@ def _buy_from_tracker(notes: list) -> list:
             continue
         # Shape refinement (2026-12-28 pattern study, P14): the
         # stepping-up heir - his own chart rank improves into the
-        # opened room - converted at 67-71% across the valid
-        # transitions; an incumbent whose chart rank does not move
-        # converted at 47% regardless of inherited size, so an
-        # incumbent needs twice the band before the call prints.
-        step_up = bool(slot.get("step_up"))
-        needed = threshold if step_up else 2.0 * threshold
-        if slot["summed_pts"] < needed:
-            continue  # inside the (shape-adjusted) noise band: no call
+        # opened room - converted at 69.8% across the valid
+        # transitions. VOLUME DISCIPLINE (2026-12-29 rate-vs-volume
+        # curve, same P14 pool): an incumbent whose chart rank does
+        # not move graded 46.2% against a 43.6% same-cost baseline
+        # - no edge at ANY inherited size (size tranches 50.0% /
+        # 36.4% / 50.0% for <25 / 25-50 / 50+ inherited opp), so
+        # the old "incumbent at twice the band" route was buying
+        # volume without edge and is removed: step-up only.
+        # Stepping-up size tranches are flat too (72.4% / 75.0% /
+        # 50.0%, the last on n=6), so no size tightening applies
+        # to the heirs who remain.
+        if not slot.get("step_up"):
+            continue  # incumbent: no call at any inheritance size
+        if slot["summed_pts"] < threshold:
+            continue  # inside the noise band: no call
         pid = name_to_id.get(_norm_name(name))
         if not pid:
             notes.append(f"buy tracker: unresolved player id for {name}")
             continue
         evidence = [str(e) for e in slot["evidence"][:2]]
-        if step_up and slot.get("chart_line"):
+        if slot.get("chart_line"):
             evidence.append(
                 "His chart role steps up into the opened room: "
                 + str(slot["chart_line"]).split("Role: ", 1)[-1])
@@ -584,6 +613,9 @@ def _buy_from_injury_discount(health: Mapping, index: Mapping,
     wrong). Two paths: the main path (8+ games played) and a
     severe path (4-7 games, real opportunity, rank on the short
     sample), capped at Medium confidence - its graded n is thin.
+    A discount deeper than INJURY_MAX_RANK_GAP ranks is also
+    blocked: past that depth the market is pricing information,
+    not missed time (the 20+ tranche graded under baseline).
     Prior injury history is deliberately NOT an input: the study
     found it does not predict next-season outcomes."""
     from collections import defaultdict
@@ -632,6 +664,16 @@ def _buy_from_injury_discount(health: Mapping, index: Mapping,
                 f"full tier below his healthy level): "
                 f"{info.get('name')} healthy {pos}{healthy_rank}, "
                 f"costs {pos}{crank}")
+            continue
+        if crank - healthy_rank > INJURY_MAX_RANK_GAP:
+            notes.append(
+                f"injury buy blocked (discount too deep to read as "
+                f"mispricing: priced {crank - healthy_rank} ranks "
+                f"below his healthy level, past the "
+                f"{INJURY_MAX_RANK_GAP}-rank ceiling where the "
+                f"graded tranche falls under the same-cost "
+                f"baseline): {info.get('name')} healthy "
+                f"{pos}{healthy_rank}, costs {pos}{crank}")
             continue
         evidence = [
             f"Missed {h['missed']:.0f} games in {season}; in the "
@@ -785,6 +827,75 @@ def served_values(notes: list, as_of: Optional[str] = None):
     stamp = {"source": "player_value_history (source='model')",
              "as_of": str(snap)}
     return out, stamp
+
+
+def prospect_grades(notes: list) -> dict:
+    """{player_id: {score, year, pct}} from Kaedon's own prospect
+    model archive (prospect_class_archive, the same table the
+    Prospects page serves): one capital-free college grade per
+    drafted player, joined by sleeper_id, with ``pct`` the
+    grade's percentile inside his (draft class, position) -
+    the within-class ranking the discovery study tested. {}
+    with a note when the DB is unreachable in this environment:
+    the prospect path then cannot fire, never guesses."""
+    if not os.getenv("DATABASE_URL"):
+        notes.append("prospect grades unavailable: no DATABASE_URL "
+                     "in this environment; prospect Upside path "
+                     "cannot fire")
+        return {}
+    try:
+        from dashboard_services.db import get_conn
+        with get_conn(retries=1) as conn:
+            with conn.cursor() as cur:
+                cur.execute("SET TRANSACTION READ ONLY")
+                cur.execute(
+                    "SELECT sleeper_id, prospect_score, "
+                    "draft_class_year, position "
+                    "FROM prospect_class_archive "
+                    "WHERE sleeper_id IS NOT NULL "
+                    "AND prospect_score IS NOT NULL")
+                rows = cur.fetchall()
+    except Exception as exc:
+        notes.append(f"prospect grades unavailable: "
+                     f"{type(exc).__name__}; prospect Upside "
+                     "path cannot fire")
+        return {}
+    import bisect
+    from collections import defaultdict
+    by_class: dict = defaultdict(list)
+    raw: dict = {}
+    for row in rows:
+        # The app's pooled connections return dict rows; a bare
+        # connection returns tuples. Read either - unpacking a
+        # dict would iterate its keys and silently empty the map
+        # (caught in the first container generation, 2026-12-29:
+        # the path reported "no rows" on a full table).
+        if isinstance(row, Mapping):
+            sid, score, year, pos = (row.get("sleeper_id"),
+                                     row.get("prospect_score"),
+                                     row.get("draft_class_year"),
+                                     row.get("position"))
+        else:
+            sid, score, year, pos = row
+        if sid is None or score is None:
+            continue
+        pos = str(pos or "").upper()
+        if pos not in ("QB", "RB", "WR", "TE") or year is None:
+            continue
+        raw[str(sid)] = {"score": float(score), "year": int(year),
+                         "pos": pos}
+        by_class[(int(year), pos)].append(float(score))
+    for scores in by_class.values():
+        scores.sort()
+    out = {}
+    for pid, r in raw.items():
+        scores = by_class[(r["year"], r["pos"])]
+        r["pct"] = bisect.bisect_right(scores, r["score"]) / len(scores)
+        out[pid] = r
+    if not out:
+        notes.append("prospect grades returned no rows; prospect "
+                     "Upside path cannot fire")
+    return out
 
 
 def cost_stamp(pid: str, cost: Mapping, cost_rank: Mapping,
@@ -946,6 +1057,15 @@ ELITE_ADP = 24.0          # overall redraft ADP ceiling for a Buy
 ELITE_POS_RANK = {"QB": 12, "RB": 12, "WR": 12, "TE": 8}
 FADE_POPULAR_RANK = 24    # top-2 positional tiers: the popular flawed
 UPSIDE_ADP = 109.0        # round 10+ in a 12-team draft
+UPSIDE_ADP_CEILING = 300.0  # gate v2: past ~300 the starter-level
+                            # rate is noise (pool 4.2%; prospect
+                            # top-10% grades 0/21) - no call lives
+                            # in the deep tail, however good the
+                            # profile looks
+UPSIDE_PROSPECT_PCT = 0.90  # gate v2 prospect crossover: Kaedon's
+                            # prospect grade inside the top 10% of
+                            # his draft class at his position
+                            # (prospect_class_archive percentile)
 UPSIDE_ELITE_SERVED_POS_RANK = 12  # served positional value rank
                                    # (player_value_history 'model')
                                    # inside the top 12 = priced elite:
@@ -977,6 +1097,15 @@ INJURY_MAIN_MIN_GAMES = 8
 INJURY_MIN_MISSED = 4
 INJURY_SEVERE_MAX_GAMES = 7
 INJURY_SEVERE_MIN_OPP = 40
+# Volume discipline (2026-12-29 rate-vs-volume curve, Test A pool):
+# the discount's SIZE does not graduate the edge - a 2+ tier gap
+# graded worse than a 1-tier gap (31.2% vs 42.3%) - but a discount
+# deeper than 19 ranks stops reading as mispricing and starts
+# reading as information (role lost, severity, age): the 20+ rank
+# gap tranche graded 28.6%, BELOW the 33.5% same-cost baseline,
+# while gaps of 6-19 graded 46.7%. The ceiling is set where the
+# marginal tranche falls under baseline.
+INJURY_MAX_RANK_GAP = 19
 
 
 def upside_elite_cost_veto(pid: str, served: Mapping, notes: list,
@@ -1183,9 +1312,15 @@ def _upside_from_stats(feats: Mapping, weekly: Mapping, cost: Mapping,
                        inherit_ids: set, notes: list,
                        cost_rank: Optional[Mapping] = None,
                        served: Optional[Mapping] = None) -> list:
-    """Window-flash Upside from real weekly stats: late cost, young,
-    a 6-week starter-level window already on film, and a path
-    (Tracker inheritance into his room, any size). The cost gate
+    """Window-flash Upside from real weekly stats (gate v2): late
+    cost inside the 109-300 band, young, and a 6-week starter-level
+    window already on film. Gate v1 ALSO required a tracked
+    departure path; the discovery study showed the flash alone
+    replicates (35.3% starter-level, n=119 graded, six
+    transitions) while flash + path coincided in 2 players in
+    the whole 2023+ replication - the requirement, not the
+    players, was emptying the verb. A tracked inheritance is
+    still printed as evidence when it exists. The cost gate
     reads the CURRENT price map, and grading is against the same
     current-price cost band (see the backtest baselines)."""
     calls = []
@@ -1194,7 +1329,8 @@ def _upside_from_stats(feats: Mapping, weekly: Mapping, cost: Mapping,
         if pos not in ("RB", "WR", "TE"):
             continue
         adp = cost.get(pid)
-        if adp is None or adp < UPSIDE_ADP:
+        if (adp is None or adp < UPSIDE_ADP
+                or adp > UPSIDE_ADP_CEILING):
             continue
         age_cap = 25 if pos == "RB" else 26
         if f.get("age") is None or f["age"] > age_cap or f["gp"] < 6:
@@ -1202,8 +1338,74 @@ def _upside_from_stats(feats: Mapping, weekly: Mapping, cost: Mapping,
         window = best_window(weekly.get(pid) or {})
         if window < STARTER_WINDOW[pos]:
             continue
-        if pid not in inherit_ids:
-            continue  # no path: the room did not open
+        if upside_elite_cost_veto(pid, served or {}, notes,
+                                  f.get("name"), pos):
+            continue
+        evidence = [
+            f"Costs almost nothing: redraft ADP {adp:.0f}, "
+            "round 10 or later",
+            f"Already flashed it: a 6-week window at "
+            f"{window:.1f} PPG, starter level at {pos}",
+        ]
+        legs = ["cost_gate", "flash_window"]
+        if pid in inherit_ids:
+            evidence.append(
+                "His room opened up this offseason (tracked "
+                "departures ahead of him)")
+            legs.append("path_inheritance")
+        calls.append({
+            "player_id": pid, "name": f.get("name"), "position": pos,
+            "team": f.get("team"), "verb": "Upside Shot",
+            "confidence": "Speculative",
+            "evidence": evidence,
+            "trigger": ("Changes if his cost rises out of the late "
+                        "band, or the team drafts or signs over "
+                        "him before Week 1"),
+            "cost": cost_stamp(pid, cost, cost_rank or {}, served or {}),
+            "legs": legs,
+        })
+    return calls
+
+
+def _upside_from_prospects(feats: Mapping, weekly: Mapping,
+                           cost: Mapping, prospects: Mapping,
+                           notes: list,
+                           cost_rank: Optional[Mapping] = None,
+                           served: Optional[Mapping] = None) -> list:
+    """Prospect-crossover Upside (gate v2, new): Kaedon's own
+    prospect grade saw the talent before the situation opened -
+    a grade inside the top 10% of his draft class at his
+    position (prospect_class_archive) - and a 3-week
+    starter-level flash says the talent already translated in
+    a burst, in whatever role he was given. This is the
+    population the 6-week film gate structurally cannot see:
+    no volume yet, so no 6-week window exists. Backtest
+    (2020-2025 transitions): grade + 3-week flash graded 41.8%
+    starter-level (n=67), above the pool in all six
+    transitions; the grade alone at top-25% or on low volume
+    did NOT separate, so the gate is top-10% and the flash is
+    required. Same cost band and age caps as the film path;
+    the sample floor is the study's gp >= 4 (the grade is the
+    sample substitute - a 6-game floor would rebuild the
+    blindness this path exists to fix)."""
+    calls = []
+    for pid, f in feats.items():
+        pos = f["pos"]
+        if pos not in ("RB", "WR", "TE"):
+            continue
+        pr = prospects.get(str(pid))
+        if not pr or float(pr.get("pct") or 0) < UPSIDE_PROSPECT_PCT:
+            continue
+        adp = cost.get(pid)
+        if (adp is None or adp < UPSIDE_ADP
+                or adp > UPSIDE_ADP_CEILING):
+            continue
+        age_cap = 25 if pos == "RB" else 26
+        if f.get("age") is None or f["age"] > age_cap or f["gp"] < 4:
+            continue
+        window3 = best_window(weekly.get(pid) or {}, 3)
+        if window3 < STARTER_WINDOW[pos]:
+            continue
         if upside_elite_cost_veto(pid, served or {}, notes,
                                   f.get("name"), pos):
             continue
@@ -1214,16 +1416,18 @@ def _upside_from_stats(feats: Mapping, weekly: Mapping, cost: Mapping,
             "evidence": [
                 f"Costs almost nothing: redraft ADP {adp:.0f}, "
                 "round 10 or later",
-                f"Already flashed it: a 6-week window at "
-                f"{window:.1f} PPG, starter level at {pos}",
-                "His room opened up this offseason (tracked "
-                "departures ahead of him)",
+                f"The site's prospect model graded him "
+                f"{float(pr['score']):.0f}, top 10% of his "
+                f"{pr['year']} class at {pos}, before the "
+                "situation opened",
+                f"Already flashed it in a burst: a 3-week window "
+                f"at {window3:.1f} PPG, starter level at {pos}",
             ],
-            "trigger": ("Changes if the path closes (the team drafts "
-                        "or signs over him) or his cost rises out of "
-                        "the late band"),
+            "trigger": ("Changes if his cost rises out of the late "
+                        "band, or the team drafts or signs over "
+                        "him before Week 1"),
             "cost": cost_stamp(pid, cost, cost_rank or {}, served or {}),
-            "legs": ["cost_gate", "flash_window", "path_inheritance"],
+            "legs": ["cost_gate", "prospect_grade", "flash_window_3wk"],
         })
     return calls
 
@@ -1258,11 +1462,13 @@ def _cost_evidence_line(call: Mapping) -> Optional[str]:
 
 def generate_edition(season: int, as_of: str, expiry: str,
                      stats=None, cost=None, revision: int = 1,
-                     health=None, surface_from: str = None) -> dict:
+                     health=None, surface_from: str = None,
+                     prospects=None) -> dict:
     """Run every provider, apply the v2 logic gates and precedence,
-    return (edition, notes). ``stats``/``cost``/``health`` are
-    injectable for tests: stats = (agg, weekly), cost =
-    {player_id: adp}, health = the season_health map.
+    return (edition, notes). ``stats``/``cost``/``health``/
+    ``prospects`` are injectable for tests: stats = (agg, weekly),
+    cost = {player_id: adp}, health = the season_health map,
+    prospects = the prospect_grades map.
 
     Price anchoring is enforced at assembly: a call that reaches
     this point without a current cost stamp (ADP or startup ADP)
@@ -1322,6 +1528,10 @@ def generate_edition(season: int, as_of: str, expiry: str,
                                       served)
     candidates += _upside_from_stats(feats, weekly, cost, inherit_ids,
                                      notes, cost_rank, served)
+    if prospects is None:
+        prospects = prospect_grades(notes)
+    candidates += _upside_from_prospects(feats, weekly, cost, prospects,
+                                         notes, cost_rank, served)
     precedence = {"Fade": 0, "Buy": 1, "Upside Shot": 2}
     by_player: dict = {}
     for call in sorted(candidates,
