@@ -392,9 +392,13 @@ def test_recap_playoff_week_standings_are_the_final_regular_season(
         monkeypatch):
     # Week 14 is the quarterfinal week in this fixture (playoffs start
     # Week 14): the Recap standings must stay the final regular-season
-    # table (through Week 13) instead of counting the playoff games,
-    # and the two teams outside the field (Golf 7, Hotel 8) carry the
-    # eliminated treatment the Power Rankings card already gives them.
+    # table (through Week 13) instead of counting the playoff games.
+    # The two teams outside the field (Golf 7, Hotel 8) are NOT struck
+    # through or dimmed in the standings table itself (Kaedon,
+    # 2026-12-29: the Standings page and the approved mock keep
+    # eliminated standings rows at full opacity, marked only by the
+    # grey Out pill); the same no-strike ruling was extended to the
+    # Power Rankings card on the visual pass later that day.
     wk14 = _recap_body(_recap_ctx(with_playoffs=True), 14, monkeypatch,
                        _bracket(qf=True))
     wk13 = _recap_body(_recap_ctx(), 13, monkeypatch, _bracket())
@@ -403,9 +407,8 @@ def test_recap_playoff_week_standings_are_the_final_regular_season(
     for rid in rows14:
         assert rows14[rid]["record"] == rows13[rid]["record"], rid
         assert rows14[rid]["pf"] == rows13[rid]["pf"], rid
-    assert "rc-power-out" in rows14["7"]["cls"]
-    assert "rc-power-out" in rows14["8"]["cls"]
-    assert "rc-power-out" not in rows14["1"]["cls"]
+    for rid in rows14:
+        assert "rc-power-out" not in rows14[rid]["cls"], rid
     assert "Final standings" in wk14
     assert "Final standings" not in wk13
 

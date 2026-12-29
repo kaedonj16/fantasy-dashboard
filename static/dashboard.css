@@ -39858,10 +39858,18 @@ button:disabled {
 .weekly-recap .recap-main, .weekly-recap .recap-rail { min-width:0; }
 .weekly-recap .recap-rail .recap-section:last-child { margin-bottom:24px; }
 @media (min-width: 1025px) {
-    /* The rail pins under the sticky top nav and travels with the page, so
-       a week where it runs shorter than the main column leaves no dead
-       white space beside the main column's tail (and vice versa). */
-    .weekly-recap .recap-rail { position:sticky; top:76px; }
+    /* Bottom-stick rail (approved mock): the rail's height is measured
+       into --rail-h by the recap client script, and the stick point is
+       min(nav + 16px, viewport bottom - rail height - 16px). A short
+       rail parks under the nav; a tall rail scrolls with the page
+       until its bottom edge reaches the viewport bottom, then sticks
+       there, so its last cards are never clipped below the fold. The
+       stick is constrained to the board grid, so it releases at the
+       board's end. The old script set an inline top once at load,
+       which went stale as the async activity / story slots filled in
+       and left the rail's top card clipped. */
+    .weekly-recap .recap-rail { position:sticky;
+        top:min(76px, calc(100dvh - var(--rail-h, 1400px) - 16px)); }
     /* Rail cards are single column: the two-up grids they use full width
        would squeeze to unreadable slivers at 336px. */
     .weekly-recap .recap-rail .recap-eff-grid { grid-template-columns:minmax(0,1fr); }
@@ -40453,7 +40461,7 @@ button:disabled {
 /* My Team view: the viewer's matchup up top, then their Lineup Review
    and Your Team context side by side (one shared grid, stacked when
    narrow). Rows reuse the rail cards' label/value metrics. */
-.weekly-recap .recap-view-myteam { margin-bottom:20px; }
+.weekly-recap .recap-view-myteam { margin-top:16px; margin-bottom:20px; }
 .weekly-recap .recap-myteam-grid { display:grid; grid-template-columns:minmax(0,1.35fr) minmax(0,1fr); gap:14px; align-items:start; }
 .weekly-recap .rc-mt-eff { padding:6px 14px; border-bottom:1px solid var(--border); }
 .weekly-recap .rc-mt-row { display:flex; align-items:center; gap:9px; padding:6px 0; border-bottom:1px solid var(--border); min-width:0; }
@@ -40461,8 +40469,40 @@ button:disabled {
 .weekly-recap .rc-mt-label { flex:1; min-width:0; font-size:11px; font-weight:700; letter-spacing:.07em; text-transform:uppercase; color:var(--muted); }
 .weekly-recap .rc-mt-value { font-size:13.5px; font-weight:800; font-variant-numeric:tabular-nums; white-space:nowrap; display:inline-flex; align-items:center; gap:7px; }
 .weekly-recap .rc-player-row--solo { grid-template-columns:30px minmax(0,1fr) auto; }
+/* My Team restored sections (2026-12-29): main/rail stacks inside the
+   shared grid, the note line, and the starter rows' projection pair.
+   All site tokens; the delta pills reuse the win/loss palette. */
+.weekly-recap .recap-myteam-main, .weekly-recap .recap-myteam-rail { min-width:0; }
+.weekly-recap .rc-mt-note { font-size:13px; color:var(--muted); padding:6px 0; }
+.weekly-recap .rc-mt-projwrap { display:inline-flex; align-items:center; gap:6px; }
+.weekly-recap .rc-mt-proj { font-size:12px; font-weight:700; color:var(--muted); font-variant-numeric:tabular-nums; white-space:nowrap; }
+.weekly-recap .rc-mt-delta { font-size:11px; font-weight:800; padding:2px 6px; border-radius:var(--radius-sm); font-variant-numeric:tabular-nums; white-space:nowrap; }
+.weekly-recap .rc-mt-delta--win { color:var(--win); background:color-mix(in srgb, var(--win) 14%, transparent); }
+.weekly-recap .rc-mt-delta--loss { color:var(--loss); background:color-mix(in srgb, var(--loss) 14%, transparent); }
 @media (max-width: 1024px) {
     .weekly-recap .recap-myteam-grid { grid-template-columns:1fr; }
+}
+/* My Team visual pass (2026-12-29): the player modal's .rc-main rule
+   (padding:20px 22px 22px, for its report body) was leaking into every
+   recap player row and stretching them to ~95px. Recap rows own the
+   shared .rc-row padding (9px), so the name/meta cell carries none:
+   rows land at the mock's compact ~52px. */
+.weekly-recap .rc-main { padding:0; }
+/* Weekly Story, My Team: narrative plus carrier tiles, deliberately
+   not a second copy of the lineup table's rows. */
+.weekly-recap .rc-mt-story-copy { font-size:13.5px; line-height:1.5; color:var(--text); padding:12px 14px 2px; margin:0; }
+.weekly-recap .rc-mt-carriers { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; padding:10px 14px 14px; }
+.weekly-recap .rc-mt-carrier { border:1px solid var(--border); border-radius:var(--radius-sm); padding:9px 11px; min-width:0; }
+.weekly-recap .rc-mt-carrier-name { font-size:13px; font-weight:700; white-space:normal; overflow-wrap:anywhere; }
+.weekly-recap .rc-mt-carrier-meta { font-size:11px; color:var(--muted); margin-top:1px; }
+.weekly-recap .rc-mt-carrier-pts { font-size:20px; font-weight:800; color:var(--win); line-height:1.15; margin-top:5px; font-variant-numeric:tabular-nums; }
+.weekly-recap .rc-mt-carrier-note { font-size:11px; font-weight:700; color:var(--text-subtle); margin-top:1px; }
+/* Compact note cards: a one-line empty state (No moves / No Out
+   starters) is a single tight line, not a floating empty box. */
+.weekly-recap .rc-mt-note-card { padding:10px 14px; }
+.weekly-recap .rc-mt-note-card .rc-mt-note { padding:0; font-size:12.5px; }
+@media (max-width: 640px) {
+    .weekly-recap .rc-mt-carriers { grid-template-columns:1fr; }
 }
 .weekly-recap .recap-story > .card { width:100%; max-width:none; border-left:3px solid var(--accent); box-sizing:border-box; }
 .weekly-recap .recap-story [data-br-reveal-text],

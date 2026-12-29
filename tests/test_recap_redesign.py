@@ -373,6 +373,131 @@ def test_myteam_view_is_the_viewers_own_cut(monkeypatch):
     assert "Charlie Gem" not in other
 
 
+def _p_proj(pid, name, pos, pts, proj, nfl="KC"):
+    p = _p(pid, name, pos, pts, nfl)
+    p["projected_pts"] = proj
+    p["projection_is_historical"] = True
+    return p
+
+
+def test_myteam_full_lineup_review_rail_and_header_stats(monkeypatch):
+    ctx = _ctx()
+    _set_lineup(ctx, 13, 3,
+                starters=[_p_proj("c1", "Charlie QB", "QB", 20.0, 18.0),
+                          _p_proj("c2", "Charlie RB", "RB", 10.0, 12.0),
+                          _p_proj("c3", "Charlie WR", "WR", 12.0, 12.0),
+                          _p_proj("c4", "Charlie Flex", "RB", 8.0, 9.0)],
+                bench=[_p("c9", "Charlie Gem", "WR", 25.0),
+                       _p("c8", "Charlie Bench RB", "RB", 4.0)])
+    _set_lineup(ctx, 13, 4,
+                starters=[_p_proj("d1", "Delta QB", "QB", 18.0, 17.0),
+                          _p_proj("d2", "Delta RB", "RB", 9.0, 9.0),
+                          _p_proj("d3", "Delta WR", "WR", 11.0, 10.0),
+                          _p_proj("d4", "Delta Flex", "RB", 7.0, 7.0)],
+                bench=[_p("d9", "Delta Gem", "WR", 22.0)])
+    ctx["activity_df"] = pd.DataFrame([
+        {"kind": "waiver", "week": 13, "ts": None,
+         "data": {"rid": "3", "name": "Charlie", "avatar": "",
+                  "adds": [{"pid": "x1", "name": "Charlie Add", "pos": "WR",
+                            "team": "KC", "age": 24}]}},
+        {"kind": "waiver", "week": 13, "ts": None,
+         "data": {"rid": "4", "name": "Delta", "avatar": "",
+                  "adds": [{"pid": "x2", "name": "Delta Add", "pos": "WR",
+                            "team": "KC", "age": 24}]}},
+    ])
+    ctx["injury_df"] = pd.DataFrame(
+        columns=["RosterID", "PlayerID", "Player", "Pos", "NFL", "Team",
+                 "Injury", "Status", "Body"])
+    eff = {"by_rid": {"3": {"weeks": [{"week": 13, "eff": 80.0,
+                                       "actual": 120.0, "optimal": 150.0}]}},
+           "state": "complete", "completed_weeks": [], "incomplete": {}}
+    view = _myteam(_viewer_body(ctx, 13, "3", monkeypatch, eff=eff))
+    # Full lineup review: every starter slot with proj + vs-proj delta.
+    assert "Starters" in view
+    assert "Charlie QB" in view and "Proj 18.0" in view
+    assert "+2.0 vs proj" in view and "-2.0 vs proj" in view
+    # Bench / optimal / left-on-bench totals from the efficiency row.
+    assert "Bench total" in view and "29.0" in view
+    assert "Optimal lineup" in view and "150.0" in view
+    assert "Left on bench" in view and "30.0" in view
+    # Lineup Efficiency, Mine: efficiency, points left, league rank.
+    assert "Lineup Efficiency" in view
+    assert "#1 of 1" in view
+    assert "Points left" in view
+    # Weekly Story, My Team: top carrier only from his own starters.
+    assert "Weekly Story" in view
+    assert "led your team with 20.0 points" in view
+    # My Activity: his add only, never the other team's.
+    assert "My Activity" in view
+    assert "Charlie Add" in view
+    assert "Delta Add" not in view
+    # My Injuries: the explicit no-Out-starters state.
+    assert "My Injuries" in view
+    assert "No Out starters" in view
+    # Header stat strip: record + seed ride the personal stats, not the
+    # league strip.
+    assert '<span class="rc-hstat-label">Record</span>' in view
+    assert '<span class="rc-hstat-label">Seed</span>' in view
+
+
+def test_myteam_win_graph_only_from_saved_plays(monkeypatch):
+    ctx = _ctx()
+    _set_lineup(ctx, 13, 3,
+                starters=[_p_proj("c1", "Charlie QB", "QB", 20.0, 18.0)],
+                bench=[])
+    for m in ctx["matchups_by_week"][13]:
+        for side in (m["left"], m["right"]):
+            if side["roster_id"] != "3" and side["starters"] == []:
+                side["starters"] = [_p_proj("o1", "Opp QB", "QB", 15.0, 16.0)]
+    import dashboard_services.win_prob_graph as wpg
+    monkeypatch.setattr(wpg, "build_matchup_graph", lambda **k: {
+        "points": [
+            {"window": "Pregame", "left_prob": 0.55},
+            {"window": "Sun 1 PM", "left_prob": 0.40,
+             "swing": 0.20,
+             "key": {"pid": "c1", "name": "Charlie QB", "side": "left",
+                     "pts": 6.0, "text": "Charlie QB 40 yd TD pass"}},
+            {"window": "Final", "left_prob": 1.0},
+        ]})
+    view = _myteam(_viewer_body(ctx, 13, "3", monkeypatch))
+    assert "Win % Graph" in view
+    assert "Low point: 40% at Sun 1 PM" in view
+    assert "Charlie QB 40 yd TD pass" in view
+
+    # No captured plays -> no graph section at all, never a fake line.
+    monkeypatch.setattr(wpg, "build_matchup_graph", lambda **k: None)
+    view2 = _myteam(_viewer_body(ctx, 13, "3", monkeypatch))
+    assert "Win % Graph" not in view2
+
+
+def test_myteam_eliminated_up_next_fails_closed(monkeypatch):
+    ctx = _ctx(with_playoffs=True)
+    body = _viewer_body(ctx, 14, "6", monkeypatch, bracket=_bracket(True))
+    view = _myteam(body)
+    assert "Your season is over" in view
+    assert "Make final" not in view
+    assert "Win title" not in view
+    # League standings and power rows: eliminated teams are not struck
+    # through or dimmed in either card (the Standings page treatment,
+    # unified across the pair on the 2026-12-29 visual pass).
+    assert 'st-row rcx-srow" data-rid="6"' in body
+    assert 'rc-power-out' not in body
+    # The record rides the shared st-record template, never a bare
+    # string that can wrap mid-record.
+    assert 'class="st-record"' in body
+
+
+def test_recap_rail_uses_measured_bottom_stick():
+    from pathlib import Path
+    css = Path("static/dashboard.css").read_text()
+    assert "calc(100dvh - var(--rail-h, 1400px) - 16px)" in css
+    src = Path("dashboard_services/pages/recap_page.py").read_text()
+    assert "setProperty('--rail-h'" in src
+    assert "MutationObserver" in src
+    # No 999px radius anywhere in the recap's own new CSS rules.
+    assert ".rc-mt-delta { font-size:11px; font-weight:800; padding:2px 6px; border-radius:var(--radius-sm)" in css
+
+
 def test_myteam_playoff_headline_and_status(monkeypatch):
     ctx = _ctx(with_playoffs=True)
     bracket = _bracket(decided=True)
