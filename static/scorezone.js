@@ -5076,19 +5076,26 @@
       var aLead = ptsA >= ptsB;
       // Two compact rows (one per team: name flexes, score right) so
       // team names stay fully readable at phone widths; the one-line
-      // form ellipsized names to a character or two. Status rides
-      // INLINE at the end of team A's row, after its score (No Bar
-      // compact stack, Kaedon 2026-12-24): the old corner pill
-      // straddled the card's top border and forced 14px of headroom
-      // padding on the whole carousel row. The unknown state ('–')
-      // gets no pill.
-      var pillCls = ms.state === 'live' ? ' is-live'
-        : ms.state === 'final' ? ' is-final'
+      // form ellipsized names to a character or two.
+      // Live status (Kaedon 2026-12-28, mock Option B): NO pill and
+      // no "Live" text on the card. A live matchup gets one 8px dot
+      // in a fixed-width gutter immediately left of the score column,
+      // vertically centered between the two rows, so it reads as the
+      // whole matchup's status, not team A's. The gutter renders on
+      // every card (empty unless live) so the score columns align
+      // identically across the strip. The dot is the site's shared
+      // live dot (.rz-live-dot-sm, br-live-pulse) and is decorative;
+      // the aria-label (_matchupAria) still announces live status.
+      // Final / Leg / To play keep their inline pill at the end of
+      // team A's score row, wording unchanged; unknown gets no pill.
+      var pillCls = ms.state === 'final' ? ' is-final'
         : ms.state === 'leg' ? ' is-toplay'
         : ms.state === 'toplay' ? ' is-toplay' : '';
       var pill = pillCls
         ? '<span class="rz-mcs-pill' + pillCls + '"><span class="rz-mcs-pill-dot"></span>' + stripStatus(ms) + '</span>'
         : '';
+      var liveDot = ms.state === 'live'
+        ? '<span class="rz-live-dot-sm" aria-hidden="true"></span>' : '';
       return '<div class="rz-mc-strip' + (selected ? ' selected' : '') + (ms.state === 'live' ? ' is-live' : '') + (isViewer ? ' viewer-matchup' : '') + '" data-heromid="' + id + '"'
         + ' role="button" tabindex="0" aria-pressed="' + (selected ? 'true' : 'false') + '"'
         + ' aria-label="' + _esc(_matchupAria(nameA, ptsA, nameB, ptsB, ms)) + '">'
@@ -5096,11 +5103,18 @@
         + '<div class="rz-mcs-row">'
         + (leagueName ? '<span class="rz-mcs-league">' + _esc(leagueName) + '</span>' : '')
         + '<span class="rz-mcs-name">' + _esc(nameA) + '</span>'
+        + '</div>'
+        + '<div class="rz-mcs-row">'
+        + '<span class="rz-mcs-name">' + _esc(nameB) + '</span>'
+        + '</div>'
+        + '</div>'
+        + '<span class="rz-mcs-gutter">' + liveDot + '</span>'
+        + '<div class="rz-mcs-scores">'
+        + '<div class="rz-mcs-row">'
         + '<span class="rz-mcs-score' + (aLead ? ' lead' : '') + '" data-score-rid="' + ridA + '">' + _fmt(ptsA) + '</span>'
         + pill
         + '</div>'
         + '<div class="rz-mcs-row">'
-        + '<span class="rz-mcs-name">' + _esc(nameB) + '</span>'
         + '<span class="rz-mcs-score' + (!aLead ? ' lead' : '') + '" data-score-rid="' + ridB + '">' + _fmt(ptsB) + '</span>'
         + '</div>'
         + '</div>'

@@ -46185,11 +46185,34 @@ button:disabled {
     font-weight: 900;
     font-variant-numeric: tabular-nums;
 }
-/* Inline status pill: the matchup status sits at the end of team A's
-   row, right after its score (No Bar compact stack, 2026-12-24). It
-   used to straddle the card's top-right border, which forced 14px of
-   headroom padding on the whole carousel row; inline it needs none.
-   Radius is 99px, the near-pill shape this stylesheet allows. */
+/* Live dot gutter (Kaedon 2026-12-28): a fixed-width column between
+   the team names and the score column, rendered on every strip card
+   (empty unless the matchup is live) so score columns align across
+   the strip. A live card shows the site's shared live dot
+   (.rz-live-dot-sm) centered in it, between the two rows. */
+.rz-mcs-gutter {
+    flex: 0 0 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+.rz-mcs-scores {
+    flex: 0 0 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+.rz-mcs-scores .rz-mcs-row {
+    justify-content: flex-end;
+}
+/* Inline status pill: Final / Leg / To play sit at the end of team
+   A's score row, right after its score (No Bar compact stack,
+   2026-12-24). It used to straddle the card's top-right border,
+   which forced 14px of headroom padding on the whole carousel row;
+   inline it needs none. Live has no pill since 2026-12-28: it is the
+   dot in .rz-mcs-gutter instead. Radius is 99px, the near-pill shape
+   this stylesheet allows. */
 .rz-mcs-pill {
     flex: 0 0 auto;
     align-self: center;
@@ -46214,11 +46237,7 @@ button:disabled {
     border-radius: 50%;
     background: currentColor;
 }
-.rz-mcs-pill.is-live {
-    color: var(--rz-live);
-    border-color: color-mix(in srgb, var(--rz-live) 55%, var(--rz-card));
-    background: color-mix(in srgb, var(--rz-live) 14%, var(--rz-card));
-}
+
 /* Viewer's own matchup: a subtle neutral accent, deliberately NOT green --
    selection and win/loss are kept conceptually separate (§16). */
 .rz-mc-hero.viewer-matchup {

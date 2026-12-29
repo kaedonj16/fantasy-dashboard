@@ -308,26 +308,31 @@ def test_matchup_hero_defaults_to_two_row_strip():
 
 def test_matchup_strip_two_rows_keep_names_readable():
     # Follow-up fix: the one-line strip ellipsized team names to a
-    # character or two ("hoodiekj1" -> "h..."). The strip is now two
-    # rows (one per team): the name flexes across the row, the score
-    # sits right. Status used to ride the second row after team B's
-    # score, where it read as part of that team's line; it rode a
-    # corner pill on the card's top-right border for a while, and
-    # since the No Bar compact stack (2026-12-24) it rides inline at
-    # the end of team A's row, after its score (see
-    # test_scorezone_strip_live_arrows.py for the pill pins).
+    # character or two ("hoodiekj1" -> "h..."). The strip is two rows
+    # per team: names in the left column, scores in the right column.
+    # Status used to ride the second row after team B's score, where
+    # it read as part of that team's line; it rode a corner pill on
+    # the card's top-right border for a while, then inline at the end
+    # of team A's row (No Bar compact stack, 2026-12-24), and since
+    # 2026-12-28 live is a single dot in a fixed gutter left of the
+    # score column while Final / To play keep the pill (see
+    # test_scorezone_strip_live_arrows.py for the pins).
     hero = SCOREZONE_JS.split("function _renderHeroCards()", 1)[1].split(
         "function _renderLeaguesSummary", 1
     )[0]
     item = hero[hero.index("var stripItem"):]
     item = item[: item.index("if (_scope === 'user')")]
-    assert item.count('class="rz-mcs-row"') == 2
+    # Two name rows in .rz-mcs-main + two score rows in .rz-mcs-scores.
+    assert item.count('class="rz-mcs-row"') == 4
     assert 'class="rz-mcs-main"' in item
-    # Team A row precedes team B row; the status pill is in team A's
-    # row only (after its score), never in team B's row.
+    assert 'class="rz-mcs-scores"' in item
+    # Team A row precedes team B row; the live dot gutter sits between
+    # the names column and the scores column.
     assert item.index("_esc(nameA)") < item.index("_esc(nameB)")
+    assert item.index("rz-mcs-main") < item.index("rz-mcs-gutter") < item.index("rz-mcs-scores")
     assert "rz-mcs-status" not in item
     assert "rz-mcs-pill" in item
+    assert "rz-live-dot-sm" in item
     main_css = DASHBOARD_CSS.split(".rz-mcs-main {", 1)[1].split("}", 1)[0]
     assert "flex-direction: column" in main_css
     row_css = DASHBOARD_CSS.split(".rz-mcs-row {", 1)[1].split("}", 1)[0]

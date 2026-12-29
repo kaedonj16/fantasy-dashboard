@@ -100,16 +100,39 @@ def test_sticky_bar_offset_has_no_header_term():
     assert "querySelector('.rz-header')" not in bind
 
 
-# ── Strip pill inline + hero row padding ─────────────────────────────────────
-def test_strip_pill_inline_in_first_row():
+# ── Strip live dot gutter + hero row padding ─────────────────────────────────
+def test_strip_live_is_a_dot_in_a_fixed_gutter_not_a_pill():
+    # Kaedon 2026-12-28 (mock Option B): the live pill is gone from the
+    # strip. A live card shows one 8px dot in a fixed-width gutter left
+    # of the score column; every card renders the gutter so the score
+    # columns align. Final / Leg / To play keep their inline pill.
     hero = SZ.split("function _renderHeroCards()", 1)[1].split(
         "function _renderLeaguesSummary", 1
     )[0]
     item = hero[hero.index("var stripItem"):]
     item = item[: item.index("if (_scope === 'user')")]
-    row1 = item[item.index('<div class="rz-mcs-row">'):]
-    row1 = row1[: row1.index("</div>")]
-    assert "+ pill" in row1  # inside row 1, after team A's score
+    # No live pill: pillCls starts at final (the strip root's own
+    # is-live card class is a different thing and stays).
+    assert "var pillCls = ms.state === 'final'" in item
+    assert ".rz-mcs-pill.is-live" not in CSS
+    # The dot is the site's shared live dot, decorative only (the
+    # aria-label from _matchupAria still announces live status).
+    assert "var liveDot = ms.state === 'live'" in item
+    assert '<span class="rz-live-dot-sm" aria-hidden="true"></span>' in item
+    assert "_matchupAria(nameA, ptsA, nameB, ptsB, ms)" in item
+    assert "', live: '" in SZ  # _matchupAria still announces live status
+    # Gutter sits between the names column and the scores column, and
+    # is fixed-width so non-live cards reserve the same space.
+    assert item.index("rz-mcs-main") < item.index("rz-mcs-gutter") < item.index("rz-mcs-scores")
+    gutter_css = _css_block(".rz-mcs-gutter {")
+    assert "flex: 0 0 8px" in gutter_css
+    # The pulse is the site's existing one, spec unchanged.
+    dot_css = _css_block(".rz-live-dot-sm {")
+    assert "width: 8px" in dot_css and "height: 8px" in dot_css
+    assert "background: var(--dot-live)" in dot_css
+    assert "animation: br-live-pulse 1.6s ease-out infinite" in dot_css
+    pulse = CSS.split("@keyframes br-live-pulse {", 1)[1][:300]
+    assert "0 0 0 7px" in pulse
     pill_css = _css_block(".rz-mcs-pill {")
     assert "position: absolute" not in pill_css
 
