@@ -1,4 +1,4 @@
-"""Position-dependent usage/role sections + team strip margin (2026-10-14).
+"""Position-dependent usage/role sections (2026-10-14).
 
 Kaedon, looking at Jahmyr Gibbs' Team tab: "for all usage/role sections,
 it should be pos dependent, like why is a rb showing target info in the
@@ -9,10 +9,8 @@ own metric is missing, and the Overview Role card gains a per-game usage
 line for RBs (touches) and QBs (pass attempts). The weekly series
 therefore carries carries/touches/pass_att alongside targets.
 
-She also flagged the pm-team-strip: it is the first child of the
-full-bleed .pm-team-wrap, so with only a bottom margin its border sat
-flush on the modal edges. It now carries the same 18px side inset as
-the Team tab's other sections.
+The Team tab summary strip (pm-team-strip) was removed entirely
+(2026-12-28): the Team tab now starts with the team header block.
 """
 from __future__ import annotations
 
@@ -58,8 +56,15 @@ def test_role_card_usage_line_by_position():
     assert "(_nv(s.rush_att) || 0) + (_nv(s.rec_tgt) || 0)" in JS
 
 
-def test_team_strip_has_margin_around_it():
-    assert ".pm-team-strip { margin: 14px 18px; }" in CSS
+def test_team_summary_strip_is_gone():
+    # Removed 2026-12-28: no strip markup, builder, or CSS in the Team
+    # tab; the Stats tab strip (pm-stats-strip / pm-strip-cell) stays.
+    assert "pm-team-strip" not in JS
+    assert "pm-team-strip" not in CSS
+    assert "teamStrip" not in JS
+    assert "_tsCells" not in JS
+    assert "pm-stats-strip" in CSS
+    assert "pm-strip-cell" in CSS
 
 
 def test_paired_rows_stretch_to_equal_height():
