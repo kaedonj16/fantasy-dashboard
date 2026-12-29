@@ -257,11 +257,31 @@ def _buy_from_traits(results: Mapping[str, dict], notes: list) -> list:
 # ── Provider 2: Tracker inheritance, summed (Buy channel 1) ─────────
 
 _INHERIT_RE = re.compile(r"inheritance \+([0-9]+(?:\.[0-9]+)?) pts")
+_CHART_RE = re.compile(
+    r"chart (?:QB|RB|WR|TE)(\d+) -> (?:projected \S+ )?"
+    r"(?:QB|RB|WR|TE)(\d+)")
+
+
+def _chart_transition(lines) -> Optional[tuple]:
+    """(steps_up, best_after_rank, line) from a subject's Stage 1
+    chart line ('representative 2025 chart WR3 -> WR2 among the
+    remaining room'), or None when no chart line parses. A step up
+    means his own depth-chart rank improves into the opened room -
+    the shape the 2026-12-28 pattern study (P14) found converts
+    at 67-71% vs 47% for an incumbent whose chart rank does not
+    move."""
+    for line in lines or []:
+        m = _CHART_RE.search(str(line))
+        if m:
+            before, after = int(m.group(1)), int(m.group(2))
+            return (after < before, after, str(line))
+    return None
 
 
 def tracker_inheritance(notes: list) -> dict:
-    """{name: {summed_pts, position, team, evidence[], trigger}} across
-    every departure event in the Tracker's frozen calls feed."""
+    """{name: {summed_pts, position, team, evidence[], trigger,
+    step_up, chart_line}} across every departure event in the
+    Tracker's frozen calls feed."""
     path = os.path.join(BASE_DIR, "dashboard_services", "impact_tracker",
                         "data", "calls.json")
     try:
@@ -288,10 +308,16 @@ def tracker_inheritance(notes: list) -> dict:
                 "summed_pts": 0.0, "position": subj.get("pos"),
                 "team": subj.get("team"), "evidence": [],
                 "trigger": subj.get("trigger"),
-                "events": 0,
+                "events": 0, "step_up": False, "chart_line": None,
             })
             slot["summed_pts"] += pts
             slot["events"] += 1
+            chart = _chart_transition(subj.get("evidence") or [])
+            if chart is not None:
+                if chart[0]:
+                    slot["step_up"] = True
+                if slot["chart_line"] is None:
+                    slot["chart_line"] = chart[2]
             for line in subj.get("evidence") or []:
                 if "vacating" in str(line) or "inheritance" in str(line):
                     if line not in slot["evidence"]:
@@ -309,14 +335,26 @@ def _buy_from_tracker(notes: list) -> list:
         if threshold is None:
             notes.append(f"buy tracker: no band for {pos} ({name})")
             continue
-        if slot["summed_pts"] < threshold:
-            continue  # inside the noise band on the SUM: no call
+        # Shape refinement (2026-12-28 pattern study, P14): the
+        # stepping-up heir - his own chart rank improves into the
+        # opened room - converted at 67-71% across the valid
+        # transitions; an incumbent whose chart rank does not move
+        # converted at 47% regardless of inherited size, so an
+        # incumbent needs twice the band before the call prints.
+        step_up = bool(slot.get("step_up"))
+        needed = threshold if step_up else 2.0 * threshold
+        if slot["summed_pts"] < needed:
+            continue  # inside the (shape-adjusted) noise band: no call
         pid = name_to_id.get(_norm_name(name))
         if not pid:
             notes.append(f"buy tracker: unresolved player id for {name}")
             continue
         evidence = [str(e) for e in slot["evidence"][:2]]
-        if slot["events"] > 1:
+        if step_up and slot.get("chart_line"):
+            evidence.append(
+                "His chart role steps up into the opened room: "
+                + str(slot["chart_line"]).split("Role: ", 1)[-1])
+        elif slot["events"] > 1:
             evidence.append(
                 f"Summed across {slot['events']} departures from his room: "
                 f"+{slot['summed_pts']:.1f} opportunity points")
@@ -478,6 +516,152 @@ def season_stats(season: int, notes: list):
     return agg, weekly
 
 
+def season_health(season: int, notes: list) -> dict:
+    """{pid: {gp, ppg, opp, missed}} for a full season, counting a
+    game only when the weekly row's gp flag is set (fallback:
+    off_snp > 0). season_stats counts a game whenever the player
+    scored, which reads a scoreless active week as missed and an
+    IR week with a stray target as played; the injury-discount
+    leg needs the honest count. Requires >= 15 weekly files, the
+    same completeness bar as season_stats."""
+    import gzip
+    from collections import defaultdict
+    base = os.path.join(BASE_DIR, "cache", "sleeper_stats")
+    acc: dict = {}
+    weeks = 0
+    for wk in range(1, 19):
+        rows = None
+        for suffix, opener in ((".json.gz", gzip.open), (".json", open)):
+            path = os.path.join(
+                base, f"sleeper_stats_s{season}_w{wk}{suffix}")
+            if os.path.exists(path):
+                try:
+                    with opener(path, "rt", encoding="utf-8") as fh:
+                        rows = json.load(fh)
+                except Exception:
+                    rows = None
+                break
+        if not isinstance(rows, dict):
+            continue
+        weeks += 1
+        for pid, r in rows.items():
+            if not r:
+                continue
+            played = r.get("gp")
+            if played is None:
+                played = 1 if float(r.get("off_snp") or 0) > 0 else 0
+            if not played:
+                continue
+            a = acc.setdefault(str(pid), defaultdict(float))
+            a["gp"] += 1
+            a["pts"] += float(r.get("pts_ppr") or 0)
+            a["opp"] += (float(r.get("rush_att") or 0)
+                         + float(r.get("rec_tgt") or 0)
+                         + float(r.get("pass_att") or 0))
+    if weeks < 15:
+        notes.append(
+            f"season health incomplete for {season}: {weeks} weekly "
+            "files; injury-discount leg skipped, never graded on a "
+            "partial season")
+        return {}
+    return {pid: {"gp": int(a["gp"]),
+                  "ppg": a["pts"] / a["gp"] if a["gp"] else 0.0,
+                  "opp": a["opp"], "missed": weeks - int(a["gp"])}
+            for pid, a in acc.items()}
+
+
+def _buy_from_injury_discount(health: Mapping, index: Mapping,
+                              cost_rank: Mapping, season: int,
+                              notes: list) -> list:
+    """Buy channel: the injury discount (Kaedon's definition: a
+    player who was already in a good position, got hurt, and is
+    priced for the missed time instead of the level). Entry needs
+    a real role when healthy (healthy-PPG rank inside the starter
+    band) and missed time; the call only prints when the market
+    prices him at least one full tier below that healthy level -
+    the discount IS the edge (undiscounted injured players graded
+    11.7% hits in the study; the discount is what the market got
+    wrong). Two paths: the main path (8+ games played) and a
+    severe path (4-7 games, real opportunity, rank on the short
+    sample), capped at Medium confidence - its graded n is thin.
+    Prior injury history is deliberately NOT an input: the study
+    found it does not predict next-season outcomes."""
+    from collections import defaultdict
+    by_pos_main: dict = defaultdict(list)
+    by_pos_sev: dict = defaultdict(list)
+    for pid, h in health.items():
+        pos = str((index.get(pid) or {}).get("pos") or "").upper()
+        if pos not in INJURY_STARTER_RANK or not h.get("gp"):
+            continue
+        if h["gp"] >= 6:
+            by_pos_main[pos].append((pid, h))
+        if h["gp"] >= 4:
+            by_pos_sev[pos].append((pid, h))
+    ranks: dict = {}
+    for pos, group in by_pos_main.items():
+        for i, (pid, _h) in enumerate(
+                sorted(group, key=lambda x: -x[1]["ppg"]), 1):
+            ranks.setdefault(pid, {})["main"] = i
+    for pos, group in by_pos_sev.items():
+        for i, (pid, _h) in enumerate(
+                sorted(group, key=lambda x: -x[1]["ppg"]), 1):
+            ranks.setdefault(pid, {})["sev"] = i
+    calls = []
+    for pid, h in health.items():
+        info = index.get(pid) or {}
+        pos = str(info.get("pos") or "").upper()
+        band = INJURY_STARTER_RANK.get(pos)
+        if band is None or h.get("missed", 0) < INJURY_MIN_MISSED:
+            continue
+        r = ranks.get(pid) or {}
+        main = (h["gp"] >= INJURY_MAIN_MIN_GAMES
+                and r.get("main") is not None and r["main"] <= band)
+        severe = (not main
+                  and h["gp"] <= INJURY_SEVERE_MAX_GAMES
+                  and h.get("opp", 0) >= INJURY_SEVERE_MIN_OPP
+                  and r.get("sev") is not None and r["sev"] <= band)
+        if not (main or severe):
+            continue
+        healthy_rank = r["main"] if main else r["sev"]
+        crank = cost_rank.get(str(pid))
+        if crank is None:
+            continue
+        if (_tier(crank) or 9) - (_tier(healthy_rank) or 9) < 1:
+            notes.append(
+                f"injury buy blocked (market did not discount him a "
+                f"full tier below his healthy level): "
+                f"{info.get('name')} healthy {pos}{healthy_rank}, "
+                f"costs {pos}{crank}")
+            continue
+        evidence = [
+            f"Missed {h['missed']:.0f} games in {season}; in the "
+            f"{h['gp']:.0f} he played he produced {h['ppg']:.1f} "
+            f"PPG, {pos}{healthy_rank} by rate",
+            f"The discount is the opportunity: he is priced "
+            f"{pos}{crank}, a full tier below the "
+            f"{pos}{healthy_rank} level he produced at when he "
+            f"played",
+        ]
+        call = {
+            "player_id": str(pid), "name": info.get("name"),
+            "position": pos, "team": info.get("team"),
+            "verb": "Buy", "confidence": "Medium",
+            "evidence": evidence,
+            "trigger": ("Changes if he is not a full participant "
+                        "when camp opens, or the team adds a "
+                        "replacement for his role"),
+            "legs": ["injury_discount"],
+            "outlook_ppg": h["ppg"],
+        }
+        if severe:
+            call["evidence"] = evidence + [
+                f"Short healthy sample ({h['gp']:.0f} games): the "
+                "call is sized at Medium confidence for that reason"]
+            call["confidence_cap"] = "Medium"
+        calls.append(call)
+    return calls
+
+
 def redraft_cost(season: int, notes: list) -> dict:
     """{player_id: Sleeper redraft ADP (PPR)} from the newest season
     projection file in cache/. Real market price; {} with a note
@@ -635,6 +819,7 @@ def stats_features(agg: Mapping, weekly: Mapping, index: Mapping,
         feats[str(pid)] = {
             "pos": pos, "name": info.get("name"), "team": info.get("team"),
             "age": age, "gp": a["gp"], "opp": opp, "tds": tds,
+            "rush_td": a["rush_td"], "rec_td": a["rec_td"],
             "yards": yards, "ppg": a["pts_ppr"] / a["gp"] if a["gp"] else 0.0,
             "rec_share": ((a["rec"] + a["rec_yd"] * 0.1 + a["rec_td"] * 6)
                           / a["pts_ppr"]) if a["pts_ppr"] else 0.0,
@@ -722,6 +907,32 @@ UPSIDE_ELITE_MARKET_POS_RANK = 12  # FantasyCalc positional value rank
                                    # inside the top 12 = priced elite:
                                    # graduated out of the Upside Shot
 STARTER_WINDOW = {"QB": 18.0, "RB": 13.0, "WR": 13.0, "TE": 10.0}
+# Receiving-led Fade recalibration (2026-12-28 pattern study,
+# Test B): the old 0.40 receiving-share entry did not separate -
+# pooled next-season bad outcomes were 44.3% receiving-led vs
+# 43.6% workload-led. What separates is the STACK: entry at 0.45
+# plus at least 2 fragility signals, with a sustainable-base veto
+# (a back who still owns >= 55% of his team's carries AND >= 5
+# rushing TDs has the base Kaedon's definition requires; that
+# group broke at 15.0% vs 48.1% without it). The recalibrated
+# rule graded 75.0% hits on popular backs vs the 42.4% baseline
+# (old rule 53.8%); see scripts/backtest_br_tag_legs.py.
+RECEIVING_LED_MIN_SHARE = 0.45
+SUSTAINABLE_BASE_CARRY_SHARE = 0.55
+SUSTAINABLE_BASE_RUSH_TD = 5
+# Injury-discount Buy (2026-12-28 pattern study, Test A): a real
+# role when healthy + missed time + the market pricing him at
+# least one full tier below his healthy level graded 48.9% hits
+# vs a 39.1% same-cost baseline across 2020-2025 transitions.
+# Prior injury HISTORY did not predict worse outcomes (hit rates
+# flat across 0 / 1 / 2+ prior injury seasons), so history is
+# never an input to this leg - only the current season's missed
+# time and the discount it created.
+INJURY_STARTER_RANK = {"QB": 24, "RB": 36, "WR": 36, "TE": 18}
+INJURY_MAIN_MIN_GAMES = 8
+INJURY_MIN_MISSED = 4
+INJURY_SEVERE_MAX_GAMES = 7
+INJURY_SEVERE_MIN_OPP = 40
 
 
 def upside_elite_cost_veto(pid: str, market: Mapping, notes: list,
@@ -855,17 +1066,22 @@ def buy_gate(call: dict, feats: Mapping, pos_ppgs: Mapping,
 def _fade_from_stats(feats: Mapping, weekly: Mapping, cost: Mapping,
                      cost_rank: Mapping, notes: list,
                      market: Optional[Mapping] = None) -> list:
-    """The receiving-led RB leg (Chase Brown archetype), backtest
-    tuned: popular cost, receiving-led production, at least 2 of 4
+    """The receiving-led RB leg (Chase Brown archetype),
+    recalibrated 2026-12-28: popular cost, receiving-led
+    production (share >= RECEIVING_LED_MIN_SHARE), at least 2 of 4
     fragility signals, vetoed by elite receiving efficiency (that
-    production is real, not fragile checkdowns). Every candidate
-    then passes fade_price_gate: priced popular AND priced above
-    his sustainability-adjusted outlook by the margin."""
+    production is real, not fragile checkdowns) AND by a
+    sustainable rushing base (carry share >= 0.55 with >= 5
+    rushing TDs: the workload base is intact, so the receiving
+    work is a bonus, not the whole profile). Every candidate then
+    passes fade_price_gate: priced popular AND priced above his
+    sustainability-adjusted outlook by the margin."""
     calls = []
     for pid, f in feats.items():
         if f["pos"] != "RB":
             continue
-        if f["gp"] < 6 or f["opp"] < 50 or f["rec_share"] < 0.40:
+        if f["gp"] < 6 or f["opp"] < 50 \
+                or f["rec_share"] < RECEIVING_LED_MIN_SHARE:
             continue
         signals = []
         if f.get("ypc_pct") is not None and f["ypc_pct"] < 0.50:
@@ -887,6 +1103,14 @@ def _fade_from_stats(feats: Mapping, weekly: Mapping, cost: Mapping,
             notes.append(
                 f"fade veto (elite receiving efficiency, production "
                 f"is real): {f.get('name')}")
+            continue
+        if (f.get("carry_share") is not None
+                and f["carry_share"] >= SUSTAINABLE_BASE_CARRY_SHARE
+                and f.get("rush_td", 0) >= SUSTAINABLE_BASE_RUSH_TD):
+            notes.append(
+                f"fade veto (sustainable rushing base: "
+                f"{f['carry_share']:.0%} of team carries, "
+                f"{f['rush_td']:.0f} rushing TDs): {f.get('name')}")
             continue
         evidence = [
             f"Receiving drove {f['rec_share']:.0%} of his PPR "
@@ -987,10 +1211,12 @@ def _cost_evidence_line(call: Mapping) -> Optional[str]:
 
 
 def generate_edition(season: int, as_of: str, expiry: str,
-                     stats=None, cost=None, revision: int = 1) -> dict:
+                     stats=None, cost=None, revision: int = 1,
+                     health=None) -> dict:
     """Run every provider, apply the v2 logic gates and precedence,
-    return (edition, notes). ``stats``/``cost`` are injectable for
-    tests: stats = (agg, weekly), cost = {player_id: adp}.
+    return (edition, notes). ``stats``/``cost``/``health`` are
+    injectable for tests: stats = (agg, weekly), cost =
+    {player_id: adp}, health = the season_health map.
 
     Price anchoring is enforced at assembly: a call that reaches
     this point without a current cost stamp (ADP or startup ADP)
@@ -1034,10 +1260,17 @@ def generate_edition(season: int, as_of: str, expiry: str,
                                     cost_rank, market)
     candidates += _fade_from_stats(feats, weekly, cost, cost_rank,
                                    notes, market)
+    if health is None:
+        health = season_health(season - 1, notes)
     buys = _buy_from_traits(results, notes) + _buy_from_tracker(notes)
+    buys += _buy_from_injury_discount(health, index, cost_rank,
+                                      season - 1, notes)
     buys = [c for c in buys
             if buy_gate(c, feats, pos_ppgs, cost, cost_rank, notes,
                         market)]
+    for c in buys:
+        if c.pop("confidence_cap", None):
+            c["confidence"] = "Medium"
     candidates += buys
     candidates += _upside_from_traits(results, notes, cost, cost_rank,
                                       market)
