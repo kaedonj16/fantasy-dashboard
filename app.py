@@ -38841,7 +38841,17 @@ def api_league_players():
         payload["players"] = _players
         payload["adp_sources"] = _adp_sources
         payload["adp_season"] = _want_season
-        return _finish(payload, board_cacheable=False)
+        # Past-season draft views are immutable (that season's ADP never
+        # changes) and carry no league-private data -- the draft slim is
+        # league-independent and league_id is not even sent on this branch
+        # unless an explicit adp_source was chosen (handled above). Serve
+        # them through the ETag/body-cache path instead of no-store so a
+        # completed historical draft does not re-download + re-slim the
+        # full pool on every open. The version/overlay keys already carry
+        # the season (projection_season) + model/ADP signatures, so bodies
+        # never collide across seasons. Draft view only: other views keep
+        # the historical no-store path.
+        return _finish(payload, board_cacheable=bool(_view_draft and _want_season < _cur_season))
 
     if _adp_source:
         _lg = (request.args.get("league_id") or session.get("last_league_id") or "").strip()

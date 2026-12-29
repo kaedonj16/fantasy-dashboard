@@ -704,6 +704,14 @@ def get_draft_picks(draft_id: str) -> List[dict]:
     return fetch_json(f"/draft/{draft_id}/picks") or []
 
 
+@ttl_cache(ttl=3600)
+def get_draft_picks_completed(draft_id: str) -> List[dict]:
+    """Picks for a COMPLETED Sleeper draft. The pick list is immutable once
+    the draft ends, so cache it for an hour instead of re-fetching upstream
+    on the 1s live TTL every time someone opens the finished board."""
+    return fetch_json(f"/draft/{draft_id}/picks") or []
+
+
 @ttl_cache(ttl=300)
 def get_nfl_games_for_week_raw(week: int, season: int, season_type: str = "reg") -> list[dict]:
     from dashboard_services.nfl_game_data import games_for_week

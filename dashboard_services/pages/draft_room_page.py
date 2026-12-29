@@ -156,6 +156,10 @@ def build_draft_room_body(
             # a ~143KB inline <style> in every /draft document, re-downloaded
             # and re-parsed on every visit because HTML is no-store). The link
             # sits before the room markup so the rules apply as it parses.
+            # Headshots come from two cross-origin CDNs; preconnect so the
+            # first board photos do not each pay DNS+TLS setup.
+            + '\n<link rel="preconnect" href="https://a.espncdn.com">\n'
+            + '\n<link rel="preconnect" href="https://sleepercdn.com">\n'
             + f'\n<link rel="stylesheet" href="/static/{_static_src("draft_room.css")}?v={_static_v("draft_room.css")}">\n'
             + _DRAFT_ROOM_HTML
             # draft_grade_curve.js is intentionally not loaded: live grades are absolute

@@ -360,10 +360,12 @@ if (typeof window !== 'undefined') {
     var name = String((p && p.name) || '').replace(/[^A-Za-z.' -]/g, '').trim();
     var ini = name.split(/\s+/).map(function(w){ return w.charAt(0); }).join('').slice(0, 2).toUpperCase() || '?';
     var team = String((p && p.team) || '').toUpperCase();
-    // Never the raw espnHeadshot: at 30-44px the combiner crop at w=128
-    // (over 2x, same cquality=100) replaces the 600px full PNG
-    // (~258 KB -> ~14 KB). Non-ESPN URLs pass through untouched.
-    var url = (p && (p.espnHeadshot ? _drHiResHeadshot(p.espnHeadshot, 128) : playerImgUrl(p))) || '';
+    // Never the raw espnHeadshot: the combiner crop at w=160 (over 2x the
+    // 30-44px slot, same cquality=100) replaces the 600px full PNG
+    // (~258 KB -> ~20 KB). w=160 matches hsUrl / the board rail exactly,
+    // so the same player downloads ONE URL across every pane instead of
+    // a w=128 copy here and a w=160 copy on the board.
+    var url = (p && (p.espnHeadshot ? _drHiResHeadshot(p.espnHeadshot, 160) : playerImgUrl(p))) || '';
     var h = '<span class="dr-hs' + (sizeCls ? ' ' + sizeCls : '') + (team ? ' t-' + team : '')
       + '" style="--ring:' + posColor(p && p.position) + '">'
       + '<span class="dr-hs-ini" aria-hidden="true">' + esc(ini) + '</span>';
@@ -5327,6 +5329,11 @@ if (typeof window !== 'undefined') {
     return !!(state && state.mode === 'live' && cfg.leagueId && cfg.platform);
   }
   function recapShowsPlayoffOdds(){
+    // A live-league draft from a PAST season: the standings sim would
+    // answer for a settled season (every team 0% or 100%), which is not a
+    // draft-time projection. Suppress odds for those boards entirely.
+    if (state && state.mode === 'live' && state.season && cfg.currentSeason
+        && Number(state.season) < Number(cfg.currentSeason)) return false;
     return !isRookieDraft() || recapUsesLivePlayoffOdds();
   }
 

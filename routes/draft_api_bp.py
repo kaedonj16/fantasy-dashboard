@@ -629,9 +629,18 @@ def api_draft_live():
     if not draft_id or platform != "sleeper":
         return jsonify({"error": "unsupported"}), 400
     try:
-        from dashboard_services.api import get_draft as _gd, get_draft_picks as _gdp
+        from dashboard_services.api import (
+            get_draft as _gd,
+            get_draft_picks as _gdp,
+            get_draft_picks_completed as _gdp_done,
+        )
         draft = _gd(draft_id) or {}
-        picks_raw = _gdp(draft_id) or []
+        # A completed draft's picks never change: serve them from the
+        # long-TTL cache instead of the 1s live-poll cache.
+        if str(draft.get("status") or "") == "complete":
+            picks_raw = _gdp_done(draft_id) or []
+        else:
+            picks_raw = _gdp(draft_id) or []
     except Exception as exc:
         logger.warning("[draft-live] error: %s", exc)
         return jsonify({"error": "fetch_failed"}), 502
