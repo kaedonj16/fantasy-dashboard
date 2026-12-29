@@ -313,6 +313,113 @@ def test_upside_from_stats_needs_path():
                                   {"p1"}, []) == []
 
 
+# ── Upside Shot elite-cost veto (Kaedon directive, 2026-12-28) ────
+# The Upside Shot claim is cost-defined: a player the trade market
+# already prices elite at his position (FantasyCalc positional value
+# rank inside the top 12) has graduated out of the claim, whatever
+# his redraft ADP or opportunity path says. The Golden shape: WR
+# with a late redraft ADP (125) and a real inheritance path, but a
+# top-12 market positional rank (WR8) and a top-20 overall value.
+
+_GOLDEN_MARKET = {"p1": {"market_value": 5570.0, "market_pos_rank": 8,
+                         "market_overall_rank": 16}}
+
+
+def test_upside_elite_cost_veto_threshold():
+    import dashboard_services.br_tag_edition as gen
+    notes = []
+    assert gen.upside_elite_cost_veto(
+        "p1", {"p1": {"market_pos_rank": 12}}, notes, "Edge", "WR")
+    assert any("priced elite by market value, WR12" in n for n in notes)
+    # Rank 13 is outside the elite band: no veto.
+    assert not gen.upside_elite_cost_veto(
+        "p1", {"p1": {"market_pos_rank": 13}}, [], "Edge", "WR")
+    # No market row (or no rank on it): the market does not price
+    # him elite, so the veto cannot fire.
+    assert not gen.upside_elite_cost_veto("p1", {}, [], "Ghost", "WR")
+    assert not gen.upside_elite_cost_veto(
+        "p1", {"p1": {"market_value": 10.0}}, [], "Ghost", "WR")
+
+
+def _golden_feat():
+    return {"pos": "WR", "name": "Golden Shape", "team": "GB",
+            "age": 24.0, "gp": 16}
+
+
+def test_upside_from_stats_elite_market_vetoes_golden_shape():
+    import dashboard_services.br_tag_edition as gen
+    feats = {"p1": _golden_feat()}
+    weekly = {"p1": {w: 19.7 for w in range(1, 18)}}
+    # Qualifying on every other leg: late redraft ADP, youth, a
+    # starter-level 6-week window, and a tracked inheritance path.
+    notes = []
+    assert gen._upside_from_stats(
+        feats, weekly, {"p1": 125.0}, {"p1"}, notes,
+        market=_GOLDEN_MARKET) == []
+    assert any("upside veto (priced elite" in n for n in notes)
+    # The same player shape at a genuinely late market price
+    # (WR49) still passes, stamp and all.
+    cheap = {"p1": {"market_value": 900.0, "market_pos_rank": 49,
+                    "market_overall_rank": 180}}
+    calls = gen._upside_from_stats(
+        feats, weekly, {"p1": 125.0}, {"p1"}, [], market=cheap)
+    assert len(calls) == 1 and calls[0]["verb"] == "Upside Shot"
+    assert calls[0]["cost"]["market_pos_rank"] == 49
+
+
+def test_upside_from_traits_elite_market_vetoes(monkeypatch):
+    import dashboard_services.br_tag_edition as gen
+    monkeypatch.setattr(gen, "_startup_adp", lambda notes: {"p1": 150.0})
+    result = {"name": "Golden Shape", "position": "WR", "team": "GB",
+              "age": 24, "ppg_cur_h": 15.0, "ppg_raw": 10.0,
+              "prod_traits": [], "also_earned_traits": []}
+    notes = []
+    assert gen._upside_from_traits(
+        {"p1": result}, notes, market=_GOLDEN_MARKET) == []
+    assert any("upside veto (priced elite" in n for n in notes)
+    cheap = {"p1": {"market_value": 900.0, "market_pos_rank": 60,
+                    "market_overall_rank": 220}}
+    calls = gen._upside_from_traits({"p1": result}, [], market=cheap)
+    assert len(calls) == 1 and calls[0]["verb"] == "Upside Shot"
+
+
+def _elite_upside_call(market_pos_rank):
+    return {
+        "player_id": "p1", "name": "Golden Shape", "position": "WR",
+        "team": "GB", "verb": "Upside Shot", "confidence": "Speculative",
+        "evidence": ["Costs almost nothing: redraft ADP 125"],
+        "trigger": "path closes",
+        "cost": {"adp": 125.0, "cost_rank": 49, "market_value": 5570.0,
+                 "market_pos_rank": market_pos_rank,
+                 "market_overall_rank": 16},
+        "legs": ["cost_gate", "flash_window", "path_inheritance"],
+    }
+
+
+def test_generate_edition_assembly_vetoes_elite_upside(monkeypatch):
+    import dashboard_services.br_tag_edition as gen
+    monkeypatch.setattr(gen, "trait_candidates", lambda notes: {})
+    monkeypatch.setattr(gen, "_buy_from_tracker", lambda notes: [])
+    # A provider that (hypothetically) skipped the veto: assembly
+    # is the choke point and must still drop the elite Upside Shot.
+    monkeypatch.setattr(
+        gen, "_upside_from_stats",
+        lambda *a, **k: [_elite_upside_call(8)])
+    edition, notes = gen.generate_edition(
+        2027, "2026-12-28", "2027-09-09", stats=({}, {}), cost={})
+    assert [c for c in edition["calls"]
+            if c["verb"] == "Upside Shot"] == []
+    assert any("upside veto at assembly" in n for n in notes)
+    # The same call at a non-elite market rank survives assembly.
+    monkeypatch.setattr(
+        gen, "_upside_from_stats",
+        lambda *a, **k: [_elite_upside_call(60)])
+    edition2, _ = gen.generate_edition(
+        2027, "2026-12-28", "2027-09-09", stats=({}, {}), cost={})
+    ups = [c for c in edition2["calls"] if c["verb"] == "Upside Shot"]
+    assert len(ups) == 1 and ups[0]["name"] == "Golden Shape"
+
+
 # ── Price anchoring (Kaedon directive, 2026-12-28 follow-up) ───────
 
 def _fade_call(pid="p1", legs=("td_propped_trait",)):

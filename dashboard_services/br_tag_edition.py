@@ -49,6 +49,14 @@ predictive, evidence-backed, and NEVER obvious.
   ABOVE his sustainability-adjusted outlook (prior PPG with the
   TD surplus removed, the backtest's adjusted rank). A flawed
   profile that is already cheap is not a Fade.
+- Upside Shot elite-cost veto (Kaedon directive, 2026-12-28
+  follow-up): the Upside Shot claim is cost-defined, so a player
+  the trade market already prices elite at his position
+  (FantasyCalc positional value rank inside the top 12) has
+  graduated out of the claim and can NEVER be an Upside Shot,
+  whatever his redraft ADP or his opportunity path says. The
+  veto runs in both Upside providers and again at edition
+  assembly, so no path into the tag bypasses it.
 - Backtest (2024 data -> 2025 tags, graded on 2025, see
   scripts/backtest_br_tags.py): Fade 2 hit / 2 partial / 0 miss
   vs a 37% same-cost baseline hit rate; Upside 70% vs 63%
@@ -394,6 +402,9 @@ def _upside_from_traits(results: Mapping[str, dict], notes: list,
         if not flash:
             notes.append(f"upside no ceiling evidence: {r.get('name')}")
             continue
+        if upside_elite_cost_veto(pid, rd_market, notes,
+                                  r.get("name"), pos):
+            continue
         calls.append({
             "player_id": pid, "name": r.get("name"), "position": pos,
             "team": r.get("team"), "verb": "Upside Shot",
@@ -707,7 +718,37 @@ ELITE_ADP = 24.0          # overall redraft ADP ceiling for a Buy
 ELITE_POS_RANK = {"QB": 12, "RB": 12, "WR": 12, "TE": 8}
 FADE_POPULAR_RANK = 24    # top-2 positional tiers: the popular flawed
 UPSIDE_ADP = 109.0        # round 10+ in a 12-team draft
+UPSIDE_ELITE_MARKET_POS_RANK = 12  # FantasyCalc positional value rank
+                                   # inside the top 12 = priced elite:
+                                   # graduated out of the Upside Shot
 STARTER_WINDOW = {"QB": 18.0, "RB": 13.0, "WR": 13.0, "TE": 10.0}
+
+
+def upside_elite_cost_veto(pid: str, market: Mapping, notes: list,
+                           name: Any = None,
+                           pos: Optional[str] = None) -> bool:
+    """Hard elite-cost veto for every Upside Shot (Kaedon directive,
+    2026-12-28): the Upside Shot claim is cost-defined (a late-cost
+    player whose ceiling is the point at that price), so a player
+    the trade market already prices elite at his position has
+    graduated out of the claim, regardless of the redraft ADP path
+    or the opportunity-inheritance path that brought him here.
+    Elite = FantasyCalc positional value rank inside the top
+    UPSIDE_ELITE_MARKET_POS_RANK, read off the same market rows the
+    cost stamp carries. No market row = the market does not price
+    him elite, no veto. Returns True when vetoed (with a note).
+
+    Both Upside providers call this before a call is built, and
+    edition assembly re-checks the frozen stamp, so no path into
+    the tag bypasses the veto."""
+    row = market.get(str(pid)) or {}
+    rank = row.get("market_pos_rank")
+    if rank is None or int(rank) > UPSIDE_ELITE_MARKET_POS_RANK:
+        return False
+    notes.append(
+        f"upside veto (priced elite by market value, "
+        f"{pos or ''}{int(rank)}): {name}")
+    return True
 
 
 def fade_price_gate(call: dict, feats: Mapping, cost: Mapping,
@@ -893,6 +934,9 @@ def _upside_from_stats(feats: Mapping, weekly: Mapping, cost: Mapping,
             continue
         if pid not in inherit_ids:
             continue  # no path: the room did not open
+        if upside_elite_cost_veto(pid, market or {}, notes,
+                                  f.get("name"), pos):
+            continue
         calls.append({
             "player_id": pid, "name": f.get("name"), "position": pos,
             "team": f.get("team"), "verb": "Upside Shot",
@@ -951,9 +995,12 @@ def generate_edition(season: int, as_of: str, expiry: str,
     Price anchoring is enforced at assembly: a call that reaches
     this point without a current cost stamp (ADP or startup ADP)
     is dropped with a note, and every surviving call gets its cost
-    printed as an evidence line. A regeneration with gate changes
-    is a NEW edition (``revision`` > 1 names it ``<season>-preseason
-    -rN``); frozen editions are never edited in place."""
+    printed as an evidence line. The Upside Shot elite-cost veto
+    is also re-checked here, off the call's frozen market stamp,
+    so it cannot be bypassed by any provider path. A regeneration
+    with gate changes is a NEW edition (``revision`` > 1 names it
+    ``<season>-preseason-rN``); frozen editions are never edited
+    in place."""
     notes: list = []
     results = trait_candidates(notes)
     if not results:
@@ -1004,6 +1051,20 @@ def generate_edition(season: int, as_of: str, expiry: str,
     calls = []
     for call in by_player.values():
         stamp = call.get("cost") or {}
+        # The Upside Shot elite-cost veto, re-checked at assembly
+        # off the call's own frozen stamp: the choke point every
+        # candidate from every provider passes through, so a path
+        # that skipped the provider-level veto still cannot mint
+        # an elite-priced Upside Shot.
+        if call.get("verb") == "Upside Shot":
+            mrank = stamp.get("market_pos_rank")
+            if (mrank is not None
+                    and int(mrank) <= UPSIDE_ELITE_MARKET_POS_RANK):
+                notes.append(
+                    f"upside veto at assembly (priced elite by "
+                    f"market value, {call.get('position')}"
+                    f"{int(mrank)}): {call.get('name')}")
+                continue
         if stamp.get("adp") is None and stamp.get("startup_adp") is None:
             notes.append(
                 f"call dropped at assembly (no current cost stamp): "

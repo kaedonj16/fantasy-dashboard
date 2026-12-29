@@ -1,5 +1,5 @@
 {
- "edition": "2027-preseason-r2",
+ "edition": "2027-preseason-r3",
  "season": 2027,
  "asOf": "2026-12-28",
  "expiry": "2027-09-09",
@@ -687,32 +687,6 @@
     "market_pos_rank": 24,
     "market_overall_rank": 64
    }
-  },
-  {
-   "player_id": "12501",
-   "name": "Matthew Golden",
-   "position": "WR",
-   "team": "GB",
-   "verb": "Upside Shot",
-   "confidence": "Speculative",
-   "evidence": [
-    "Costs almost nothing: redraft ADP 125, round 10 or later",
-    "Already flashed it: a 6-week window at 19.7 PPG, starter level at WR",
-    "His room opened up this offseason (tracked departures ahead of him)"
-   ],
-   "trigger": "Changes if the path closes (the team drafts or signs over him) or his cost rises out of the late band",
-   "cost": {
-    "adp": 125.0,
-    "cost_rank": 49,
-    "market_value": 5570.0,
-    "market_pos_rank": 8,
-    "market_overall_rank": 16
-   },
-   "legs": [
-    "cost_gate",
-    "flash_window",
-    "path_inheritance"
-   ]
   }
  ]
 }
