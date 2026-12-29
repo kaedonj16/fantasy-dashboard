@@ -1018,9 +1018,20 @@ class QualificationPolicy:
 
 
 def qualification_policy(season: int, *, week_start: Optional[int] = None,
-                         week_end: Optional[int] = None, load_week=None) -> QualificationPolicy:
+                         week_end: Optional[int] = None, load_week=None,
+                         weeks: Optional[Iterable[int]] = None) -> QualificationPolicy:
+    # A non-contiguous week set (player-modal chip selector) scopes the
+    # completed rounds to exactly the selected weeks; the contiguous
+    # range path is unchanged when ``weeks`` is not given.
+    _week_set = None
+    if weeks is not None:
+        _week_set = sorted({int(w) for w in weeks if w is not None})
+        if _week_set:
+            week_start, week_end = _week_set[0], _week_set[-1]
     weeks = completed_regular_season_rounds(
         season, week_start=week_start, week_end=week_end, load_week=load_week)
+    if _week_set:
+        weeks = [w for w in weeks if w in set(_week_set)]
     progress = len(weeks)
     # Missing old schedule files must not turn a completed historical season
     # into a one-game sample. The current season is obtained from provider state,
@@ -1033,6 +1044,8 @@ def qualification_policy(season: int, *, week_start: Optional[int] = None,
                 lo = max(1, int(week_start or 1))
                 hi = min(18, int(week_end or 18))
                 weeks = list(range(lo, hi + 1))
+                if _week_set:
+                    weeks = [w for w in weeks if w in set(_week_set)]
                 progress = FULL_GAMES_MIN
         except Exception:
             pass

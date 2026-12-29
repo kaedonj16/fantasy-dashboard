@@ -7484,72 +7484,150 @@ function _pmMaybeProFooter(contentEl) {
   } catch (_) { /* never break the metrics tab for a prompt */ }
 }
 
-// ── Mobile week picker (Advanced tab) ──────────────────────────────────────
-// On phones the Weeks group swaps the inline bar for a compact field; the
-// field toggles a floating panel (over the tab content, no scrim) hosting a
-// second instance of the shared week bar (advWkBarM) plus range presets.
-// _advWkPanelKey keeps the panel open across the reload a range change
-// triggers, scoped to the player + season it was opened for; any other state
-// (career, multi-season, another player) renders it closed.
-let _advWkPanelKey = null;
-
-function _advCloseWeekPanel() {
-  _advWkPanelKey = null;
-  const panel = document.getElementById('advWkPanel');
-  if (panel) panel.hidden = true;
-  const field = document.getElementById('advWkField');
-  if (field) {
-    field.classList.remove('open');
-    field.setAttribute('aria-expanded', 'false');
-  }
+// ── Week chip selector (Advanced tab) ────────────────────────────────────
+// The Weeks group is a row of week chips (W1..W<max>) sharing the season
+// pill template: chips toggle individually, pointer drag-paint adds or
+// removes a run, and the selection can be non-contiguous. The selection
+// travels to the API as a `weeks` set (weeks=5,9,10,11,12); selecting
+// every available week is the canonical no-week-args full-season load.
+function _advSortedWeekSet(weeks) {
+  return [...new Set((weeks || []).map(Number).filter(function(w) { return w > 0; }))]
+    .sort(function(a, b) { return a - b; });
 }
 
-function _advWireWeekPicker(playerId, leagueId, season, availableWeeks) {
-  const field = document.getElementById('advWkField');
-  const panel = document.getElementById('advWkPanel');
-  if (!field || !panel) return;
-  const key = playerId + '|' + season;
-  field.addEventListener('click', function() {
-    const willOpen = panel.hidden;
-    _advWkPanelKey = willOpen ? key : null;
-    panel.hidden = !willOpen;
-    field.classList.toggle('open', willOpen);
-    field.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+function _advGroupWeeksLabel(weeks) {
+  const s = _advSortedWeekSet(weeks);
+  const parts = [];
+  let i = 0;
+  while (i < s.length) {
+    let j = i;
+    while (j + 1 < s.length && s[j + 1] === s[j] + 1) j++;
+    parts.push(j > i ? 'W' + s[i] + '\u2013' + s[j] : 'W' + s[i]);
+    i = j + 1;
+  }
+  return parts.join(' + ');
+}
+
+function _advIsFullWeekSet(selected, availableWeeks) {
+  const sel = _advSortedWeekSet(selected);
+  const avail = _advSortedWeekSet(availableWeeks);
+  return sel.length === avail.length
+    && avail.every(function(w) { return sel.indexOf(w) >= 0; });
+}
+
+function _advWeeksReadout(selected, availableWeeks) {
+  const sel = _advSortedWeekSet(selected);
+  const avail = _advSortedWeekSet(availableWeeks);
+  if (!avail.length || !sel.length) return '';
+  if (_advIsFullWeekSet(sel, avail)) {
+    return 'Full season \u00B7 Weeks ' + avail[0] + '\u2013' + avail[avail.length - 1];
+  }
+  return _advGroupWeeksLabel(sel) + ' \u00B7 ' + sel.length
+    + (sel.length === 1 ? ' week' : ' weeks');
+}
+
+function _advLoadWeekSet(playerId, leagueId, season, selected, availableWeeks) {
+  const avail = _advSortedWeekSet(availableWeeks);
+  const sel = _advSortedWeekSet(selected)
+    .filter(function(w) { return avail.indexOf(w) >= 0; });
+  if (!sel.length) return;
+  if (_advIsFullWeekSet(sel, avail)) {
+    loadAdvancedMetrics(playerId, leagueId, season);
+    return;
+  }
+  loadAdvancedMetrics(playerId, leagueId, season, null, null, sel);
+}
+
+function _advWireWeekChips(playerId, leagueId, season, availableWeeks, selected) {
+  const wrap = document.getElementById('advWeekChips');
+  if (!wrap) return;
+  const avail = _advSortedWeekSet(availableWeeks);
+  const sel = new Set(_advSortedWeekSet(selected));
+  const readout = document.getElementById('advWeekReadout');
+  const fullBtn = document.getElementById('advWeekFullBtn');
+  let paintMode = null;
+  let dirty = false;
+
+  function paint() {
+    if (readout) readout.textContent = _advWeeksReadout([...sel], avail);
+    if (fullBtn) fullBtn.classList.toggle('active', _advIsFullWeekSet([...sel], avail));
+  }
+  function applyChip(chip, mode, painted) {
+    const w = Number(chip.getAttribute('data-week'));
+    if (!w || avail.indexOf(w) < 0) return;
+    if (mode === 'add' && !sel.has(w)) {
+      sel.add(w);
+      chip.classList.add('active');
+      chip.classList.add(painted ? 'adv-chip-paint' : 'adv-chip-pop');
+      dirty = true;
+    } else if (mode === 'remove' && sel.has(w) && sel.size > 1) {
+      sel.delete(w);
+      chip.classList.remove('active');
+      dirty = true;
+    }
+    paint();
+  }
+  function commit() {
+    if (!dirty) return;
+    dirty = false;
+    _advLoadWeekSet(playerId, leagueId, season, [...sel], avail);
+  }
+
+  wrap.querySelectorAll('.adv-week-chip').forEach(function(chip) {
+    chip.addEventListener('pointerdown', function(e) {
+      if (chip.disabled) return;
+      e.preventDefault();
+      const w = Number(chip.getAttribute('data-week'));
+      paintMode = sel.has(w) ? 'remove' : 'add';
+      applyChip(chip, paintMode, false);
+    });
+    chip.addEventListener('pointerenter', function() {
+      if (!paintMode || chip.disabled) return;
+      applyChip(chip, paintMode, true);
+    });
+    // Keyboard activation (click with no pointer detail): toggle + commit.
+    chip.addEventListener('click', function(e) {
+      if (e.detail !== 0 || chip.disabled) return;
+      const w = Number(chip.getAttribute('data-week'));
+      paintMode = sel.has(w) ? 'remove' : 'add';
+      applyChip(chip, paintMode, false);
+      paintMode = null;
+      commit();
+    });
   });
-  const done = document.getElementById('advWkDone');
-  if (done) done.addEventListener('click', _advCloseWeekPanel);
-  panel.querySelectorAll('[data-wk-preset]').forEach(function(btn) {
+  window.addEventListener('pointerup', function() {
+    if (!paintMode) return;
+    paintMode = null;
+    commit();
+  });
+
+  if (fullBtn) {
+    fullBtn.addEventListener('click', function() {
+      loadAdvancedMetrics(playerId, leagueId, season);
+    });
+  }
+  wrap.querySelectorAll('[data-wk-preset]').forEach(function(btn) {
     btn.addEventListener('click', function() {
-      const kind = btn.getAttribute('data-wk-preset');
-      const n = kind === 'last3' ? 3 : (kind === 'last5' ? 5 : 0);
-      if (!n || availableWeeks.length <= n) {
-        // Full season (or a window that covers every available week): the
-        // no-week-args load, same as the desktop Season button.
+      const n = btn.getAttribute('data-wk-preset') === 'last3' ? 3 : 5;
+      if (avail.length <= n) {
         loadAdvancedMetrics(playerId, leagueId, season);
         return;
       }
-      loadAdvancedMetrics(playerId, leagueId, season,
-        availableWeeks[availableWeeks.length - n],
-        availableWeeks[availableWeeks.length - 1]);
+      _advLoadWeekSet(playerId, leagueId, season, avail.slice(avail.length - n), avail);
     });
   });
 }
 
-// Close the week panel on any tap outside the time-controls wrap. Registered
-// once; the panel node itself is rebuilt on every Advanced render.
-if (typeof document !== 'undefined' && !window._advWkOutsideWired) {
-  window._advWkOutsideWired = true;
-  document.addEventListener('pointerdown', function(e) {
-    if (!_advWkPanelKey) return;
-    const panel = document.getElementById('advWkPanel');
-    if (!panel || panel.hidden) return;
-    const wrap = panel.closest('.adv-time-wrap');
-    if (wrap && e.target && wrap.contains(e.target)) return;
-    _advCloseWeekPanel();
-  }, true);
+// Fade-slide the freshly rendered metrics block in (bars tween via CSS).
+// Motion only; every animation is disabled under prefers-reduced-motion.
+function _pmAdvAnimateIn(contentEl) {
+  if (!contentEl) return;
+  contentEl.classList.remove('adv-metrics-in');
+  void contentEl.offsetWidth;
+  contentEl.classList.add('adv-metrics-in');
 }
 
-function loadAdvancedMetrics(playerId, leagueId, season, weekStart, weekEnd) {
+function loadAdvancedMetrics(playerId, leagueId, season, weekStart, weekEnd, weeks) {
   const token = ++_advMetricsToken;
   const contentEl = document.getElementById('advancedMetricsContent');
   if (!contentEl) return;
@@ -7559,11 +7637,18 @@ function loadAdvancedMetrics(playerId, leagueId, season, weekStart, weekEnd) {
   const isMultiSeason = selectedYears.length > 1;
   const hasExplicitSeason = season != null && season !== 'career' && season !== 'auto';
   const realSeason = hasExplicitSeason && !isMultiSeason;
-  const hasWeekRange = realSeason && weekStart != null && weekEnd != null;
+  // Non-contiguous week set (chip selector): when given it wins over the
+  // contiguous weekStart/weekEnd pair, which stays for legacy callers.
+  const selectedWeeks = (realSeason && Array.isArray(weeks) && weeks.length)
+    ? _advSortedWeekSet(weeks) : null;
+  const hasWeekRange = realSeason && (selectedWeeks != null
+    || (weekStart != null && weekEnd != null));
 
   const leagueParam = leagueId ? `&league_id=${encodeURIComponent(leagueId)}` : '';
   const seasonParam = hasExplicitSeason ? `&season=${encodeURIComponent(season)}` : '';
-  const weekParam = hasWeekRange ? `&week_start=${weekStart}&week_end=${weekEnd}` : '';
+  const weekParam = selectedWeeks
+    ? `&weeks=${selectedWeeks.join(',')}`
+    : (hasWeekRange ? `&week_start=${weekStart}&week_end=${weekEnd}` : '');
   const url = `/api/player-advanced-metrics/${encodeURIComponent(playerId)}?_=1${leagueParam}${seasonParam}${weekParam}`;
 
   // When season is explicitly known and no week range, pre-fetch ranks in parallel
@@ -7588,7 +7673,10 @@ function loadAdvancedMetrics(playerId, leagueId, season, weekStart, weekEnd) {
   }
 
   const _cached = _advMetricsCache.get(url);
-  if (!_cached) {
+  // In-place refresh: already-painted metrics stay painted while a new
+  // selection refetches; the spinner only covers a truly empty tab.
+  const _hadPainted = !!contentEl.querySelector('.adv-metrics-grid, .pm-adv-empty');
+  if (!_cached && !_hadPainted) {
     contentEl.innerHTML = `
       <div style="padding:12px 0;display:flex;align-items:center;gap:10px;">
         <div class="loading-spinner" style="width:16px;height:16px;"></div>
@@ -7646,7 +7734,15 @@ function loadAdvancedMetrics(playerId, leagueId, season, weekStart, weekEnd) {
       const seasonLabelEl = document.getElementById('advMetricsSeasonLabel');
       if (seasonLabelEl) {
         let _wk = '';
-        if (metricsData.week_start != null) {
+        const _respWeeks = (metricsData.weeks || []).map(Number).filter(Boolean);
+        if (_respWeeks.length) {
+          // Non-contiguous selection: show the grouped set, never a fake
+          // contiguous range. A full selection reads as the full season.
+          const _availW = (metricsData.available_weeks || []).map(Number);
+          _wk = _advIsFullWeekSet(_respWeeks, _availW)
+            ? ' · Full season'
+            : ' · ' + _advGroupWeeksLabel(_respWeeks);
+        } else if (metricsData.week_start != null) {
           _wk = (metricsData.week_start === metricsData.week_end)
             ? ` · W${metricsData.week_start}`
             : ` · W${metricsData.week_start}–W${metricsData.week_end}`;
@@ -7684,62 +7780,60 @@ function loadAdvancedMetrics(playerId, leagueId, season, weekStart, weekEnd) {
           pillsHTML += '<div class="adv-season-hint">Tap more years to combine · only seasons with data are listed</div>';
         }
         pillsHTML += '</div>';
-        // Week-bar: only show when the player has per-week data for this season.
-        let wkPanelHTML = '';
+        // Week chips: only show when the player has per-week data for this season.
         if (!isCareer && !isMultiSeason && activeSeason && availableWeeks.length > 0) {
           const wkMin = Math.min(...availableWeeks);
           const wkMax = Math.max(...availableWeeks);
-          const barWS = activeWS != null ? activeWS : (weekStart != null ? weekStart : null);
-          const barWE = activeWE != null ? activeWE : (weekEnd != null ? weekEnd : null);
-          const isFullRange = (barWS == null);
-          const lidExpr2 = leagueId ? ("'" + String(leagueId) + "'") : 'null';
-          // Mobile week picker: a compact field in the Weeks group (CSS swaps
-          // it in for the inline bar on phones) + a floating panel holding a
-          // second instance of the shared bar and the range presets.
-          const effWS = barWS != null ? barWS : wkMin;
-          const effWE = barWE != null ? barWE : wkMax;
-          const wkFieldLabel = isFullRange ? 'Season'
-            : (effWS === effWE ? 'W' + effWS : 'W' + effWS + ' to W' + effWE);
-          const wkPanelOpen = (_advWkPanelKey === playerId + '|' + activeSeason);
-          const lastNStart = n => availableWeeks[Math.max(0, availableWeeks.length - n)];
-          const isLastN = n => !isFullRange && availableWeeks.length > n
-            && effWS === lastNStart(n) && effWE === availableWeeks[availableWeeks.length - 1];
+          const respWeeks = (metricsData.weeks || []).map(Number).filter(Boolean);
+          // Current selection as a set: the server's week set when one was
+          // requested, the legacy range's span otherwise, and every
+          // available week when nothing is filtered (full season).
+          let selWeeks;
+          if (respWeeks.length) {
+            selWeeks = respWeeks;
+          } else if (activeWS != null) {
+            selWeeks = availableWeeks.filter(function(w) { return w >= activeWS && w <= activeWE; });
+          } else {
+            selWeeks = availableWeeks.slice();
+          }
+          const selSet = new Set(selWeeks.map(Number));
+          const isFullRange = _advIsFullWeekSet(selWeeks, availableWeeks);
+          const lastNSet = n => availableWeeks.slice(Math.max(0, availableWeeks.length - n));
+          const isLastN = n => availableWeeks.length > n
+            && selWeeks.length === n
+            && lastNSet(n).every(function(w) { return selSet.has(w); });
+          let chipsHTML = '';
+          for (let w = wkMin; w <= wkMax; w++) {
+            const avail = availableWeeks.indexOf(w) >= 0;
+            chipsHTML += '<button type="button" class="adv-season-pill adv-week-chip'
+              + (avail && selSet.has(w) ? ' active' : '')
+              + '" data-week="' + w + '"'
+              + (avail ? '' : ' disabled aria-disabled="true"') + '>W' + w + '</button>';
+          }
           pillsHTML += '<div class="adv-time-group"><div class="adv-time-label">Weeks</div>'
-            + '<button type="button" class="adv-wk-field' + (wkPanelOpen ? ' open' : '') + '" id="advWkField" aria-haspopup="true" aria-expanded="' + (wkPanelOpen ? 'true' : 'false') + '">'
-            + '<span class="adv-wk-field-val">' + wkFieldLabel + '</span>'
-            + '<span class="adv-wk-field-chev" aria-hidden="true">&#8250;</span></button>'
-            + '<div class="adv-week-bar-row">'
-            + '<button class="adv-week-full-btn' + (isFullRange ? ' active' : '') + '" onclick="loadAdvancedMetrics(\'' + playerId + '\',' + lidExpr2 + ',' + activeSeason + ')">Season</button>'
-            + _wkBarBuild('advWkBar', wkMin, wkMax, barWS, barWE, availableWeeks)
-            + '</div></div>';
-          wkPanelHTML = '<div class="adv-wk-panel" id="advWkPanel"' + (wkPanelOpen ? '' : ' hidden') + '>'
-            + '<div class="adv-wk-presets">'
-            + '<button type="button" class="adv-wk-preset' + (isFullRange ? ' active' : '') + '" data-wk-preset="full">Full season</button>'
+            + '<div class="adv-week-chips" id="advWeekChips">'
+            + '<button type="button" class="adv-season-pill adv-week-full-btn'
+            + (isFullRange ? ' active' : '') + '" id="advWeekFullBtn">Full Season</button>'
+            + chipsHTML
+            + '</div>'
+            + '<div class="adv-week-meta">'
+            + '<span class="adv-week-readout" id="advWeekReadout">'
+            + _advWeeksReadout(selWeeks, availableWeeks) + '</span>'
+            + '<span class="adv-wk-presets">'
             + '<button type="button" class="adv-wk-preset' + (isLastN(3) ? ' active' : '') + '" data-wk-preset="last3">Last 3</button>'
             + '<button type="button" class="adv-wk-preset' + (isLastN(5) ? ' active' : '') + '" data-wk-preset="last5">Last 5</button>'
-            + '</div>'
-            + '<div class="adv-wk-panel-bar">'
-            + _wkBarBuild('advWkBarM', wkMin, wkMax, barWS, barWE, availableWeeks)
-            + '</div>'
-            + '<div class="adv-wk-panel-foot"><span>Updates as you drag</span>'
-            + '<button type="button" class="adv-wk-done" id="advWkDone">Done</button></div>'
-            + '</div>';
-        } else {
-          // Weeks unavailable in this state: an open panel belongs to a
-          // previous player/season state and must not carry over.
-          _advWkPanelKey = null;
+            + '</span></div></div>';
         }
-        pillsHTML += '</div>' + wkPanelHTML + '</div>';
+        pillsHTML += '</div></div>';
         pillsEl.innerHTML = pillsHTML;
-        if (!isCareer && activeSeason && availableWeeks.length > 0) {
-          const _wkPid = playerId, _wkLid = leagueId, _wkSeas = activeSeason;
-          _wkBarInit('advWkBar', function(ws, we) {
-            loadAdvancedMetrics(_wkPid, _wkLid, _wkSeas, ws, we);
-          });
-          _wkBarInit('advWkBarM', function(ws, we) {
-            loadAdvancedMetrics(_wkPid, _wkLid, _wkSeas, ws, we);
-          });
-          _advWireWeekPicker(_wkPid, _wkLid, _wkSeas, availableWeeks);
+        if (!isCareer && !isMultiSeason && activeSeason && availableWeeks.length > 0) {
+          const _respWeeks = (metricsData.weeks || []).map(Number).filter(Boolean);
+          const _selWeeks = _respWeeks.length
+            ? _respWeeks
+            : (activeWS != null
+              ? availableWeeks.filter(function(w) { return w >= activeWS && w <= activeWE; })
+              : availableWeeks.slice());
+          _advWireWeekChips(playerId, leagueId, activeSeason, availableWeeks, _selWeeks);
         }
       }
 
@@ -7760,7 +7854,9 @@ function loadAdvancedMetrics(playerId, leagueId, season, weekStart, weekEnd) {
             // Week-range or auto-season: fetch ranks now (season resolved from response).
             let rankUrl = `/api/player-metric-ranks/${encodeURIComponent(playerId)}?season=${activeSeason}`;
             if (leagueId) rankUrl += `&league_id=${encodeURIComponent(leagueId)}`;
-            if (weekActive) rankUrl += `&week_start=${activeWS}&week_end=${activeWE}`;
+            const _rankWeeks = (metricsData.weeks || []).map(Number).filter(Boolean);
+            if (weekActive && _rankWeeks.length) rankUrl += `&weeks=${_rankWeeks.join(',')}`;
+            else if (weekActive) rankUrl += `&week_start=${activeWS}&week_end=${activeWE}`;
             const _rCached2 = _advRanksCache.get(rankUrl);
             _ranksPromise = _rCached2
               ? Promise.resolve(_rCached2)
@@ -7780,10 +7876,12 @@ function loadAdvancedMetrics(playerId, leagueId, season, weekStart, weekEnd) {
             const counts = (ranksData && ranksData.counts) ? ranksData.counts : null;
             const bounds = (ranksData && ranksData.bounds) ? ranksData.bounds : null;
             contentEl.innerHTML = buildAdvancedMetricsHTML(metricsData, ranks, cfg, weekActive, counts, bounds, ranksData && ranksData.qualification);
+            _pmAdvAnimateIn(contentEl);
             _pmMaybeProFooter(contentEl);
             _pmKickTrending(playerId, metricsData, activeSeason, isCareer, isMultiSeason);
           }).catch(function() {
             contentEl.innerHTML = buildAdvancedMetricsHTML(metricsData, null, cfg, weekActive, null, null);
+            _pmAdvAnimateIn(contentEl);
             _pmMaybeProFooter(contentEl);
             _pmKickTrending(playerId, metricsData, activeSeason, isCareer, isMultiSeason);
           });
@@ -7800,6 +7898,9 @@ function loadAdvancedMetrics(playerId, leagueId, season, weekStart, weekEnd) {
         // Store active week range so pmWtRender can filter accordingly.
         wtWrap.dataset.wkStart = activeWS != null ? String(activeWS) : '';
         wtWrap.dataset.wkEnd   = activeWE != null ? String(activeWE) : '';
+        // Non-contiguous selections pass the exact set through; the
+        // trends panel filters by membership, not by the min/max span.
+        wtWrap.dataset.wkWeeks = (metricsData.weeks || []).map(Number).filter(Boolean).join(',');
 
         const s = (!isCareer && activeSeason) ? String(activeSeason) : '';
         if (wtWrap.dataset.season !== s) {
@@ -7848,7 +7949,7 @@ function loadAdvancedMetrics(playerId, leagueId, season, weekStart, weekEnd) {
         + '</div>';
       const _btn = contentEl.querySelector('.adv-retry-btn');
       if (_btn) _btn.addEventListener('click', function() {
-        loadAdvancedMetrics(playerId, leagueId, season, weekStart, weekEnd);
+        loadAdvancedMetrics(playerId, leagueId, season, weekStart, weekEnd, weeks);
       });
     });
 }
@@ -9156,10 +9257,20 @@ function pmWtRender(wrap, position) {
   var allWeeks = wrap._weeklyData || [];
   var wkStart = wrap.dataset.wkStart ? parseInt(wrap.dataset.wkStart) : null;
   var wkEnd   = wrap.dataset.wkEnd   ? parseInt(wrap.dataset.wkEnd)   : null;
-  var rangeActive = (wkStart != null && wkEnd != null);
+  // Non-contiguous week set from the chip selector: filter by membership
+  // in the exact set, never by its min/max span.
+  var wkWeeks = (wrap.dataset.wkWeeks || '').split(',')
+    .map(function(x) { return parseInt(x, 10); })
+    .filter(function(x) { return !isNaN(x); });
+  var setActive = wkWeeks.length > 0;
+  var rangeActive = setActive || (wkStart != null && wkEnd != null);
 
   var weeks;
-  if (rangeActive) {
+  if (setActive) {
+    weeks = allWeeks.filter(function(w) {
+      return wkWeeks.indexOf(Number(w.week)) >= 0;
+    });
+  } else if (rangeActive) {
     weeks = allWeeks.filter(function(w) {
       var wk = Number(w.week); return wk >= wkStart && wk <= wkEnd;
     });
