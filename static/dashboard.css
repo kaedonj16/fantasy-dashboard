@@ -26876,7 +26876,9 @@ td.t-g, td.t-o, td.t-r { font-weight: 700; }
 .adv-time-group {
     display: flex;
     flex-direction: row;
+    flex-wrap: wrap;
     align-items: center;
+    align-content: flex-start;
     gap: 8px;
 }
 
@@ -26891,17 +26893,11 @@ td.t-g, td.t-o, td.t-r { font-weight: 700; }
 
 .adv-time-group .adv-metrics-season-pills {
     display: flex;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
+    flex: 1 1 auto;
+    min-width: 0;
     gap: 6px;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
-    padding-bottom: 2px;
     margin-bottom: 0;
-}
-
-.adv-time-group .adv-metrics-season-pills::-webkit-scrollbar {
-    display: none;
 }
 
 .adv-time-group .adv-season-pill {
@@ -26915,26 +26911,34 @@ td.t-g, td.t-o, td.t-r { font-weight: 700; }
 }
 
 /* ── Week chip selector (Advanced tab) ───────────────────────────────────
-   The Weeks group is ONE row: inline WEEKS label, the Full Season pill
-   (the single full-season control), then small numbers-only chips sharing
-   the season-pill template, then the readout (plain text) and the Last 3 /
-   Last 5 text presets right-aligned on the same row. Unavailable weeks
-   render muted and disabled. Selector sits directly on the modal
-   background: no card, no border. */
+   The Weeks group is: inline WEEKS label, the Full Season pill (the
+   single full-season control) plus small numbers-only chips sharing the
+   season-pill template, then the readout (plain text) and the Last 3 /
+   Last 5 text presets. Measured against the modal's REAL inner width
+   (900px modal − 2×28px body padding = 844px; minus the 48px label and
+   gaps, 788px for the row): Full Season (97px) + 16 chips (470px) + the
+   meta block (233px) need ~812px, so the meta can NOT share the chips
+   line — the group wraps and the meta drops to its own right-aligned
+   line instead of painting over the last chips. Chips wrap inside
+   their own container at narrower widths. Unavailable weeks render
+   muted and disabled. Selector sits directly on the modal background:
+   no card, no border. */
 .adv-time-wrap {
     position: relative;
 }
 
 .adv-week-chips {
     display: flex;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
+    flex: 1 1 auto;
     gap: 4px;
     align-items: center;
     min-width: 0;
 }
 
 /* Numbers-only week chips: genuinely small (~24-28px) so the Full Season
-   pill plus all 16 chips fit one desktop row with room to spare. */
+   pill plus all 16 chips fit on one line of their own at desktop width
+   (571px of the 788px the Weeks row gets); the meta block wraps below. */
 .adv-week-chip {
     padding: 1px 6px;
     font-size: 12px;
