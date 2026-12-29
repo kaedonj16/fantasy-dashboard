@@ -475,22 +475,37 @@ def load_ledger() -> dict:
 
 
 def tag_record(player_id: Any, season: Optional[int] = None, *,
-               preview: bool = False) -> Optional[dict]:
-    """Full record for the player modal: the live tag when one exists,
-    else the most recent frozen call (any edition, optionally pinned to
-    a season), with its state (live / expired / graded + outcome when a
-    grading pass has stamped one onto the ledger entry).
+               preview: bool = False,
+               history: bool = False) -> Optional[dict]:
+    """Full record for the player modal: the live tag when the player
+    is in the current servable edition, else None.
+
+    The historical fallback - the most recent frozen call from an
+    older or expired edition, with its state (expired / graded +
+    outcome when a grading pass has stamped one onto the ledger
+    entry) - runs ONLY for an explicit graded/history context
+    (``history=True``: grading, historical edition views, the draft
+    recap's frozen-call reads via ``tag_for_season``). The serving
+    path (the modal route, default ``history=False``) never gets it:
+    preview opens the CURRENT edition's gate only, and a superseded
+    record must not be resurrected into a serving read - leak found
+    2026-12-29: under a bare preview the fallback returned a dropped
+    player's old-edition record and the modal strip rendered it with
+    live framing.
 
     Editions whose draft-season gate has not opened yet are invisible
-    here too: a not-yet-surfaced edition has no record, exactly as if
-    the call had never been made. Older editions whose season did open
-    keep their historical (expired / graded) records."""
+    in the fallback too: a not-yet-surfaced edition has no record,
+    exactly as if the call had never been made. Older editions whose
+    season did open keep their historical (expired / graded) records
+    for history reads."""
     pid = str(player_id or "")
     if not pid:
         return None
     live = get_live_tag(pid, preview=preview)
     if live is not None:
         return {**live, "state": "live"}
+    if not history:
+        return None
     edition = load_current_edition()
     editions = []
     if edition:
@@ -530,8 +545,16 @@ def tag_record(player_id: Any, season: Optional[int] = None, *,
 
 
 def tag_for_season(player_id: Any, season: int, *,
-                   preview: bool = False) -> Optional[dict]:
+                   preview: bool = False,
+                   history: bool = True) -> Optional[dict]:
     """The frozen call for a player from the edition of ``season``
-    (the tag that was live during that season's drafts), or None."""
-    record = tag_record(player_id, season=season, preview=preview)
+    (the tag that was live during that season's drafts), or None.
+
+    This is a historical read by definition - its callers are the
+    draft recap surfaces grading the frozen call on a completed pick -
+    so ``history`` defaults to True here (unlike the serving path's
+    ``tag_record`` default). Pass ``history=False`` to restrict it to
+    the live edition like a serving read."""
+    record = tag_record(player_id, season=season, preview=preview,
+                        history=history)
     return record

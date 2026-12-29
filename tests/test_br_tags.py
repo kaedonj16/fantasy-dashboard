@@ -182,11 +182,15 @@ def test_display_receiving_led_fade_headline(store, monkeypatch):
 def test_expired_edition_is_not_live_but_stays_on_record(store, monkeypatch):
     _write_current(store, _edition(expiry="2020-09-09"))
     # Its season's draft window did open (gate is about the season,
-    # not the expiry): the historical record stays readable.
+    # not the expiry): the historical record stays readable - but
+    # only to a history read. The serving path (the modal route's
+    # default) returns the no-call shape for a player who is not in
+    # the current servable edition.
     monkeypatch.setattr(br_tags, "current_nfl_season", lambda: 2027)
     assert br_tags.get_live_tag("12501") is None
     assert br_tags.live_edition_stamp() is None
-    record = br_tags.tag_record("12501")
+    assert br_tags.tag_record("12501") is None
+    record = br_tags.tag_record("12501", history=True)
     assert record["verb"] == "Buy"
     assert record["state"] == "expired"
     by_season = br_tags.tag_for_season("12501", 2027)
@@ -246,12 +250,18 @@ def test_gate_is_per_edition_season(store, monkeypatch):
     (store / "editions" / "2026-preseason.json").write_text(
         json.dumps(old))
     _site_season(monkeypatch, 2026)
-    # The 2026 edition's season opened: its expired record still reads.
-    record = br_tags.tag_record("77001")
+    # The serving path never falls back to an older edition, even
+    # one whose season opened.
+    assert br_tags.tag_record("77001") is None
+    # A history read still gets the 2026 edition's expired record:
+    # its season opened, so the fallback may read it.
+    record = br_tags.tag_record("77001", history=True)
     assert record["verb"] == "Fade"
     assert record["state"] == "expired"
-    # The 2027 edition's season has not: no record at all.
+    # The 2027 edition's season has not opened: no record at all,
+    # on either path (history opens the fallback walk, not the gate).
     assert br_tags.tag_record("12501") is None
+    assert br_tags.tag_record("12501", history=True) is None
 
 
 def test_surface_from_pin_is_authoritative(store, monkeypatch):
@@ -285,6 +295,110 @@ def test_preview_override_opens_the_gate(store, monkeypatch):
     monkeypatch.setenv(br_tags.PREVIEW_ENV, "0")
     assert br_tags.preview_enabled() is False
     assert br_tags.get_live_tag("12501") is None
+
+
+# ── Serving-path fallback scoping ────────────────────────────────────
+# Preview opens the CURRENT edition's gate only. The historical
+# fallback (older / superseded editions' records) is a graded/history
+# read: the serving path never gets it, so a dropped player's old
+# record cannot be resurrected into the modal (the Watson leak,
+# 2026-12-29: r6's superseded succession Buy rendered as a live take).
+
+def _r7_and_r6(store):
+    """Current edition r7 (Golden only) + superseded r6 (Watson)."""
+    r7 = _edition()
+    r7["edition"] = "2027-preseason-r7"
+    _write_current(store, r7)
+    r6 = _edition(calls=[_watson_call()])
+    r6["edition"] = "2027-preseason-r6"
+    (store / "editions" / "2027-preseason-r6.json").write_text(
+        json.dumps(r6))
+    br_tags._cache.update(path=None, mtime=None, edition=None)
+
+
+def test_preview_does_not_resurrect_superseded_record(store, monkeypatch):
+    _r7_and_r6(store)
+    _site_season(monkeypatch, 2026)  # gate closed: the leak conditions
+    # Watson (8167) is not in the current edition. No serving read -
+    # plain or preview - may fall back to his superseded r6 record.
+    assert br_tags.tag_record("8167") is None
+    assert br_tags.tag_record("8167", preview=True) is None
+    # The history read is explicit and still works: with preview it
+    # may open the old edition's gate inside the fallback and read
+    # the record as what it is - expired, from r6.
+    record = br_tags.tag_record("8167", preview=True, history=True)
+    assert record["verb"] == "Buy"
+    assert record["edition"] == "2027-preseason-r6"
+    assert record["state"] == "expired"
+
+
+def test_history_read_returns_the_graded_record(store, monkeypatch):
+    _r7_and_r6(store)
+    (store / "ledger.json").write_text(json.dumps({"entries": [{
+        "player_id": "8167", "edition": "2027-preseason-r6",
+        "grade": "hit", "grade_reason": "beat his price band",
+    }]}))
+    _site_season(monkeypatch, 2027)  # both editions' seasons opened
+    # Serving path: Watson is not in the live edition - no record.
+    assert br_tags.tag_record("8167") is None
+    # History path (grading, recap reads): the graded r6 record.
+    record = br_tags.tag_record("8167", history=True)
+    assert record["edition"] == "2027-preseason-r6"
+    assert record["state"] == "graded"
+    assert record["outcome"] == "hit"
+    # tag_for_season is the recap's frozen-call read: same record.
+    by_season = br_tags.tag_for_season("8167", 2027)
+    assert by_season["state"] == "graded"
+    assert by_season["outcome"] == "hit"
+
+
+def test_api_br_tag_admin_alone_does_not_preview(store, monkeypatch):
+    """The Job 1 leak (2026-12-29): the operator's permanent
+    admin session silently previewed gated editions, so tags
+    rendered in his normal browsing while the public saw none.
+    Preview now requires the explicit ?preview=1 ask on top of
+    admin auth."""
+    flask = pytest.importorskip("flask")
+    from routes.br_tags_bp import br_tags_bp
+    _write_current(store, _edition())
+    _site_season(monkeypatch, 2026)  # gate closed
+    app = flask.Flask(__name__)
+    app.secret_key = "test"
+    app.register_blueprint(br_tags_bp)
+    client = app.test_client()
+    with client.session_transaction() as sess:
+        sess["is_admin"] = True
+    # Bare admin session: the public view - no tag.
+    assert client.get("/api/br-tag/12501").get_json() == {
+        "tag": None, "edition": None}
+    # Admin + explicit preview ask: the preview opens.
+    body = client.get("/api/br-tag/12501?preview=1").get_json()
+    assert body["tag"]["verb"] == "Buy"
+    # The ask without admin: still closed.
+    anon = app.test_client()
+    assert anon.get("/api/br-tag/12501?preview=1").get_json() == {
+        "tag": None, "edition": None}
+
+
+def test_api_br_tag_preview_never_resurrects_superseded(store, monkeypatch):
+    flask = pytest.importorskip("flask")
+    from routes.br_tags_bp import br_tags_bp
+    _r7_and_r6(store)
+    _site_season(monkeypatch, 2026)  # gate closed
+    app = flask.Flask(__name__)
+    app.secret_key = "test"
+    app.register_blueprint(br_tags_bp)
+    client = app.test_client()
+    with client.session_transaction() as sess:
+        sess["is_admin"] = True
+    # Even a fully explicit preview returns no tag for a player who
+    # only exists in the superseded edition.
+    body = client.get("/api/br-tag/8167?preview=1").get_json()
+    assert body["tag"] is None
+    # ...while the current edition's own player previews normally.
+    body = client.get("/api/br-tag/12501?preview=1").get_json()
+    assert body["tag"]["verb"] == "Buy"
+    assert body["tag"]["edition"] == "2027-preseason-r7"
 
 
 def test_gate_never_blocks_the_data_side(store, monkeypatch):
