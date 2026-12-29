@@ -509,3 +509,23 @@ def test_animation_assets_present():
     assert "brInitBracketAnims" in js
     assert "data-pb-anim-match" in js
     assert "pbPlayChampion" in js
+
+
+def test_flyer_is_wrap_anchored_not_viewport_fixed():
+    # Regression (Kaedon, 2026-12-29): scrolling mid-flight carried the
+    # winner chip with the viewport because the flyer was position:fixed
+    # at body level with viewport coordinates. The flyer must live
+    # inside the bracket wrap in wrap-local coordinates so it shares
+    # the bracket's scroll context on Recap and Wrapped alike.
+    import pathlib
+    root = pathlib.Path(__file__).resolve().parent.parent
+    css = (root / "static" / "dashboard.css").read_text()
+    m = re.search(r"\.pb-anim-flyer\s*\{([^}]*)\}", css)
+    assert m, "flyer rule missing"
+    assert "position: absolute" in m.group(1)
+    assert "position: fixed" not in m.group(1)
+    js = (root / "static" / "app.js").read_text()
+    fly = js[js.index("function pbFlyWinner"):js.index("function pbRevealPill")]
+    assert "wrap.appendChild(flyer)" in fly
+    assert "document.body.appendChild(flyer)" not in fly
+    assert "wrapRect" in fly  # positioned from the wrap's own rect
