@@ -82,10 +82,13 @@ def test_draft_board_rail_uses_combiner_160():
     assert "url = _drHiResHeadshot(hs, 160);" in block
 
 
-def test_draft_avatar_discs_use_combiner_128():
+def test_draft_avatar_discs_use_combiner_160():
+    # Unified with the board rail / hsUrl at w=160 so the same player
+    # downloads ONE combiner URL across every draft-room pane instead of
+    # a w=128 copy here and a w=160 copy on the board.
     i = DRAFT_JS.index("var drHsHtml")
     block = DRAFT_JS[i:i + 1500]
-    assert "_drHiResHeadshot(p.espnHeadshot, 128)" in block
+    assert "_drHiResHeadshot(p.espnHeadshot, 160)" in block
 
 
 def test_draft_player_img_url_no_longer_delegates_to_w360():
