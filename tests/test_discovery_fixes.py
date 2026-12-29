@@ -347,6 +347,42 @@ def test_season_review_card_links(nav_env):
     assert "/sleeper/2026/L/awards" in card
 
 
+def test_season_review_card_real_df_shape_no_win_column(nav_env):
+    # Regression (2026-12-29): the real df_weekly from build_tables
+    # carries week/matchup_id/roster_id/owner/points/points_against/
+    # finalized and NO "win" column. The card read r["win"], raised
+    # KeyError on every real league and rendered "" -- so the Season
+    # in Review section never existed and the dashboard's "View Your
+    # Recap" anchor had no target. Win must be derived from
+    # points vs points_against, like the weekly recap surfaces do.
+    import pandas as pd
+
+    app = nav_env
+    df = pd.DataFrame([
+        {"week": 1, "matchup_id": 1, "roster_id": "1", "owner": "My Team",
+         "points": 120.5, "points_against": 110.0, "finalized": True},
+        {"week": 2, "matchup_id": 2, "roster_id": "1", "owner": "My Team",
+         "points": 98.0, "points_against": 130.0, "finalized": True},
+        {"week": 1, "matchup_id": 1, "roster_id": "2", "owner": "Other",
+         "points": 110.0, "points_against": 120.5, "finalized": True},
+        {"week": 2, "matchup_id": 2, "roster_id": "2", "owner": "Other",
+         "points": 130.0, "points_against": 98.0, "finalized": True},
+    ])
+    assert "win" not in df.columns
+    ts = pd.DataFrame([
+        {"owner": "My Team", "Wins": 1, "PF": 218.5, "PA": 240.0},
+        {"owner": "Other", "Wins": 1, "PF": 240.0, "PA": 218.5},
+    ])
+    ctx = {"platform": "sleeper", "season": 2026, "current_season": 2026,
+           "league_id": "L", "roster_map": {"1": "My Team"},
+           "viewer": {"viewer_roster_id": "1", "viewer_team_name": "My Team"}}
+    with app.app.test_request_context("/sleeper/2026/L/dashboard"):
+        card = app._render_season_review_card(ctx, "1", df, ts)
+    assert 'id="dash-sec-season-review"' in card
+    assert "Season in Review" in card
+    assert "1-1" in card
+
+
 # ── 9. Matchup slide cross-links (removed 2026-12-17) ──────────────
 # Kaedon did not like the Scout / Schedule Rankings buttons on the
 # matchup slide, so the cross-links row is gone entirely: no builder,

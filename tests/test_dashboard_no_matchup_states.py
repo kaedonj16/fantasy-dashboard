@@ -141,6 +141,17 @@ def test_dashboard_wiring_fail_closed_and_tracker_gated():
     # Personal recap anchor target exists on the Season in Review card.
     assert 'id="dash-sec-season-review"' in APP_PY
     assert '"#dash-sec-season-review"' in DASH_PY
+    # The generic body's review mount carries the same anchor id, so
+    # the "View Your Recap" link has a target from first paint, before
+    # the review fill lands (the risers mount rule).
+    assert 'data-dash-section="review" id="dash-sec-season-review"' in DASH_PY
+    # Eliminated card stays compact: the ready line shares its row
+    # with the link, and the league-recap + tracker locked lines are
+    # merged into one row (no separate tracker line in the extra).
+    assert "Your Recap is ready. " in DASH_PY
+    assert "It only covers your team" not in DASH_PY
+    assert "League Season Recap unlocks after the " in DASH_PY
+    assert "Championship. Offseason Tracker opens " in DASH_PY
     # League recap link target is the real History surface.
     assert '"league_pages.page_history"' in DASH_PY
     # Tracker: linked only under the offseason-mode signal, with the
