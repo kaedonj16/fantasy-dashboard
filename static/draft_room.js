@@ -4964,6 +4964,161 @@ if (typeof window !== 'undefined') {
   }
 
 
+  // ── Completed-draft overview layout ─────────────────────────────────
+  // A finished draft swaps the 3-column live room for a single full-width
+  // overview (approved mock): a compact tab row (Overview / Draft Grades /
+  // My Team) with Summary / Deep Dive / Share as slim ghost actions. The
+  // board, league-grades and my-team panels are MOVED into the tab panes
+  // (their renderers write by id, so they keep working untouched); the
+  // pool panel and the assistant rail stay behind in the hidden .dr-cols.
+  // Leaving complete mode restores every panel to its original slot.
+  var _cvTab = 'overview';
+  var _cvMoved = null;   // [{el, parent, next}] while the overview is applied
+  function _cvShowTab(name){
+    _cvTab = name;
+    var tabs = document.querySelectorAll('.dr-cv-tab');
+    for (var i = 0; i < tabs.length; i++){
+      var on = tabs[i].getAttribute('data-cvtab') === name;
+      tabs[i].classList.toggle('is-active', on);
+      tabs[i].setAttribute('aria-selected', on ? 'true' : 'false');
+    }
+    var panes = { overview: 'drCvOverview', grades: 'drCvGrades', myteam: 'drCvMyTeam' };
+    Object.keys(panes).forEach(function(k){
+      var p = document.getElementById(panes[k]);
+      if (p) p.style.display = (k === name) ? '' : 'none';
+    });
+  }
+  function _applyCompleteLayout(done){
+    var view = document.getElementById('drCompleteView');
+    var cols = document.getElementById('drCols');
+    if (!view || !cols) return;
+    if (done && !_cvMoved){
+      var boardPanel = cols.querySelector('.dr-board-panel');
+      var leaguePanel = document.getElementById('drLeaguePanel');
+      var myTeamPanel = document.getElementById('drMyTeamPanel');
+      var boardMount = document.getElementById('drCvBoardMount');
+      var gradesPane = document.getElementById('drCvGrades');
+      var myTeamPane = document.getElementById('drCvMyTeam');
+      if (!boardPanel || !leaguePanel || !myTeamPanel || !boardMount || !gradesPane || !myTeamPane) return;
+      _cvMoved = [
+        { el: boardPanel, parent: boardPanel.parentNode, next: boardPanel.nextSibling },
+        { el: leaguePanel, parent: leaguePanel.parentNode, next: leaguePanel.nextSibling },
+        { el: myTeamPanel, parent: myTeamPanel.parentNode, next: myTeamPanel.nextSibling }
+      ];
+      boardMount.appendChild(boardPanel);
+      gradesPane.appendChild(leaguePanel);
+      myTeamPane.appendChild(myTeamPanel);
+      cols.style.display = 'none';
+      view.style.display = '';
+      _cvShowTab(_cvTab);
+      // The board's column template depends on completeness (fixed 174px
+      // columns in the overview); the board signature does not, so force
+      // one rebuild to pick the new template up.
+      try { buildBoard(); } catch (e) { /* board rebuilds on next render */ }
+    } else if (!done && _cvMoved){
+      _cvMoved.forEach(function(m){
+        if (m.next && m.next.parentNode === m.parent) m.parent.insertBefore(m.el, m.next);
+        else m.parent.appendChild(m.el);
+      });
+      _cvMoved = null;
+      cols.style.display = '';
+      view.style.display = 'none';
+      try { buildBoard(); } catch (e) { /* board rebuilds on next render */ }
+    }
+  }
+
+  // Steals / reach line for the overview summary bar. Same derivation as
+  // the recap (_draftRecapHtml): order by ADP gap when enough picks carry
+  // one, else by stored pick score; the displayed number is always the
+  // pick score and the pick slot, as in the approved mock.
+  function _summaryHighlightsHtml(){
+    var allTeams = gradeAllTeams();
+    if (!allTeams || allTeams.length < 2) return '';
+    var picks = [];
+    allTeams.forEach(function(t){
+      (t.picks || []).forEach(function(pk){
+        if (!pk || !pk.p) return;
+        if (isKeeperPick(pk.p)) return;
+        var ps = storedPickScore(pk.pn, pk.p);
+        if (ps == null) return;
+        var full = playersById[String(pk.p.id)] || pk.p;
+        var adp = adpOf(full);
+        var gap = (adp != null) ? Math.round(pk.pn - adp) : null;
+        picks.push({ name: pk.p.name, pn: pk.pn, ps: ps, gap: gap });
+      });
+    });
+    if (picks.length < 4) return '';
+    var withGap = picks.filter(function(p){ return p.gap != null; });
+    var useGap = withGap.length >= 4;
+    var pool = useGap ? withGap : picks;
+    function key(p){ return useGap ? p.gap : p.ps; }
+    var steals = pool.slice().sort(function(a, b){ return key(b) - key(a); }).slice(0, 2);
+    var asc = pool.slice().sort(function(a, b){ return key(a) - key(b); });
+    var reach = null;
+    for (var i = 0; i < asc.length; i++){ if (steals.indexOf(asc[i]) === -1){ reach = asc[i]; break; } }
+    if (!reach || !steals.length) return '';
+    function rx(pn){ var teams = state.teams || 12; var rd = Math.ceil(pn / teams); var pp = pn - (rd - 1) * teams; return rd + '.' + (pp < 10 ? '0' + pp : pp); }
+    function lastName(n){
+      var parts = String(n || '').trim().split(/\s+/);
+      var last = parts[parts.length - 1] || '';
+      if (/^(jr\.?|sr\.?|ii|iii|iv)$/i.test(last) && parts.length > 1) last = parts[parts.length - 2] + ' ' + last;
+      return last;
+    }
+    function item(p){ return '<b>' + esc(lastName(p.name)) + '</b> ' + p.ps + ' at ' + rx(p.pn); }
+    return '<span class="steal">Steals:</span> ' + steals.map(item).join(' \u00b7 ')
+      + ' \u00b7 <span class="reach">Reach:</span> ' + item(reach);
+  }
+
+  // The overview summary bar: the viewer's grade block, the five grade
+  // sub-metrics on one even grid row, the roster projection behind a
+  // divider, and the steals/reach line. Values come from the same
+  // gradeTeam() / _myProjSummary() passes the My Team tab renders, so
+  // the bar and the tab can never quote different numbers. Metric values
+  // are the normalized 0-100 percents gradeBars() shows.
+  function renderSummaryBar(){
+    var bar = document.getElementById('drSummaryBar');
+    if (!bar) return;
+    if (!_draftComplete() || isAuctionMode() || !hasOwned()){ bar.style.display = 'none'; bar.innerHTML = ''; return; }
+    var g = gradeTeam();
+    if (!g){ bar.style.display = 'none'; bar.innerHTML = ''; return; }
+    var arch = teamArchetype();
+    var l2 = arch ? arch.label : (g.window ? g.window.label : '');
+    var m = gradeMax();
+    function pctOf(val, max){ return max ? Math.round((val || 0) / max * 100) : Math.round(val || 0); }
+    var metrics = [];
+    if (state.type === 'rookie'){
+      metrics.push({ label: 'Avg Pick Score', v: Math.round(g.value || 0), green: false });
+    } else {
+      metrics.push({ label: 'Value', v: pctOf(g.value, m.value), green: false });
+      metrics.push({ label: 'Starters', v: pctOf(g.tier, m.tier), green: false });
+      metrics.push({ label: 'Construction', v: pctOf(g.balance, m.balance), green: true });
+      if (state.type === 'startup' && g.outlook != null){
+        metrics.push({ label: 'Compete', v: Math.round(g.compete != null ? g.compete : g.score), green: false });
+        metrics.push({ label: 'Outlook', v: Math.round(g.outlook), green: true });
+      }
+    }
+    var mhtml = metrics.map(function(x){
+      var v = Math.max(0, Math.min(100, x.v));
+      return '<div class="dr-sb-metric"><label>' + x.label + '</label><div class="dr-sb-mrow">'
+        + '<div class="dr-sb-bar"><i' + (x.green ? ' class="g"' : '') + ' style="width:' + v + '%"></i></div>'
+        + '<b>' + x.v + '</b></div></div>';
+    }).join('');
+    var ps = _myProjSummary(myPicksList());
+    var projHtml = '';
+    if (ps && ps.leagueAvg > 0){
+      projHtml = '<div class="dr-sb-proj"><div class="dr-sb-proj-big">' + ps.myAvg.toFixed(1) + ' <span>PPG</span></div>'
+        + '<div class="dr-sb-proj-sub">vs ' + ps.leagueAvg.toFixed(1) + ' avg \u00b7 <b>' + ps.pct + '%</b> vs league</div></div>';
+    }
+    var hl = _summaryHighlightsHtml();
+    bar.innerHTML = '<div class="dr-sb-top"><div class="dr-sb-grade"><div class="dr-sb-letter">' + gradeLetter(g.score) + '</div>'
+      + '<div class="dr-sb-labels"><span class="l1">Your draft</span>'
+      + (l2 ? '<span class="l2">' + esc(l2) + '</span>' : '') + '</div></div>'
+      + '<div class="dr-sb-metrics" style="grid-template-columns:repeat(' + metrics.length + ',minmax(0,1fr))">' + mhtml + '</div>'
+      + projHtml + '</div>'
+      + (hl ? '<div class="dr-sb-hl">' + hl + '</div>' : '');
+    bar.style.display = '';
+  }
+
   // Completed-draft chrome: a finished draft is a review page, not a live
   // room. Best Available / Queue / Team Needs are live-only surfaces (you
   // cannot draft anyone else), so hide them and let the complete bar
@@ -4984,10 +5139,18 @@ if (typeof window !== 'undefined') {
     if (np) np.style.display = done ? 'none' : '';
     var lh = document.getElementById('drLeagueHeadTitle');
     if (lh) lh.textContent = done ? 'Draft Grades' : 'League Activity';
+    // No live-draft effects in the completed state: the cheat sheet is a
+    // live-draft tool, and the progress strip (round line, picks count,
+    // progress bar) is live scaffolding. Both stay for live drafts.
+    var pl = document.getElementById('drProgressLine');
+    if (pl) pl.style.display = done ? 'none' : '';
+    var cs = document.getElementById('drOptsCheatSheet');
+    if (cs) cs.style.display = done ? 'none' : '';
     if (done){
       var pm = document.getElementById('drPractice');
       if (pm) pm.style.display = 'none';
     }
+    _applyCompleteLayout(done);
   }
 
   function renderSide(){
@@ -5017,6 +5180,7 @@ if (typeof window !== 'undefined') {
     }
     renderNeeds();
     renderLeaguePane();
+    if (done) renderSummaryBar();
   }
 
   // The league-grades pane is the heaviest render (grades every team), so it
@@ -5097,6 +5261,7 @@ if (typeof window !== 'undefined') {
   function resetSideTabs(){
     sideTab = 'best';
     document.body.classList.remove('dr-is-complete');
+    _applyCompleteLayout(false);
     var cbar = document.getElementById('drCompleteBar');
     if (cbar) cbar.style.display = 'none';
     var side = document.getElementById('drSide');
@@ -6019,6 +6184,31 @@ if (typeof window !== 'undefined') {
     return bars;
   }
 
+  // Roster-projection summary for the viewer's picks, shared by the
+  // My Team projection card (renderNeeds) and the completed-draft
+  // overview summary bar (renderSummaryBar) so both always quote the
+  // same numbers. Scoring-adjusted Sleeper upcoming-season proj_ppg
+  // only (including 0); last-season actuals are never a stand-in.
+  // Returns null until at least 2 of the viewer's picks carry data.
+  function _myProjSummary(mine){
+    function _pPpg(p){ return scoringProjPpg(p); }
+    var projPlayers = (mine || []).filter(function(p){ return _pPpg(p) != null; });
+    if (projPlayers.length < 2) return null;
+    var myProjTotal = 0;
+    projPlayers.forEach(function(p){ myProjTotal += _pPpg(p); });
+    var myAvg = myProjTotal / projPlayers.length;
+    // Compare per-player avg to avoid partial-roster vs full-team distortion.
+    var allProj = [];
+    players.forEach(function(p){ var v = _pPpg(p); if (v != null) allProj.push(v); });
+    allProj.sort(function(a, b){ return b - a; });
+    var numTeams = state.teams || 12, numRds = state.rounds || 15;
+    var topSlice = allProj.slice(0, numTeams * numRds);
+    var leagueAvg = topSlice.length ? topSlice.reduce(function(a, b){ return a + b; }, 0) / topSlice.length : 0;
+    return { myAvg: myAvg, leagueAvg: leagueAvg,
+      pct: leagueAvg > 0 ? Math.round(myAvg / leagueAvg * 100) : 0,
+      withData: projPlayers.length, total: (mine || []).length };
+  }
+
   function renderNeeds(){
     var mtc = document.getElementById('drMyTeamCount');
     if (!hasOwned()){
@@ -6049,22 +6239,14 @@ if (typeof window !== 'undefined') {
         + gradeBars(g)
         + '</div></div>';
     }
-    // Roster projection: scoring-adjusted Sleeper upcoming-season proj_ppg only
-    // (including 0). Last-season actuals are never a projection stand-in.
-    function _pPpg(p){ return scoringProjPpg(p); }
-    var projPlayers = mine.filter(function(p){ return _pPpg(p) != null; });
-    if (projPlayers.length >= 2){
-      var myProjTotal = 0;
-      projPlayers.forEach(function(p){ myProjTotal += _pPpg(p); });
-      var myAvg = myProjTotal / projPlayers.length;
-      // Compare per-player avg to avoid partial-roster vs full-team distortion
-      var allProj = [];
-      players.forEach(function(p){ var v = _pPpg(p); if (v != null) allProj.push(v); });
-      allProj.sort(function(a, b){ return b - a; });
-      var numTeams = state.teams || 12, numRds = state.rounds || 15;
-      var topSlice = allProj.slice(0, numTeams * numRds);
-      var leagueAvgPerPlayer = topSlice.length ? topSlice.reduce(function(a, b){ return a + b; }, 0) / topSlice.length : 0;
-      var projPct = leagueAvgPerPlayer > 0 ? Math.round(myAvg / leagueAvgPerPlayer * 100) : 0;
+    // Roster projection: shared computation with the overview summary
+    // bar (see _myProjSummary) so the two surfaces never disagree.
+    var _projSum = _myProjSummary(mine);
+    if (_projSum){
+      var myAvg = _projSum.myAvg;
+      var leagueAvgPerPlayer = _projSum.leagueAvg;
+      var projPct = _projSum.pct;
+      var projPlayers = { length: _projSum.withData };
       var projColor = projPct >= 108 ? '#22c55e' : projPct >= 92 ? '#f59e0b' : '#ef4444';
       html += '<div class="dr-proj-card">'
         + '<div class="dr-proj-title">Roster Projection</div>'
@@ -7734,8 +7916,13 @@ if (typeof window !== 'undefined') {
     if (_ring) _ring.style.display = done ? 'none' : '';
     if (done){ var _pm = document.getElementById('drPractice'); if (_pm) _pm.style.display = 'none'; }
     var ppEl = document.getElementById('drPickPill');
-    if (ppEl) ppEl.textContent = done ? 'Done'
-      : ('Pick ' + r + '.' + (pickInRound < 10 ? '0' : '') + pickInRound + ' · ' + state.current + ' overall');
+    if (ppEl){
+      // Completed: no pick pill at all -- the plain "Draft complete" label
+      // in the on-clock slot is the whole status (approved overview mock).
+      ppEl.style.display = done ? 'none' : '';
+      ppEl.textContent = done ? 'Done'
+        : ('Pick ' + r + '.' + (pickInRound < 10 ? '0' : '') + pickInRound + ' · ' + state.current + ' overall');
+    }
     renderLeagueMeta();
     var oc = document.getElementById('drOnClock');
     var ocWrap = document.getElementById('drOnClockWrap');
@@ -7783,10 +7970,23 @@ if (typeof window !== 'undefined') {
     var made = Math.min(state.current - 1, total);
     document.getElementById('drProgress').textContent = made + ' / ' + total + ' picks';
     var bc = document.getElementById('drBoardCount');
-    if (bc) bc.textContent = made + ' / ' + total + ' picks';
+    if (bc){
+      // Completed board header carries no picks chip (approved overview
+      // mock): the header is just the title + season/type kicker.
+      bc.style.display = done ? 'none' : '';
+      bc.textContent = made + ' / ' + total + ' picks';
+    }
     var ordLbl = state.order === 'linear' ? 'Linear' : (state.order === '3rr' ? '3RR' : 'Snake');
     var bk = document.getElementById('drBoardKicker');
-    if (bk) bk.textContent = ordLbl + (state.slot ? ' · you pick ' + _drNth(state.slot) : '');
+    if (bk){
+      if (done){
+        var _bkTl = state.keeper ? 'Keeper' : (state.type === 'rookie' ? 'Rookie' : (state.type === 'redraft' ? 'Redraft' : 'Startup'));
+        var _bkYr = state.season || cfg.season || '';
+        bk.textContent = ((_bkYr ? _bkYr + ' ' : '') + _bkTl).toUpperCase();
+      } else {
+        bk.textContent = ordLbl + (state.slot ? ' · you pick ' + _drNth(state.slot) : '');
+      }
+    }
     var pr = document.getElementById('drPlRound');
     if (pr) pr.innerHTML = '<b>Round ' + Math.min(r, state.rounds) + ' of ' + state.rounds + '</b> · ' + esc(ordLbl);
     var pfill = document.getElementById('drPlFill');
@@ -8053,10 +8253,18 @@ if (typeof window !== 'undefined') {
       if (_strip) h += '<div class="dr-cell-strip' + (_stripPair ? ' dr-cell-strip-pair' : '') + '">' + _strip + '</div>';
       return h;
     }
+    // Completed board: the pick number rides inline at the end of the
+    // meta line (approved overview mock) instead of the top-right band,
+    // so the text block can sit flush against the headshot rail with no
+    // reserved band above it. Live boards keep the band exactly as-is.
+    var _completeCell = _draftComplete();
     h = '<div class="dr-cell-top">' + drBoardHsHtml(pl)
       + '<div class="dr-cell-body"><div class="dr-cell-name">' + esc(pl.name) + '</div>'
-      + '<div class="dr-cell-meta"><span class="dr-cell-pos" style="color:' + posColor(pl.position) + '">' + esc(pl.position) + '</span> ' + esc(pl.team || '') + '</div></div>'
-      + '<span class="dr-cell-num">' + roundPickStr(pn) + '</span></div>';
+      + '<div class="dr-cell-meta"><span class="dr-cell-pos" style="color:' + posColor(pl.position) + '">' + esc(pl.position) + '</span> ' + esc(pl.team || '')
+      + (_completeCell ? '<span class="dr-cell-pickno"> \u00b7 ' + roundPickStr(pn) + '</span>' : '')
+      + '</div></div>'
+      + (_completeCell ? '' : '<span class="dr-cell-num">' + roundPickStr(pn) + '</span>')
+      + '</div>';
     if (_strip) h += '<div class="dr-cell-strip' + (_stripPair ? ' dr-cell-strip-pair' : '') + '">' + _strip + '</div>';
     return h;
   }
@@ -8064,7 +8272,15 @@ if (typeof window !== 'undefined') {
     var board = document.getElementById('drBoard');
     var teams = state.teams, rounds = state.rounds;
     var _phoneBoard = !!(window.innerWidth && window.innerWidth <= 640);
-    board.style.gridTemplateColumns = (_phoneBoard ? '26px' : '34px') + ' repeat(' + teams + ', minmax(' + (_phoneBoard ? 108 : 168) + 'px, 1fr))';
+    if (_draftComplete()){
+      // Completed board (approved overview mock): fixed 174px team columns
+      // -- the width comes from the padding-free cell, not from stretching
+      // 1fr tracks to fill the panel -- with the mock's 36px round rail.
+      // The board scrolls sideways inside its panel for the rest.
+      board.style.gridTemplateColumns = '36px repeat(' + teams + ', 174px)';
+    } else {
+      board.style.gridTemplateColumns = (_phoneBoard ? '26px' : '34px') + ' repeat(' + teams + ', minmax(' + (_phoneBoard ? 108 : 168) + 'px, 1fr))';
+    }
     var html = '<div class="dr-colhead dr-rowhead dr-corner">Rd</div>';
     for (var s = 1; s <= teams; s++){
       // Highlight columns by actual ownership: a column you fully own gets a
@@ -10531,6 +10747,22 @@ if (typeof window !== 'undefined') {
   })();
   document.getElementById('drCompleteSummaryBtn').addEventListener('click', openSummary);
   document.getElementById('drCompleteShareBtn').addEventListener('click', shareDraft);
+  // Completed-overview tabs + ghost actions. The ghosts delegate to the
+  // complete bar's own buttons so Summary / Deep Dive / Share keep one
+  // handler set (and one PRO gate) across both surfaces.
+  (function(){
+    var tabs = document.querySelectorAll('.dr-cv-tab');
+    for (var i = 0; i < tabs.length; i++){
+      tabs[i].addEventListener('click', function(){ _cvShowTab(this.getAttribute('data-cvtab')); });
+    }
+    function delegate(ghostId, targetId){
+      var g = document.getElementById(ghostId), t = document.getElementById(targetId);
+      if (g && t) g.addEventListener('click', function(){ t.click(); });
+    }
+    delegate('drCvSummaryBtn', 'drCompleteSummaryBtn');
+    delegate('drCvDeepDiveBtn', 'drCompleteDeepDiveBtn');
+    delegate('drCvShareBtn', 'drCompleteShareBtn');
+  })();
   document.getElementById('drShareViewClose').addEventListener('click', function(){ document.getElementById('drShareView').style.display = 'none'; });
   document.getElementById('drShareView').addEventListener('click', function(e){ if (e.target === this) this.style.display = 'none'; });
   document.getElementById('drShareViewTabs').addEventListener('click', function(e){
