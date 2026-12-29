@@ -525,6 +525,29 @@ def test_card_week_result_never_fabricates_opponent_zero():
     assert "128.4-0" not in card
 
 
+def test_card_week_result_long_opponent_goes_to_note_not_side():
+    # Kaedon 2026-12-28: with a long opponent name the nowrap side
+    # ("L 99.3-122.4 vs Make Kamaraca Great Again") was wider than the
+    # narrow rail card and overlapped the "Week 15 result" title.
+    # The card side now carries only result + score; the opponent
+    # rides the full-width note line under the row.
+    import re
+
+    sc = _scenario()
+    data = _render_data(sc, _build(sc))
+    data["last_week"] = {"week": 15, "result": "L", "pf": 99.3,
+                         "pa": 122.4, "opponent": "Make Kamaraca Great Again"}
+    card = fmod.render_front_office_card_html(data, _AI)
+    side = re.search(r"for-drow-side'>(.*?)</div>", card, re.S)
+    assert side, "card week row must render a for-drow-side"
+    assert "L 99.3-122.4" in side.group(1)
+    assert "Make Kamaraca Great Again" not in side.group(1)
+    assert "for-drow-side-small" not in card
+    note = re.search(r"for-drow-note'>(.*?)</div>", card, re.S)
+    assert note, "card week row must render the opponent as a note"
+    assert note.group(1) == "vs Make Kamaraca Great Again"
+
+
 def test_last_week_result_unknown_opponent_is_not_a_tie():
     pd = pytest.importorskip("pandas")
     df = pd.DataFrame([

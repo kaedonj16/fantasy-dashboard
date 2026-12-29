@@ -371,6 +371,32 @@ def test_css_has_new_report_selectors():
         assert sel in css, f"missing CSS selector {sel}"
 
 
+def test_gm_memo_loading_hides_button_and_quiet_row_side_can_wrap():
+    """Kaedon 2026-12-28, two card bugs in one: (1) clicking Generate
+    showed BOTH the button relabeled "Generating..." and the separate
+    Analyzing spinner block; the handler now hides the button while
+    loading and restores it in its finally. (2) The card's quiet
+    week-result row side was nowrap, so a long opponent name overlapped
+    the row title; the quiet row's side may wrap."""
+    import re
+
+    js = open("static/app.js", encoding="utf-8").read()
+    start = js.index("const generateGmMemoBtn = event.target.closest('#generateGmMemoBtn')")
+    handler = js[start:js.index("// History page dynamic loading", start)]
+    assert "generateGmMemoBtn.style.display = 'none'" in handler
+    assert "textContent = 'Generating...'" not in handler
+    finally_at = handler.index("} finally {")
+    assert "generateGmMemoBtn.style.display = ''" in handler[finally_at:]
+    # forceRefresh is read from the label before the button is hidden.
+    assert handler.index("const forceRefresh") < handler.index(
+        "generateGmMemoBtn.style.display = 'none'")
+
+    css = open("static/dashboard.css", encoding="utf-8").read()
+    m = re.search(r"\.for-drow-quiet \.for-drow-side\s*\{([^}]*)\}", css)
+    assert m, "missing .for-drow-quiet .for-drow-side rule"
+    assert "white-space: normal" in m.group(1)
+
+
 def test_card_result_clears_refresh_button_for_rotated_stamp():
     """The Season Hub card renders #gm-memo-result directly under the
     Refresh button, and the verdict stamp is rotated, so its top corner

@@ -25684,10 +25684,14 @@ document.addEventListener('DOMContentLoaded', function() {
     // label forces a regeneration.
     const forceRefresh = (generateGmMemoBtn.textContent || '').trim() === 'Refresh Report';
 
-    // Show loading, hide empty state
+    // Show loading, hide empty state. Hide the button itself too:
+    // the loading block below is the only loading state (showing both
+    // was the duplicate "Generating..." + spinner card Kaedon flagged).
+    // forceRefresh was already read from the label above, before hiding.
+    // The finally below restores the button on every exit path.
     generateGmMemoBtn.disabled = true;
     generateGmMemoBtn.setAttribute('aria-busy', 'true');
-    generateGmMemoBtn.textContent = 'Generating...';
+    generateGmMemoBtn.style.display = 'none';
     if (emptyState) {
       emptyState.style.display = 'none';
       emptyState.querySelectorAll('.gm-memo-error').forEach(el => el.remove());
@@ -25771,6 +25775,7 @@ document.addEventListener('DOMContentLoaded', function() {
     } finally {
       generateGmMemoBtn.disabled = false;
       generateGmMemoBtn.removeAttribute('aria-busy');
+      generateGmMemoBtn.style.display = '';
       const hasResult = summaryState && summaryState.style.display !== 'none'
         && (summaryState.innerHTML || '').trim();
       generateGmMemoBtn.textContent = hasResult ? 'Refresh Report' : 'Generate Report';

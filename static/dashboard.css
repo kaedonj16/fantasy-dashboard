@@ -60375,6 +60375,7 @@ a, button, [role="button"], [role="tab"], summary, label,
 .for-drow-side-small { font-weight: 600; font-size: 12px; color: var(--text-muted); }
 .for-drow-note { grid-column: 1 / -1; font-size: 12px; color: var(--text-muted); line-height: 1.25; }
 .for-drow-quiet { border-top: none; padding-top: 2px; }
+.for-drow-quiet .for-drow-side { white-space: normal; }
 .for-msec { margin-top: 24px; scroll-margin-top: 92px; }
 .for-msec:first-child { margin-top: 0; }
 .for-posture-chip { display: inline-block; font-size: 11px; font-weight: 800; letter-spacing: 0.6px; text-transform: uppercase; border-radius: var(--radius-sm); padding: 3px 8px; white-space: nowrap; }

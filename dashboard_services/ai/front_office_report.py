@@ -5113,7 +5113,7 @@ def render_front_office_card_html(data: dict, ai: dict) -> str:
         week_row = _fo_row(
             f"Week {lw.get('week')} result",
             side=f"{lw['result']} {score_txt}",
-            side_small=f"vs {lw['opponent']}" if lw.get("opponent") else "",
+            note=f"vs {lw['opponent']}" if lw.get("opponent") else "",
         )
         week_row = week_row.replace(
             "class='for-drow'", "class='for-drow for-drow-quiet'", 1)
