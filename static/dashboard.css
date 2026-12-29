@@ -25373,6 +25373,8 @@ ins.adsbygoogle[data-ad-status="unfilled"] {
 .br-tag-strip { border-bottom: 1px solid var(--border); padding: 8px 18px; }
 .br-tag-strip-head { display: flex; align-items: center; gap: 9px; width: 100%; background: none; border: none; padding: 2px 0; cursor: pointer; text-align: left; font: inherit; flex-wrap: nowrap; overflow: hidden; }
 .br-tag-pill { display: inline-flex; align-items: center; gap: 5px; background: #122d4b; color: #fff; font-size: 11px; font-weight: 800; letter-spacing: .02em; line-height: 1; padding: 5px 9px; border-radius: var(--radius-sm); white-space: nowrap; flex: 0 0 auto; }
+.br-tag-hist-chip { display: inline-flex; align-items: center; background: var(--surface-muted, #eef1f4); color: var(--text-muted, #64748b); border: 1px solid var(--border, #dbe2e8); font-size: 11px; font-weight: 700; letter-spacing: .02em; line-height: 1; padding: 5px 9px; border-radius: var(--radius-sm); white-space: nowrap; flex: 0 0 auto; }
+.br-tag-strip-history .br-tag-hist-ev { color: var(--text-muted, #64748b); font-weight: 600; }
 .br-tag-pill svg { width: 12px; height: 12px; color: #38bdf8; flex: 0 0 auto; }
 .br-tag-pill-br { color: #38bdf8; }
 .br-tag-strip-meta { font-size: 11.5px; font-weight: 700; color: var(--text-muted); white-space: nowrap; flex: 0 0 auto; }

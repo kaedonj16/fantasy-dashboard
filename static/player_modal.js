@@ -1195,15 +1195,35 @@ function openPlayerModal(playerId, playerName, opts) {
         var t = d.tag;
         var disp = t.display || {};
         var pos = t.position || (disp.cost && disp.cost.pos) || '';
-        var stateWord = t.state === 'live' ? '' : (t.state === 'graded' ? ' · Graded: ' + (t.outcome || '') : ' · Expired');
+        // State-aware framing (Kaedon, 2026-12-29): the live BR
+        // Target presentation (navy pill, confidence, succession /
+        // dumbbell picture) belongs ONLY to a current-edition,
+        // non-expired record. An expired or graded record is
+        // history: it renders in the muted history treatment below
+        // and never with live-call framing, however the frozen call
+        // was shaped. The server clears the live picture fields on
+        // non-live records (br_tags.tag_record); this branch is the
+        // presentation side of the same rule, keyed on the state
+        // the record carries - no gate is re-derived here.
+        var isLive = t.state === 'live' && !disp.history;
         var verbLabel = disp.verb_label || (t.verb === 'Buy' ? 'Target' : t.verb || '');
         var headline = disp.headline || ((disp.evidence_clean || [])[0] || '');
         var targetIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3"/></svg>';
-        var head = '<button type="button" class="br-tag-strip-head" aria-expanded="false">'
-          + '<span class="br-tag-pill">' + targetIcon + '<span class="br-tag-pill-br">BR</span><span class="br-tag-pill-verb">' + _pmEsc(verbLabel) + '</span></span>'
-          + '<span class="br-tag-strip-meta">' + _pmEsc(t.confidence || '') + '<span class="br-tag-meta-word"> confidence</span>' + stateWord + '</span>'
-          + '<span class="br-tag-strip-ev">' + _pmEsc(headline) + '</span>'
-          + '<span class="br-tag-strip-caret">&#9660;</span></button>';
+        var head;
+        if (isLive) {
+          head = '<button type="button" class="br-tag-strip-head" aria-expanded="false">'
+            + '<span class="br-tag-pill">' + targetIcon + '<span class="br-tag-pill-br">BR</span><span class="br-tag-pill-verb">' + _pmEsc(verbLabel) + '</span></span>'
+            + '<span class="br-tag-strip-meta">' + _pmEsc(t.confidence || '') + '<span class="br-tag-meta-word"> confidence</span></span>'
+            + '<span class="br-tag-strip-ev">' + _pmEsc(headline) + '</span>'
+            + '<span class="br-tag-strip-caret">&#9660;</span></button>';
+        } else {
+          var histWord = t.state === 'graded' ? 'Graded: ' + (t.outcome || '') : 'Expired';
+          head = '<button type="button" class="br-tag-strip-head br-tag-hist-head" aria-expanded="false">'
+            + '<span class="br-tag-hist-chip">Past BR call</span>'
+            + '<span class="br-tag-strip-meta">' + _pmEsc(histWord) + '</span>'
+            + '<span class="br-tag-strip-ev br-tag-hist-ev">' + _pmEsc(headline) + '</span>'
+            + '<span class="br-tag-strip-caret">&#9660;</span></button>';
+        }
         // Expanded panel: ONE picture, built only from the record's
         // own display fields (server-derived in br_tags._display_block).
         // The dynasty trade-market side of the cost stamp never
@@ -1261,12 +1281,12 @@ function openPlayerModal(playerId, playerName, opts) {
         };
         var triggerText = String(t.trigger || '').replace(/^Changes if /, '');
         var foot = '<div class="br-tag-foot">'
-          + (triggerText ? '<span class="br-tag-foot-trigger"><b>What changes this:</b> ' + _pmEsc(triggerText) + '</span>' : '<span></span>')
+          + (isLive && triggerText ? '<span class="br-tag-foot-trigger"><b>What changes this:</b> ' + _pmEsc(triggerText) + '</span>' : '<span></span>')
           + '<span class="br-tag-foot-meta">Redraft · As of ' + _pmEsc(_fmtD(t.asOf)) + ' · Expires ' + _pmEsc(_fmtD(t.expiry)) + '</span></div>';
         var body = '<div class="br-tag-strip-body" hidden>' + panel + foot
           + (t.outcome ? '<div class="br-tag-strip-line"><b>Outcome:</b> ' + _pmEsc(t.outcome) + (t.outcome_reason ? ' · ' + _pmEsc(t.outcome_reason) : '') + '</div>' : '')
           + '</div>';
-        host.innerHTML = '<div class="br-tag-strip">' + head + body + '</div>';
+        host.innerHTML = '<div class="br-tag-strip' + (isLive ? '' : ' br-tag-strip-history') + '">' + head + body + '</div>';
         var btn = host.querySelector('.br-tag-strip-head');
         var bodyEl = host.querySelector('.br-tag-strip-body');
         btn.addEventListener('click', function () {
