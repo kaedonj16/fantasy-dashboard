@@ -1669,18 +1669,26 @@ def guides_index(platform: Optional[str] = None, season: Optional[int] = None,
     ]
     # The current Panic Meter board joins the Latest strip once the
     # engine has frozen one (snapshot check only: the index never
-    # generates a board).
+    # generates a board). The card points at the newest FROZEN board,
+    # which is not always the metrics store's latest week: the store
+    # rolls to the next week as soon as its games start, while the
+    # current board is still the previous week's edition. The old
+    # gate asked only about the store's week, so the Week 16 board
+    # vanished from this index the moment the store reached Week 17,
+    # even though its article stayed live at its own URL.
     panic_card = ""
     try:
         from dashboard_services import claims_history as _ch
         from dashboard_services import panic_meter as _panic
         _pseason = _panic_season()
         _pwk = _panic.current_board_week(_pseason) if _pseason else None
-        if _pwk and _ch.load_panic_board(_pseason, _pwk):
-            _pg = _panic.guide_for_week(_pseason, _pwk)
+        _frozen_wk = (_ch.latest_panic_board_week(_pseason, _pwk)
+                      if _pseason else None)
+        if _frozen_wk:
+            _pg = _panic.guide_for_week(_pseason, _frozen_wk)
             if _pg:
                 panic_card = f"""
-            <a class="guide-card" href="{base}/guides/panic-meter-week-{_pwk}">
+            <a class="guide-card" href="{base}/guides/panic-meter-week-{_frozen_wk}">
               <div class="guide-card-top">{_guide_chip(_pg.get("category") or "Guides")}
                 <span class="guide-date">Updated {_guide_date_long(_pg.get("updated") or "")}</span></div>
               <div class="guide-card-title">{_pg['title']}</div>

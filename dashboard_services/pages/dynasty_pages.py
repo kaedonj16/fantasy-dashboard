@@ -767,9 +767,10 @@ def build_risers_fallers_body(movers: dict, as_of_date: str | None = None,
     competition.</p>
 
     <h2>How to Use Top Movers</h2>
-    <p>Risers are buy candidates, their real market value is rising but roster holders
-    may not have adjusted their asking price yet. Fallers are sell candidates for the same
-    reason. Use the <a href="/trade">BR Fantasy Trade Calculator</a> to turn this intel
+    <p>Start with the role, not the arrow. A riser whose snaps and targets climbed is a
+    real move; a riser who gained only on touchdowns is a selling window. A faller who
+    kept his role is a buying window, not an automatic sell: the dip is the price, not
+    the player. Use the <a href="/trade">BR Fantasy Trade Calculator</a> to turn this intel
     into winning trades in your redraft league.</p>
   </div>
 {_top_movers_editorial_redraft_html()}
@@ -784,9 +785,10 @@ def build_risers_fallers_body(movers: dict, as_of_date: str | None = None,
     or increased competition.</p>
 
     <h2>How to Use Top Movers</h2>
-    <p>Risers are buy candidates, their real market value is rising but roster holders
-    may not have adjusted their asking price yet. Fallers are sell candidates for the same
-    reason. Use the <a href="/trade">BR Fantasy Trade Calculator</a> to turn this intel
+    <p>Start with the role, not the arrow. A riser whose snaps and targets climbed is a
+    real move; a riser who gained only on touchdowns is a selling window. A faller who
+    kept his role is a buying window, not an automatic sell: the dip is the price, not
+    the player. Use the <a href="/trade">BR Fantasy Trade Calculator</a> to turn this intel
     into winning trades in your dynasty league.</p>
   </div>
 {_TOP_MOVERS_EDITORIAL_HTML}
@@ -1486,13 +1488,41 @@ _ROS_ANALYSIS = {
 }
 
 
+# No-bye prose for the analysis block, keyed like _ROS_ANALYSIS. The
+# base DEF prose tells readers to check Exp. Games for a bye inside
+# the window; in a window with no bye left that check can never find
+# anything, so the whole entry is swapped when the board's window has
+# no bye in it.
+_ROS_ANALYSIS_NO_BYE = {
+    "DEF": (
+        "ROS DEF rankings",
+        "<p>Defense is a streaming position, and this board is built for "
+        "the claim, not the season. The order is each defense's projected "
+        "points per game over the remaining window, and the weekly "
+        "projections already price the opponent in, so the defense facing "
+        "the weakest offense left rises on the number itself. Expected "
+        "games is information only and never moves the order.</p>"
+        "<p>Every team's defense is ranked, so the board doubles as the "
+        "claim list for the weeks left: if you are setting a defense pair "
+        "for the final, work from the top of this list down. No team has "
+        "a bye in this window, so every defense plays every week that is "
+        "left and Exp. Games is the same across the board: the order and "
+        "the matchups behind it are the whole decision.</p>"
+    ),
+}
+
+
 def _ros_analysis_html(pos_filter: str | None,
-                       span: str = "the rest of the season") -> str:
+                       span: str = "the rest of the season",
+                       window_has_bye: bool = True) -> str:
     # Collapsed by default behind a native <details> dropdown (Kaedon,
     # 2026-11-20): the explainer no longer pushes the board below the fold.
     # The prose stays in the HTML (inside the closed details) for SEO, and
     # no "optional read" style label is rendered anywhere.
-    entry = _ROS_ANALYSIS.get(pos_filter) or _ROS_ANALYSIS.get(None)
+    if not window_has_bye and pos_filter in _ROS_ANALYSIS_NO_BYE:
+        entry = _ROS_ANALYSIS_NO_BYE[pos_filter]
+    else:
+        entry = _ROS_ANALYSIS.get(pos_filter) or _ROS_ANALYSIS.get(None)
     heading, prose = entry
     prose = prose.replace("{span}", span)
     return (
@@ -1507,7 +1537,8 @@ def _ros_analysis_html(pos_filter: str | None,
 
 
 def _ros_how_to_use_html(span: str = "the rest of the season",
-                         position: str | None = None) -> str:
+                         position: str | None = None,
+                         window_has_bye: bool = True) -> str:
     """Below-the-table ROS explainer + FAQ (AdSense content depth, 2026-12-10).
 
     Per-position since 2026-12-24: the original block was word-for-word
@@ -1520,15 +1551,32 @@ def _ros_how_to_use_html(span: str = "the rest of the season",
     substance, never in wording: the order is projected points per game
     over ``span``, games left and the bye are information only and never
     an ordering input, and no per-game number is displayed, so rank gaps
-    are not point gaps and close ranks are one tier.
+    are not point gaps and close ranks are one tier. Exception
+    (Kaedon, 2026-12-28): the DEF and K boards print their Proj. PPG
+    column, since it is the only number that separates their rows.
+
+    When ``window_has_bye`` is False, the DEF/K paragraphs that advise
+    playing around a bye inside the window are swapped for the no-bye
+    versions in _ROS_HOW_TO_NO_BYE: bye advice for a window that
+    contains no bye week is advice nobody can follow.
     """
     pos = (position or "").upper() or None
     blocks = _ROS_HOW_TO_USE.get(pos) or _ROS_HOW_TO_USE[None]
+    intro_paras = list(blocks["intro"])
+    faq_pairs = list(blocks["faq"])
+    if not window_has_bye and pos in _ROS_HOW_TO_NO_BYE:
+        _nb = _ROS_HOW_TO_NO_BYE[pos]
+        for _i, _text in (_nb.get("intro") or {}).items():
+            if 0 <= _i < len(intro_paras):
+                intro_paras[_i] = _text
+        for _i, _pair in (_nb.get("faq") or {}).items():
+            if 0 <= _i < len(faq_pairs):
+                faq_pairs[_i] = _pair
     intro = "".join(
-        f"<p>{para.replace('{span}', span)}</p>" for para in blocks["intro"])
+        f"<p>{para.replace('{span}', span)}</p>" for para in intro_paras)
     faq = "".join(
         f"<p><strong>{q}</strong><br>{a.replace('{span}', span)}</p>"
-        for q, a in blocks["faq"])
+        for q, a in faq_pairs)
     return f"""
   <div class="static-section" style="margin:28px 0 0;text-align:left;">
     <h2 class="static-section-title">How to use these ROS rankings</h2>
@@ -1770,7 +1818,9 @@ _ROS_HOW_TO_USE = {
             "not the season. The order is each defense's projected points per game over "
             "{span}, and the weekly projections already price the opponent in, so the "
             "defense facing the weakest offense left rises on the number itself. "
-            "Expected games is information only and never moves the order.",
+            "Expected games is information only and never moves the order. The Proj. "
+            "PPG column prints that per-game number, so the gaps between defenses "
+            "are visible, not just the order.",
             "Every team's defense is ranked, so the board doubles as the claim list "
             "for the remaining weeks: work from the top down, and check the Exp. Games "
             "column for a bye that lands inside your window before you spend a claim. "
@@ -1814,7 +1864,9 @@ _ROS_HOW_TO_USE = {
             "not a talent ranking. The order is each kicker's projected points per "
             "game over {span}: the weekly projections already price his offense, his "
             "opponent and his stadium into that number. Expected games is information "
-            "only and never moves the order.",
+            "only and never moves the order. The Proj. PPG column prints that "
+            "per-game number, so you can see how close the middle of the board "
+            "really is.",
             "Only kickers holding a real job appear here: a kicker needs played games "
             "this season and a live projection for the weeks left, so a backup or a "
             "kicker who lost his job does not take a slot from one you can actually "
@@ -1854,6 +1906,72 @@ _ROS_HOW_TO_USE = {
 }
 
 
+# No-bye replacements for the DEF/K how-to blocks above. Parts of the
+# base DEF/K copy are written for a window that contains a bye week
+# (check Exp. Games for a bye, pair a defense through its bye, settle
+# on a kicker whose bye is outside the window). In a window with no
+# bye left (Weeks 16-17, say) that advice is impossible to follow, so
+# _ros_how_to_use_html swaps these paragraphs in by index when the
+# board's window has no bye in it. Keys are (intro index, faq index)
+# positions in the base entry.
+_ROS_HOW_TO_NO_BYE = {
+    "DEF": {
+        "intro": {
+            1: (
+                "Every team's defense is ranked, so the board doubles as the claim list "
+                "for the remaining weeks: work from the top down. No team has a bye in "
+                "this window, so every defense plays every week left and there is no "
+                "coverage move to plan around: the matchup is the only question. "
+                "Sacks and turnovers drive the "
+                "scoring here, not yardage allowed, so a defense that pressures a bad "
+                "offensive line outranks a steadier defense facing a careful offense, "
+                "even when the second defense is the better real-world unit."
+            ),
+        },
+        "faq": {
+            3: (
+                "My top defense has a bad matchup in the final. What now?",
+                "Stream that one week from the middle of this board and keep your "
+                "defense for the other week. No team sits out this window, so the "
+                "rental pool is the full board, and one bad matchup is not a reason "
+                "to drop a top defense into someone else's lineup.",
+            ),
+        },
+    },
+    "K": {
+        "intro": {
+            2: (
+                "The right way to use this list late is to settle. Pick the highest-ranked "
+                "kicker whose offense keeps giving him attempts, then stop spending claims "
+                "on the position. No team has a bye in this window, so the kicker you "
+                "settle on plays every week left. The weekly "
+                "difference between mid-tier kickers is the smallest on the board, and "
+                "the claims you save are worth more at running back and defense. One "
+                "more check before you settle: his team's remaining schedule. A kicker "
+                "whose offense finishes against defenses that bend in the red zone "
+                "keeps getting the short attempts that make this position predictable."
+            ),
+        },
+        "faq": {
+            1: (
+                "Should I carry a second kicker?",
+                "No. There is no bye left in this window, so a second kicker would "
+                "only start over your settled kicker on a matchup hunch, and kicker "
+                "matchups are the weakest signal on the board. Keep the bench spot "
+                "for a handcuff or a playoff defense.",
+            ),
+            3: (
+                "When is a kicker worth a real waiver claim?",
+                "Almost never on his own. The exception is the playoff settle: one claim "
+                "for the top available kicker, made a week "
+                "early, so the position is closed while other managers spend on it "
+                "later.",
+            ),
+        },
+    },
+}
+
+
 def _fmt_ros_games(games) -> str:
     """Expected games as displayed: whole numbers bare, otherwise one
     decimal (the stamped ros_games are the expected games the totals are
@@ -1863,6 +1981,15 @@ def _fmt_ros_games(games) -> str:
     except (TypeError, ValueError):
         return "0"
     return str(int(g)) if g == int(g) else f"{g:.1f}"
+
+
+def _fmt_ros_ppg(ppg) -> str:
+    """Projected PPG as displayed on the DEF/K boards: one decimal,
+    a dash when the payload carries no projection for the row."""
+    try:
+        return f"{float(ppg):.1f}"
+    except (TypeError, ValueError):
+        return "-"
 
 
 def build_ros_rankings_body(ros_payload: dict, value_table: list[dict],
@@ -1885,7 +2012,10 @@ def build_ros_rankings_body(ros_payload: dict, value_table: list[dict],
     arguments no longer move the overall order. Position order: the
     ROS factor model within the position. The page is a plain ranked
     list: no ROS value and no ROS PPG is displayed (Kaedon,
-    2026-11-22).
+    2026-11-22). Exception (Kaedon, 2026-12-28): the DEF and K boards
+    print a Proj. PPG column, because projected PPG is the only number
+    that separates their rows; the overall and skill boards still show
+    no per-game number.
     """
     league_type = "sf" if str(league_type or "").lower() == "sf" else "1qb"
     try:
@@ -2026,6 +2156,31 @@ def build_ros_rankings_body(ros_payload: dict, value_table: list[dict],
     # dashes.
     show_sched = pos_filter not in ("DEF", "K")
 
+    # DEF/K print their projected PPG (Kaedon, 2026-12-28): it is the
+    # number the order is built on and the only thing that separates
+    # their rows, which otherwise read as a bare list of names with a
+    # games count. Skill boards and the overall board keep the settled
+    # no-number shape.
+    show_ppg = pos_filter in ("DEF", "K")
+
+    # Does the window contain a bye week? Read it off the board
+    # itself: a team whose expected games fall short of the window's
+    # week count sits a week out inside the window. DEF/K expected
+    # games are scheduled games, so their rows answer this cleanly.
+    # Anything unreadable keeps the bye copy (the safe default for a
+    # mid-season window, where byes are live).
+    window_has_bye = True
+    if show_ppg and rows:
+        try:
+            _window_weeks = int(end_week) - int(start_week) + 1
+        except (TypeError, ValueError):
+            _window_weeks = None
+        _games = [r.get("ros_games") for r in rows
+                  if r.get("ros_games") is not None]
+        if _window_weeks and _games:
+            window_has_bye = any(
+                float(g) < _window_weeks - 1e-9 for g in _games)
+
     table_rows = ""
     cta_inserted = False
     for rank, row in enumerate(rows, 1):
@@ -2062,7 +2217,9 @@ def build_ros_rankings_body(ros_payload: dict, value_table: list[dict],
             f'<span class="rnk-team">{html.escape(team)}</span>'
             f'{role_span}'
             f'</td>'
-            f'<td class="rnk-val rnk-col-games">{_fmt_ros_games(row.get("ros_games"))}</td>'
+            + (f'<td class="rnk-val rnk-col-ppg">{_fmt_ros_ppg(row.get("ros_ppg"))}</td>'
+               if show_ppg else '')
+            + f'<td class="rnk-val rnk-col-games">{_fmt_ros_games(row.get("ros_games"))}</td>'
             + (f'<td class="rnk-age rnk-col-sched">{sched_html}</td>'
                if show_sched else '')
             + f'</tr>'
@@ -2071,7 +2228,7 @@ def build_ros_rankings_body(ros_payload: dict, value_table: list[dict],
             table_rows += _rankings_league_cta_rows(4, cta_signin_href)
             cta_inserted = True
     if not table_rows:
-        table_rows = (f'<tr><td colspan="{4 if show_sched else 3}" style="text-align:center;padding:24px;">'
+        table_rows = (f'<tr><td colspan="{3 + (1 if show_ppg else 0) + (1 if show_sched else 0)}" style="text-align:center;padding:24px;">'
                       'Rest-of-season rankings are not available right now. '
                       'They publish once the remaining schedule and projections '
                       'are set for the week.</td></tr>')
@@ -2124,7 +2281,7 @@ def build_ros_rankings_body(ros_payload: dict, value_table: list[dict],
 
   {empty_state_html}
 
-  {_ros_analysis_html(pos_filter, window_span)}
+  {_ros_analysis_html(pos_filter, window_span, window_has_bye=window_has_bye)}
 
   <div class="rnk-table-wrap">
     <table class="rnk-table rnk-table-ros" data-sortable>
@@ -2132,6 +2289,7 @@ def build_ros_rankings_body(ros_payload: dict, value_table: list[dict],
         <tr>
           <th class="rnk-rank">#</th>
           <th class="rnk-player">Player</th>
+          {'<th class="rnk-val rnk-col-ppg">Proj. PPG</th>' if show_ppg else ''}
           <th class="rnk-val rnk-col-games">Exp. Games</th>
           {'<th class="rnk-age rnk-col-sched">Sched</th>' if show_sched else ''}
         </tr>
@@ -2141,7 +2299,7 @@ def build_ros_rankings_body(ros_payload: dict, value_table: list[dict],
       </tbody>
     </table>
   </div>
-  {_ros_how_to_use_html(window_span, pos_filter)}
+  {_ros_how_to_use_html(window_span, pos_filter, window_has_bye=window_has_bye)}
   <div class="static-section" style="max-width:860px;margin:24px auto 0;text-align:center;">
     <p style="font-size:14px;color:var(--text-muted);">These are the same rankings as the Rest of Season mode on the live board, with Stretch and Playoff windows:</p>
     <a href="/players" style="display:inline-block;padding:12px 28px;border-radius:8px;background:var(--accent);color:#fff;font-size:15px;font-weight:700;text-decoration:none;">Open the live Player Rankings</a>
