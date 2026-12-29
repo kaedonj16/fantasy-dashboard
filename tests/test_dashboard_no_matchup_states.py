@@ -131,6 +131,15 @@ def test_card_without_href_has_no_dead_link():
     assert "<a " not in out
 
 
+def test_card_head_link_carries_attrs_when_given():
+    out = render_no_matchup_card(
+        title="Your Recap", subtitle="Week 17",
+        href="#dash-sec-season-review", link_text="View recap",
+        link_attrs='data-recap-toggle="1" aria-expanded="false"')
+    assert 'data-recap-toggle="1"' in out
+    assert 'href="#dash-sec-season-review"' in out
+
+
 def test_dashboard_wiring_fail_closed_and_tracker_gated():
     # State derivation reuses the fail-closed bracket read and the
     # plan helper, and hides the matchup card when nothing confirms.
@@ -152,6 +161,15 @@ def test_dashboard_wiring_fail_closed_and_tracker_gated():
     assert "It only covers your team" not in DASH_PY
     assert "League Season Recap unlocks after the " in DASH_PY
     assert "Championship. Offseason Tracker opens " in DASH_PY
+    # The recap opens IN PLACE: the eliminated card embeds the Season
+    # in Review card in a hidden panel and both recap links toggle
+    # it, because the rail section is the last block of the left
+    # column and the anchor jump clamps at the page bottom.
+    assert "dashboard_season_review_html(ctx)" in DASH_PY
+    assert 'id="dash-recap-panel" hidden' in DASH_PY
+    assert 'data-recap-toggle="1"' in DASH_PY
+    assert "__brRecapToggle" in DASH_PY
+    assert ".os-recap-panel" in DASH_CSS
     # League recap link target is the real History surface.
     assert '"league_pages.page_history"' in DASH_PY
     # Tracker: linked only under the offseason-mode signal, with the
