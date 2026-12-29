@@ -15050,10 +15050,12 @@ button.compare-roles-comp:hover .compare-roles-comp-name { text-decoration: unde
     align-items: center;
 }
 
-/* The flying winner row: a fixed clone at the target slot's size,
-   lifted (deep shadow) for the travel, slammed at the end. */
+/* The flying winner row: a clone at the target slot's size, absolutely
+   positioned inside the bracket wrap (see pbFlyWinner) so it travels
+   with the bracket when the page scrolls mid-flight; lifted (deep
+   shadow) for the travel, slammed at the end. */
 .pb-anim-flyer {
-    position: fixed;
+    position: absolute;
     z-index: 90;
     pointer-events: none;
     display: flex;

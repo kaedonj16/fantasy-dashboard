@@ -4026,8 +4026,17 @@ window.emptyState = emptyState;
     if (!src.width || !dst.width) return Promise.resolve();
     var flyer = document.createElement('div');
     flyer.className = 'pb-anim-flyer';
-    flyer.style.left = src.left + 'px';
-    flyer.style.top = src.top + 'px';
+    // Anchor the flyer to the bracket wrap (position: relative) in
+    // wrap-local coordinates, NOT to the viewport: a fixed, body-level
+    // flyer stayed glued to the screen while the bracket scrolled
+    // under it, so a mid-flight scroll carried the chip away from its
+    // slot. Inside the wrap the flyer shares the bracket's own scroll
+    // context (window or the Wrapped deck's), and the src->dst delta
+    // below is identical in wrap space, so the precomputed path stays
+    // correct no matter how the page moves during the flight.
+    var wrapRect = wrap.getBoundingClientRect();
+    flyer.style.left = (src.left - wrapRect.left - wrap.clientLeft) + 'px';
+    flyer.style.top = (src.top - wrapRect.top - wrap.clientTop) + 'px';
     flyer.style.width = dst.width + 'px';
     flyer.style.height = dst.height + 'px';
     // Carry the bracket's own palette (the Wrapped panel pins its vars
@@ -4042,7 +4051,7 @@ window.emptyState = emptyState;
     clone.removeAttribute('id');
     clone.querySelectorAll('.pb-anim-ph').forEach(function (p) { p.remove(); });
     flyer.appendChild(clone);
-    document.body.appendChild(flyer);
+    wrap.appendChild(flyer);
     (wrap._pbFlyers = wrap._pbFlyers || []).push(flyer);
 
     var dx = dst.left - src.left, dy = dst.top - src.top;
