@@ -141,3 +141,28 @@ def test_player_modal_strip():
     # The boxy spots tag uses the small radius, not a pill radius.
     spots = css[css.index(".br-spots-tag {"):]
     assert "border-radius: 5px" in spots[:spots.index("}")]
+
+
+def test_player_modal_strip_history_state_has_no_live_framing():
+    # State-aware framing (Kaedon, 2026-12-29): live framing (navy
+    # BR Target pill, confidence, succession/dumbbell picture) is
+    # for a current-edition, non-expired record only. Expired /
+    # graded records render in the muted history treatment - a
+    # "Past BR call" chip, no confidence line, no live picture.
+    js = _read("static", "player_modal.js")
+    assert "t.state === 'live' && !disp.history" in js
+    assert "br-tag-hist-chip" in js and "Past BR call" in js
+    assert "br-tag-strip-history" in js
+    # The live pill is built only inside the live branch: the pill
+    # markup appears exactly once, after the isLive branch opens.
+    assert js.count("br-tag-pill-br") == 1
+    live_at = js.index("if (isLive) {")
+    assert live_at < js.index("br-tag-pill-br")
+    # The "What changes this" live footer is live-only too.
+    assert "isLive && triggerText" in js
+    css = _read("static", "dashboard.css")
+    assert ".br-tag-hist-chip" in css
+    start = css.index(".br-tag-hist-chip {")
+    block = css[start:css.index("}", start)]
+    assert "#122d4b" not in block  # history chip is muted, not navy
+    assert "999px" not in block

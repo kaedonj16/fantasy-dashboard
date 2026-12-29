@@ -67,11 +67,14 @@ def test_live_tag_and_stamp(store, monkeypatch):
 # ── Modal display derivation ─────────────────────────────────────────
 # The player modal strip is the redraft treatment of a call. Its
 # display block is derived from the frozen record only: Buy reads
-# "Target", inheritance calls carry their succession pair, cost
-# figures come from the ADP side of the stamp, the dynasty
-# trade-market side never enters the block, and the projection
-# dumbbell exists only when a real projected positional finish
-# rides the record (proj_pos_rank) - never an invented one.
+# "Target", succession chips belong only to a genuine step-up
+# inheritance (the record's own chart line improves; an incumbent
+# like Watson gets none), cost figures come from the ADP side of
+# the stamp, the dynasty trade-market side never enters the
+# block, and the projection dumbbell exists only when a real
+# projected positional finish rides the record (the spine's
+# expected_rank stamp or its own evidence line, or a
+# cost.proj_pos_rank stamp) - never an invented one.
 
 def _watson_call(**over):
     call = {
@@ -97,21 +100,25 @@ def _watson_call(**over):
     return call
 
 
-def test_display_target_headline_succession_and_no_dynasty(store,
-                                                          monkeypatch):
+def test_display_watson_incumbent_no_succession(store, monkeypatch):
+    # The Watson correction (2026-12-29): his frozen inheritance
+    # record carries NO chart step-up line - in the tracker feed his
+    # chart is WR2 -> WR2, he was Green Bay's lead WR when healthy,
+    # ahead of Doubs, not next up behind him. The strip must not
+    # dress an incumbent as an heir: no succession chips, no
+    # inheritance headline, just the departure fact.
     _write_current(store, _edition(calls=[_watson_call()]))
     _site_season(monkeypatch, 2027)
     tag = br_tags.get_live_tag("8167")
     disp = tag["display"]
     assert disp["verb_label"] == "Target"
-    assert disp["headline"] == "Doubs leaves GB - first in line for his role"
-    assert disp["succession"] == {
-        "out_name": "Romeo Doubs", "out_team": "GB",
-        "heir_name": "Christian Watson", "order": "first"}
+    assert disp["succession"] is None
+    assert disp["headline"] == "Doubs leaves GB"
+    assert "in line for his role" not in disp["headline"]
     assert disp["cost"] == {"adp": 67, "pos_rank": 29, "pos": "WR"}
     assert disp["cost_line"] == "Costs WR29 (ADP 67)"
-    # No projected finish is stamped on this record, so there is no
-    # dumbbell to draw - the strip must not invent one.
+    # No projected finish rides this frozen record either, so
+    # there is no dumbbell to draw - the strip must not invent one.
     assert disp["picture"] is None
     blob = json.dumps(disp)
     assert "trade-market" not in blob
@@ -121,6 +128,115 @@ def test_display_target_headline_succession_and_no_dynasty(store,
         "20.9 opportunity points at WR.",
         "Costs WR29 (ADP 67)",
     ]
+
+
+def test_display_true_step_up_inheritance_keeps_succession(store,
+                                                          monkeypatch):
+    # A genuine step-up: the record's own chart line shows the heir
+    # improving into the opened room (RB3 -> RB2). Succession and
+    # the inheritance headline are his.
+    call = {
+        "player_id": "12501", "name": "Bhayshul Tuten",
+        "position": "RB", "team": "JAX", "verb": "Buy",
+        "confidence": "Medium",
+        "evidence": [
+            "As of the 2026 offseason: Travis Etienne leaves JAX, "
+            "vacating 35.0 opportunity points at RB.",
+            "Stage 2 Translation: inheritance +17.5 pts (first in "
+            "the inheritance order).",
+            "His chart role steps up into the opened room: Bhayshul "
+            "Tuten representative 2025 chart RB3 -> RB2 among the "
+            "remaining room.",
+            "Costs RB26 (ADP 62); trade-market value 4,455 (RB15)",
+        ],
+        "trigger": "Changes if the team adds a replacement.",
+        "legs": ["tracker_inheritance_summed"],
+        "cost": {"adp": 61.7, "cost_rank": 26},
+    }
+    _write_current(store, _edition(calls=[call]))
+    _site_season(monkeypatch, 2027)
+    disp = br_tags.get_live_tag("12501")["display"]
+    assert disp["succession"] == {
+        "out_name": "Travis Etienne", "out_team": "JAX",
+        "heir_name": "Bhayshul Tuten", "order": "first"}
+    assert disp["headline"] == (
+        "Etienne leaves JAX - first in line for his role")
+
+
+def test_display_flat_chart_line_is_not_a_step_up(store, monkeypatch):
+    # A chart line that does not improve (WR2 -> WR2) establishes
+    # no step-up even when the generation text says "steps up":
+    # the numbers in the record are what count.
+    call = _watson_call()
+    call["evidence"] = call["evidence"][:2] + [
+        "His chart role steps up into the opened room: Christian "
+        "Watson representative 2025 chart WR2 -> WR2 among the "
+        "remaining room.",
+    ] + call["evidence"][2:]
+    _write_current(store, _edition(calls=[call]))
+    _site_season(monkeypatch, 2027)
+    disp = br_tags.get_live_tag("8167")["display"]
+    assert disp["succession"] is None
+    assert disp["headline"] == "Doubs leaves GB"
+
+
+def test_display_watson_v2_spine_injury_discount(store, monkeypatch):
+    # Watson's v2 shape (spine engine): a spine_gap call whose
+    # situation leg is the injury discount. The record stamps the
+    # spine's expected rank at top level and spells it in the
+    # first evidence line - the dumbbell lights up with the real
+    # numbers (Proj WR26 vs price WR29, +3 spots), the headline is
+    # the injury-discount shape, and there is no succession.
+    call = {
+        "player_id": "8167", "name": "Christian Watson",
+        "position": "WR", "team": "GB", "verb": "Buy",
+        "confidence": "High",
+        "evidence": [
+            "BR projects WR26 (16.4 PPG) against a WR29 price "
+            "(ADP 67): a 3-spot gap",
+            "Missed 6 games in 2026; in the 11 he played he "
+            "produced 17.9 PPG, WR9 by rate",
+            "He is priced WR29, below the WR9 level he produced "
+            "at when he played: the price carries the missed "
+            "time, not the level",
+        ],
+        "trigger": "Changes if he is not a full participant when "
+                   "camp opens.",
+        "legs": ["spine_gap", "injury_discount"],
+        "cost": {"adp": 66.6, "cost_rank": 29},
+        "gap": 3, "expected_rank": 26, "price_rank": 29,
+    }
+    _write_current(store, _edition(calls=[call]))
+    _site_season(monkeypatch, 2027)
+    disp = br_tags.get_live_tag("8167")["display"]
+    assert disp["succession"] is None
+    assert disp["headline"] == "Produced WR9 by rate - priced WR29"
+    assert disp["picture"] == {
+        "proj_rank": 26, "adp_rank": 29, "adp": 67, "spots": 3}
+
+
+def test_display_spine_evidence_line_alone_stamps_picture(store,
+                                                          monkeypatch):
+    # Even without the top-level stamp, the spine's own first
+    # evidence line is a real record field: the picture derives
+    # from it, never from a guess.
+    call = {
+        "player_id": "999", "name": "Spine Only", "position": "WR",
+        "team": "GB", "verb": "Buy", "confidence": "Medium",
+        "evidence": [
+            "BR projects WR26 (16.4 PPG) against a WR29 price "
+            "(ADP 67): a 3-spot gap",
+        ],
+        "trigger": "Changes if his ADP rises.",
+        "legs": ["spine_gap", "team_context"],
+        "cost": {"adp": 66.6, "cost_rank": 29},
+    }
+    _write_current(store, _edition(calls=[call]))
+    _site_season(monkeypatch, 2027)
+    disp = br_tags.get_live_tag("999")["display"]
+    assert disp["picture"] == {
+        "proj_rank": 26, "adp_rank": 29, "adp": 67, "spots": 3}
+    assert disp["headline"] == "Projects WR26 - priced WR29"
 
 
 def test_display_picture_only_with_real_projection(store, monkeypatch):
@@ -153,6 +269,58 @@ def test_display_injury_discount_headline(store, monkeypatch):
     assert disp["headline"] == "Produced QB19 by rate - priced QB29"
     assert disp["succession"] is None
     assert disp["picture"] is None
+
+
+def _step_up_call(**over):
+    call = {
+        "player_id": "12501", "name": "Bhayshul Tuten",
+        "position": "RB", "team": "JAX", "verb": "Buy",
+        "confidence": "Medium",
+        "evidence": [
+            "As of the 2026 offseason: Travis Etienne leaves JAX, "
+            "vacating 35.0 opportunity points at RB.",
+            "Stage 2 Translation: inheritance +17.5 pts (first in "
+            "the inheritance order).",
+            "His chart role steps up into the opened room: Bhayshul "
+            "Tuten representative 2025 chart RB3 -> RB2 among the "
+            "remaining room.",
+            "Costs RB26 (ADP 62)",
+        ],
+        "trigger": "Changes if the team adds a replacement.",
+        "legs": ["tracker_inheritance_summed"],
+        "cost": {"adp": 61.7, "cost_rank": 26, "proj_pos_rank": 18},
+    }
+    call.update(over)
+    return call
+
+
+def test_expired_record_carries_no_live_framing(store, monkeypatch):
+    # A superseded/expired record is history, never a live call:
+    # even a record shaped like a full live strip (proven step-up
+    # succession + a real projection stamp) must reach the
+    # renderer with its live picture fields cleared and the
+    # history flag set. (The Watson r6 case, 2026-12-29.)
+    _write_current(store, _edition(expiry="2020-09-09",
+                                   calls=[_step_up_call()]))
+    _site_season(monkeypatch, 2027)
+    record = br_tags.tag_record("12501")
+    assert record["state"] == "expired"
+    disp = record["display"]
+    assert disp["history"] is True
+    assert disp["succession"] is None
+    assert disp["picture"] is None
+
+
+def test_live_record_keeps_full_live_framing(store, monkeypatch):
+    _write_current(store, _edition(calls=[_step_up_call()]))
+    _site_season(monkeypatch, 2027)
+    record = br_tags.tag_record("12501")
+    assert record["state"] == "live"
+    disp = record["display"]
+    assert not disp.get("history")
+    assert disp["succession"]["out_name"] == "Travis Etienne"
+    assert disp["picture"] == {
+        "proj_rank": 18, "adp_rank": 26, "adp": 62, "spots": 8}
 
 
 def test_display_receiving_led_fade_headline(store, monkeypatch):

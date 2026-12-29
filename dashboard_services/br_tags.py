@@ -224,24 +224,77 @@ def _call_index(edition: Mapping[str, Any]) -> dict:
 #
 # The player modal strip is the REDRAFT treatment of a call (Buy reads
 # "Target" there, as on every draft surface). Its picture is built
-# from the record's own fields only: the succession pair and the
-# inheritance order are parsed out of the frozen evidence lines (the
-# same shapes br_tag_edition writes), the cost figures come from the
+# from the record's own fields only: the cost figures come from the
 # ADP side of the cost stamp, and the projection dumbbell renders
-# ONLY when a real projected positional finish rides the record
-# (proj_pos_rank, stamped by the projection-spine generation pass).
-# The dynasty trade-market side of the cost stamp (market_value /
-# market_*_rank) never enters this block, and no number is ever
-# derived from the market side.
+# ONLY when a real projected positional finish rides the record -
+# the spine generation pass stamps it as a top-level expected_rank
+# (and spells it in its first evidence line, "BR projects WR26
+# ..."), or as cost.proj_pos_rank on older stamps. The dynasty
+# trade-market side of the cost stamp (market_value / market_*_rank)
+# never enters this block, and no number is ever derived from the
+# market side.
+#
+# The succession visual is narrower than the inheritance leg: it
+# renders ONLY for a genuine step-up, where the record's own chart
+# line shows the heir's depth-chart rank improving into the opened
+# room (WR3 -> WR2). An inheritance call whose chart does not move
+# is an incumbent - he was already at (or ahead of) the departed
+# player's level - and dressing him as "next up" behind the
+# departure fabricates a depth-chart story (the Christian Watson
+# correction, 2026-12-29: GB's lead WR when healthy, chart WR2 ->
+# WR2 behind no one, misread as Doubs' heir). When the record
+# cannot establish a step-up from its own evidence, there is no
+# succession and no inheritance headline.
 
 _DEPART_RE = re.compile(
     r"^As of the \d{4} offseason: (.+?) leaves ([A-Z]{2,4}), vacating")
 _ORDER_RE = re.compile(
     r"\((first|second|third|fourth) in the inheritance order\)")
+_CHART_RE = re.compile(
+    r"chart (?:QB|RB|WR|TE)(\d+) -> (?:projected \S+ )?"
+    r"(?:QB|RB|WR|TE)(\d+)")
+_SPINE_RE = re.compile(r"^BR projects (?:QB|RB|WR|TE)(\d+) \(")
 _PRODUCED_RE = re.compile(r"produced [\d.]+ PPG, (QB|RB|WR|TE)(\d+) by rate")
 _OUTLOOK_RE = re.compile(r"outlook (QB|RB|WR|TE)(\d+)")
 _RECV_LED_RE = re.compile(r"Receiving drove \d+% of his PPR production")
 _MARKET_CLAUSE_RE = re.compile(r";?\s*trade-market value[^;.]*")
+
+
+def _chart_step_up(evidence: list) -> bool:
+    """True only when a chart line in the record's own evidence
+    shows the heir's depth-chart rank improving (after < before).
+    No chart line, or a flat line (WR2 -> WR2), establishes
+    nothing - the heir is an incumbent, not a step-up."""
+    for line in evidence or []:
+        m = _CHART_RE.search(str(line))
+        if m and int(m.group(2)) < int(m.group(1)):
+            return True
+    return False
+
+
+def _record_proj_rank(call: Mapping[str, Any],
+                      cost: Mapping[str, Any],
+                      evidence: list) -> Optional[int]:
+    """The record's real projected positional finish, from wherever
+    the generation pass actually stamped it: the spine pass's
+    top-level expected_rank, a cost.proj_pos_rank stamp, or the
+    spine's own first evidence line. None when the record carries
+    no projection - never derived from anything else."""
+    raw = call.get("expected_rank")
+    if raw is None:
+        raw = call.get("proj_pos_rank")
+    if raw is None and isinstance(cost, Mapping):
+        raw = cost.get("proj_pos_rank", cost.get("proj_rank"))
+    if raw is None:
+        for line in evidence or []:
+            m = _SPINE_RE.search(str(line))
+            if m:
+                raw = m.group(1)
+                break
+    try:
+        return int(raw) if raw is not None else None
+    except (TypeError, ValueError):
+        return None
 
 
 def _surname(name: Any) -> str:
@@ -271,10 +324,10 @@ def _clean_evidence(evidence: list) -> list:
 
 def _display_block(call: Mapping[str, Any]) -> dict:
     """Display fields for the modal strip, derived from the frozen
-    call alone. ``picture`` is None until a generation pass stamps a
-    projected positional finish onto the record: without one there
-    is no honest dumbbell, and the strip falls back to the cleaned
-    evidence lines instead of an invented projection."""
+    call alone. ``picture`` is None until the record carries a real
+    projected positional finish (see _record_proj_rank): without
+    one there is no honest dumbbell, and the strip falls back to
+    the cleaned evidence lines instead of an invented projection."""
     verb = call.get("verb")
     pos = str(call.get("position") or "")
     cost = call.get("cost") if isinstance(call.get("cost"), Mapping) else {}
@@ -290,27 +343,39 @@ def _display_block(call: Mapping[str, Any]) -> dict:
         adp = None
     evidence = [str(e) for e in call.get("evidence") or []]
     legs = [str(leg) for leg in call.get("legs") or []]
+    if cost_rank is None:
+        try:
+            cost_rank = int(call.get("price_rank")) \
+                if call.get("price_rank") is not None else None
+        except (TypeError, ValueError):
+            cost_rank = None
+    proj_rank = _record_proj_rank(call, cost, evidence)
 
+    # Succession is a step-up claim, not an inheritance-leg label:
+    # the leg must be inheritance AND the record's own chart line
+    # must show the heir stepping up into the room. Anything else
+    # (no chart line, a flat chart line, a non-inheritance leg) is
+    # an incumbent or a different call shape entirely.
     succession = None
     headline = ""
-    if evidence and any("inheritance" in leg for leg in legs):
-        m = _DEPART_RE.match(evidence[0])
-        if m:
-            order = None
-            for line in evidence[1:]:
-                om = _ORDER_RE.search(line)
-                if om:
-                    order = om.group(1)
-                    break
-            succession = {
-                "out_name": m.group(1),
-                "out_team": m.group(2),
-                "heir_name": call.get("name"),
-                "order": order,
-            }
-            place = f"{order} in line" if order else "next in line"
-            headline = (f"{_surname(m.group(1))} leaves {m.group(2)}"
-                        f" - {place} for his role")
+    depart = _DEPART_RE.match(evidence[0]) if evidence else None
+    if (depart and any("inheritance" in leg for leg in legs)
+            and _chart_step_up(evidence)):
+        order = None
+        for line in evidence[1:]:
+            om = _ORDER_RE.search(line)
+            if om:
+                order = om.group(1)
+                break
+        succession = {
+            "out_name": depart.group(1),
+            "out_team": depart.group(2),
+            "heir_name": call.get("name"),
+            "order": order,
+        }
+        place = f"{order} in line" if order else "next in line"
+        headline = (f"{_surname(depart.group(1))} leaves "
+                    f"{depart.group(2)} - {place} for his role")
     if not headline and evidence:
         produced = None
         for line in evidence:
@@ -318,8 +383,13 @@ def _display_block(call: Mapping[str, Any]) -> dict:
             if produced:
                 break
         if produced and cost_rank is not None:
+            # The injury-discount shape: produced at one level when
+            # he played, priced at a lower one.
             headline = (f"Produced {produced.group(1)}{produced.group(2)}"
                         f" by rate - priced {pos}{cost_rank}")
+        elif proj_rank is not None and cost_rank is not None:
+            headline = (f"Projects {pos}{proj_rank}"
+                        f" - priced {pos}{cost_rank}")
         else:
             outlook = None
             for line in evidence:
@@ -332,26 +402,25 @@ def _display_block(call: Mapping[str, Any]) -> dict:
             elif cost_rank is not None and _RECV_LED_RE.search(evidence[0]):
                 headline = (f"Priced {pos}{cost_rank} on "
                             f"receiving-led production")
+            elif depart:
+                # A departure the record does not make this player
+                # the heir to: state the departure fact only, with
+                # no claim about his place behind it.
+                headline = (f"{_surname(depart.group(1))} leaves "
+                            f"{depart.group(2)}")
             else:
                 headline = evidence[0].split(";")[0].strip()
     if len(headline) > 72:
         headline = headline[:72].rsplit(" ", 1)[0].strip()
 
-    proj_raw = call.get("proj_pos_rank")
-    if proj_raw is None and isinstance(call.get("cost"), Mapping):
-        proj_raw = cost.get("proj_pos_rank", cost.get("proj_rank"))
     picture = None
-    if proj_raw is not None and cost_rank is not None:
-        try:
-            proj_rank = int(proj_raw)
-            picture = {
-                "proj_rank": proj_rank,
-                "adp_rank": cost_rank,
-                "adp": adp,
-                "spots": cost_rank - proj_rank,
-            }
-        except (TypeError, ValueError):
-            picture = None
+    if proj_rank is not None and cost_rank is not None:
+        picture = {
+            "proj_rank": proj_rank,
+            "adp_rank": cost_rank,
+            "adp": adp,
+            "spots": cost_rank - proj_rank,
+        }
 
     return {
         "verb_label": "Target" if verb == "Buy" else verb,
@@ -526,6 +595,19 @@ def tag_record(player_id: Any, season: Optional[int] = None, *,
             record["outcome"] = entry.get("grade")
             record["outcome_reason"] = entry.get("grade_reason")
             break
+    # History is not a live call (Kaedon, 2026-12-29): an expired or
+    # graded record must never carry live-call framing into a
+    # renderer - no succession picture, no projection dumbbell -
+    # however the frozen call itself was shaped. The display block
+    # is marked history so consumers branch on it, and the live
+    # picture fields are cleared here, at the one place state is
+    # known, rather than re-derived per surface. (The Watson case:
+    # a superseded r6 record rendered as a live Target with only a
+    # small "Expired" suffix on the live pill.)
+    if isinstance(record.get("display"), dict):
+        record["display"] = {**record["display"],
+                             "succession": None, "picture": None,
+                             "history": True}
     return record
 
 
