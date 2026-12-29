@@ -2095,13 +2095,19 @@ if (typeof window !== 'undefined') {
         // Re-render the banner now that playersById exists, so keepers that
         // arrived as bare ids from the handoff can show a real name/position.
         renderKeeperBanner();
+        var _be = document.getElementById('drBoardError');
+        if (_be){ _be.style.display = 'none'; _be.innerHTML = ''; }
         render();
         if (sim) scheduleSim();   // begin CPU picks once players are loaded
       })
       .catch(function(err){
         console.error('[draft-room] loadPlayers failed', err);
-        var host = document.getElementById('drBaList');
+        // On a completed draft the Best Available list is hidden, so its
+        // error note would be invisible: use the board error host instead.
+        var host = (_draftComplete() && document.getElementById('drBoardError'))
+          || document.getElementById('drBaList');
         if (!host) return;
+        host.style.display = '';
         host.innerHTML = emptyNote('Couldn’t load players', ((err && err.message) || 'Something went wrong. Tap Retry to try again.'));
         var retry = document.createElement('button'); retry.type = 'button';
         retry.className = 'dr-btn dr-btn-sm'; retry.textContent = 'Retry';
@@ -4955,6 +4961,33 @@ if (typeof window !== 'undefined') {
     listInto(html, 'drQueueList');
   }
 
+
+  // Completed-draft chrome: a finished draft is a review page, not a live
+  // room. Best Available / Queue / Team Needs are live-only surfaces (you
+  // cannot draft anyone else), so hide them and let the complete bar
+  // (Summary / Deep Dive / Share, first child of the pool panel) and the
+  // grades pane lead. Live drafts restore everything.
+  function _applyCompleteChrome(){
+    var done = _draftComplete();
+    document.body.classList.toggle('dr-is-complete', done);
+    var ph = document.getElementById('drPoolHead');
+    if (ph) ph.style.display = done ? 'none' : '';
+    var bal = document.getElementById('drBaList');
+    if (bal) bal.style.display = done ? 'none' : '';
+    var bch = document.getElementById('drBestChips');
+    if (bch && done) bch.style.display = 'none';
+    var qp = document.getElementById('drQueuePanel');
+    if (qp) qp.style.display = done ? 'none' : '';
+    var np = document.getElementById('drNeedsPanel');
+    if (np) np.style.display = done ? 'none' : '';
+    var lh = document.getElementById('drLeagueHeadTitle');
+    if (lh) lh.textContent = done ? 'Draft Grades' : 'League Activity';
+    if (done){
+      var pm = document.getElementById('drPractice');
+      if (pm) pm.style.display = 'none';
+    }
+  }
+
   function renderSide(){
     // Tier counts reflect who's still available (drives cliffs); VOR/PPG scales
     // use the total pool so the baseline stays fixed. Invalidate the pickScore
@@ -4968,14 +5001,19 @@ if (typeof window !== 'undefined') {
     var kdef = wantsKDef();
     var kbtns = document.querySelectorAll('.dr-pos-kdef');
     for (var i = 0; i < kbtns.length; i++){ kbtns[i].style.display = kdef ? '' : 'none'; }
+    var done = _draftComplete();
+    _applyCompleteChrome();
     var bc = document.getElementById('drBestControls');
-    if (bc) bc.style.display = (sideTab === 'best') ? '' : 'none';
-    // Phase 2: no tab strip -- Best Available, Queue, My Team and League
-    // Activity all render side by side, every pass.
-    renderBA();
-    renderQueue();
+    if (bc) bc.style.display = (!done && sideTab === 'best') ? '' : 'none';
+    // Phase 2: no tab strip -- the live panes render side by side, every
+    // pass. A completed draft skips the live-only panes entirely: no
+    // 1,000+ player Best Available scoring/sort, no queue, no needs matrix.
+    if (!done){
+      renderBA();
+      renderQueue();
+      renderNeedsMatrix();
+    }
     renderNeeds();
-    renderNeedsMatrix();
     renderLeaguePane();
   }
 
@@ -5029,23 +5067,34 @@ if (typeof window !== 'undefined') {
   }
 
   function showCompleteSidebar(){
-    // Phase 2: no tab strip -- every pane stays visible for a finished draft;
-    // the complete bar (summary / deep dive / share) is what matters now.
+    // Phase 2: no tab strip. The complete bar (summary / deep dive / share)
+    // leads the pool panel; live-only panes are gated off in renderSide().
     var side = document.getElementById('drSide');
     if (side) side.style.display = '';
     sideTab = 'needs';
     var cbar = document.getElementById('drCompleteBar');
     if (cbar) cbar.style.display = '';
+    _applyCompleteChrome();
+    // Before the player pool lands there is nothing to grade: the connect
+    // path calls this first, and a full render here is discarded wholesale
+    // by the loadPlayers() render. Wait for that render instead.
+    if (!players || !players.length) return;
     renderSide();
-    // Prefetch standings-engine odds so League / Summary / Deep Dive paint the
-    // final number on first open (no interim JS estimate, no visible jump).
-    try { refreshServerPlayoffOdds(gradeAllTeams()); } catch (e){ /* grades may not be ready yet */ }
+    // Prefetch standings-engine odds so League / Summary / Deep Dive paint
+    // the final number on first open, but only after first paint -- the
+    // odds POST and its repaint must not block the board.
+    var _kickOdds = function(){
+      try { refreshServerPlayoffOdds(gradeAllTeams()); } catch (e){ /* grades may not be ready yet */ }
+    };
+    if (window.requestAnimationFrame) requestAnimationFrame(function(){ setTimeout(_kickOdds, 0); });
+    else setTimeout(_kickOdds, 0);
   }
 
   // Undo showCompleteSidebar(): a fresh mock/manual draft started after viewing a
   // finished draft must get the complete bar hidden and the default tab restored.
   function resetSideTabs(){
     sideTab = 'best';
+    document.body.classList.remove('dr-is-complete');
     var cbar = document.getElementById('drCompleteBar');
     if (cbar) cbar.style.display = 'none';
     var side = document.getElementById('drSide');
@@ -5786,10 +5835,22 @@ if (typeof window !== 'undefined') {
     return { mine: mine, bySlot: bySlot, teams: teams, lists: lists };
   }
   // Grade every team in the draft, sorted best-first.
+  var _gradeAllCache = null, _gradeAllSig = '';
+  function _gradeAllSignature(){
+    var ks = Object.keys(state.picks || {}), parts = [state.current, ks.length, players ? players.length : 0];
+    ks.sort();
+    for (var i = 0; i < ks.length; i++){ var pk = state.picks[ks[i]]; parts.push(ks[i] + ':' + (pk && pk.id != null ? pk.id : '')); }
+    return parts.join('|');
+  }
   function gradeAllTeams(){
     if (!state) return [];
     // R02.4: auction drafts get an honest empty/disabled grade path.
     if (isAuctionMode()) return [];
+    // One grading pass per board state, shared by My Team, the League
+    // grades pane, the summary and the odds prefetch (each used to re-run
+    // the full league-wide grade independently per render).
+    var _sig = _gradeAllSignature();
+    if (_gradeAllCache && _sig === _gradeAllSig) return _gradeAllCache;
     _gradeCliffByPn = _buildGradeCliffs();
     var groups = ownedPickGroups();
     var teams = groups.teams;
@@ -5812,6 +5873,7 @@ if (typeof window !== 'undefined') {
     }
     _applyFieldCurve(out);
     out.sort(function(a, b){ return b.grade.score - a.grade.score; });
+    _gradeAllCache = out; _gradeAllSig = _sig;
     return out;
   }
   // Absolute grading: the team letter reflects the team's OWN composite (starter
@@ -7650,7 +7712,20 @@ if (typeof window !== 'undefined') {
     var pickInRound = ((state.current - 1) % state.teams) + 1;
     // Command bar: draft name (display-only; no league name lives in state).
     var dnEl = document.getElementById('drDraftName');
-    if (dnEl) dnEl.textContent = state.mode === 'live' ? 'Live Draft' : (isManualDraft() ? 'Manual Draft' : 'Mock Draft');
+    if (dnEl){
+      if (done){
+        var _tl = state.keeper ? 'Keeper' : (state.type === 'rookie' ? 'Rookie' : (state.type === 'redraft' ? 'Redraft' : 'Startup'));
+        var _yr = state.season || cfg.season || '';
+        dnEl.textContent = (_yr ? _yr + ' ' : '') + _tl + ' Draft \u00b7 Complete';
+      } else {
+        dnEl.textContent = state.mode === 'live' ? 'Live Draft' : (isManualDraft() ? 'Manual Draft' : 'Mock Draft');
+      }
+    }
+    // No clock to run down on a finished draft: collapse the timer ring.
+    var _ring = ocWrapRing();
+    function ocWrapRing(){ var w = document.getElementById('drOnClockWrap'); return w ? w.querySelector('.dr-timer-ring') : null; }
+    if (_ring) _ring.style.display = done ? 'none' : '';
+    if (done){ var _pm = document.getElementById('drPractice'); if (_pm) _pm.style.display = 'none'; }
     var ppEl = document.getElementById('drPickPill');
     if (ppEl) ppEl.textContent = done ? 'Done'
       : ('Pick ' + r + '.' + (pickInRound < 10 ? '0' : '') + pickInRound + ' · ' + state.current + ' overall');

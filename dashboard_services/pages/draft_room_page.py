@@ -599,10 +599,16 @@ _DRAFT_ROOM_HTML = r"""
           <span class="dr-panel-kicker" id="drBoardKicker"></span>
           <span class="dr-panel-sp"></span>
         </div>
+        <div id="drBoardError" style="display:none;"></div>
         <div class="dr-board-scroll"><div class="dr-board" id="drBoard"></div></div>
       </section>
       <section class="dr-panel dr-pool-panel dr-side" id="drSide" aria-label="Player pool">
         <button class="dr-sheet-handle" id="drSheetHandle" aria-label="Resize panel"><span class="dr-sheet-grip"></span></button>
+        <div id="drCompleteBar" style="display:none;">
+          <button class="dr-btn dr-btn-primary" id="drCompleteSummaryBtn" style="width:100%;">Draft Summary</button>
+          <button class="dr-btn dr-btn-deepdive" id="drCompleteDeepDiveBtn" style="width:100%;"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px;margin-right:5px;"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>Deep Dive<span class="dr-dd-prochip">PRO</span></button>
+          <button class="dr-btn" id="drCompleteShareBtn" style="width:100%;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-1px;margin-right:4px;"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>Share</button>
+        </div>
         <div class="dr-panel-head" id="drPoolHead">
           <h2>Best Available</h2>
           <span class="dr-count" id="drBaCount"></span>
@@ -649,11 +655,6 @@ _DRAFT_ROOM_HTML = r"""
             <div class="sk-card-row"><div class="skeleton sk-av"></div><div class="sk-lines"><div class="skeleton skeleton-line w-80"></div><div class="skeleton skeleton-line w-40"></div></div><div class="skeleton sk-chip"></div></div>
           </div>
         </div>
-        <div id="drCompleteBar" style="display:none;">
-          <button class="dr-btn dr-btn-primary" id="drCompleteSummaryBtn" style="width:100%;">Draft Summary</button>
-          <button class="dr-btn dr-btn-deepdive" id="drCompleteDeepDiveBtn" style="width:100%;"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px;margin-right:5px;"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>Deep Dive<span class="dr-dd-prochip">PRO</span></button>
-          <button class="dr-btn" id="drCompleteShareBtn" style="width:100%;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-1px;margin-right:4px;"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>Share</button>
-        </div>
       </section>
       <!-- Assistant rail: Queue / My Team / Team Needs / League Activity -->
       <aside class="dr-rail" id="drRail" aria-label="Assistant rail">
@@ -661,20 +662,20 @@ _DRAFT_ROOM_HTML = r"""
           <span class="dr-rail-bar-lbl">Assistant</span>
           <button type="button" class="dr-rail-collapse" id="drRailCollapse" aria-label="Collapse queue and team panel" title="Collapse this panel so the draft board gets the space">&#8250;&#8250;</button>
         </div>
-        <section class="dr-panel" aria-label="Queue">
+        <section class="dr-panel" id="drQueuePanel" aria-label="Queue">
           <div class="dr-panel-head"><h2>Queue</h2><span class="dr-count" id="drQueueCount"></span></div>
           <div class="dr-queue-list" id="drQueueList"></div>
         </section>
-        <section class="dr-panel" aria-label="My team">
+        <section class="dr-panel" id="drMyTeamPanel" aria-label="My team">
           <div class="dr-panel-head"><h2>My Team</h2><span class="dr-count" id="drMyTeamCount"></span></div>
           <div class="dr-myteam" id="drMyTeamList"></div>
         </section>
-        <section class="dr-panel" aria-label="Team needs">
+        <section class="dr-panel" id="drNeedsPanel" aria-label="Team needs">
           <div class="dr-panel-head"><h2>Team Needs</h2><span class="dr-count" id="drNeedsCount"></span></div>
           <div class="dr-needs-matrix" id="drNeedsMatrix"></div>
         </section>
-        <section class="dr-panel" aria-label="League activity">
-          <div class="dr-panel-head"><h2>League Activity</h2></div>
+        <section class="dr-panel" id="drLeaguePanel" aria-label="League activity">
+          <div class="dr-panel-head"><h2 id="drLeagueHeadTitle">League Activity</h2></div>
           <div class="dr-feed" id="drLeagueFeed"></div>
         </section>
       </aside>

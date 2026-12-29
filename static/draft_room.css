@@ -1319,6 +1319,11 @@
     .dr-feed { max-height: 220px; }
   }
   @media (max-width: 900px) {
+    /* Completed draft: the pool panel is a review column, not a bottom
+       sheet -- no fixed sheet covering the board, no 52vh spacer. */
+    body.dr-is-complete .dr-side { position: static; transform: none; height: auto; max-height: none; width: auto; box-shadow: none; }
+    body.dr-is-complete .dr-sheet-handle { display: none; }
+    body.dr-is-complete .dr-cols { padding-bottom: 0; }
     .dr-cols { grid-template-columns: 1fr; padding-bottom: 52vh; }
     .dr-cmdbar { top: 0; min-height: 52px; padding: 6px 10px; }
     .dr-progressline { top: 52px; }
