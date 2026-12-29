@@ -408,22 +408,44 @@ def test_tracker_inheritance_sums_and_golden_stays_balanced():
 def test_generate_edition_one_tag_per_player(monkeypatch):
     import dashboard_services.br_tag_edition as gen
     monkeypatch.setattr(gen, "trait_candidates", lambda notes: {})
+    stats, cost, proj = _injected_stats_and_cost(gen)
     edition, _notes = gen.generate_edition(
         2027, "2026-12-28", "2027-09-09",
-        stats=_injected_stats_and_cost(gen)[0],
-        cost=_injected_stats_and_cost(gen)[1])
+        stats=stats, cost=cost, proj=proj)
     pids = [c["player_id"] for c in edition["calls"]]
     assert len(pids) == len(set(pids))
-    assert all(c["verb"] == "Buy" for c in edition["calls"])
-    assert len(edition["calls"]) >= 20  # the real Tracker feed's heirs
+    # The rush-led profiles cannot Fade via the receiving-led
+    # leg; an heir priced inside the Upside band with a flash
+    # window may also surface as an Upside Shot. Everything else
+    # on the board is a Target. (Since the spine-overprice Fade
+    # leg shipped, the back of the filler ladder can also Fade:
+    # the fixture prices 20 fillers per position ahead of a
+    # block of stars, so the spine genuinely disagrees with the
+    # deepest fillers' prices by a half tier or more - those
+    # Fades are the leg working, on the leg's own terms.)
+    assert all(c["verb"] in ("Buy", "Upside Shot", "Fade")
+               for c in edition["calls"])
+    for c in edition["calls"]:
+        if c["verb"] == "Fade":
+            assert "spine_overprice" in c["legs"]
+    buys = [c for c in edition["calls"] if c["verb"] == "Buy"]
+    # Spine discipline: the real Tracker heirs carry the leg and
+    # the gap, but the board is a call set - capped at the best
+    # gaps, never the old 20+ list.
+    assert 10 <= len(buys) <= gen.TARGET_MAX_CALLS
+    for c in buys:
+        assert "spine_gap" in c["legs"] and c["gap"] >= gen.TARGET_MIN_GAP
 
 
 def _injected_stats_and_cost(gen):
-    """Synthetic prior-season stats + redraft cost under which the
-    real Tracker heirs clear the v2 Buy gates: strong prior PPG
-    (outlook a tier above a mid-round cost), rush-led profiles (so
-    the receiving-led Fade leg cannot fire), 20 cheap fillers per
-    position ahead of them in the cost ranks."""
+    """Synthetic prior-season stats + redraft cost + spine
+    projections under which the real Tracker heirs are Targets:
+    the projection ranks them at the top of their position while
+    the price sits a full band deeper (a clear gap), the Tracker
+    supplies the situation leg, and the stat profiles are
+    rush-led (so the receiving-led Fade leg cannot fire). 20
+    cheap fillers per position sit ahead of the heirs in the
+    cost ranks and at the bottom of the projection ranks."""
     from collections import defaultdict
     index = gen._players_index()
     name_to_id = gen._name_to_id()
@@ -435,7 +457,7 @@ def _injected_stats_and_cost(gen):
             pid = name_to_id.get(gen._norm_name(nm))
             if pid:
                 heirs[pid] = pos
-    agg, weekly, cost = {}, {}, {}
+    agg, weekly, cost, proj = {}, {}, {}, {}
 
     def mk(pid, pos, ppg, rec_pts):
         a = defaultdict(float)
@@ -467,10 +489,29 @@ def _injected_stats_and_cost(gen):
                 continue
             cost[pid] = 5.0 + i * 2.0
             mk(pid, pos, 8.0, 40)
+            # The fillers' projections descend gently with
+            # their price (17.5 down the ladder, straddling the
+            # heirs' 17.0): their expected ranks track their
+            # price ranks (gap ~0), so the spine roughly agrees
+            # with their prices and the spine-overprice Fade leg
+            # - which fires on a half-tier disagreement at a
+            # popular price - stays out of this fixture, as the
+            # rush-led profiles already keep the receiving-led
+            # leg out. The heirs keep a clear gap: priced 21+
+            # at the position, projected in the top ~15.
+            proj[pid] = {"proj_ppg": 17.5 - i * 0.05, "proj_gp": 17,
+                         "adp": cost[pid], "pass_att": 0.0,
+                         "rush_att": 0.0}
     for j, (pid, pos) in enumerate(sorted(heirs.items())):
-        cost[pid] = 60.0 + j
+        # Heir prices stay inside the top 6 rounds (ADP <= 72):
+        # the Target band's ADP form, so every heir in the
+        # fixture is Target-priced whatever his position's seam.
+        cost[pid] = 55.0 + j * 0.5
         mk(pid, pos, 16.0, 98)
-    return (agg, weekly), cost
+        proj[pid] = {"proj_ppg": 17.0, "proj_gp": 17,
+                     "adp": cost[pid], "pass_att": 0.0,
+                     "rush_att": 0.0}
+    return (agg, weekly), cost, proj
 
 
 # ── Logic gates v2 (never obvious) ───────────────────────────────────
@@ -633,9 +674,14 @@ def test_upside_from_prospects_fires_on_v2_shape():
     # Deep tail: ADP 350 is noise even for an elite grade.
     assert gen._upside_from_prospects(feats, weekly, {"p1": 350.0},
                                       _PROSPECTS, []) == []
-    # Cost inside round 10: not an Upside Shot at any grade.
-    assert gen._upside_from_prospects(feats, weekly, {"p1": 90.0},
-                                      _PROSPECTS, []) == []
+    # Below the band: not an Upside Shot at any grade. The band
+    # floor is the Target seam (band revision, 2026-12-29: the
+    # Upside band starts where Targets end), so the no-fire
+    # probe is a Target-priced cost rank - WR20 sits inside the
+    # WR seam (32) even past pick 72.
+    assert gen._upside_from_prospects(feats, weekly, {"p1": 85.0},
+                                      _PROSPECTS, [],
+                                      cost_rank={"p1": 20}) == []
 
 
 def test_prospect_grades_reads_dict_and_tuple_rows(monkeypatch):
@@ -700,55 +746,58 @@ def test_prospect_grades_reads_dict_and_tuple_rows(monkeypatch):
     assert out["a"]["pct"] == 1.0 and out["c"]["score"] == 10.0
 
 
-def test_upside_from_prospects_elite_served_still_vetoes():
+def test_upside_from_prospects_elite_price_still_vetoes():
     import dashboard_services.br_tag_edition as gen
     feats = {"p1": _golden_feat()}
     weekly = {"p1": _burst_weekly()}
     top = {"p1": {"score": 88.0, "year": 2025, "pct": 0.97}}
     # Golden shape on the new path: elite prospect grade and a
-    # real burst, but Kaedon's served values already price him
-    # WR9 - the elite-cost veto runs on this path too.
+    # real burst, but his redraft ADP rank already prices him
+    # WR8 - no Upside Shot. Since the band revision the seam
+    # stops him first (WR8 is Target-priced, inside the WR seam
+    # of 32), before the elite veto is even reached; the veto
+    # itself still guards the ranks between the seam and the
+    # elite line where a position's seam is tighter (TE seam 7:
+    # a TE10 is Upside-priced but elite-vetoed).
     notes = []
     assert gen._upside_from_prospects(
         feats, weekly, {"p1": 125.0}, top, notes,
-        served=_GOLDEN_SERVED) == []
+        cost_rank={"p1": 8}) == []
+    te_feats = {"p1": {"pos": "TE", "name": "Golden Shape",
+                       "team": "GB", "age": 24.0, "gp": 16,
+                       "opp": 60}}
+    te_weekly = {"p1": {w: 12.0 for w in range(1, 18)}}
+    notes = []
+    assert gen._upside_from_prospects(
+        te_feats, te_weekly, {"p1": 125.0}, top, notes,
+        cost_rank={"p1": 10}) == []
     assert any("upside veto (priced elite" in n for n in notes)
-    # Same shape at a genuinely late served price passes.
-    cheap = {"p1": {"served_value": 900.0, "served_pos_rank": 49,
-                    "served_overall_rank": 180}}
+    # Same shape at a genuinely late ADP rank passes.
     calls = gen._upside_from_prospects(
-        feats, weekly, {"p1": 125.0}, top, [], served=cheap)
+        feats, weekly, {"p1": 125.0}, top, [], cost_rank={"p1": 49})
     assert len(calls) == 1 and calls[0]["verb"] == "Upside Shot"
 
 
 # ── Upside Shot elite-cost veto (Kaedon directive, 2026-12-28) ────
-# The Upside Shot claim is cost-defined: a player Kaedon's own
-# served values already price elite at his position (served
-# positional value rank, player_value_history source='model',
-# inside the top 12) has graduated out of the claim, whatever his
-# redraft ADP or opportunity path says. The Golden shape: WR with
-# a late redraft ADP (125) and a real inheritance path, but a
-# top-12 served positional rank (his real line: 599.1, WR9,
-# OVR 17 on the site's own values).
-
-_GOLDEN_SERVED = {"p1": {"served_value": 599.1, "served_pos_rank": 9,
-                         "served_overall_rank": 17}}
+# The Upside Shot claim is cost-defined: a player already priced
+# elite at his position has graduated out of the claim, whatever
+# his opportunity path says. The veto reads THIS FORMAT'S price -
+# the redraft ADP positional rank (format split, 2026-12-29) -
+# never a dynasty trade-market or served-value rank. The Golden
+# shape in redraft terms: overall ADP 125 but an elite ADP
+# positional rank (WR8).
 
 
 def test_upside_elite_cost_veto_threshold():
     import dashboard_services.br_tag_edition as gen
     notes = []
-    assert gen.upside_elite_cost_veto(
-        "p1", {"p1": {"served_pos_rank": 12}}, notes, "Edge", "WR")
-    assert any("priced elite by served value, WR12" in n for n in notes)
+    assert gen.upside_elite_cost_veto("p1", 12, notes, "Edge", "WR")
+    assert any("priced elite by ADP rank, WR12" in n for n in notes)
     # Rank 13 is outside the elite band: no veto.
-    assert not gen.upside_elite_cost_veto(
-        "p1", {"p1": {"served_pos_rank": 13}}, [], "Edge", "WR")
-    # No served row (or no rank on it): his system does not price
-    # him elite, so the veto cannot fire.
-    assert not gen.upside_elite_cost_veto("p1", {}, [], "Ghost", "WR")
-    assert not gen.upside_elite_cost_veto(
-        "p1", {"p1": {"served_value": 10.0}}, [], "Ghost", "WR")
+    assert not gen.upside_elite_cost_veto("p1", 13, [], "Edge", "WR")
+    # No price rank: he is not priced elite in this format, so
+    # the veto cannot fire.
+    assert not gen.upside_elite_cost_veto("p1", None, [], "Ghost", "WR")
 
 
 def _golden_feat():
@@ -756,28 +805,39 @@ def _golden_feat():
             "age": 24.0, "gp": 16}
 
 
-def test_upside_from_stats_elite_served_vetoes_golden_shape():
+def test_upside_from_stats_elite_price_vetoes_golden_shape():
     import dashboard_services.br_tag_edition as gen
     feats = {"p1": _golden_feat()}
     weekly = {"p1": {w: 19.7 for w in range(1, 18)}}
-    # Qualifying on every other leg: late redraft ADP, youth, a
-    # starter-level 6-week window, and a tracked inheritance path.
+    # Qualifying on every other leg: late overall ADP, youth, a
+    # starter-level 6-week window, and a tracked inheritance
+    # path - but priced WR8 by ADP rank. Elite here, no Shot.
+    # Since the band revision the seam stops him first (WR8 is
+    # Target-priced); the elite veto still guards the ranks
+    # between a tight seam and the elite line (TE seam 7).
     notes = []
     assert gen._upside_from_stats(
         feats, weekly, {"p1": 125.0}, {"p1"}, notes,
-        served=_GOLDEN_SERVED) == []
+        cost_rank={"p1": 8}) == []
+    te_feats = {"p1": {"pos": "TE", "name": "Golden Shape",
+                       "team": "GB", "age": 24.0, "gp": 16}}
+    te_weekly = {"p1": {w: 12.0 for w in range(1, 18)}}
+    notes = []
+    assert gen._upside_from_stats(
+        te_feats, te_weekly, {"p1": 125.0}, set(), notes,
+        cost_rank={"p1": 10}) == []
     assert any("upside veto (priced elite" in n for n in notes)
-    # The same player shape at a genuinely late served price
-    # (WR49) still passes, stamp and all.
-    cheap = {"p1": {"served_value": 60.0, "served_pos_rank": 49,
-                    "served_overall_rank": 180}}
+    # The same player shape at a genuinely late positional price
+    # (WR49) still passes, and the stamp carries redraft prices
+    # only - no dynasty fields ride on a redraft record.
     calls = gen._upside_from_stats(
-        feats, weekly, {"p1": 125.0}, {"p1"}, [], served=cheap)
+        feats, weekly, {"p1": 125.0}, {"p1"}, [],
+        cost_rank={"p1": 49})
     assert len(calls) == 1 and calls[0]["verb"] == "Upside Shot"
-    assert calls[0]["cost"]["served_pos_rank"] == 49
+    assert calls[0]["cost"] == {"adp": 125.0, "cost_rank": 49}
 
 
-def test_upside_from_traits_elite_served_vetoes(monkeypatch):
+def test_upside_from_traits_elite_price_vetoes(monkeypatch):
     import dashboard_services.br_tag_edition as gen
     monkeypatch.setattr(gen, "_startup_adp", lambda notes: {"p1": 150.0})
     result = {"name": "Golden Shape", "position": "WR", "team": "GB",
@@ -785,23 +845,21 @@ def test_upside_from_traits_elite_served_vetoes(monkeypatch):
               "prod_traits": [], "also_earned_traits": []}
     notes = []
     assert gen._upside_from_traits(
-        {"p1": result}, notes, served=_GOLDEN_SERVED) == []
+        {"p1": result}, notes, cost={"p1": 125.0},
+        cost_rank={"p1": 8}) == []
     assert any("upside veto (priced elite" in n for n in notes)
-    cheap = {"p1": {"served_value": 45.0, "served_pos_rank": 60,
-                    "served_overall_rank": 220}}
-    calls = gen._upside_from_traits({"p1": result}, [], served=cheap)
+    calls = gen._upside_from_traits(
+        {"p1": result}, [], cost={"p1": 125.0}, cost_rank={"p1": 60})
     assert len(calls) == 1 and calls[0]["verb"] == "Upside Shot"
 
 
-def _elite_upside_call(served_pos_rank):
+def _elite_upside_call(cost_rank):
     return {
         "player_id": "p1", "name": "Golden Shape", "position": "WR",
         "team": "GB", "verb": "Upside Shot", "confidence": "Speculative",
         "evidence": ["Costs almost nothing: redraft ADP 125"],
         "trigger": "path closes",
-        "cost": {"adp": 125.0, "cost_rank": 49, "served_value": 599.1,
-                 "served_pos_rank": served_pos_rank,
-                 "served_overall_rank": 17},
+        "cost": {"adp": 125.0, "cost_rank": cost_rank},
         "legs": ["cost_gate", "flash_window", "path_inheritance"],
     }
 
@@ -883,10 +941,10 @@ def test_generate_edition_assembly_vetoes_elite_upside(monkeypatch):
     assert [c for c in edition["calls"]
             if c["verb"] == "Upside Shot"] == []
     assert any("upside veto at assembly" in n for n in notes)
-    # The same call at a non-elite served rank survives assembly.
+    # The same call at a non-elite ADP rank survives assembly.
     monkeypatch.setattr(
         gen, "_upside_from_stats",
-        lambda *a, **k: [_elite_upside_call(60)])
+        lambda *a, **k: [_elite_upside_call(49)])
     edition2, _ = gen.generate_edition(
         2027, "2026-12-28", "2027-09-09", stats=({}, {}), cost={})
     ups = [c for c in edition2["calls"] if c["verb"] == "Upside Shot"]
@@ -904,7 +962,7 @@ def test_fade_price_gate_blocks_without_cost():
     import dashboard_services.br_tag_edition as gen
     notes = []
     assert not gen.fade_price_gate(
-        _fade_call(), {"p1": {"adj_rank": 40}}, {}, {}, {}, notes)
+        _fade_call(), {"p1": {"adj_rank": 40}}, {}, {}, notes)
     assert any("no verifiable cost" in n for n in notes)
 
 
@@ -915,7 +973,7 @@ def test_fade_price_gate_blocks_when_price_agrees_with_outlook():
     notes = []
     assert not gen.fade_price_gate(
         _fade_call(), {"p1": {"adj_rank": 17}},
-        {"p1": 30.0}, {"p1": 14}, {}, notes)
+        {"p1": 30.0}, {"p1": 14}, notes)
     assert any("full tier above" in n for n in notes)
 
 
@@ -925,21 +983,17 @@ def test_fade_price_gate_blocks_cheap_profile():
     # profile that is already cheap is not a Fade.
     assert not gen.fade_price_gate(
         _fade_call(), {"p1": {"adj_rank": 60}},
-        {"p1": 150.0}, {"p1": 40}, {}, [])
+        {"p1": 150.0}, {"p1": 40}, [])
 
 
-def test_fade_price_gate_passes_and_stamps_served():
+def test_fade_price_gate_passes_and_stamps_adp_only():
     import dashboard_services.br_tag_edition as gen
     call = _fade_call()
-    served = {"p1": {"served_value": 4321.0, "served_pos_rank": 11,
-                     "served_overall_rank": 40}}
     assert gen.fade_price_gate(
-        call, {"p1": {"adj_rank": 30}}, {"p1": 30.0}, {"p1": 14},
-        served, [])
-    assert call["cost"] == {"adp": 30.0, "cost_rank": 14,
-                            "served_value": 4321.0,
-                            "served_pos_rank": 11,
-                            "served_overall_rank": 40}
+        call, {"p1": {"adj_rank": 30}}, {"p1": 30.0}, {"p1": 14}, [])
+    # Redraft records carry redraft prices only (format split):
+    # no dynasty value fields on the stamp, ever.
+    assert call["cost"] == {"adp": 30.0, "cost_rank": 14}
     assert "full tier below" in call["price_note"]
 
 
@@ -950,43 +1004,541 @@ def test_fade_price_gate_receiving_led_structural_form():
     # structural price form passes it; a tier-3 price would not.
     call = _fade_call(legs=("receiving_led_role",))
     assert gen.fade_price_gate(
-        call, {"p1": {"adj_rank": 12}}, {"p1": 13.8}, {"p1": 8}, {}, [])
+        call, {"p1": {"adj_rank": 12}}, {"p1": 13.8}, {"p1": 8}, [])
     call2 = _fade_call(legs=("receiving_led_role",))
     assert not gen.fade_price_gate(
-        call2, {"p1": {"adj_rank": 12}}, {"p1": 90.0}, {"p1": 30},
-        {}, [])
+        call2, {"p1": {"adj_rank": 12}}, {"p1": 90.0}, {"p1": 30}, [])
+
+
+def test_fade_price_gate_spine_form():
+    import dashboard_services.br_tag_edition as gen
+    # The spine form (iii): no TD-adjusted rank at all, but BR's
+    # expected production rank sits a full tier below the price.
+    call = _fade_call()
+    spine = {"p1": {"expected_rank": 30, "price_rank": 8}}
+    assert gen.fade_price_gate(
+        call, {"p1": {}}, {"p1": 13.8}, {"p1": 8}, [], spine)
+    assert call["expected_rank"] == 30 and call["price_rank"] == 8
+    assert "full tier below" in call["price_note"]
+    # Expected rank inside the price tier: the spine agrees with
+    # the price, no Fade.
+    call2 = _fade_call()
+    spine2 = {"p1": {"expected_rank": 11, "price_rank": 8}}
+    assert not gen.fade_price_gate(
+        call2, {"p1": {}}, {"p1": 13.8}, {"p1": 8}, [], spine2)
 
 
 def test_cost_stamp_and_evidence_line():
     import dashboard_services.br_tag_edition as gen
-    stamp = gen.cost_stamp(
-        "p1", {"p1": 13.8}, {"p1": 8},
-        {"p1": {"served_value": 2779.0, "served_pos_rank": 20,
-                "served_overall_rank": 55}})
-    assert stamp == {"adp": 13.8, "cost_rank": 8,
-                     "served_value": 2779.0, "served_pos_rank": 20,
-                     "served_overall_rank": 55}
+    stamp = gen.cost_stamp("p1", {"p1": 13.8}, {"p1": 8})
+    assert stamp == {"adp": 13.8, "cost_rank": 8}
     call = {"position": "RB", "cost": stamp,
             "price_note": "a top-tier price on a receiving-led profile"}
     line = gen._cost_evidence_line(call)
     assert "Costs RB8 (ADP 14)" in line
-    assert "BR value 2,779 (RB20)" in line
+    assert "trade-market" not in line
     assert "receiving-led" in line
 
 
 def test_generate_edition_every_call_price_stamped(monkeypatch):
     import dashboard_services.br_tag_edition as gen
     monkeypatch.setattr(gen, "trait_candidates", lambda notes: {})
+    stats, cost, proj = _injected_stats_and_cost(gen)
     edition, _notes = gen.generate_edition(
         2027, "2026-12-28", "2027-09-09",
-        stats=_injected_stats_and_cost(gen)[0],
-        cost=_injected_stats_and_cost(gen)[1])
+        stats=stats, cost=cost, proj=proj)
     assert edition["costBasis"]["adp_season"] == 2026
     for call in edition["calls"]:
         stamp = call.get("cost") or {}
         assert stamp.get("adp") is not None or \
             stamp.get("startup_adp") is not None
         assert any("ADP" in str(e) for e in call["evidence"])
+
+
+# ── Spine engine (Kaedon's clarified definition, 2026-12-29) ──────
+# TARGET = outperform his ADP: BR's expected production rank
+# (projected PPG) vs the ADP positional rank, spine first, with
+# at least one situation leg explaining the gap. Any clear gap
+# qualifies; beating last season is not required.
+
+def _spine_row(expected, price, ppg=14.0, adp=80.0):
+    return {"expected_rank": expected, "price_rank": price,
+            "proj_ppg": ppg, "adp": adp, "gap": price - expected}
+
+
+def _leg(name, strength=2):
+    return {"leg": name, "strength": strength,
+            "evidence": [f"{name} evidence"]}
+
+
+def test_spine_ranks_gap_math():
+    import dashboard_services.br_tag_edition as gen
+    index = {"a": {"pos": "WR", "name": "A"}, "b": {"pos": "WR",
+             "name": "B"}, "c": {"pos": "WR", "name": "C"}}
+    proj = {"a": {"proj_ppg": 15.0, "proj_gp": 17, "adp": 90.0},
+            "b": {"proj_ppg": 12.0, "proj_gp": 17, "adp": 20.0},
+            "c": {"proj_ppg": 9.0, "proj_gp": 3, "adp": 150.0}}
+    spine = gen.spine_ranks(proj, index, {"a": 90.0, "b": 20.0,
+                                          "c": 150.0})
+    # c's projection is a placeholder (gp < 8): no expected rank,
+    # so no gap can be claimed for him.
+    assert "c" not in spine
+    assert spine["a"]["expected_rank"] == 1
+    assert spine["a"]["price_rank"] == 2
+    assert spine["a"]["gap"] == 1
+    assert spine["b"]["gap"] == -1
+
+
+def test_target_watson_shape_fires():
+    import dashboard_services.br_tag_edition as gen
+    # The injury-label discount: healthy rate intact (BR projects
+    # WR9), the price faded on the missed time / label (WR27).
+    index = {"wT": {"pos": "WR", "name": "Christian Watson",
+                    "team": "GB"}}
+    spine = {"wT": _spine_row(9, 27, ppg=14.5, adp=78.0)}
+    legs = {"wT": [_leg("injury_discount")]}
+    calls = gen._targets_from_spine(spine, legs, index,
+                                    {"wT": 78.0}, {"wT": 27}, [])
+    assert len(calls) == 1
+    call = calls[0]
+    assert call["verb"] == "Buy" and call["gap"] == 18
+    assert "injury_discount" in call["legs"]
+    assert "WR9" in call["evidence"][0] and "WR27" in call["evidence"][0]
+    assert call["cost"] == {"adp": 78.0, "cost_rank": 27}
+
+
+def test_target_hubbard_shape_fires():
+    import dashboard_services.br_tag_edition as gen
+    # The departure locks the role: the competition left, he is
+    # the unquestioned lead, priced as a plain starter (RB14)
+    # while the projection says RB4.
+    index = {"hB": {"pos": "RB", "name": "Chuba Hubbard",
+                    "team": "CAR"}}
+    spine = {"hB": _spine_row(4, 14, ppg=16.5, adp=40.0)}
+    legs = {"hB": [_leg("role_lock_departure", strength=3)]}
+    calls = gen._targets_from_spine(spine, legs, index,
+                                    {"hB": 40.0}, {"hB": 14}, [])
+    assert len(calls) == 1
+    assert "role_lock_departure" in calls[0]["legs"]
+    # One leg, a 10-spot gap: Medium under the shipped rule (High
+    # needs a 12+ gap or 4+ combined leg strength).
+    assert calls[0]["confidence"] == "Medium"
+
+
+def test_target_big_gap_without_leg_does_not_fire():
+    import dashboard_services.br_tag_edition as gen
+    # A raw projection gap with NO situation story does not ship:
+    # that discipline is what keeps the board a call set.
+    index = {"x1": {"pos": "WR", "name": "Mystery Gap", "team": "NYJ"}}
+    spine = {"x1": _spine_row(5, 30, ppg=15.0, adp=110.0)}
+    notes = []
+    calls = gen._targets_from_spine(spine, {}, index,
+                                    {"x1": 110.0}, {"x1": 30}, notes)
+    assert calls == []
+    assert any("no situation leg" in n for n in notes)
+
+
+def test_target_obvious_elite_without_gap_does_not_fire():
+    import dashboard_services.br_tag_edition as gen
+    # Gibbs class: the projection and the price agree at the top.
+    # No gap, no call - an obvious elite is not a Target.
+    index = {"g1": {"pos": "RB", "name": "Elite Back", "team": "DET"}}
+    spine = {"g1": _spine_row(2, 2, ppg=19.0, adp=3.0)}
+    legs = {"g1": [_leg("team_context", strength=1)]}
+    assert gen._targets_from_spine(spine, legs, index,
+                                   {"g1": 3.0}, {"g1": 2}, []) == []
+    # Even WITH a gap, an elite ADP rank is vetoed: no edge to
+    # claim at the top of the board.
+    spine2 = {"g1": _spine_row(1, 11, ppg=19.5, adp=12.0)}
+    notes = []
+    assert gen._targets_from_spine(spine2, legs, index,
+                                   {"g1": 12.0}, {"g1": 11},
+                                   notes) == []
+    assert any("target veto (priced elite" in n for n in notes)
+
+
+def test_upside_band_seam_and_ceiling_300():
+    import dashboard_services.br_tag_edition as gen
+    # Band revision (Kaedon, 2026-12-29): the Upside band starts
+    # where Targets end - the seam, per position - superseding
+    # the flat ADP-90 floor he set earlier the same day ("the
+    # seam rules"). A player is Upside-priced only when he is
+    # past the Target seam on BOTH forms (overall ADP > 72 AND
+    # positional rank beyond the seam), inside the surface
+    # ceiling, and no deeper than ADP 300.
+    feats = {"p1": _rb_feat(ppg=9.0)}
+    weekly = {"p1": {w: 15.0 for w in range(1, 18)}}
+    # RB40 at ADP 95: past both seams (RB seam 26) - fires.
+    assert len(gen._upside_from_stats(
+        feats, weekly, {"p1": 95.0}, {"p1"}, [],
+        cost_rank={"p1": 40})) == 1
+    # RB20 at ADP 85: past pick 72, but inside the RB seam -
+    # that is Target pricing, not an Upside Shot.
+    assert gen._upside_from_stats(
+        feats, weekly, {"p1": 85.0}, {"p1"}, [],
+        cost_rank={"p1": 20}) == []
+    # ADP inside the top 6 rounds is Target pricing at any rank.
+    assert gen._upside_from_stats(
+        feats, weekly, {"p1": 60.0}, {"p1"}, [],
+        cost_rank={"p1": 40}) == []
+    # Beyond the surface ceiling (RB60): never surfaced at all.
+    assert gen._upside_from_stats(
+        feats, weekly, {"p1": 150.0}, {"p1"}, [],
+        cost_rank={"p1": 70}) == []
+    # The deep tail stays noise: no call at ADP 350.
+    assert gen._upside_from_stats(
+        feats, weekly, {"p1": 350.0}, {"p1"}, [],
+        cost_rank={"p1": 40}) == []
+
+
+# ── Band revision (Kaedon rulings, 2026-12-29) ─────────────────────
+# Verbs split by price band: Targets are the refined top-6-round
+# calls (overall ADP <= 72, or the position's seam rank), Upside
+# Shots start past the seam, and nothing surfaces beyond the
+# startable + bench ceiling at a position. The Fade gains the
+# spine-overprice and rookie legs.
+
+def test_target_small_gap_watson_2026_shape_surfaces():
+    import dashboard_services.br_tag_edition as gen
+    # The real 2026 shape: gap of only 3, but in band (ADP 66,
+    # inside the top 6 rounds) with a strong leg. On the v1
+    # board this call was buried under deep triple-digit-gap
+    # mirages; with the band in place it surfaces.
+    index = {"wT": {"pos": "WR", "name": "Christian Watson",
+                    "team": "GB"}}
+    spine = {"wT": _spine_row(26, 29, ppg=13.0, adp=66.0)}
+    legs = {"wT": [_leg("injury_discount"),
+                   _leg("inheritance_incumbent", strength=1)]}
+    calls = gen._targets_from_spine(spine, legs, index,
+                                    {"wT": 66.0}, {"wT": 29}, [])
+    assert len(calls) == 1 and calls[0]["name"] == "Christian Watson"
+    assert calls[0]["gap"] == 3
+
+
+def test_target_seam_form_admits_late_position_curve():
+    import dashboard_services.br_tag_edition as gen
+    # Past pick 72 on overall ADP, but inside the position's
+    # seam (RB26): the RB draft curve puts RB26 at the 6-round
+    # line, so this is Target pricing for an RB.
+    index = {"s1": {"pos": "RB", "name": "Seam Back", "team": "T"}}
+    spine = {"s1": _spine_row(18, 26, ppg=13.5, adp=85.0)}
+    legs = {"s1": [_leg("inheritance_step_up")]}
+    calls = gen._targets_from_spine(spine, legs, index,
+                                    {"s1": 85.0}, {"s1": 26}, [])
+    assert len(calls) == 1
+    # One rank deeper (RB27 at the same ADP): past the seam on
+    # both forms - not a Target.
+    spine2 = {"s1": _spine_row(18, 27, ppg=13.5, adp=85.0)}
+    notes = []
+    assert gen._targets_from_spine(spine2, legs, index,
+                                   {"s1": 85.0}, {"s1": 27},
+                                   notes) == []
+    assert any("past the Target band" in n for n in notes)
+
+
+def test_target_purdy_shape_is_outside_the_band():
+    import dashboard_services.br_tag_edition as gen
+    # The 2026 file's actual numbers: Purdy priced QB15 at
+    # overall ADP 122. The QB seam read off the draft curve is
+    # 8 (QB8's ADP is ~78 in that file) - a QB15 is a round-11
+    # pick in 1QB, and the top-6-rounds band says so, however
+    # good the call was. He is not a Target under the band.
+    index = {"pQ": {"pos": "QB", "name": "Brock Purdy",
+                    "team": "SF"}}
+    spine = {"pQ": _spine_row(9, 15, ppg=21.0, adp=122.0)}
+    legs = {"pQ": [_leg("injury_discount")]}
+    notes = []
+    assert gen._targets_from_spine(spine, legs, index,
+                                   {"pQ": 122.0}, {"pQ": 15},
+                                   notes) == []
+    assert any("past the Target band" in n for n in notes)
+
+
+def test_projection_mirage_surfaces_as_nothing():
+    import dashboard_services.br_tag_edition as gen
+    # The 2024/25 board tops: priced WR200, "projected" WR90 -
+    # a triple-digit gap that graded free. Beyond the surface
+    # ceiling (WR96) he is not a Target, and the same price
+    # rank keeps him out of the Upside providers too: no verb,
+    # anywhere.
+    index = {"m1": {"pos": "WR", "name": "Mirage Wideout",
+                    "team": "T"}}
+    spine = {"m1": _spine_row(90, 200, ppg=10.0, adp=280.0)}
+    legs = {"m1": [_leg("team_context", strength=1)]}
+    notes = []
+    assert gen._targets_from_spine(spine, legs, index,
+                                   {"m1": 280.0}, {"m1": 200},
+                                   notes) == []
+    assert any("beyond the startable" in n for n in notes)
+    feats = {"m1": {"pos": "WR", "name": "Mirage Wideout",
+                    "team": "T", "age": 23.0, "gp": 12}}
+    weekly = {"m1": {w: 16.0 for w in range(1, 18)}}
+    assert gen._upside_from_stats(feats, weekly, {"m1": 280.0},
+                                  set(), [],
+                                  cost_rank={"m1": 200}) == []
+    prospects = {"m1": {"score": 90.0, "year": 2025, "pct": 0.97}}
+    assert gen._upside_from_prospects(feats, weekly, {"m1": 280.0},
+                                      prospects, [],
+                                      cost_rank={"m1": 200}) == []
+
+
+def test_golden_shape_classifies_upside_not_target():
+    import dashboard_services.br_tag_edition as gen
+    # Golden 2026: priced WR49 at ADP 126 with a step-up leg -
+    # a real call, but past the Target seam on both forms, so
+    # the verb is Upside Shot (his prior-season flash carries
+    # the film path), never Target.
+    index = {"g1": {"pos": "WR", "name": "Matthew Golden",
+                    "team": "GB"}}
+    spine = {"g1": _spine_row(43, 49, ppg=12.5, adp=126.0)}
+    legs = {"g1": [_leg("inheritance_step_up")]}
+    assert gen._targets_from_spine(spine, legs, index,
+                                   {"g1": 126.0}, {"g1": 49},
+                                   []) == []
+    feats = {"g1": {"pos": "WR", "name": "Matthew Golden",
+                    "team": "GB", "age": 23.0, "gp": 12}}
+    weekly = {"g1": {w: 15.0 for w in range(1, 18)}}
+    calls = gen._upside_from_stats(feats, weekly, {"g1": 126.0},
+                                   set(), [], cost_rank={"g1": 49})
+    assert len(calls) == 1 and calls[0]["verb"] == "Upside Shot"
+
+
+def test_spine_overprice_fade_fires_on_brown_shape():
+    import dashboard_services.br_tag_edition as gen
+    # A.J. Brown 2026: priced WR7, BR projects WR46. No
+    # production leg describes a WR like this - the overprice
+    # itself is the claim (Kaedon's second Fade basis), and the
+    # half-tier spine line is what the backtest supports.
+    index = {"b1": {"pos": "WR", "name": "Priced Star",
+                    "team": "T"}}
+    spine = {"b1": _spine_row(46, 7, ppg=13.0, adp=14.0)}
+    calls = gen._fade_from_spine(spine, {}, index, {"b1": 14.0},
+                                 {"b1": 7}, [])
+    assert len(calls) == 1 and calls[0]["verb"] == "Fade"
+    assert "spine_overprice" in calls[0]["legs"]
+    assert calls[0]["confidence"] == "High"
+    assert calls[0]["cost"] == {"adp": 14.0, "cost_rank": 7}
+    # A 3-spot disagreement at a popular price is inside the
+    # noise: the -5..-1 tranche graded at baseline.
+    spine2 = {"b1": _spine_row(10, 7, ppg=16.0, adp=14.0)}
+    assert gen._fade_from_spine(spine2, {}, index, {"b1": 14.0},
+                                {"b1": 7}, []) == []
+    # Not popular: the same disagreement at WR40 is not a Fade.
+    spine3 = {"b1": _spine_row(52, 40, ppg=11.0, adp=120.0)}
+    assert gen._fade_from_spine(spine3, {}, index, {"b1": 120.0},
+                                {"b1": 40}, []) == []
+
+
+def test_rookie_fade_fires_and_veteran_lookalike_does_not():
+    import dashboard_services.br_tag_edition as gen
+    # Priced RB10 with no NFL production on record and the
+    # projection below the price: the market is charging a
+    # starter price for an empty track record.
+    index = {"r1": {"pos": "RB", "name": "Incoming Back",
+                    "team": "T", "draft_year": 2027}}
+    spine = {"r1": _spine_row(14, 10, ppg=13.0, adp=30.0)}
+    calls = gen._fade_from_rookies(spine, {}, {}, index,
+                                   {"r1": 30.0}, {"r1": 10}, 2027,
+                                   [])
+    assert len(calls) == 1 and calls[0]["verb"] == "Fade"
+    assert "rookie_no_production" in calls[0]["legs"]
+    # The projection endorses him (gap > 0): no Fade - a priced
+    # rookie BR likes is a different claim, not this leg.
+    spine2 = {"r1": _spine_row(6, 10, ppg=15.0, adp=30.0)}
+    assert gen._fade_from_rookies(spine2, {}, {}, index,
+                                  {"r1": 30.0}, {"r1": 10}, 2027,
+                                  []) == []
+    # A veteran returning from a lost season also has no
+    # prior-season rows, but his draft_year gives him away:
+    # this leg is about an empty track record at a career's
+    # start, not about missed time.
+    index2 = {"r1": {"pos": "RB", "name": "Returning Vet",
+                     "team": "T", "draft_year": 2021}}
+    assert gen._fade_from_rookies(spine, {}, {}, index2,
+                                  {"r1": 30.0}, {"r1": 10}, 2027,
+                                  []) == []
+    # Any prior-season production at all: not this leg.
+    assert gen._fade_from_rookies(
+        spine, {"r1": {"gp": 9}}, {}, index, {"r1": 30.0},
+        {"r1": 10}, 2027, []) == []
+
+
+def test_hampton_and_rice_shapes_draw_no_fade():
+    import dashboard_services.br_tag_edition as gen
+    # Hampton 2026: priced RB9, projected RB12 (gap -3) off a
+    # real 9-game prior sample. Not a rookie (production
+    # exists), and -3 is inside the spine noise: no Fade leg
+    # fires. His collapse was real and the preseason data did
+    # not separate it - the engine's honest miss, pinned here
+    # so nobody name-patches him in later.
+    index = {"h1": {"pos": "RB", "name": "Omarion Hampton",
+                    "team": "LAC", "draft_year": 2025}}
+    spine = {"h1": _spine_row(12, 9, ppg=15.0, adp=16.0)}
+    feats = {"h1": {"pos": "RB", "name": "Omarion Hampton",
+                    "team": "LAC", "gp": 9, "ppg": 15.1}}
+    health = {"h1": {"gp": 9, "ppg": 15.1, "opp": 150.0,
+                     "missed": 8}}
+    assert gen._fade_from_spine(spine, feats, index,
+                                {"h1": 16.0}, {"h1": 9}, []) == []
+    assert gen._fade_from_rookies(spine, feats, health, index,
+                                  {"h1": 16.0}, {"h1": 9}, 2026,
+                                  []) == []
+    # Rice 2026: priced WR12, projected WR12 - the spine AGREED
+    # with the price (gap 0). No leg fires on agreement. (His
+    # suspension was 2025, not 2026; the corrected trace is in
+    # the spec.)
+    index2 = {"r2": {"pos": "WR", "name": "Rashee Rice",
+                     "team": "KC", "draft_year": 2023}}
+    spine2 = {"r2": _spine_row(12, 12, ppg=17.0, adp=30.0)}
+    feats2 = {"r2": {"pos": "WR", "name": "Rashee Rice",
+                     "team": "KC", "gp": 8, "ppg": 18.8}}
+    health2 = {"r2": {"gp": 8, "ppg": 18.8, "opp": 60.0,
+                      "missed": 9}}
+    assert gen._fade_from_spine(spine2, feats2, index2,
+                                {"r2": 30.0}, {"r2": 12}, []) == []
+    assert gen._fade_from_rookies(spine2, feats2, health2, index2,
+                                  {"r2": 30.0}, {"r2": 12}, 2026,
+                                  []) == []
+
+
+def test_target_floor_reserve_smaller_clear_gaps():
+    import dashboard_services.br_tag_edition as gen
+    # Volume floor (Kaedon correction, 2026-12-29): "at least
+    # 5" is a floor, not a target size. When strict supply
+    # (gap >= 3) is thin, smaller clear gaps with a real leg
+    # are held as marked reserves - never above the floor,
+    # and a gap-0 or no-leg name is never fabricated in.
+    index = {pid: {"pos": "WR", "name": pid, "team": "T"}
+             for pid in ("s1", "f2", "f1", "z0", "nl")}
+    spine = {
+        "s1": _spine_row(20, 28, ppg=13.0, adp=60.0),   # gap 8
+        "f2": _spine_row(24, 26, ppg=12.5, adp=62.0),   # gap 2
+        "f1": _spine_row(25, 26, ppg=12.4, adp=63.0),   # gap 1
+        "z0": _spine_row(26, 26, ppg=12.3, adp=64.0),   # gap 0
+        "nl": _spine_row(10, 29, ppg=14.0, adp=65.0),   # no leg
+    }
+    legs = {pid: [_leg("team_context", strength=1)]
+            for pid in ("s1", "f2", "f1", "z0")}
+    calls = gen._targets_from_spine(
+        spine, legs, index,
+        {pid: s["adp"] for pid, s in spine.items()},
+        {pid: s["price_rank"] for pid, s in spine.items()}, [])
+    by_name = {c["name"]: c for c in calls}
+    assert set(by_name) == {"s1", "f2", "f1"}
+    assert by_name["s1"]["_floor_fill"] is False
+    assert by_name["f2"]["_floor_fill"] is True
+    assert by_name["f1"]["_floor_fill"] is True
+    assert by_name["f2"]["confidence"] == "Medium"
+
+
+def test_fade_floor_tiers_widen_inside_the_same_legs():
+    import dashboard_services.br_tag_edition as gen
+    # Spine floor tier: a -3 gap is inside the strict noise
+    # line, but the -1..-5 tranche still beats the baseline -
+    # it fires only as a marked floor call.
+    index = {"b1": {"pos": "WR", "name": "Priced Star",
+                    "team": "T"}}
+    spine = {"b1": _spine_row(10, 7, ppg=16.0, adp=14.0)}
+    assert gen._fade_from_spine(spine, {}, index, {"b1": 14.0},
+                                {"b1": 7}, []) == []
+    calls = gen._fade_from_spine(
+        spine, {}, index, {"b1": 14.0}, {"b1": 7}, [],
+        min_gap=gen.FADE_FLOOR_MIN_GAP, floor_fill=True)
+    assert len(calls) == 1 and calls[0]["_floor_fill"] is True
+    # Rookie floor tier: the same no-track-record shape with
+    # the projection a spot above the price (the study's
+    # gap <= +2 tranche).
+    index2 = {"r1": {"pos": "RB", "name": "Incoming Back",
+                     "team": "T", "draft_year": 2027}}
+    spine2 = {"r1": _spine_row(8, 10, ppg=14.0, adp=30.0)}
+    assert gen._fade_from_rookies(spine2, {}, {}, index2,
+                                  {"r1": 30.0}, {"r1": 10}, 2027,
+                                  []) == []
+    calls2 = gen._fade_from_rookies(
+        spine2, {}, {}, index2, {"r1": 30.0}, {"r1": 10}, 2027,
+        [], max_gap=2, floor_fill=True)
+    assert len(calls2) == 1 and calls2[0]["_floor_fill"] is True
+    # Quality order: the rookie leg outranks the spine leg.
+    assert gen._quality_key(calls2[0], spine2) \
+        < gen._quality_key(calls[0], spine)
+
+
+def test_upside_floor_tier_is_flash3_without_a_grade():
+    import dashboard_services.br_tag_edition as gen
+    # A 3-week burst on a 4-game sample: no 6-week film path
+    # (gp < 6) and no prospect grade - the floor tier only.
+    feats = {"p1": {"pos": "WR", "name": "Burst Wideout",
+                    "team": "T", "age": 23.0, "gp": 4}}
+    weekly = {"p1": {1: 16.0, 2: 15.0, 3: 17.0, 4: 2.0}}
+    assert gen._upside_from_stats(feats, weekly, {"p1": 150.0},
+                                  set(), [],
+                                  cost_rank={"p1": 40}) == []
+    calls = gen._upside_from_flash3(feats, weekly, {"p1": 150.0},
+                                    [], cost_rank={"p1": 40})
+    assert len(calls) == 1 and calls[0]["_floor_fill"] is True
+    assert "flash_window_3wk_floor" in calls[0]["legs"]
+
+
+def test_generate_edition_floor_spends_reserves_only_to_five(
+        monkeypatch):
+    import dashboard_services.br_tag_edition as gen
+    monkeypatch.setattr(gen, "trait_candidates", lambda notes: {})
+    for fn in ("_fade_from_traits", "_fade_from_stats",
+               "_fade_from_spine", "_fade_from_rookies",
+               "_upside_from_traits", "_upside_from_stats",
+               "_upside_from_prospects", "_upside_from_flash3"):
+        monkeypatch.setattr(gen, fn, lambda *a, **k: [])
+    monkeypatch.setattr(gen, "prospect_grades", lambda notes: {})
+
+    def buy(pid, gap, strength, floor):
+        return {"player_id": pid, "name": pid, "position": "WR",
+                "team": "T", "verb": "Buy", "confidence": "Medium",
+                "evidence": [f"Costs WR20 (ADP 50): gap {gap}"],
+                "trigger": "x", "legs": ["spine_gap"],
+                "cost": {"adp": 50.0, "cost_rank": 20},
+                "gap": gap, "_rank_strength": strength,
+                "_floor_fill": floor}
+
+    pool = [buy("s9", 9, 1, False), buy("s8", 8, 1, False),
+            buy("s7", 7, 1, False), buy("f2a", 2, 3, True),
+            buy("f2b", 2, 2, True), buy("f2c", 2, 1, True)]
+    monkeypatch.setattr(gen, "_targets_from_spine",
+                        lambda *a, **k: pool)
+    edition, notes = gen.generate_edition(
+        2027, "2026-12-29", "2027-09-09", stats=({}, {}), cost={})
+    buys = [c for c in edition["calls"] if c["verb"] == "Buy"]
+    # Three strict + the two best reserves = the floor of
+    # five; the third reserve is not spent, and no internal
+    # floor/rank fields leak into the frozen edition.
+    assert [c["name"] for c in buys] == ["s9", "s8", "s7",
+                                         "f2a", "f2b"]
+    assert not any(k.startswith("_") for c in buys for k in c)
+    assert any("Buy floor: 2 floor-tier" in n for n in notes)
+    # The other verbs ship short rather than padded, and the
+    # shortfall is named with its supply numbers.
+    assert any("Fade shortfall: only 0 honest calls" in n
+               for n in notes)
+    assert any("Upside Shot shortfall: only 0 honest calls" in n
+               for n in notes)
+
+
+def test_generate_edition_assembly_drops_beyond_ceiling_buy(
+        monkeypatch):
+    import dashboard_services.br_tag_edition as gen
+    monkeypatch.setattr(gen, "trait_candidates", lambda notes: {})
+    deep_buy = {
+        "player_id": "p1", "name": "Mirage Wideout",
+        "position": "WR", "team": "T", "verb": "Buy",
+        "confidence": "Medium", "evidence": ["ADP 280"],
+        "trigger": "x", "cost": {"adp": 280.0, "cost_rank": 150},
+        "legs": ["spine_gap", "team_context"],
+    }
+    monkeypatch.setattr(gen, "_targets_from_spine",
+                        lambda *a, **k: [deep_buy])
+    edition, notes = gen.generate_edition(
+        2027, "2026-12-29", "2027-09-09", stats=({}, {}), cost={})
+    assert [c for c in edition["calls"] if c["verb"] == "Buy"] == []
+    assert any("surfacing ceiling at assembly" in n for n in notes)
 
 
 # ── Grading ──────────────────────────────────────────────────────────
@@ -1327,10 +1879,10 @@ def test_api_br_tag_route_respects_the_gate(store, monkeypatch):
 def test_generate_edition_surface_from_pin(monkeypatch):
     import dashboard_services.br_tag_edition as gen
     monkeypatch.setattr(gen, "trait_candidates", lambda notes: {})
-    stats, cost = _injected_stats_and_cost(gen)
+    stats, cost, proj = _injected_stats_and_cost(gen)
     pinned, _ = gen.generate_edition(
         2027, "2026-12-28", "2027-09-09", stats=stats, cost=cost,
-        surface_from="2027-07-01")
+        proj=proj, surface_from="2027-07-01")
     assert pinned["surface_from"] == "2027-07-01"
     # The pin governs the gate even when the site season has rolled.
     assert br_tags.edition_surface_open(
@@ -1338,5 +1890,6 @@ def test_generate_edition_surface_from_pin(monkeypatch):
     assert br_tags.edition_surface_open(
         pinned, today=date(2027, 7, 1)) is True
     unpinned, _ = gen.generate_edition(
-        2027, "2026-12-28", "2027-09-09", stats=stats, cost=cost)
+        2027, "2026-12-28", "2027-09-09", stats=stats, cost=cost,
+        proj=proj)
     assert "surface_from" not in unpinned

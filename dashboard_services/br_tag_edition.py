@@ -39,45 +39,33 @@ predictive, evidence-backed, and NEVER obvious.
   is vetoed by elite receiving efficiency; a one-leg Fade on a
   consensus-expensive player never prints.
 - Price anchoring (Kaedon directive, 2026-12-28 follow-up): EVERY
-  call of every type is based on the player's CURRENT draft price
-  and value. Each call carries a cost stamp captured at generation
-  (redraft ADP + positional cost rank from the newest Sleeper
-  season file, plus Kaedon's own served value where his system
-  has it), printed in the evidence and stored in the ledger. No
+  call of every type is based on the player's CURRENT draft price.
+  Each call carries a cost stamp captured at generation (redraft
+  ADP + positional cost rank from the newest Sleeper season
+  file), printed in the evidence and stored in the ledger. No
   cost stamp, no call. A Fade additionally must be price-relative:
   it prints only when the player is priced at least one full tier
   ABOVE his sustainability-adjusted outlook (prior PPG with the
   TD surplus removed, the backtest's adjusted rank). A flawed
   profile that is already cheap is not a Fade.
-- Upside Shot elite-cost veto (Kaedon directive, 2026-12-28
-  follow-up): the Upside Shot claim is cost-defined, so a player
-  his own served values already price elite at his position
-  (served positional value rank inside the top 12) has
-  graduated out of the claim and can NEVER be an Upside Shot,
-  whatever his redraft ADP or his opportunity path says. The
-  veto runs in both Upside providers and again at edition
-  assembly, so no path into the tag bypasses it.
-- Upside Shot gate v2 (2026-12-29 discovery study, see the spec's
-  "Upside Shot discovery study" section): the v1 gate required a
-  6-week window AND a tracked departure path, and the two almost
-  never coincide (2 players in the 2023+ replication), which is
-  why the verb printed ~0 calls. The study re-ran every signal
-  family on 2020-2025 transitions against two outcomes
-  (starter-level production; finishing 2+ tiers above cost).
-  What replicated: the 6-week flash alone (35.3% starter-level,
-  n=119 graded) and Kaedon's own prospect grades - a top-10%
-  grade within his draft class at his position hit 30.3%
-  (n=122) and, paired with a 3-week starter-level flash, 41.8%
-  (n=67, above the pool in all six transitions). What failed:
-  the age-cliff heir (0/11), team changers into thin rooms
-  (12.0% vs 14.5% stayers), return-from-injury at late cost
-  (9.2%), and everything past ADP ~300 (pool 4.2%; even
-  top-10% prospect grades went 0/21 there). Gate v2 is
-  therefore: cost band ADP 109-300 (ceiling new), the age caps,
-  the elite veto, and EITHER the 6-week film flash (path no
-  longer required) OR the prospect crossover (top-10% class
-  grade + a 3-week flash). The union graded 40.6% starter-level
-  (n=69) at ~12 candidates per edition in the backtest frame.
+- FORMAT SPLIT (Kaedon ruling, 2026-12-29, from the modal-strip
+  review): these are REDRAFT tags. Every stamp, gate and evidence
+  line in this module reads redraft prices only (Sleeper ADP and
+  the projected-vs-ADP spine). Dynasty trade-market values (the
+  old FantasyCalc stamp, and BR's own served dynasty values
+  alike) never surface on a redraft record, and no redraft gate
+  reads them: the elite-cost vetoes read the ADP positional rank.
+  The dynasty variant (verb Buy, priced on BR's served values,
+  multi-year outlook) is a SEPARATE call type with its own
+  context; it is specified in the tag spec and is not built here.
+- Upside Shot elite-cost veto (Kaedon directive, 2026-12-28;
+  repriced to the format's own price 2026-12-29): the Upside
+  Shot claim is cost-defined, so a player already priced elite
+  at his position (redraft ADP positional rank inside the top
+  12) has graduated out of the claim and can NEVER be an Upside
+  Shot, whatever his opportunity path says. The veto runs in
+  both Upside providers and again at edition assembly, so no
+  path into the tag bypasses it.
 - Backtest (2024 data -> 2025 tags, graded on 2025, see
   scripts/backtest_br_tags.py): Fade 2 hit / 2 partial / 0 miss
   vs a 37% same-cost baseline hit rate; Upside 70% vs 63%
@@ -85,6 +73,124 @@ predictive, evidence-backed, and NEVER obvious.
   baseline, so no production-vs-price Buy leg ships: Buy remains
   Tracker-inheritance / Due-for-More only, behind the elite and
   disagreement gates, graded live in its first season.
+
+Spine rebuild (Kaedon's clarified definition, 2026-12-29): a
+TARGET (the Buy verb) is a player BR expects to OUTPERFORM HIS
+ADP. Beating ADP is the whole claim; beating last season is not
+required, and any clear gap qualifies. The engine is SPINE-FIRST:
+the core signal is BR's expected production rank (projected PPG
+rank at his position, from the same Sleeper season file the site
+projects with and the price is read from) vs his ADP positional
+rank. Situations are the EVIDENCE layer, not the signal: a Target
+prints only when the gap comes with at least one situation leg
+that explains it (step-up inheritance, a departure locking his
+role, the injury-label discount, a team-context volume shape, or
+the Due-for-More role gap). A raw projection gap with no
+situation story does not ship - that discipline is what keeps
+the board a call set instead of a list, and Targets are capped
+at the best gaps (TARGET_MAX_CALLS, set where the spine
+backtest's marginal tranche stops beating the same-band
+baseline; see scripts/backtest_br_tag_spine.py). Fade is the
+mirror: priced above expected production (the sustainability-
+adjusted outlook, or the spine's expected rank a full tier
+below the price) with a sustainability leg as its evidence.
+The dynasty/startup variant is a separate call type (verb Buy,
+priced on Kaedon's own served values, multi-year outlook): it
+is specified in the tag spec and NOT built in this module, so
+no dynasty price can bleed into a redraft record.
+
+Band revision (Kaedon rulings, 2026-12-29, after reading the
+historical boards): the verbs split by PRICE BAND, and nothing
+surfaces outside the startable + bench range at a position.
+
+- SURFACE CEILING: no call of any verb prints for a player
+  priced beyond SURFACE_CEILING at his position (positional
+  ADP rank). The v1 boards' tops were projection mirages -
+  WRs priced 140-225 "projected WR90" whose beat-ADP grades
+  were free and meaningless. The ceiling is 12-team roster
+  math (starters + bench): QB 24 (12 + 12), RB 60 (five
+  rostered per team), WR 96 (eight per team - the tightest
+  ceiling that keeps his named Upside cases, priced WR87 and
+  WR94, surfacable), TE 24 (12 + 12). Fades were already
+  capped tighter (FADE_POPULAR_RANK).
+- TARGET BAND: Targets are the refined, higher-ADP calls -
+  overall ADP inside the top 6 rounds (<= TARGET_ADP_MAX =
+  72), OR a positional price inside TARGET_POS_SEAM, the
+  per-position positional rank whose overall ADP crosses 72
+  on the position's actual draft curve (median of the
+  2024/2025/2026 Sleeper files' crossings: QB 8, RB 26,
+  WR 32, TE 7). A QB or TE can be the same caliber of call
+  past pick 72 because his position drafts late; the seam is
+  that equivalence, read off the files, not asserted. (The
+  files refute any wider QB seam: in the 2026 file QB8's ADP
+  is 77.7 and QB15's is 122.2 - a QB15 is a round-11 pick in
+  1QB, and the band says so.)
+- UPSIDE SHOT BAND: starts where Targets end - priced past
+  the Target seam on BOTH forms (overall ADP > 72 AND
+  positional rank beyond the seam), inside the surface
+  ceiling, and no deeper than ADP 300 overall. The earlier
+  flat ADP-90 floor is superseded by the seam rule.
+- VOLUME: with the deep names gone the strict in-band pool
+  is small (2 / 4 / 5 legged candidates across the 2024-2026
+  backtest cycles) and the TARGET_MAX_CALLS cap never binds;
+  ranking stays gap-first with leg strength as the tiebreak -
+  the boards showed Watson's burial was a band problem, not a
+  ranking problem, so no ranking mechanism was added.
+- VOLUME FLOOR (Kaedon correction, 2026-12-29): "at least
+  5" is a FLOOR, not a target size. Every verb ships at
+  least EDITION_MIN_CALLS_PER_VERB calls when honest supply
+  exists, and more when the strict supply is genuinely
+  there. When a verb's strict supply is under the floor,
+  the next evidence tier inside the same verb's logic fills
+  it - for Targets, smaller clear gaps (gap 1-2, still with
+  a real situation leg, still inside the band and ceiling);
+  for Fades, the spine-overprice tranche at gap -1..-5 and
+  the rookie shape out to gap +2; for Upside Shots, a
+  3-week starter-level flash without the prospect grade.
+  Floor-tier calls are marked, ranked below every strict
+  call, and used only up to the floor. A leg or a gap is
+  never fabricated to fill a slot: if the floor tiers are
+  also short, the edition ships short and the generation
+  notes name the shortfall with its supply numbers.
+
+Fade additions (same rulings - the 2026 board had ZERO Fades
+while Hampton and Rice both cratered; traced in the spec):
+
+- spine_overprice: the spine form of the price gate moves
+  from a passive form inside fade_price_gate to its own
+  provider (_fade_from_spine). The structural hole: form
+  (iii) only ever evaluated players who first passed a
+  production leg, so the spine's largest disagreements never
+  reached the gate (2026: A.J. Brown priced WR7, projected
+  WR46). The provider fires at a HALF-tier spine gap
+  (SPINE_FADE_MIN_GAP = 6 inside the popular top-24):
+  pooled 2024-2026 that tranche graded 78.9% fade-hits vs
+  the 57.3% top-24 baseline (gap <= -12: 6/6; -11..-6:
+  9/13; -5..-1: 64.2%; 0..+2: 55.2%, at baseline). Kaedon's
+  Fade definition includes "priced above expected
+  production" as a basis; this is that basis, gated at the
+  tranche the data supports.
+- rookie_no_production: priced inside the popular top-24
+  with NO prior-season NFL production (no stats row, no
+  health row) and the projection at or below the price
+  (gap <= 0) - the market is charging a starter price for a
+  player with no track record whom BR's own projection does
+  not even endorse. Pooled 2024-2026: 8/9 graded fade-hits
+  (88.9%) vs the 57.3% baseline; widened to the top-36 it
+  dilutes to 62.5%, so the leg is top-24 only. The incoming-
+  class check (draft_year == the edition season when the
+  index carries one) keeps a veteran returning from a lost
+  season out of the leg.
+- The availability Fade was investigated and NOT built:
+  Sleeper's preseason files project a full season (gp 18)
+  for effectively every popular player - zero top-24 priced
+  players project gp <= 14 in any of the three files,
+  including Rashee Rice in the 2025 file, whose six-game
+  suspension was public before that season. The file does
+  not encode known missed time, so the leg has no
+  constructible signal and no historical examples in this
+  data. (Rice's suspension was 2025, not 2026 - corrected
+  trace in the spec.)
 """
 from __future__ import annotations
 
@@ -191,7 +297,7 @@ def _fade_from_traits(results: Mapping[str, dict], notes: list,
                       feats: Optional[Mapping] = None,
                       cost: Optional[Mapping] = None,
                       cost_rank: Optional[Mapping] = None,
-                      served: Optional[Mapping] = None) -> list:
+                      spine: Optional[Mapping] = None) -> list:
     calls = []
     for pid, r in results.items():
         if "TD-Propped" not in (r.get("prod_traits") or []):
@@ -245,7 +351,7 @@ def _fade_from_traits(results: Mapping[str, dict], notes: list,
                 f"{r.get('name')}")
             continue
         if not fade_price_gate(call, feats, cost, cost_rank,
-                               served or {}, notes):
+                               notes, spine):
             continue
         calls.append(call)
     return calls
@@ -289,9 +395,8 @@ def _chart_transition(lines) -> Optional[tuple]:
     remaining room'), or None when no chart line parses. A step up
     means his own depth-chart rank improves into the opened room -
     the shape the 2026-12-28 pattern study (P14) found converts
-    at 69.8%, vs 46.2% (a same-cost-baseline rate) for an
-    incumbent whose chart rank does not move; since 2026-12-29
-    only the stepping-up shape can print a Buy."""
+    at 67-71% vs 47% for an incumbent whose chart rank does not
+    move."""
     for line in lines or []:
         m = _CHART_RE.search(str(line))
         if m:
@@ -331,6 +436,7 @@ def tracker_inheritance(notes: list) -> dict:
                 "team": subj.get("team"), "evidence": [],
                 "trigger": subj.get("trigger"),
                 "events": 0, "step_up": False, "chart_line": None,
+                "chart_before": None, "chart_after": None,
             })
             slot["summed_pts"] += pts
             slot["events"] += 1
@@ -340,6 +446,16 @@ def tracker_inheritance(notes: list) -> dict:
                     slot["step_up"] = True
                 if slot["chart_line"] is None:
                     slot["chart_line"] = chart[2]
+                    # The chart ranks behind the transition, kept
+                    # for the spine engine's role-lock leg (a
+                    # chart move INTO the #1 slot is the Hubbard
+                    # shape: the competition left and the role is
+                    # his). Parsed from the same line _chart_
+                    # transition already validated.
+                    m = _CHART_RE.search(chart[2])
+                    if m:
+                        slot["chart_before"] = int(m.group(1))
+                        slot["chart_after"] = int(m.group(2))
             for line in subj.get("evidence") or []:
                 if "vacating" in str(line) or "inheritance" in str(line):
                     if line not in slot["evidence"]:
@@ -434,11 +550,9 @@ def _startup_adp(notes: list) -> dict:
 
 def _upside_from_traits(results: Mapping[str, dict], notes: list,
                         cost: Optional[Mapping] = None,
-                        cost_rank: Optional[Mapping] = None,
-                        served: Optional[Mapping] = None) -> list:
+                        cost_rank: Optional[Mapping] = None) -> list:
     rd_cost = cost or {}
     rd_rank = cost_rank or {}
-    rd_served = served or {}
     adp = _startup_adp(notes)
     if not adp:
         notes.append("upside provider: no ADP snapshot file")
@@ -469,8 +583,16 @@ def _upside_from_traits(results: Mapping[str, dict], notes: list,
         if not flash:
             notes.append(f"upside no ceiling evidence: {r.get('name')}")
             continue
-        if upside_elite_cost_veto(pid, rd_served, notes,
+        if upside_elite_cost_veto(pid, rd_rank.get(str(pid)), notes,
                                   r.get("name"), pos):
+            continue
+        crank = rd_rank.get(str(pid))
+        if crank is not None \
+                and int(crank) > SURFACE_CEILING.get(pos, 999):
+            notes.append(
+                f"upside blocked (priced beyond the startable + "
+                f"bench ceiling, {pos}{int(crank)}): "
+                f"{r.get('name')}")
             continue
         calls.append({
             "player_id": pid, "name": r.get("name"), "position": pos,
@@ -486,8 +608,11 @@ def _upside_from_traits(results: Mapping[str, dict], notes: list,
                         "extends, or the team drafts/signs over him) "
                         "or his cost rises out of the late band"),
             "cost": {"startup_adp": cost, **cost_stamp(
-                pid, rd_cost, rd_rank, rd_served)},
+                pid, rd_cost, rd_rank)},
             "legs": ["cost_gate", "flash"],
+            "_path_rank": 2,
+            "_signal_ratio": (float(ppg_h) / float(ppg_raw)
+                              if flash else 1.0),
         })
     return calls
 
@@ -599,25 +724,17 @@ def season_health(season: int, notes: list) -> dict:
             for pid, a in acc.items()}
 
 
-def _buy_from_injury_discount(health: Mapping, index: Mapping,
-                              cost_rank: Mapping, season: int,
-                              notes: list) -> list:
-    """Buy channel: the injury discount (Kaedon's definition: a
-    player who was already in a good position, got hurt, and is
-    priced for the missed time instead of the level). Entry needs
-    a real role when healthy (healthy-PPG rank inside the starter
-    band) and missed time; the call only prints when the market
-    prices him at least one full tier below that healthy level -
-    the discount IS the edge (undiscounted injured players graded
-    11.7% hits in the study; the discount is what the market got
-    wrong). Two paths: the main path (8+ games played) and a
-    severe path (4-7 games, real opportunity, rank on the short
-    sample), capped at Medium confidence - its graded n is thin.
-    A discount deeper than INJURY_MAX_RANK_GAP ranks is also
-    blocked: past that depth the market is pricing information,
-    not missed time (the 20+ tranche graded under baseline).
-    Prior injury history is deliberately NOT an input: the study
-    found it does not predict next-season outcomes."""
+def _injury_candidates(health: Mapping, index: Mapping) -> dict:
+    """{player_id: {healthy_rank, severe, health, info}} for the
+    injury-discount shape BEFORE any price test: missed >=
+    INJURY_MIN_MISSED games with a healthy-PPG rank inside the
+    starter band, on the main path (8+ games) or the severe path
+    (4-7 games, real opportunity, rank on the short sample).
+    Shared by the standalone injury Buy provider and the spine
+    engine's situation-leg registry, so both read the same
+    candidate set. Prior injury history is deliberately NOT an
+    input anywhere: the study found it does not predict
+    next-season outcomes."""
     from collections import defaultdict
     by_pos_main: dict = defaultdict(list)
     by_pos_sev: dict = defaultdict(list)
@@ -638,7 +755,7 @@ def _buy_from_injury_discount(health: Mapping, index: Mapping,
         for i, (pid, _h) in enumerate(
                 sorted(group, key=lambda x: -x[1]["ppg"]), 1):
             ranks.setdefault(pid, {})["sev"] = i
-    calls = []
+    out: dict = {}
     for pid, h in health.items():
         info = index.get(pid) or {}
         pos = str(info.get("pos") or "").upper()
@@ -654,7 +771,36 @@ def _buy_from_injury_discount(health: Mapping, index: Mapping,
                   and r.get("sev") is not None and r["sev"] <= band)
         if not (main or severe):
             continue
-        healthy_rank = r["main"] if main else r["sev"]
+        out[str(pid)] = {
+            "healthy_rank": r["main"] if main else r["sev"],
+            "severe": bool(severe), "health": h, "info": info,
+        }
+    return out
+
+
+def _buy_from_injury_discount(health: Mapping, index: Mapping,
+                              cost_rank: Mapping, season: int,
+                              notes: list) -> list:
+    """Buy channel: the injury discount (Kaedon's definition: a
+    player who was already in a good position, got hurt, and is
+    priced for the missed time instead of the level). Entry needs
+    a real role when healthy (healthy-PPG rank inside the starter
+    band) and missed time; the call only prints when the market
+    prices him at least one full tier below that healthy level -
+    the discount IS the edge (undiscounted injured players graded
+    11.7% hits in the study; the discount is what the market got
+    wrong). Two paths: the main path (8+ games played) and a
+    severe path (4-7 games, real opportunity, rank on the short
+    sample), capped at Medium confidence - its graded n is thin.
+    Prior injury history is deliberately NOT an input: the study
+    found it does not predict next-season outcomes."""
+    calls = []
+    for pid, cand in _injury_candidates(health, index).items():
+        h = cand["health"]
+        info = cand["info"]
+        pos = str(info.get("pos") or "").upper()
+        healthy_rank = cand["healthy_rank"]
+        severe = cand["severe"]
         crank = cost_rank.get(str(pid))
         if crank is None:
             continue
@@ -702,46 +848,6 @@ def _buy_from_injury_discount(health: Mapping, index: Mapping,
             call["confidence_cap"] = "Medium"
         calls.append(call)
     return calls
-
-
-def redraft_cost(season: int, notes: list) -> dict:
-    """{player_id: Sleeper redraft ADP (PPR)} from the newest season
-    projection file in cache/. Real market price; {} with a note
-    when the file is absent (cost gates then block, never guess)."""
-    import glob
-    files = sorted(glob.glob(os.path.join(
-        BASE_DIR, "cache", f"sleeper_season_proj_v2_{season}_*.json")))
-    if not files:
-        notes.append(f"no Sleeper season file for {season}: cost "
-                     "gates cannot verify, Buys blocked")
-        return {}
-    try:
-        with open(files[-1], "r", encoding="utf-8") as fh:
-            data = json.load(fh)
-    except Exception as exc:
-        notes.append(f"cost file unreadable: {type(exc).__name__}")
-        return {}
-    out = {}
-    for pid, row in data.items():
-        adp = ((row or {}).get("raw_stats") or {}).get("adp_ppr")
-        try:
-            adp = float(adp)
-        except (TypeError, ValueError):
-            continue
-        if 0 < adp < 900:
-            out[str(pid)] = adp
-    return out
-
-
-def redraft_cost_source(season: int) -> Optional[str]:
-    """Basename of the Sleeper season file redraft_cost() reads for
-    ``season`` (the newest by name, i.e. the latest-dated snapshot):
-    the edition's cost basis, stamped so 'current price' is
-    auditable rather than asserted."""
-    import glob
-    files = sorted(glob.glob(os.path.join(
-        BASE_DIR, "cache", f"sleeper_season_proj_v2_{season}_*.json")))
-    return os.path.basename(files[-1]) if files else None
 
 
 def served_values(notes: list, as_of: Optional[str] = None):
@@ -829,6 +935,175 @@ def served_values(notes: list, as_of: Optional[str] = None):
     return out, stamp
 
 
+# NOTE (format split, 2026-12-29): served_values() above is the
+# DYNASTY price source - Kaedon's own served values. The
+# redraft generation path in this module does NOT read it:
+# redraft stamps and gates read ADP only. It stays here as
+# the dynasty variant's loader (a separate call type, not
+# yet built) and because its ranks are pinned by tests.
+
+
+def _season_file_rows(season: int, notes: list) -> dict:
+    """The parsed newest Sleeper season projection file for
+    ``season`` ({player_id: row}), or {} with a note when absent
+    or unreadable. One file is the edition's single snapshot
+    basis: the price (redraft_cost) and the spine's expected
+    production (season_projections) both read it, so a call's
+    gap is always measured inside one consistent snapshot."""
+    import glob
+    files = sorted(glob.glob(os.path.join(
+        BASE_DIR, "cache", f"sleeper_season_proj_v2_{season}_*.json")))
+    if not files:
+        notes.append(f"no Sleeper season file for {season}")
+        return {}
+    try:
+        with open(files[-1], "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except Exception as exc:
+        notes.append(f"season file unreadable: {type(exc).__name__}")
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def redraft_cost(season: int, notes: list) -> dict:
+    """{player_id: Sleeper redraft ADP (PPR)} from the newest season
+    projection file in cache/. Real market price; {} with a note
+    when the file is absent (cost gates then block, never guess)."""
+    data = _season_file_rows(season, notes)
+    if not data:
+        notes.append(f"no Sleeper season file for {season}: cost "
+                     "gates cannot verify, Buys blocked")
+        return {}
+    out = {}
+    for pid, row in data.items():
+        adp = ((row or {}).get("raw_stats") or {}).get("adp_ppr")
+        try:
+            adp = float(adp)
+        except (TypeError, ValueError):
+            continue
+        if 0 < adp < 900:
+            out[str(pid)] = adp
+    return out
+
+
+def season_projections(season: int, notes: list) -> dict:
+    """{player_id: {proj_ppg, proj_gp, adp, pass_att, rush_att}}
+    from the newest Sleeper season file for ``season`` - the
+    projections the site itself serves (Sleeper-only projection
+    context, data_building/fetch_projections.py), so the spine's
+    expected production is the site's own projected PPG, never an
+    outside source. {} with a note when the file is absent."""
+    data = _season_file_rows(season, notes)
+    out = {}
+    for pid, row in data.items():
+        if not isinstance(row, Mapping):
+            continue
+        raw = row.get("raw_stats") or {}
+        try:
+            pts = float(row.get("pts_ppr") or 0)
+            gp = float(row.get("gp") or 0)
+            adp = float(raw.get("adp_ppr") or 0)
+        except (TypeError, ValueError):
+            continue
+        if pts <= 0 or gp <= 0:
+            continue
+        out[str(pid)] = {
+            "proj_ppg": pts / gp, "proj_gp": gp,
+            "adp": adp if 0 < adp < 900 else None,
+            "pass_att": float(raw.get("pass_att") or 0),
+            "rush_att": float(raw.get("rush_att") or 0),
+        }
+    if not out:
+        notes.append(f"no usable projections in the season file "
+                     f"for {season}: the spine cannot rank")
+    return out
+
+
+def spine_ranks(proj: Mapping, index: Mapping,
+                cost: Optional[Mapping] = None) -> dict:
+    """The redraft spine: {player_id: {expected_rank, price_rank,
+    proj_ppg, adp, gap}}. Expected rank = projected-PPG rank at
+    his position (over players with a real projection: projected
+    gp >= SPINE_MIN_PROJ_GP). Price rank = ADP rank at his
+    position, from ``cost`` when given (the edition's cost map)
+    else the projection file's own ADP - in production both come
+    from the same season file. gap = price_rank - expected_rank:
+    positive means BR expects more than the price does (the
+    Target direction); negative is the Fade direction."""
+    from collections import defaultdict
+    by_pos_exp: dict = defaultdict(list)
+    by_pos_price: dict = defaultdict(list)
+    for pid, row in proj.items():
+        pos = str((index.get(pid) or {}).get("pos") or "").upper()
+        if pos not in ("QB", "RB", "WR", "TE"):
+            continue
+        if float(row.get("proj_gp") or 0) >= SPINE_MIN_PROJ_GP \
+                and float(row.get("proj_ppg") or 0) > 0:
+            by_pos_exp[pos].append((pid, float(row["proj_ppg"])))
+        adp = None
+        if cost is not None:
+            adp = cost.get(str(pid))
+        if adp is None:
+            adp = row.get("adp")
+        if adp is not None and 0 < float(adp) < 900:
+            by_pos_price[pos].append((pid, float(adp)))
+    exp_rank: dict = {}
+    for _pos, lst in by_pos_exp.items():
+        for i, (pid, _v) in enumerate(
+                sorted(lst, key=lambda x: -x[1]), 1):
+            exp_rank[pid] = i
+    price_rank: dict = {}
+    for _pos, lst in by_pos_price.items():
+        for i, (pid, _v) in enumerate(sorted(lst, key=lambda x: x[1]), 1):
+            price_rank[pid] = i
+    out: dict = {}
+    for pid, er in exp_rank.items():
+        pr = price_rank.get(pid)
+        if pr is None:
+            continue
+        row = proj[pid]
+        out[pid] = {"expected_rank": er, "price_rank": pr,
+                    "proj_ppg": float(row["proj_ppg"]),
+                    "adp": (cost or {}).get(pid, row.get("adp")),
+                    "gap": pr - er}
+    return out
+
+
+def team_volume_ranks(proj: Mapping, index: Mapping) -> dict:
+    """{team: {pass_rank, rush_rank}} from the season file's
+    projected team volume (projected pass attempts and rush
+    attempts summed over the team's players, ranked across
+    teams). The team-context evidence leg reads this: a passing
+    offense that projects top-10 in volume supports its
+    receivers' roles (the Golden shape); a top-10 rushing
+    offense supports its lead back's."""
+    from collections import defaultdict
+    vol: dict = defaultdict(lambda: {"pass": 0.0, "rush": 0.0})
+    for pid, row in proj.items():
+        team = str((index.get(pid) or {}).get("team") or "")
+        if not team:
+            continue
+        vol[team]["pass"] += float(row.get("pass_att") or 0)
+        vol[team]["rush"] += float(row.get("rush_att") or 0)
+    out: dict = {t: {} for t in vol}
+    for key, field in (("pass", "pass_rank"), ("rush", "rush_rank")):
+        ranked = sorted(vol.items(), key=lambda kv: -kv[1][key])
+        for i, (team, _v) in enumerate(ranked, 1):
+            out[team][field] = i
+    return out
+
+
+def redraft_cost_source(season: int) -> Optional[str]:
+    """Basename of the Sleeper season file redraft_cost() reads for
+    ``season`` (the newest by name, i.e. the latest-dated snapshot):
+    the edition's cost basis, stamped so 'current price' is
+    auditable rather than asserted."""
+    import glob
+    files = sorted(glob.glob(os.path.join(
+        BASE_DIR, "cache", f"sleeper_season_proj_v2_{season}_*.json")))
+    return os.path.basename(files[-1]) if files else None
+
+
 def prospect_grades(notes: list) -> dict:
     """{player_id: {score, year, pct}} from Kaedon's own prospect
     model archive (prospect_class_archive, the same table the
@@ -898,13 +1173,12 @@ def prospect_grades(notes: list) -> dict:
     return out
 
 
-def cost_stamp(pid: str, cost: Mapping, cost_rank: Mapping,
-               served: Mapping) -> dict:
+def cost_stamp(pid: str, cost: Mapping, cost_rank: Mapping) -> dict:
     """The current-price stamp every call must carry (Kaedon
     directive): redraft ADP + positional cost rank from the newest
-    Sleeper season file, plus Kaedon's own served value
-    (player_value_history source='model') where his system has a
-    row for the player."""
+    Sleeper season file. Redraft records carry redraft prices
+    only (format split, 2026-12-29): no dynasty trade-market or
+    served-value fields ever ride on this stamp."""
     stamp: dict = {}
     adp = cost.get(str(pid))
     if adp is not None:
@@ -912,11 +1186,6 @@ def cost_stamp(pid: str, cost: Mapping, cost_rank: Mapping,
     crank = cost_rank.get(str(pid))
     if crank is not None:
         stamp["cost_rank"] = crank
-    m = served.get(str(pid)) or {}
-    if m.get("served_value") is not None:
-        stamp["served_value"] = m["served_value"]
-        stamp["served_pos_rank"] = m.get("served_pos_rank")
-        stamp["served_overall_rank"] = m.get("served_overall_rank")
     return stamp
 
 
@@ -1056,18 +1325,64 @@ def best_window(weekly_pts: Mapping, n: int = 6) -> float:
 ELITE_ADP = 24.0          # overall redraft ADP ceiling for a Buy
 ELITE_POS_RANK = {"QB": 12, "RB": 12, "WR": 12, "TE": 8}
 FADE_POPULAR_RANK = 24    # top-2 positional tiers: the popular flawed
-UPSIDE_ADP = 109.0        # round 10+ in a 12-team draft
-UPSIDE_ADP_CEILING = 300.0  # gate v2: past ~300 the starter-level
-                            # rate is noise (pool 4.2%; prospect
-                            # top-10% grades 0/21) - no call lives
-                            # in the deep tail, however good the
-                            # profile looks
-UPSIDE_PROSPECT_PCT = 0.90  # gate v2 prospect crossover: Kaedon's
-                            # prospect grade inside the top 10% of
-                            # his draft class at his position
-                            # (prospect_class_archive percentile)
-UPSIDE_ELITE_SERVED_POS_RANK = 12  # served positional value rank
-                                   # (player_value_history 'model')
+# Spine engine (2026-12-29 rebuild): the Target gap floor and the
+# board cap. Kaedon's rule: any clear gap qualifies (no full-tier
+# minimum any more). The floor is the smallest gap that beat the
+# same-band baseline in every backtest cycle; the cap is his
+# call-set discipline (best gaps only, never a list) - the
+# backtest's tranches stayed above baseline well past it, so 15
+# is a discipline choice inside the supported range, not a
+# cliff the curve found (scripts/backtest_br_tag_spine.py,
+# 2024-2026 cycles).
+SPINE_MIN_PROJ_GP = 8     # a real projection, not a placeholder row
+TARGET_MIN_GAP = 3        # positional spots of expected-vs-price gap
+TARGET_MAX_CALLS = 15     # best gaps only: a call set, not a list
+# Volume floor (Kaedon correction, 2026-12-29): at least this
+# many calls per verb per edition when honest supply exists -
+# a floor, not a target size and not a cap. Floor-tier calls
+# (weaker-but-real evidence, below) fill only up to this line.
+EDITION_MIN_CALLS_PER_VERB = 5
+TARGET_FLOOR_MIN_GAP = 1  # the Target floor tier: any clear
+                          # gap (1-2 spots) with a real leg,
+                          # used only when strict supply < 5
+FADE_FLOOR_MIN_GAP = 1    # the Fade floor tier: spine gap
+                          # -1..-5 (the tranche graded 64.2%
+                          # vs the 57.3% baseline pooled) and
+                          # the rookie shape out to gap +2
+                          # (81.8% in the leg study), used
+                          # only when strict supply < 5
+# Band revision (Kaedon rulings, 2026-12-29): the verbs split
+# by price band. TARGET_ADP_MAX is the top-6-rounds line for a
+# 12-team draft. TARGET_POS_SEAM is the per-position
+# positional rank whose overall ADP crosses that line on the
+# position's actual draft curve - the median crossing across
+# the 2024 / 2025 / 2026 Sleeper season files (QB crossings
+# 8/8/7, RB 22/26/27, WR 32/32/31, TE 8/6/7). A player is
+# Target-priced when EITHER form holds; he is Upside-priced
+# only when NEITHER does (and he is inside the ceiling and
+# the ADP-300 deep bound). SURFACE_CEILING is the positional
+# price rank past which NOTHING surfaces for any verb:
+# 12-team startable + bench depth (QB 12 starters + 12 bench,
+# RB five rostered per team, WR eight per team, TE 12 + 12).
+TARGET_ADP_MAX = 72.0
+TARGET_POS_SEAM = {"QB": 8, "RB": 26, "WR": 32, "TE": 7}
+SURFACE_CEILING = {"QB": 24, "RB": 60, "WR": 96, "TE": 24}
+SPINE_FADE_MIN_GAP = 6    # half-tier spine disagreement: the
+                          # coarsest Fade gap that beat the
+                          # top-24 baseline pooled (78.9% at
+                          # gap <= -6 vs 57.3% baseline; the
+                          # -5..-1 tranche is 64.2% and 0..+2
+                          # sits at baseline, so -6 is the line)
+TEAM_CONTEXT_RANK = 10    # top-10 projected team volume = context leg
+UPSIDE_ADP_CEILING = 300.0  # past ~300 the starter-level rate is
+                            # noise (pool 4.2% in the discovery
+                            # study); the band runs from the
+                            # Target seam to this ceiling (the
+                            # flat ADP-90 floor Kaedon set
+                            # earlier is superseded by his seam
+                            # ruling: the Upside band starts
+                            # where Targets end)
+UPSIDE_ELITE_PRICE_POS_RANK = 12  # redraft ADP positional rank
                                    # inside the top 12 = priced elite:
                                    # graduated out of the Upside Shot
 STARTER_WINDOW = {"QB": 18.0, "RB": 13.0, "WR": 13.0, "TE": 10.0}
@@ -1097,49 +1412,316 @@ INJURY_MAIN_MIN_GAMES = 8
 INJURY_MIN_MISSED = 4
 INJURY_SEVERE_MAX_GAMES = 7
 INJURY_SEVERE_MIN_OPP = 40
-# Volume discipline (2026-12-29 rate-vs-volume curve, Test A pool):
-# the discount's SIZE does not graduate the edge - a 2+ tier gap
-# graded worse than a 1-tier gap (31.2% vs 42.3%) - but a discount
-# deeper than 19 ranks stops reading as mispricing and starts
-# reading as information (role lost, severity, age): the 20+ rank
-# gap tranche graded 28.6%, BELOW the 33.5% same-cost baseline,
-# while gaps of 6-19 graded 46.7%. The ceiling is set where the
-# marginal tranche falls under baseline.
+# Volume discipline (PR #4031, merged 2026-12-29): the injury
+# tranche priced MORE than this many ranks below its healthy
+# level graded under its same-cost baseline (28.6% vs 33.5%) -
+# a discount that deep is the market knowing something, not a
+# mispricing. Applies to the Buy leg and to the spine engine's
+# injury_discount situation leg alike.
 INJURY_MAX_RANK_GAP = 19
+UPSIDE_PROSPECT_PCT = 0.90  # gate v2 prospect crossover: a grade
+                            # inside the top 10% of his class at
+                            # his position (prospect_grades)
 
 
-def upside_elite_cost_veto(pid: str, served: Mapping, notes: list,
-                           name: Any = None,
+def _target_priced(adp, price_rank, pos: str) -> bool:
+    """Inside the Target band (band revision, 2026-12-29):
+    overall ADP in the top 6 rounds (<= TARGET_ADP_MAX), OR a
+    positional price inside the position's seam - the
+    positional rank whose overall ADP crosses that same line
+    on the position's draft curve, so a late-drafting position
+    (QB, TE) is judged by its own curve. Either form alone is
+    enough; the seam is a fixed cross-season constant read off
+    the actual ADP files, so the two forms genuinely differ."""
+    if adp is not None and float(adp) <= TARGET_ADP_MAX:
+        return True
+    seam = TARGET_POS_SEAM.get(pos)
+    return (price_rank is not None and seam is not None
+            and int(price_rank) <= seam)
+
+
+def _upside_priced(adp, price_rank, pos: str) -> bool:
+    """Inside the Upside Shot band: past the Target seam on
+    BOTH forms (the band starts where Targets end), no deeper
+    than the ADP-300 bound, and inside the surface ceiling.
+    With no positional price rank on file the ADP form alone
+    decides - production always passes the rank; the fallback
+    exists for synthetic callers."""
+    if adp is None or float(adp) > UPSIDE_ADP_CEILING:
+        return False
+    if _target_priced(adp, price_rank, pos):
+        return False
+    ceiling = SURFACE_CEILING.get(pos)
+    if price_rank is not None and ceiling is not None \
+            and int(price_rank) > ceiling:
+        return False
+    return True
+
+
+def upside_elite_cost_veto(pid: str, price_rank: Optional[int],
+                           notes: list, name: Any = None,
                            pos: Optional[str] = None) -> bool:
     """Hard elite-cost veto for every Upside Shot (Kaedon directive,
     2026-12-28): the Upside Shot claim is cost-defined (a late-cost
     player whose ceiling is the point at that price), so a player
-    Kaedon's own served values already price elite at his position
-    has graduated out of the claim, regardless of the redraft ADP
-    path or the opportunity-inheritance path that brought him here.
-    Elite = served positional value rank (player_value_history
-    source='model', the FC + DynastyProcess + WLS composite the
-    site serves) inside the top UPSIDE_ELITE_SERVED_POS_RANK, read
-    off the same served rows the cost stamp carries. No served
-    row = his system does not price him elite, no veto. Returns
-    True when vetoed (with a note).
+    already priced elite at his position has graduated out of the
+    claim, regardless of the path that brought him here. Elite is
+    read off THIS FORMAT'S price (format split, 2026-12-29): the
+    redraft ADP positional rank inside the top
+    UPSIDE_ELITE_PRICE_POS_RANK - never a dynasty trade-market or
+    served-value rank, which belong to the separate dynasty call
+    type. No price rank = he is not priced elite here, no veto.
+    Returns True when vetoed (with a note).
 
     Both Upside providers call this before a call is built, and
     edition assembly re-checks the frozen stamp, so no path into
     the tag bypasses the veto."""
-    row = served.get(str(pid)) or {}
-    rank = row.get("served_pos_rank")
-    if rank is None or int(rank) > UPSIDE_ELITE_SERVED_POS_RANK:
+    if price_rank is None or int(price_rank) > UPSIDE_ELITE_PRICE_POS_RANK:
         return False
     notes.append(
-        f"upside veto (priced elite by served value, "
-        f"{pos or ''}{int(rank)}): {name}")
+        f"upside veto (priced elite by ADP rank, "
+        f"{pos or ''}{int(price_rank)}): {name}")
     return True
 
 
+def situation_legs(index: Mapping, health: Mapping,
+                   trait_results: Mapping, proj: Mapping,
+                   spine: Mapping, season: int,
+                   notes: list) -> dict:
+    """The evidence layer: {player_id: [{leg, strength, evidence}]}
+    - every situation that explains WHY a spine gap exists, from
+    the researched leg set. The spine says a gap exists; a call
+    still needs one of these stories, named on the call.
+
+    - role_lock_departure (strength 3): a Tracker chart move INTO
+      his room's #1 slot - the competition left and the role is
+      his (the Hubbard shape).
+    - inheritance_step_up (strength 2): a stepping-up heir in the
+      Tracker feed whose summed inheritance clears the position
+      band (the P14 shape: 67-71% historical conversion).
+    - injury_discount (strength 2; 1 on the severe short-sample
+      path): missed real time with his healthy rate intact, and
+      the current price sits below that healthy level by no more
+      than INJURY_MAX_RANK_GAP ranks (the #4031 ceiling: deeper
+      is the market knowing something) - the market is pricing
+      the missed time / the injury label, not the level (the
+      Watson shape). Injury history is not an input, here or
+      anywhere in this module. Incumbent inheritance is NOT a
+      leg: the merged step-up-only discipline (#4031) removed
+      incumbents from the Buy side entirely (46.2% vs a 43.6%
+      baseline at every size), so an unmoved chart rank explains
+      nothing here either.
+    - team_context (strength 1): his team's projected volume
+      supports the role - top-10 projected pass volume for
+      QB/WR/TE, top-10 projected rush volume for RB (the Golden
+      shape: the room said WR2 in an offense that throws).
+    - due_for_more (strength 1): the trait compute's role-vs-
+      production gap is still open (role grades ahead of the
+      production it has produced).
+    """
+    legs: dict = {}
+
+    def add(pid, leg, strength, evidence):
+        legs.setdefault(str(pid), []).append(
+            {"leg": leg, "strength": strength, "evidence": evidence})
+
+    band = _tracker_band()
+    name_to_id = _name_to_id()
+    for name, slot in tracker_inheritance(notes).items():
+        pid = name_to_id.get(_norm_name(name))
+        if not pid:
+            continue
+        pos = str(slot.get("position") or "").upper()
+        threshold = band.get(pos)
+        if threshold is None:
+            continue
+        summed = float(slot.get("summed_pts") or 0)
+        before, after = slot.get("chart_before"), slot.get("chart_after")
+        base_lines = [str(e) for e in (slot.get("evidence") or [])[:1]]
+        if before is not None and after == 1 and before >= 2 \
+                and summed >= threshold:
+            add(pid, "role_lock_departure", 3, base_lines + [
+                f"The player ahead of him is gone and his chart "
+                f"role goes {pos}{before} -> {pos}1: the role is "
+                f"his, not a committee guess"])
+        elif slot.get("step_up") and summed >= threshold:
+            lines = list(base_lines)
+            if slot.get("chart_line"):
+                lines.append(
+                    "His chart role steps up into the opened room: "
+                    + str(slot["chart_line"]).split("Role: ", 1)[-1])
+            add(pid, "inheritance_step_up", 2, lines)
+    for pid, cand in _injury_candidates(health, index).items():
+        s = spine.get(pid) or {}
+        price_rank = s.get("price_rank")
+        healthy_rank = cand["healthy_rank"]
+        if price_rank is None or price_rank <= healthy_rank:
+            continue  # no discount at the current price: no leg
+        if price_rank - healthy_rank > INJURY_MAX_RANK_GAP:
+            continue  # too deep to read as mispricing (#4031)
+        h = cand["health"]
+        pos = str(cand["info"].get("pos") or "").upper()
+        add(pid, "injury_discount", 1 if cand["severe"] else 2, [
+            f"Missed {h['missed']:.0f} games in {season - 1}; in "
+            f"the {h['gp']:.0f} he played he produced "
+            f"{h['ppg']:.1f} PPG, {pos}{healthy_rank} by rate",
+            f"He is priced {pos}{price_rank}, below the "
+            f"{pos}{healthy_rank} level he produced at when he "
+            f"played: the price carries the missed time, not the "
+            f"level"])
+    vol = team_volume_ranks(proj, index) if proj else {}
+    for pid, s in spine.items():
+        info = index.get(pid) or {}
+        pos = str(info.get("pos") or "").upper()
+        team = str(info.get("team") or "")
+        ranks = vol.get(team) or {}
+        if pos in ("QB", "WR", "TE") \
+                and (ranks.get("pass_rank") or 99) <= TEAM_CONTEXT_RANK:
+            add(pid, "team_context", 1, [
+                f"{team} projects #{ranks['pass_rank']} in pass "
+                f"volume: the offense's shape supports the role"])
+        elif pos == "RB" \
+                and (ranks.get("rush_rank") or 99) <= TEAM_CONTEXT_RANK:
+            add(pid, "team_context", 1, [
+                f"{team} projects #{ranks['rush_rank']} in rush "
+                f"volume: the offense's shape supports the role"])
+    for pid, r in (trait_results or {}).items():
+        if "Due for More" in (r.get("prod_traits") or []):
+            add(pid, "due_for_more", 1, [
+                "His role grades well ahead of the production it "
+                "has produced so far (Due for More)",
+                "The expected-production gap is still open in "
+                "the recent half of the sample"])
+    return legs
+
+
+def _targets_from_spine(spine: Mapping, legs_map: Mapping,
+                        index: Mapping, cost: Mapping,
+                        cost_rank: Mapping, notes: list) -> list:
+    """TARGETS (the Buy verb) from the spine: expected production
+    rank clearly better than the ADP price rank (gap >=
+    TARGET_MIN_GAP), at least one situation leg explaining the
+    gap, never priced elite (no edge to claim at the top),
+    inside the surface ceiling and the Target band (top-6-round
+    ADP or the position's seam rank - the band revision,
+    2026-12-29: Targets are the refined, higher-ADP calls, and
+    the deeper gapped names belong to the Upside band or to no
+    board at all), ranked by gap with leg strength as the
+    quality tiebreak, capped at TARGET_MAX_CALLS best gaps. A
+    raw gap with no situation story does not ship - the
+    near-misses are counted in the notes so the discipline is
+    visible, not silent. The volume floor adds a reserve
+    tier: candidates at a smaller clear gap (TARGET_FLOOR_
+    MIN_GAP..TARGET_MIN_GAP-1) with a real leg are returned
+    marked ``_floor_fill``; edition assembly spends them
+    only when the final Buy count is under EDITION_MIN_
+    CALLS_PER_VERB, and never above that floor."""
+    ranked = []
+    no_leg = []
+    beyond_ceiling = []
+    beyond_band = []
+    for pid, s in spine.items():
+        if s["gap"] < TARGET_FLOOR_MIN_GAP:
+            continue
+        info = index.get(pid) or {}
+        pos = str(info.get("pos") or "").upper()
+        if pos not in ("QB", "RB", "WR", "TE"):
+            continue
+        adp = cost.get(pid, s.get("adp"))
+        if adp is not None and (float(adp) <= ELITE_ADP
+                                or s["price_rank"]
+                                <= ELITE_POS_RANK.get(pos, 12)):
+            notes.append(
+                f"target veto (priced elite, no edge to claim): "
+                f"{info.get('name')} ADP {float(adp):.0f}, "
+                f"{pos}{s['price_rank']}")
+            continue
+        if s["price_rank"] > SURFACE_CEILING[pos]:
+            beyond_ceiling.append(str(info.get("name") or pid))
+            continue
+        if not _target_priced(adp, s["price_rank"], pos):
+            beyond_band.append(str(info.get("name") or pid))
+            continue
+        legs = legs_map.get(pid) or []
+        if not legs:
+            no_leg.append((s["gap"], str(info.get("name") or pid)))
+            continue
+        ranked.append((pid, s, info, pos, legs))
+    if beyond_ceiling:
+        notes.append(
+            f"targets blocked (priced beyond the startable + "
+            f"bench ceiling, never surfaced): "
+            f"{len(beyond_ceiling)} players: "
+            f"{', '.join(sorted(beyond_ceiling)[:5])}")
+    if beyond_band:
+        notes.append(
+            f"targets blocked (priced past the Target band - "
+            f"the Upside seam or no call): {len(beyond_band)} "
+            f"players: {', '.join(sorted(beyond_band)[:5])}")
+    if no_leg:
+        no_leg.sort(reverse=True)
+        named = ", ".join(n for _g, n in no_leg[:5])
+        notes.append(
+            f"targets blocked (projection gap with no situation "
+            f"leg): {len(no_leg)} players, largest gaps: {named}")
+    ranked.sort(key=lambda x: (-x[1]["gap"],
+                               -sum(l["strength"] for l in x[4]),
+                               str(x[2].get("name") or "")))
+    strict = [r for r in ranked if r[1]["gap"] >= TARGET_MIN_GAP]
+    reserve = [r for r in ranked if r[1]["gap"] < TARGET_MIN_GAP]
+    selected = strict[:TARGET_MAX_CALLS] \
+        + reserve[:EDITION_MIN_CALLS_PER_VERB]
+    calls = []
+    for pid, s, info, pos, legs in selected:
+        strength = sum(l["strength"] for l in legs)
+        floor_fill = s["gap"] < TARGET_MIN_GAP
+        evidence = [
+            f"BR projects {pos}{s['expected_rank']} "
+            f"({s['proj_ppg']:.1f} PPG) against a "
+            f"{pos}{s['price_rank']} price (ADP "
+            f"{float(s['adp']):.0f}): a {s['gap']}-spot gap"]
+        if floor_fill:
+            evidence.append(
+                "Floor-tier call: a smaller clear gap with a "
+                "real situation leg, used only when the strict "
+                "supply is under five")
+        for leg in sorted(legs, key=lambda l: -l["strength"])[:2]:
+            evidence += leg["evidence"][:1]
+        calls.append({
+            "player_id": pid, "name": info.get("name"),
+            "position": pos, "team": info.get("team"),
+            "verb": "Buy",
+            "confidence": "Medium" if floor_fill else (
+                "High" if s["gap"] >= 12 or strength >= 4
+                else "Medium"),
+            "evidence": evidence[:3],
+            "trigger": ("Changes if a signing or draft pick lands "
+                        "in his room, or his ADP rises to meet the "
+                        "projection before draft season"),
+            "legs": ["spine_gap"] + [l["leg"] for l in legs],
+            "cost": cost_stamp(pid, cost, cost_rank),
+            "gap": s["gap"], "expected_rank": s["expected_rank"],
+            "price_rank": s["price_rank"],
+            "_floor_fill": floor_fill,
+            "_rank_strength": strength,
+        })
+    if len(strict) > TARGET_MAX_CALLS:
+        notes.append(
+            f"targets capped at the {TARGET_MAX_CALLS} best gaps: "
+            f"{len(strict) - TARGET_MAX_CALLS} further gapped, "
+            f"legged players left off the board")
+    if len(strict) < EDITION_MIN_CALLS_PER_VERB and reserve:
+        notes.append(
+            f"target floor reserve: {len(reserve)} smaller-gap "
+            f"(gap {TARGET_FLOOR_MIN_GAP}-{TARGET_MIN_GAP - 1}) "
+            f"legged candidates held for the five-call floor; "
+            f"assembly spends only the shortfall")
+    return calls
+
+
 def fade_price_gate(call: dict, feats: Mapping, cost: Mapping,
-                    cost_rank: Mapping, served: Mapping,
-                    notes: list) -> bool:
+                    cost_rank: Mapping, notes: list,
+                    spine: Optional[Mapping] = None) -> bool:
     """Price anchoring for every Fade (Kaedon directive): a Fade is
     a price-relative claim, never a profile-only one. It prints only
     when ALL of these hold, tested against the CURRENT price:
@@ -1148,16 +1730,34 @@ def fade_price_gate(call: dict, feats: Mapping, cost: Mapping,
     - he is priced popular: cost rank inside the top
       FADE_POPULAR_RANK at his position (a flawed profile that is
       already cheap has nothing to fade);
-    - the price sits above his sustainability-adjusted outlook by
-      the spec's one-full-tier margin, in either of the backtest's
-      two tuned forms: (i) his TD-adjusted outlook tier (PPG with
-      the TD surplus removed) is at least one full tier below his
-      cost tier, or (ii) the call carries the receiving-led leg and
-      his cost tier is top-2, the structural form the backtest
-      validated for that leg (the fragility stack IS the
-      sustainability adjustment there).
+    - the price sits above his expected production by the spec's
+      one-full-tier margin, in any of the tuned forms: (i) his
+      TD-adjusted outlook tier (PPG with the TD surplus removed)
+      is at least one full tier below his cost tier, (ii) the
+      call carries the receiving-led leg and his cost tier is
+      top-2, the structural form the backtest validated for that
+      leg (the fragility stack IS the sustainability adjustment
+      there), (iii) the spine form: BR's expected production
+      rank (projected PPG) sits at least one full tier below his
+      price rank - the mirror of the Target gap, at the Fade's
+      shipped one-tier margin, (iv) the spine-overprice form:
+      the call carries the spine_overprice leg and the expected
+      rank sits at least SPINE_FADE_MIN_GAP (6, a half tier)
+      below the price rank - the tranche that beat the top-24
+      baseline pooled in the 2024-2026 backtest (78.9% vs
+      57.3%), shipped as its own provider (_fade_from_spine)
+      because as a passive gate form it only ever saw players
+      a production leg had already surfaced, or (v) the rookie
+      form: the call carries the rookie_no_production leg
+      (priced popular with no prior NFL production, verified by
+      the provider) and the projection sits at or below the
+      price (gap <= 0). Floor-tier variants of (iv) and (v)
+      carry their widened line on the call itself (``_fade_
+      min_gap`` / ``_rookie_max_gap``): they are generated
+      only when strict Fade supply is under the five-call
+      floor, and assembly spends them only up to that floor.
 
-    On a pass the full cost stamp (ADP, cost rank, served value) is
+    On a pass the full cost stamp (ADP + positional cost rank) is
     attached to the call and a price note is set for the evidence.
     """
     pid = str(call["player_id"])
@@ -1181,15 +1781,51 @@ def fade_price_gate(call: dict, feats: Mapping, cost: Mapping,
               and adj_tier >= ctier + 1)
     form_ii = ("receiving_led_role" in (call.get("legs") or [])
                and ctier is not None and ctier <= 2)
-    if not (form_i or form_ii):
+    s = (spine or {}).get(pid) or {}
+    exp_rank = s.get("expected_rank")
+    form_iii = (exp_rank is not None
+                and _tier(exp_rank) is not None and ctier is not None
+                and _tier(exp_rank) >= ctier + 1)
+    form_iv = ("spine_overprice" in (call.get("legs") or [])
+               and s.get("gap") is not None
+               and int(s["gap"]) <= -int(call.get(
+                   "_fade_min_gap", SPINE_FADE_MIN_GAP)))
+    form_v = ("rookie_no_production" in (call.get("legs") or [])
+              and s.get("gap") is not None
+              and int(s["gap"]) <= int(call.get(
+                  "_rookie_max_gap", 0)))
+    if not (form_i or form_ii or form_iii or form_iv or form_v):
         notes.append(
             f"fade blocked (price does not sit a full tier above "
             f"the sustainability-adjusted outlook): "
             f"{call.get('name')} cost {pos}{crank} (tier {ctier}), "
-            f"adjusted outlook rank {adj_rank} (tier {adj_tier})")
+            f"adjusted outlook rank {adj_rank} (tier {adj_tier}), "
+            f"spine expected rank {exp_rank}")
         return False
-    call["cost"] = cost_stamp(pid, cost, cost_rank, served)
-    if form_i:
+    call["cost"] = cost_stamp(pid, cost, cost_rank)
+    if (form_iii or form_iv) and not (form_i or form_ii):
+        call["gap"] = crank - int(exp_rank)
+        call["expected_rank"] = int(exp_rank)
+        call["price_rank"] = int(crank)
+        if form_iv and not form_iii:
+            call["price_note"] = (
+                f"BR projects {pos}{exp_rank}, "
+                f"{abs(int(s['gap']))} spots below the "
+                f"{pos}{crank} price: at a popular cost the "
+                f"overprice itself is the claim")
+        else:
+            call["price_note"] = (
+                f"BR projects {pos}{exp_rank}, a full tier below "
+                f"the {pos}{crank} price")
+    elif form_v and not (form_i or form_ii):
+        call["gap"] = crank - int(exp_rank)
+        call["expected_rank"] = int(exp_rank)
+        call["price_rank"] = int(crank)
+        call["price_note"] = (
+            f"Priced {pos}{crank} with no NFL track record, and "
+            f"BR's projection ({pos}{exp_rank}) does not endorse "
+            f"the price")
+    elif form_i:
         call["price_note"] = (
             f"TD-adjusted outlook {pos}{adj_rank}, a full tier "
             f"below the price")
@@ -1201,8 +1837,7 @@ def fade_price_gate(call: dict, feats: Mapping, cost: Mapping,
 
 
 def buy_gate(call: dict, feats: Mapping, pos_ppgs: Mapping,
-             cost: Mapping, cost_rank: Mapping, notes: list,
-             served: Optional[Mapping] = None) -> bool:
+             cost: Mapping, cost_rank: Mapping, notes: list) -> bool:
     """Anti-obvious + consensus-disagreement gates for every Buy.
     Returns False (with a note) when the call may not print. The
     disagreement margin is computed against the CURRENT price: the
@@ -1232,7 +1867,7 @@ def buy_gate(call: dict, feats: Mapping, pos_ppgs: Mapping,
             f"full tier): {call.get('name')} outlook tier {otier}, "
             f"cost tier {ctier}")
         return False
-    call["cost"] = cost_stamp(pid, cost, cost_rank, served or {})
+    call["cost"] = cost_stamp(pid, cost, cost_rank)
     if otier <= ctier - 2:
         call["confidence"] = "High"
     return True
@@ -1240,7 +1875,7 @@ def buy_gate(call: dict, feats: Mapping, pos_ppgs: Mapping,
 
 def _fade_from_stats(feats: Mapping, weekly: Mapping, cost: Mapping,
                      cost_rank: Mapping, notes: list,
-                     served: Optional[Mapping] = None) -> list:
+                     spine: Optional[Mapping] = None) -> list:
     """The receiving-led RB leg (Chase Brown archetype),
     recalibrated 2026-12-28: popular cost, receiving-led
     production (share >= RECEIVING_LED_MIN_SHARE), at least 2 of 4
@@ -1302,7 +1937,172 @@ def _fade_from_stats(feats: Mapping, weekly: Mapping, cost: Mapping,
             "legs": ["receiving_led_role"],
         }
         if not fade_price_gate(call, feats, cost, cost_rank,
-                               served or {}, notes):
+                               notes, spine):
+            continue
+        calls.append(call)
+    return calls
+
+
+def _fade_from_spine(spine: Mapping, feats: Mapping,
+                     index: Mapping, cost: Mapping,
+                     cost_rank: Mapping, notes: list,
+                     min_gap: int = SPINE_FADE_MIN_GAP,
+                     floor_fill: bool = False) -> list:
+    """The spine-overprice Fade (band revision, 2026-12-29):
+    priced popular (inside FADE_POPULAR_RANK) while BR's
+    expected production rank sits at least SPINE_FADE_MIN_GAP
+    spots below the price. This is Kaedon's second Fade basis -
+    "priced above expected production" - as its own provider.
+    It existed before only as price-gate form (iii) at a full
+    tier, reachable solely by players a production leg had
+    already surfaced; the spine's largest disagreements (2026:
+    A.J. Brown priced WR7 against a WR46 projection, Josh
+    Jacobs -16) never reached the gate because their profiles
+    are not receiving-led or TD-propped. The half-tier line is
+    the tranche the data supports: pooled 2024-2026, top-24
+    priced players with gap <= -6 finished below their price
+    78.9% of the time vs the 57.3% top-24 baseline (gap <= -12:
+    6/6; -11..-6: 9/13); at -5..-1 the rate is 64.2% and at
+    0..+2 it sits at baseline, so -6 is the line, not a rounder
+    number. Every candidate still passes fade_price_gate
+    (form iv), which stamps the price and sets the note. The
+    floor tier (min_gap=FADE_FLOOR_MIN_GAP, floor_fill=True)
+    is the same leg at the -1..-5 tranche (64.2% vs the same
+    baseline): generated only when strict Fade supply is
+    under five, marked, and spent only up to the floor."""
+    calls = []
+    for pid, s in spine.items():
+        if s.get("gap") is None or int(s["gap"]) > -int(min_gap):
+            continue
+        crank = cost_rank.get(pid)
+        if crank is None or int(crank) > FADE_POPULAR_RANK:
+            continue
+        info = index.get(pid) or {}
+        pos = str(info.get("pos") or "").upper()
+        if pos not in ("QB", "RB", "WR", "TE"):
+            continue
+        call = {
+            "player_id": pid, "name": info.get("name"),
+            "position": pos, "team": info.get("team"),
+            "verb": "Fade",
+            "confidence": "High" if int(s["gap"]) <= -12 else "Medium",
+            "evidence": [
+                f"BR projects {pos}{s['expected_rank']} "
+                f"({s['proj_ppg']:.1f} PPG) against a "
+                f"{pos}{int(crank)} price (ADP "
+                f"{float(s['adp']):.0f}): the market is paying "
+                f"for production BR does not project"],
+            "trigger": ("Changes if his ADP falls to meet the "
+                        "projection, or camp installs a role the "
+                        "projection cannot see"),
+            "legs": ["spine_overprice"],
+        }
+        if floor_fill:
+            call["_floor_fill"] = True
+            call["_fade_min_gap"] = int(min_gap)
+            call["confidence"] = "Medium"
+            call["evidence"] = call["evidence"] + [
+                "Floor-tier call: the next spine tranche "
+                "(gap -1 to -5), used only when the strict "
+                "supply is under five"]
+        if not fade_price_gate(call, feats, cost, cost_rank,
+                               notes, spine):
+            continue
+        calls.append(call)
+    return calls
+
+
+def _age_years(info: Mapping, year: int) -> Optional[float]:
+    """Age on Sept 1 of ``year`` from the index birthdate, or
+    None when unparseable (the same convention stats_features
+    uses)."""
+    try:
+        from datetime import date
+        _m, _d, _y = str(info.get("bDay") or "").split("/")
+        return (date(int(year), 9, 1)
+                - date(int(_y), int(_m), int(_d))).days / 365.25
+    except Exception:
+        return None
+
+
+def _fade_from_rookies(spine: Mapping, feats: Mapping,
+                       health: Mapping, index: Mapping,
+                       cost: Mapping, cost_rank: Mapping,
+                       season: int, notes: list,
+                       max_gap: int = 0,
+                       floor_fill: bool = False) -> list:
+    """The rookie Fade (band revision, 2026-12-29): priced
+    inside the popular top-24 with NO prior-season NFL
+    production and a projection at or below the price
+    (gap <= 0). The market is charging a starter price for a
+    player with no NFL track record whom BR's own projection
+    does not even endorse at that price. Pooled 2024-2026 the
+    shape graded 8/9 fade-hits (88.9%) vs the 57.3% top-24
+    baseline; widened to the top-36 it dilutes to 62.5%, so
+    the leg is top-24 only. No prior production means: no
+    stats-features row AND no health row for the prior season.
+    The incoming-class check (the index's draft_year equals
+    the edition season, when the index carries one; otherwise
+    an age cap) keeps a veteran returning from a fully lost
+    season - who also has no prior-season rows - out of a leg
+    that is specifically about an empty track record at the
+    START of a career. Every candidate passes fade_price_gate
+    (form v). The floor tier (max_gap=2, floor_fill=True) is
+    the same shape with the projection a spot or two above
+    the price - the leg study's gap <= +2 tranche graded
+    81.8% - generated only when strict Fade supply is under
+    five, marked, and spent only up to the floor."""
+    calls = []
+    for pid, s in spine.items():
+        crank = cost_rank.get(pid)
+        if crank is None or int(crank) > FADE_POPULAR_RANK:
+            continue
+        if s.get("gap") is None or int(s["gap"]) > int(max_gap):
+            continue
+        if pid in feats or pid in health:
+            continue  # he has a prior-season record: not this leg
+        info = index.get(pid) or {}
+        pos = str(info.get("pos") or "").upper()
+        if pos not in ("QB", "RB", "WR", "TE"):
+            continue
+        dy = info.get("draft_year")
+        try:
+            dy = int(dy) if dy is not None else None
+        except (TypeError, ValueError):
+            dy = None
+        if dy is not None and dy != int(season):
+            continue  # a veteran with no prior-season rows
+        if dy is None:
+            age = _age_years(info, season)
+            if age is None or age > 23:
+                continue
+        call = {
+            "player_id": pid, "name": info.get("name"),
+            "position": pos, "team": info.get("team"),
+            "verb": "Fade",
+            "confidence": "Medium",
+            "evidence": [
+                f"Priced {pos}{int(crank)} (ADP "
+                f"{float(s['adp']):.0f}) with no NFL production "
+                f"on record, and BR projects only "
+                f"{pos}{s['expected_rank']}: the price is buying "
+                f"a projection the projection itself does not "
+                f"make"],
+            "trigger": ("Changes if camp installs him as the "
+                        "clear starter and the projection follows "
+                        "him up before draft season"),
+            "legs": ["rookie_no_production"],
+        }
+        if floor_fill:
+            call["_floor_fill"] = True
+            call["_rookie_max_gap"] = int(max_gap)
+            call["evidence"] = call["evidence"] + [
+                "Floor-tier call: the rookie shape at a "
+                "projection a spot or two above the price, "
+                "used only when the strict supply is under "
+                "five"]
+        if not fade_price_gate(call, feats, cost, cost_rank,
+                               notes, spine):
             continue
         calls.append(call)
     return calls
@@ -1310,15 +2110,16 @@ def _fade_from_stats(feats: Mapping, weekly: Mapping, cost: Mapping,
 
 def _upside_from_stats(feats: Mapping, weekly: Mapping, cost: Mapping,
                        inherit_ids: set, notes: list,
-                       cost_rank: Optional[Mapping] = None,
-                       served: Optional[Mapping] = None) -> list:
+                       cost_rank: Optional[Mapping] = None) -> list:
     """Window-flash Upside from real weekly stats (gate v2): late
-    cost inside the 109-300 band, young, and a 6-week starter-level
-    window already on film. Gate v1 ALSO required a tracked
-    departure path; the discovery study showed the flash alone
-    replicates (35.3% starter-level, n=119 graded, six
-    transitions) while flash + path coincided in 2 players in
-    the whole 2023+ replication - the requirement, not the
+    cost inside the Upside band (past the Target seam on both
+    forms, inside the surface ceiling, no deeper than ADP 300 -
+    the band revision, 2026-12-29), young, and a 6-week
+    starter-level window already on film. Gate v1 ALSO required
+    a tracked departure path; the discovery study showed the
+    flash alone replicates (35.3% starter-level, n=119 graded,
+    six transitions) while flash + path coincided in 2 players
+    in the whole 2023+ replication - the requirement, not the
     players, was emptying the verb. A tracked inheritance is
     still printed as evidence when it exists. The cost gate
     reads the CURRENT price map, and grading is against the same
@@ -1329,8 +2130,7 @@ def _upside_from_stats(feats: Mapping, weekly: Mapping, cost: Mapping,
         if pos not in ("RB", "WR", "TE"):
             continue
         adp = cost.get(pid)
-        if (adp is None or adp < UPSIDE_ADP
-                or adp > UPSIDE_ADP_CEILING):
+        if not _upside_priced(adp, (cost_rank or {}).get(pid), pos):
             continue
         age_cap = 25 if pos == "RB" else 26
         if f.get("age") is None or f["age"] > age_cap or f["gp"] < 6:
@@ -1338,12 +2138,13 @@ def _upside_from_stats(feats: Mapping, weekly: Mapping, cost: Mapping,
         window = best_window(weekly.get(pid) or {})
         if window < STARTER_WINDOW[pos]:
             continue
-        if upside_elite_cost_veto(pid, served or {}, notes,
-                                  f.get("name"), pos):
+        if upside_elite_cost_veto(pid, (cost_rank or {}).get(pid),
+                                  notes, f.get("name"), pos):
             continue
         evidence = [
-            f"Costs almost nothing: redraft ADP {adp:.0f}, "
-            "round 10 or later",
+            f"Costs almost nothing: redraft ADP {adp:.0f}, past "
+            "the Target seam and inside the late band (to ADP "
+            "300)",
             f"Already flashed it: a 6-week window at "
             f"{window:.1f} PPG, starter level at {pos}",
         ]
@@ -1361,8 +2162,10 @@ def _upside_from_stats(feats: Mapping, weekly: Mapping, cost: Mapping,
             "trigger": ("Changes if his cost rises out of the late "
                         "band, or the team drafts or signs over "
                         "him before Week 1"),
-            "cost": cost_stamp(pid, cost, cost_rank or {}, served or {}),
+            "cost": cost_stamp(pid, cost, cost_rank or {}),
             "legs": legs,
+            "_path_rank": 2,
+            "_signal_ratio": window / STARTER_WINDOW[pos],
         })
     return calls
 
@@ -1370,8 +2173,7 @@ def _upside_from_stats(feats: Mapping, weekly: Mapping, cost: Mapping,
 def _upside_from_prospects(feats: Mapping, weekly: Mapping,
                            cost: Mapping, prospects: Mapping,
                            notes: list,
-                           cost_rank: Optional[Mapping] = None,
-                           served: Optional[Mapping] = None) -> list:
+                           cost_rank: Optional[Mapping] = None) -> list:
     """Prospect-crossover Upside (gate v2, new): Kaedon's own
     prospect grade saw the talent before the situation opened -
     a grade inside the top 10% of his draft class at his
@@ -1397,8 +2199,7 @@ def _upside_from_prospects(feats: Mapping, weekly: Mapping,
         if not pr or float(pr.get("pct") or 0) < UPSIDE_PROSPECT_PCT:
             continue
         adp = cost.get(pid)
-        if (adp is None or adp < UPSIDE_ADP
-                or adp > UPSIDE_ADP_CEILING):
+        if not _upside_priced(adp, (cost_rank or {}).get(pid), pos):
             continue
         age_cap = 25 if pos == "RB" else 26
         if f.get("age") is None or f["age"] > age_cap or f["gp"] < 4:
@@ -1406,16 +2207,17 @@ def _upside_from_prospects(feats: Mapping, weekly: Mapping,
         window3 = best_window(weekly.get(pid) or {}, 3)
         if window3 < STARTER_WINDOW[pos]:
             continue
-        if upside_elite_cost_veto(pid, served or {}, notes,
-                                  f.get("name"), pos):
+        if upside_elite_cost_veto(pid, (cost_rank or {}).get(pid),
+                                  notes, f.get("name"), pos):
             continue
         calls.append({
             "player_id": pid, "name": f.get("name"), "position": pos,
             "team": f.get("team"), "verb": "Upside Shot",
             "confidence": "Speculative",
             "evidence": [
-                f"Costs almost nothing: redraft ADP {adp:.0f}, "
-                "round 10 or later",
+                f"Costs almost nothing: redraft ADP {adp:.0f}, past "
+                "the Target seam and inside the late band (to ADP "
+                "300)",
                 f"The site's prospect model graded him "
                 f"{float(pr['score']):.0f}, top 10% of his "
                 f"{pr['year']} class at {pos}, before the "
@@ -1426,8 +2228,66 @@ def _upside_from_prospects(feats: Mapping, weekly: Mapping,
             "trigger": ("Changes if his cost rises out of the late "
                         "band, or the team drafts or signs over "
                         "him before Week 1"),
-            "cost": cost_stamp(pid, cost, cost_rank or {}, served or {}),
+            "cost": cost_stamp(pid, cost, cost_rank or {}),
             "legs": ["cost_gate", "prospect_grade", "flash_window_3wk"],
+            "_path_rank": 3,
+            "_signal_ratio": (window3 / STARTER_WINDOW[pos]
+                              + float(pr.get("pct") or 0)),
+        })
+    return calls
+
+
+def _upside_from_flash3(feats: Mapping, weekly: Mapping,
+                        cost: Mapping, notes: list,
+                        cost_rank: Optional[Mapping] = None) -> list:
+    """The Upside floor tier: a 3-week starter-level flash with
+    no prospect grade attached. The discovery study's flash3-
+    only population graded 26.6% starter-level against the
+    late pool's 16.6% (six transitions held) - a real signal,
+    weaker than both gate-v2 paths (film 35.3%, prospect
+    crossover 41.8%), which is exactly what a floor tier is:
+    generated only when the strict Upside supply is under
+    five, marked ``_floor_fill``, and spent only up to the
+    floor. Same cost band, age caps and elite veto as the
+    film path; the sample floor is gp >= 4, the prospect
+    path's floor, because a 3-week window is the sample."""
+    calls = []
+    for pid, f in feats.items():
+        pos = f["pos"]
+        if pos not in ("RB", "WR", "TE"):
+            continue
+        adp = cost.get(pid)
+        if not _upside_priced(adp, (cost_rank or {}).get(pid), pos):
+            continue
+        age_cap = 25 if pos == "RB" else 26
+        if f.get("age") is None or f["age"] > age_cap or f["gp"] < 4:
+            continue
+        window3 = best_window(weekly.get(pid) or {}, 3)
+        if window3 < STARTER_WINDOW[pos]:
+            continue
+        if upside_elite_cost_veto(pid, (cost_rank or {}).get(pid),
+                                  notes, f.get("name"), pos):
+            continue
+        calls.append({
+            "player_id": pid, "name": f.get("name"), "position": pos,
+            "team": f.get("team"), "verb": "Upside Shot",
+            "confidence": "Speculative",
+            "evidence": [
+                f"Costs almost nothing: redraft ADP {adp:.0f}, past "
+                "the Target seam and inside the late band (to ADP "
+                "300)",
+                f"Floor-tier call: a 3-week starter-level burst "
+                f"at {window3:.1f} PPG, used only when the "
+                f"strict supply is under five",
+            ],
+            "trigger": ("Changes if his cost rises out of the late "
+                        "band, or the team drafts or signs over "
+                        "him before Week 1"),
+            "cost": cost_stamp(pid, cost, cost_rank or {}),
+            "legs": ["cost_gate", "flash_window_3wk_floor"],
+            "_floor_fill": True,
+            "_path_rank": 1,
+            "_signal_ratio": window3 / STARTER_WINDOW[pos],
         })
     return calls
 
@@ -1435,10 +2295,11 @@ def _upside_from_prospects(feats: Mapping, weekly: Mapping,
 # ── Edition assembly ────────────────────────────────────────────────
 
 def _cost_evidence_line(call: Mapping) -> Optional[str]:
-    """The printed price line every call carries: current cost from
-    the stamp, Kaedon's served value where his system has one, and
-    the gate's price note when one was set (Fade disagreement, Buy
-    outlook-vs-price)."""
+    """The printed price line every call carries: the current
+    redraft cost from the stamp, and the gate's price note when
+    one was set (Fade disagreement, Buy outlook-vs-price).
+    Redraft prices only (format split): no dynasty value ever
+    prints on a redraft record."""
     stamp = call.get("cost") or {}
     pos = str(call.get("position") or "").upper()
     parts = []
@@ -1450,32 +2311,105 @@ def _cost_evidence_line(call: Mapping) -> Optional[str]:
     elif stamp.get("startup_adp") is not None:
         parts.append(
             f"Costs startup ADP {stamp['startup_adp']:.0f}")
-    if stamp.get("served_value") is not None:
-        mv = f"BR value {stamp['served_value']:,.0f}"
-        if stamp.get("served_pos_rank") is not None:
-            mv += f" ({pos}{stamp['served_pos_rank']})"
-        parts.append(mv)
     if call.get("price_note"):
         parts.append(str(call["price_note"]))
     return "; ".join(parts) if parts else None
 
 
+def _quality_key(call: Mapping, spine: Optional[Mapping] = None):
+    """The within-verb quality order an edition ships in (and
+    the order floor-tier reserves are spent in):
+
+    - Buy (Targets): gap first, leg strength as the protection
+      for strong-leg small-gap calls (the shipped rule).
+    - Fade: leg/backtest strength first - rookie_no_production
+      (88.9% pooled in the leg study), then receiving_led_role
+      (the recalibrated stack), then td_propped_trait, then
+      spine_overprice - with the leg's own severity (signal
+      count / confidence, then the spine gap's size) inside
+      the leg.
+    - Upside Shot: gate-v2 path strength first (prospect
+      crossover, then the film/trait flash paths, then the
+      flash3 floor tier), then the signal's margin over the
+      starter line it had to clear.
+    """
+    name = str(call.get("name") or "")
+    verb = call.get("verb")
+    if verb == "Buy":
+        return (-int(call.get("gap") or 0),
+                -int(call.get("_rank_strength") or 0), name)
+    if verb == "Fade":
+        legs = call.get("legs") or []
+        gap = call.get("gap")
+        if gap is None and spine:
+            gap = (spine.get(str(call.get("player_id"))) or {}).get(
+                "gap")
+        gap = int(gap) if gap is not None else 0
+        high = 1 if call.get("confidence") == "High" else 0
+        if "rookie_no_production" in legs:
+            score = 50 + min(max(-gap, 0), 5)
+        elif "receiving_led_role" in legs:
+            score = 45 + (5 if high else 2)
+        elif "td_propped_trait" in legs:
+            score = 35 + (5 if high else 2)
+        elif "spine_overprice" in legs:
+            score = 25 + min(abs(gap), 10) / 2.0
+        else:
+            score = 10
+        return (-score, -abs(gap), name)
+    if verb == "Upside Shot":
+        adp = (call.get("cost") or {}).get("adp")
+        return (-int(call.get("_path_rank") or 0),
+                -float(call.get("_signal_ratio") or 0),
+                float(adp) if adp is not None else 999.0, name)
+    return (name,)
+
+
+def _basis_season(season: int) -> int:
+    """The season whose Sleeper season file is the edition's
+    snapshot basis: the edition season's own file when one exists
+    (a regeneration inside its draft season), else the prior
+    season's - the market's last complete snapshot, which is what
+    an offseason generation has. Price and spine both read this
+    one file, and the basis is stamped on the edition."""
+    import glob
+    if glob.glob(os.path.join(
+            BASE_DIR, "cache",
+            f"sleeper_season_proj_v2_{season}_*.json")):
+        return int(season)
+    return int(season) - 1
+
+
 def generate_edition(season: int, as_of: str, expiry: str,
                      stats=None, cost=None, revision: int = 1,
-                     health=None, surface_from: str = None,
-                     prospects=None) -> dict:
+                     health=None, proj=None,
+                     surface_from: str = None) -> dict:
     """Run every provider, apply the v2 logic gates and precedence,
-    return (edition, notes). ``stats``/``cost``/``health``/
-    ``prospects`` are injectable for tests: stats = (agg, weekly),
-    cost = {player_id: adp}, health = the season_health map,
-    prospects = the prospect_grades map.
+    return (edition, notes). ``stats``/``cost``/``health`` are
+    injectable for tests: stats = (agg, weekly), cost =
+    {player_id: adp}, health = the season_health map. ``proj``
+    injects the spine's projection map ({player_id: {proj_ppg,
+    adp, ...}}, see season_projections).
+
+    Buy minting is the spine engine (2026-12-29): Targets come
+    from _targets_from_spine - a projected-vs-price gap plus at
+    least one situation leg - not from the old per-leg providers,
+    which survive as leg sources (and as the Fade's legs). The
+    spine and the price read ONE season file (the basis season),
+    stamped on the edition. Every price in this module is a
+    redraft price (format split): the dynasty variant is a
+    separate call type and nothing here reads dynasty values.
 
     Price anchoring is enforced at assembly: a call that reaches
     this point without a current cost stamp (ADP or startup ADP)
     is dropped with a note, and every surviving call gets its cost
     printed as an evidence line. The Upside Shot elite-cost veto
-    is also re-checked here, off the call's frozen served stamp,
-    so it cannot be bypassed by any provider path. A regeneration
+    is also re-checked here, off the call's frozen ADP stamp,
+    so it cannot be bypassed by any provider path. The volume
+    floor is enforced here too: floor-tier reserves are spent
+    only up to EDITION_MIN_CALLS_PER_VERB per verb, and a verb
+    still short after its reserves ships short with the
+    shortfall named in the notes. A regeneration
     with gate changes is a NEW edition (``revision`` > 1 names it
     ``<season>-preseason-rN``); frozen editions are never edited
     in place."""
@@ -1491,16 +2425,27 @@ def generate_edition(season: int, as_of: str, expiry: str,
         agg, weekly = season_stats(season - 1, notes)
     else:
         agg, weekly = stats
+    basis = _basis_season(season)
     cost_source = None
     if cost is None:
-        cost = redraft_cost(season - 1, notes)
-        cost_source = redraft_cost_source(season - 1)
-    served, served_stamp = served_values(notes, as_of)
+        cost = redraft_cost(basis, notes)
+        cost_source = redraft_cost_source(basis)
+    if proj is None:
+        proj = season_projections(basis, notes)
     feats, pos_ppgs = ({}, {})
     if agg:
         feats, pos_ppgs = stats_features(agg, weekly, index,
                                          asof_year=season)
     cost_rank = _cost_ranks(cost, index) if cost else {}
+    if health is None:
+        health = season_health(season - 1, notes)
+    spine = spine_ranks(proj, index, cost) if proj else {}
+    if not spine:
+        notes.append(
+            "spine unavailable: no projection ranks, so no "
+            "Targets can print this run (never fabricated)")
+    legs_map = situation_legs(index, health, results, proj, spine,
+                              season, notes) if spine else {}
     inherit_ids = set()
     name_to_id = _name_to_id()
     for nm, slot in tracker_inheritance(notes).items():
@@ -1508,30 +2453,45 @@ def generate_edition(season: int, as_of: str, expiry: str,
         if pid and slot.get("summed_pts", 0) > 0:
             inherit_ids.add(pid)
     candidates = []
-    candidates += _fade_from_traits(results, notes, feats, cost,
-                                    cost_rank, served)
-    candidates += _fade_from_stats(feats, weekly, cost, cost_rank,
-                                   notes, served)
-    if health is None:
-        health = season_health(season - 1, notes)
-    buys = _buy_from_traits(results, notes) + _buy_from_tracker(notes)
-    buys += _buy_from_injury_discount(health, index, cost_rank,
-                                      season - 1, notes)
-    buys = [c for c in buys
-            if buy_gate(c, feats, pos_ppgs, cost, cost_rank, notes,
-                        served)]
-    for c in buys:
-        if c.pop("confidence_cap", None):
-            c["confidence"] = "Medium"
-    candidates += buys
-    candidates += _upside_from_traits(results, notes, cost, cost_rank,
-                                      served)
-    candidates += _upside_from_stats(feats, weekly, cost, inherit_ids,
-                                     notes, cost_rank, served)
-    if prospects is None:
-        prospects = prospect_grades(notes)
-    candidates += _upside_from_prospects(feats, weekly, cost, prospects,
-                                         notes, cost_rank, served)
+    strict_fades = []
+    strict_fades += _fade_from_traits(results, notes, feats, cost,
+                                      cost_rank, spine)
+    strict_fades += _fade_from_stats(feats, weekly, cost, cost_rank,
+                                     notes, spine)
+    strict_fades += _fade_from_spine(spine, feats, index, cost,
+                                     cost_rank, notes)
+    strict_fades += _fade_from_rookies(spine, feats, health, index,
+                                       cost, cost_rank, season,
+                                       notes)
+    candidates += strict_fades
+    if len({str(c["player_id"]) for c in strict_fades}) \
+            < EDITION_MIN_CALLS_PER_VERB:
+        # The Fade floor tiers: the same legs at their next
+        # evidence tier (spine tranche -1..-5, rookie shape out
+        # to gap +2). Marked _floor_fill; assembly spends them
+        # only up to the floor, never above it.
+        candidates += _fade_from_spine(
+            spine, feats, index, cost, cost_rank, notes,
+            min_gap=FADE_FLOOR_MIN_GAP, floor_fill=True)
+        candidates += _fade_from_rookies(
+            spine, feats, health, index, cost, cost_rank,
+            season, notes, max_gap=2, floor_fill=True)
+    candidates += _targets_from_spine(spine, legs_map, index, cost,
+                                      cost_rank, notes)
+    strict_upside = []
+    strict_upside += _upside_from_traits(results, notes, cost,
+                                         cost_rank)
+    strict_upside += _upside_from_stats(feats, weekly, cost,
+                                        inherit_ids, notes,
+                                        cost_rank)
+    strict_upside += _upside_from_prospects(
+        feats, weekly, cost, prospect_grades(notes), notes,
+        cost_rank)
+    candidates += strict_upside
+    if len({str(c["player_id"]) for c in strict_upside}) \
+            < EDITION_MIN_CALLS_PER_VERB:
+        candidates += _upside_from_flash3(feats, weekly, cost,
+                                          notes, cost_rank)
     precedence = {"Fade": 0, "Buy": 1, "Upside Shot": 2}
     by_player: dict = {}
     for call in sorted(candidates,
@@ -1544,15 +2504,32 @@ def generate_edition(season: int, as_of: str, expiry: str,
         # off the call's own frozen stamp: the choke point every
         # candidate from every provider passes through, so a path
         # that skipped the provider-level veto still cannot mint
-        # an elite-priced Upside Shot.
+        # an elite-priced Upside Shot. The stamp's rank is the
+        # redraft ADP positional rank (format split).
         if call.get("verb") == "Upside Shot":
-            mrank = stamp.get("served_pos_rank")
-            if (mrank is not None
-                    and int(mrank) <= UPSIDE_ELITE_SERVED_POS_RANK):
+            crank = stamp.get("cost_rank")
+            if (crank is not None
+                    and int(crank) <= UPSIDE_ELITE_PRICE_POS_RANK):
                 notes.append(
                     f"upside veto at assembly (priced elite by "
-                    f"served value, {call.get('position')}"
-                    f"{int(mrank)}): {call.get('name')}")
+                    f"ADP rank, {call.get('position')}"
+                    f"{int(crank)}): {call.get('name')}")
+                continue
+        # The surface ceiling, re-checked at assembly off the
+        # call's frozen stamp (band revision, 2026-12-29):
+        # nothing priced beyond the startable + bench range
+        # surfaces for Buy or Upside Shot, whatever provider
+        # minted it. Fades carry their own tighter popular cap.
+        if call.get("verb") in ("Buy", "Upside Shot"):
+            crank = stamp.get("cost_rank")
+            ceiling = SURFACE_CEILING.get(
+                str(call.get("position") or "").upper())
+            if (crank is not None and ceiling is not None
+                    and int(crank) > ceiling):
+                notes.append(
+                    f"surfacing ceiling at assembly (priced "
+                    f"{call.get('position')}{int(crank)}, past "
+                    f"the {ceiling} ceiling): {call.get('name')}")
                 continue
         if stamp.get("adp") is None and stamp.get("startup_adp") is None:
             notes.append(
@@ -1567,8 +2544,51 @@ def generate_edition(season: int, as_of: str, expiry: str,
         call.pop("outlook_ppg", None)
         call.pop("summed_pts", None)
         calls.append(call)
-    calls.sort(key=lambda c: (precedence.get(c["verb"], 9),
-                              str(c.get("name") or "")))
+    # The volume floor (Kaedon correction, 2026-12-29): each
+    # verb ships at least EDITION_MIN_CALLS_PER_VERB calls when
+    # honest supply exists, and more when strict supply is
+    # genuinely there. Calls ship in the verb's quality order.
+    # Floor-tier reserves (_floor_fill) are spent only up to
+    # the floor and only after every strict call; if a verb is
+    # still short after its reserves, it ships short and the
+    # shortfall is named here with its supply numbers - a leg
+    # or a gap is never fabricated to fill a slot.
+    selected = []
+    for verb in ("Fade", "Buy", "Upside Shot"):
+        rows = [c for c in calls if c.get("verb") == verb]
+        rows.sort(key=lambda c: _quality_key(c, spine))
+        core = [c for c in rows if not c.get("_floor_fill")]
+        reserve = [c for c in rows if c.get("_floor_fill")]
+        take = core + reserve[:max(
+            0, EDITION_MIN_CALLS_PER_VERB - len(core))]
+        if len(take) < EDITION_MIN_CALLS_PER_VERB:
+            notes.append(
+                f"{verb} shortfall: only {len(take)} honest "
+                f"calls ship (strict supply {len(core)}, "
+                f"floor-tier supply {len(reserve)}); the "
+                f"{EDITION_MIN_CALLS_PER_VERB}-call floor is "
+                f"not padded with fabricated calls")
+        elif reserve and len(core) < EDITION_MIN_CALLS_PER_VERB:
+            notes.append(
+                f"{verb} floor: {len(take) - len(core)} "
+                f"floor-tier call(s) spent to reach the "
+                f"{EDITION_MIN_CALLS_PER_VERB}-call floor "
+                f"(strict supply {len(core)})")
+        elif reserve:
+            notes.append(
+                f"{verb} floor reserve held back: "
+                f"{len(reserve)} floor-tier candidate(s) not "
+                f"needed, strict supply already at "
+                f"{len(core)}")
+        selected.extend(take)
+    selected.sort(key=lambda c: (precedence.get(c["verb"], 9),
+                                 _quality_key(c, spine)))
+    for call in selected:
+        for key in ("_floor_fill", "_rank_strength",
+                    "_fade_min_gap", "_rookie_max_gap",
+                    "_path_rank", "_signal_ratio"):
+            call.pop(key, None)
+    calls = selected
     edition_id = f"{season}-preseason"
     if revision and int(revision) > 1:
         edition_id += f"-r{int(revision)}"
@@ -1585,9 +2605,18 @@ def generate_edition(season: int, as_of: str, expiry: str,
         # gated either way; only surfacing is.
         **({"surface_from": surface_from} if surface_from else {}),
         "costBasis": {
-            "adp_season": int(season) - 1,
+            "adp_season": basis,
             "adp_source": cost_source,
-            "served": served_stamp,
+            "spine": {
+                "source": cost_source,
+                "season": basis,
+                "definition": ("expected production rank = "
+                               "projected-PPG rank at position; "
+                               "price rank = ADP rank at "
+                               "position; both from the one "
+                               "Sleeper season snapshot named in "
+                               "adp_source"),
+            },
         },
         "calls": calls,
     }
