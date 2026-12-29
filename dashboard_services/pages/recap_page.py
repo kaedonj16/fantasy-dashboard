@@ -1937,13 +1937,27 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
     def standing_row(rank, s):
         bar_pct = s["pf"] / max(r["pf"] for r in standings_rows_data) * 100 if standings_rows_data else 0
         lead = " lead" if rank == 1 else ""
-        # From the bracket-set week on, a team outside the verified
-        # field carries the same eliminated treatment the Power
-        # Rankings card already gives it (rc-power-out).
-        _out_cls = (" rc-power-out" if (_playoff_field
-                                        and selected_week >= playoff_start - 1
-                                        and s["rid"] not in _playoff_field)
-                    else "")
+        # Eliminated teams in the standings table itself are NOT dimmed
+        # or struck through: the Standings page's own rows keep them at
+        # full opacity, distinguished only by the grey Out status pill
+        # below the Playoff line (mock spec, verified 2026-12-29). The
+        # struck-through treatment stays on the Power Rankings card,
+        # mirroring the playoff-odds table's eliminated rows.
+        _out_cls = ""
+
+        def _record_html(row):
+            # The Standings page's own record template: one nowrap
+            # st-record span with the division record as a muted
+            # st-div-rec sub-span, so "10-4 (5-3)" never wraps
+            # mid-record in the narrow W-L column.
+            try:
+                from utils.standings_divisions import format_record_html
+                return format_record_html(
+                    row["wins"], row["losses"], row["ties"],
+                    row.get("div_record"))
+            except Exception:
+                return html.escape(str(row.get("record") or ""))
+
         _st = _status_by_rid.get(s["rid"])
         _status_html = ""
         if _status_active:
@@ -1956,7 +1970,7 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
 <div class="st-row rcx-srow{_out_cls}" data-rid="{s['rid']}">
   <div class="st-rank{lead}">{rank}</div>
   <div class="st-main"><div class="st-name">{team_link(s['owner'], s['rid'])}{_streak_html}</div></div>
-  <div class="st-wl">{s['record']}</div>
+  <div class="st-wl">{_record_html(s)}</div>
   <div class="st-pf"><span class="st-pf-num">{s['pf']:,.0f}</span><span class="st-pfbar"><i style="width:{bar_pct:.0f}%;"></i></span></div>
   <div class="st-pa-num">{s.get('pa', 0.0):,.0f}</div>
   {_status_html}
@@ -2045,13 +2059,16 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
         delta = power_deltas.get(i)
         move = (f"<span class='st-movement {'up' if delta > 0 else 'down'}'>{'↑' if delta > 0 else '↓'}{abs(delta)}</span>"
                 if delta else ("<span class='st-movement flat'>—</span>" if prior_power_teams else ""))
-        # Once the bracket is set, a team outside the field carries the
-        # eliminated treatment in this card (see _playoff_field above).
-        _out_cls = " rc-power-out" if (_playoff_field and rid not in _playoff_field) else ""
+        # No eliminated strike in this card: the Standings page's power
+        # rankings carry no strike for out teams, and the recap's own
+        # Standings card dropped it on Kaedon's ruling (2026-12-29), so
+        # the pair reads one way. The Playoff line below still marks
+        # the field cut. (The bracket's loser strike is a different,
+        # shared treatment and stays.)
         _wk_pts = _week_pts_by_rid.get(rid)
         _sub = f'{_wk_pts:.1f} this week' if _wk_pts is not None else ""
         power_rows.append(
-            f'<div class="st-row rcx-prow{_out_cls}" data-rid="{rid}">'
+            f'<div class="st-row rcx-prow" data-rid="{rid}">'
             f'<div class="st-rank{(" lead" if i == 1 else "")}">{i}</div>'
             f'<div class="st-main"><div class="st-name">{team_link(team_by_rid.get(rid, ""), rid)}</div>'
             f'<div class="rcx-psub">{_sub}</div></div>'
@@ -2059,9 +2076,7 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
             f'{move}</div>')
     if _playoff_field:
         # The production Playoff line (pp-cut) after the last field team
-        # in power order, with every non-field team below or above it
-        # carrying the eliminated treatment. No line when the whole
-        # league is in the field.
+        # in power order. No line when the whole league is in the field.
         _field_ranks = [i for i, p in enumerate(power_teams, 1)
                         if str(p.get("roster_id") or "") in _playoff_field]
         if _field_ranks and max(_field_ranks) < len(power_rows):
@@ -2857,7 +2872,7 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
         _bracket_h2 = (f"{_round_name} results" if _round_name
                        else "Playoff Bracket")
         bracket_section_html = (
-            '<section class="recap-section recap-playoff-bracket">'
+            '<section class="recap-section recap-playoff-bracket recap-league-only">'
             f'<div class="rcx-sec-head"><div>'
             f'<div class="rcx-label">{_hero_eyebrow}</div>'
             f'<h2>{html.escape(_bracket_h2)}</h2></div></div>'
@@ -2908,10 +2923,32 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
                 _mt_analysis = {}
             if _mt_analysis.get("available"):
                 _mt_gems = [p for p in _mt_analysis.get("bench_gems") or []
-                            if str(p.get("rid") or "") == _viewer_rid][:3]
+                            if str(p.get("rid") or "") == _viewer_rid][:6]
                 _mt_missed = next(
                     (x for x in _mt_analysis.get("missed_opportunities") or []
                      if str(x.get("rid") or "") == _viewer_rid), None)
+            # The viewer's own historical lineup (starters + bench), the
+            # source for the full Lineup Review, the Weekly Story carriers
+            # and the Win % Graph. Same analysis dict the league card
+            # reads; nothing here is recomputed or invented.
+            _mt_team = next(
+                (t for t in _mt_analysis.get("teams") or []
+                 if str(t.get("rid") or "") == _viewer_rid), None) \
+                if _mt_analysis.get("available") else None
+            _mt_starters = list(_mt_team.get("starters") or []) \
+                if _mt_team else []
+            _mt_bench = list(_mt_team.get("bench") or []) if _mt_team else []
+            _mt_proj_ok = bool(_mt_starters) and all(
+                p.get("projection_is_historical") is True
+                and isinstance(p.get("projected_pts"), (int, float))
+                for p in _mt_starters)
+            _mt_eff_rank = next(
+                (i for i, r in enumerate(efficiency_rows, 1)
+                 if r["rid"] == _viewer_rid), None)
+            _mt_cost_win = bool(
+                _mt_missed is not None and _mt_m is not None
+                and not _mt_won and not _mt_m.get("tied")
+                and float(_mt_missed["gap"]) > float(_mt_m["margin"]))
 
             _mt_parts: list = []
             if _mt_m is not None:
@@ -2921,6 +2958,114 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
                     '<div class="card recap-scoreboard-card">'
                     + matchup_result_row(_mt_m, _mt_idx)
                     + '</div></section>')
+
+            # ── Win % Graph (My Team) ────────────────────────────────
+            # Rebuilt from ScoreZone's saved plays by the same module
+            # the matchup page's graph uses. Only attempted on the
+            # latest week (the play store's retention window) and only
+            # with real historical projections; the builder returns
+            # None when no plays were captured, and the section is
+            # then omitted entirely. Never a fabricated line.
+            _mt_win_html = ""
+            if _mt_m is not None and _mt_proj_ok \
+                    and available_weeks \
+                    and selected_week == available_weeks[-1]:
+                try:
+                    _mt_side = _mt_opp_side = None
+                    for _nm in normalized_matchups:
+                        for _sd in (_nm.get("left") or {},
+                                    _nm.get("right") or {}):
+                            if str(_sd.get("roster_id") or "") == _viewer_rid:
+                                _mt_side = _sd
+                            elif str(_sd.get("roster_id") or "") in (
+                                    _mt_m["w_rid"], _mt_m["l_rid"]):
+                                _mt_opp_side = _sd
+                    if _mt_side is not None and _mt_opp_side is not None \
+                            and _mt_side.get("starters") \
+                            and _mt_opp_side.get("starters"):
+                        from dashboard_services.win_prob_graph import (
+                            build_matchup_graph)
+                        _mt_proj = {}
+                        for _sd in (_mt_side, _mt_opp_side):
+                            for _p in _sd.get("starters") or []:
+                                if _p and _p.get("projection_is_historical") is True \
+                                        and isinstance(_p.get("projected_pts"), (int, float)):
+                                    _mt_proj[str(_p.get("pid") or "")] = float(
+                                        _p["projected_pts"])
+                        _mt_series = build_matchup_graph(
+                            season=_season, week=int(selected_week),
+                            left_starters=_mt_side.get("starters") or [],
+                            right_starters=_mt_opp_side.get("starters") or [],
+                            proj_map=_mt_proj,
+                            scoring_settings=(
+                                ctx.get("raw_scoring_settings")
+                                or ctx.get("scoring_settings")),
+                            is_final=True)
+                        if _mt_series and _mt_series.get("points"):
+                            _mt_windows: list = []
+                            _mt_by_window: dict = {}
+                            for _pt in _mt_series["points"]:
+                                _wn = str(_pt.get("window") or "")
+                                if not _wn:
+                                    continue
+                                if _wn not in _mt_by_window:
+                                    _mt_windows.append(_wn)
+                                _mt_by_window[_wn] = _pt
+                            _mt_rows = []
+                            _mt_low = None
+                            _mt_key = None
+                            for _wn in _mt_windows:
+                                _pt = _mt_by_window[_wn]
+                                _lp = _pt.get("left_prob")
+                                if not isinstance(_lp, (int, float)):
+                                    continue
+                                _pct = float(_lp) * 100.0
+                                if _mt_low is None or _pct < _mt_low[1]:
+                                    _mt_low = (_wn, _pct)
+                                _mt_rows.append((_wn, _pct))
+                            for _pt in _mt_series["points"]:
+                                _k = _pt.get("key")
+                                if _k and isinstance(_pt.get("swing"), (int, float)):
+                                    if _mt_key is None or abs(float(_pt["swing"])) > abs(float(_mt_key.get("swing") or 0)):
+                                        _mt_key = _pt
+                            if _mt_rows:
+                                _mt_final_pct = 100.0 if _mt_won else 0.0
+                                if _mt_m.get("tied"):
+                                    _mt_final_pct = 50.0
+                                _mt_tl = "".join(
+                                    f'<div class="rc-mt-row"><span class="rc-mt-label">'
+                                    f'{html.escape(_wn)}</span>'
+                                    f'<span class="rc-mt-value">{_pct:.0f}%</span></div>'
+                                    for _wn, _pct in _mt_rows)
+                                _mt_notes = ""
+                                if _mt_low is not None:
+                                    _mt_notes += (
+                                        f'<div class="rc-mt-note">Low point: '
+                                        f'{_mt_low[1]:.0f}% at '
+                                        f'{html.escape(_mt_low[0])}</div>')
+                                if _mt_key is not None:
+                                    _k = _mt_key["key"]
+                                    _k_txt = str(_k.get("text") or _k.get("name") or "")
+                                    if _k_txt:
+                                        _mt_notes += (
+                                            f'<div class="rc-mt-note">Key play: '
+                                            f'{html.escape(_k_txt)}</div>')
+                                _mt_win_html = (
+                                    '<section class="recap-section recap-myteam-winprob">'
+                                    '<div class="recap-section-heading">'
+                                    '<h2>Win % Graph</h2></div>'
+                                    '<div class="card" style="padding:8px 14px;">'
+                                    + _mt_tl
+                                    + f'<div class="rc-mt-row"><span class="rc-mt-label">Final</span>'
+                                      f'<span class="rc-mt-value">{_mt_final_pct:.0f}%</span></div>'
+                                    + _mt_notes + '</div></section>')
+                except Exception as exc:
+                    logger.warning("weekly recap my-team win graph failed "
+                                   "league=%s week=%s: %s",
+                                   ctx.get("league_id"), selected_week, exc)
+                    _mt_win_html = ""
+            if _mt_win_html:
+                _mt_parts.append(_mt_win_html)
 
             def _mt_player_name(p, fallback="Unknown player", cls="rc-name"):
                 _nm = str(p.get("name") or fallback)
@@ -2956,7 +3101,92 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
                         f'{float(p["pts"]):.2f}</strong></div>')
 
             _mt_grid: list = []
+            _mt_rail: list = []
             _mt_lineup_secs: list = []
+            # ── Lineup Review, full: every starter slot ──────────────
+            # Slot labels come from the shared fixed-lineup assignment
+            # (providers return starters in slot order; the matcher
+            # proves the seating). Proj / vs-proj render only when the
+            # projections are marked historical, the same trust gate
+            # build_lineup_analysis applies. Bench / optimal / left-on-
+            # bench totals come from the viewer's efficiency row, so
+            # they always agree with Lineup Efficiency.
+            if _mt_starters:
+                _mt_slot_rows = ""
+                try:
+                    from utils.lineups import assign_fixed_lineup
+                    from utils.lineup_slots import starting_slots
+                    _mt_slots = starting_slots(
+                        ctx.get("roster_positions") or [])
+                    _mt_positions = {
+                        str(p.get("pid") or ""): str(p.get("pos") or "")
+                        for p in _mt_starters if p.get("pid")}
+                    _mt_assign = assign_fixed_lineup(
+                        [str(p.get("pid") or "") for p in _mt_starters],
+                        _mt_positions, ctx.get("roster_positions") or [])
+                except Exception:
+                    _mt_slots, _mt_assign = [], None
+                _mt_by_pid = {str(p.get("pid") or ""): p
+                              for p in _mt_starters}
+                _mt_ordered = []
+                if _mt_assign:
+                    for _slot, _pid in zip(_mt_slots, _mt_assign):
+                        if _pid and str(_pid) in _mt_by_pid:
+                            _mt_ordered.append((_slot, _mt_by_pid[str(_pid)]))
+                if not _mt_ordered:
+                    _mt_ordered = [(str(p.get("pos") or ""), p)
+                                   for p in _mt_starters]
+                for _slot, _p in _mt_ordered:
+                    _meta = " · ".join(b for b in (
+                        str(_p.get("pos") or ""),
+                        str(_p.get("nfl") or "")) if b)
+                    if _slot and _slot.upper() == str(
+                            _p.get("pos") or "").upper():
+                        _slot = ""
+                    _proj_html = ""
+                    if _mt_proj_ok:
+                        _proj = float(_p["projected_pts"])
+                        _delta = float(_p["pts"]) - _proj
+                        _tone = "win" if _delta >= 0 else "loss"
+                        _proj_html = (
+                            f'<span class="rc-mt-projwrap">'
+                            f'<span class="rc-mt-proj">Proj {_proj:.1f}</span>'
+                            f'<span class="rc-mt-delta rc-mt-delta--{_tone}">'
+                            f'{"+" if _delta >= 0 else ""}{_delta:.1f} vs proj</span></span>')
+                    _mt_full_meta = " · ".join(
+                        b for b in (_slot, _meta) if b)
+                    _mt_slot_rows += (
+                        f'<div class="rc-row rc-player-row rc-player-row--solo">'
+                        f'{_face_html(_p, "win" if float(_p["pts"]) >= 10 else "")}'
+                        f'<div class="rc-main">{_mt_player_name(_p)}'
+                        f'<div class="rc-meta">{html.escape(_mt_full_meta)}</div></div>'
+                        f'{_proj_html}'
+                        f'<div class="rc-score"><div class="v">'
+                        f'{float(_p["pts"]):.2f}</div>'
+                        f'<div class="t">PTS</div></div></div>')
+                _mt_totals = ""
+                if _mt_bench:
+                    _bt = sum(float(p["pts"]) for p in _mt_bench
+                              if isinstance(p.get("pts"), (int, float)))
+                    _mt_totals += (
+                        f'<div class="rc-mt-row"><span class="rc-mt-label">'
+                        f'Bench total</span><span class="rc-mt-value">'
+                        f'{_bt:.1f}</span></div>')
+                if _mt_eff is not None:
+                    _mt_totals += (
+                        f'<div class="rc-mt-row"><span class="rc-mt-label">'
+                        f'Optimal lineup</span><span class="rc-mt-value">'
+                        f'{_mt_eff["optimal"]:.1f}</span></div>'
+                        f'<div class="rc-mt-row"><span class="rc-mt-label">'
+                        f'Left on bench</span><span class="rc-mt-value">'
+                        f'{_mt_eff["missed"]:.1f}</span></div>')
+                _mt_lineup_secs.append(
+                    '<section class="rlc-section"><div class="rlc-head">'
+                    '<h3>Starters</h3><span>Slot by slot, this week</span></div>'
+                    '<div class="rlc-rows">' + _mt_slot_rows + '</div>'
+                    + (f'<div style="padding:4px 14px 8px;">{_mt_totals}</div>'
+                       if _mt_totals else '')
+                    + '</section>')
             if _mt_gems:
                 _mt_lineup_secs.append(
                     '<section class="rlc-section"><div class="rlc-head">'
@@ -2973,7 +3203,10 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
                     _missed_html = (
                         '<div class="recap-lineup-empty">Best legal hindsight '
                         f'lineup: {html.escape(_ins)} in '
-                        f'(+{_mt_missed["gap"]:.2f}).</div>')
+                        f'(+{_mt_missed["gap"]:.2f}).'
+                        + (' <span class="rcx-costpill">Cost the Win</span>'
+                           if _mt_cost_win else '')
+                        + '</div>')
                 else:
                     _pair = (
                         _mt_swap_player(_mt_missed["starter"], "Started", "loss")
@@ -2986,24 +3219,155 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
                         + '</div><div class="rc-swap-pair">' + _pair + '</div>'
                         '<div class="rc-swap-gain"><strong>'
                         f'+{_mt_missed["gap"]:.2f}</strong>'
-                        '<span>Potential gain</span></div></div>')
+                        '<span>Potential gain</span>'
+                        + ('<span class="rcx-costpill">Cost the Win</span>'
+                           if _mt_cost_win else '')
+                        + '</div></div>')
                 _mt_lineup_secs.append(
                     '<section class="rlc-section"><div class="rlc-head">'
                     '<h3>Missed Opportunity</h3>'
                     '<span>Best legal hindsight swap</span></div>'
                     '<div class="rlc-rows">' + _missed_html + '</div></section>')
-            _mt_eff_html = ""
-            if _mt_eff is not None:
-                _mt_eff_html = ('<div class="rc-mt-eff">'
-                                + efficiency_team_row(_mt_eff) + '</div>')
-            if _mt_eff_html or _mt_lineup_secs:
+            if _mt_lineup_secs:
                 _mt_grid.append(
                     '<section class="recap-section recap-myteam-lineup">'
                     '<div class="recap-section-heading">'
                     '<h2>Your Lineup Review</h2></div>'
                     '<div class="card recap-lineup-card">'
-                    + _mt_eff_html + "".join(_mt_lineup_secs)
+                    + "".join(_mt_lineup_secs)
                     + '</div></section>')
+
+            # ── Weekly Story, My Team: narrative + carrier tiles ────
+            # Deterministic, from your own starters only. The story is
+            # prose first (lead, support, result, the bench note when a
+            # swap existed) with the top three carriers as tiles, so it
+            # never reads as a second copy of the Lineup Review table.
+            # No AI column, no invented stat lines. Built into a var:
+            # the section lives in the rail (see the assembly below),
+            # which balances the two columns against the tall Lineup
+            # Review card.
+            _mt_story_sec = ""
+            if _mt_starters:
+                _mt_carriers = sorted(
+                    _mt_starters, key=lambda p: -float(p["pts"]))[:3]
+                _mt_tiles = ""
+                for _p in _mt_carriers:
+                    _meta = " · ".join(b for b in (
+                        str(_p.get("pos") or ""),
+                        str(_p.get("nfl") or "")) if b)
+                    _note = "PTS"
+                    if _mt_proj_ok:
+                        _d = float(_p["pts"]) - float(_p["projected_pts"])
+                        _note = (f'{"+" if _d >= 0 else ""}{_d:.1f} vs proj')
+                    _mt_tiles += (
+                        f'<div class="rc-mt-carrier">'
+                        f'<div class="rc-mt-carrier-name">'
+                        f'{_mt_player_name(_p)}</div>'
+                        f'<div class="rc-mt-carrier-meta">'
+                        f'{html.escape(_meta)}</div>'
+                        f'<div class="rc-mt-carrier-pts">'
+                        f'{float(_p["pts"]):.2f}</div>'
+                        f'<div class="rc-mt-carrier-note">'
+                        f'{html.escape(_note)}</div></div>')
+                _mt_lead = _mt_carriers[0]
+                _mt_story_copy = (
+                    f'{_mt_lead.get("name") or "Your top starter"} led your '
+                    f'team with {float(_mt_lead["pts"]):.1f} points.')
+                if len(_mt_carriers) > 1:
+                    _mt_support = " and ".join(
+                        f'{p.get("name") or "A starter"} '
+                        f'({float(p["pts"]):.1f})'
+                        for p in _mt_carriers[1:])
+                    _mt_story_copy += f' {_mt_support} backed it up.'
+                if _mt_m is not None and not _mt_m.get("tied"):
+                    _mt_story_copy += (
+                        f' You {"won" if _mt_won else "lost"} by '
+                        f'{abs(float(_mt_m["margin"])):.1f}.')
+                if _mt_missed is not None:
+                    _bp = _mt_missed.get("bench_player") or {}
+                    _sp = _mt_missed.get("starter") or {}
+                    _single_swap = (
+                        len(_mt_missed.get("rotation_in") or []) <= 1
+                        and len(_mt_missed.get("rotation_out") or []) <= 1)
+                    if _single_swap and _bp.get("name") and _sp.get("name"):
+                        _mt_story_copy += (
+                            f' The one that got away: {_bp["name"]} '
+                            f'outscored {_sp["name"]} by '
+                            f'{float(_mt_missed["gap"]):.1f} from your bench.')
+                    elif float(_mt_missed.get("gap") or 0) > 0:
+                        # A multi-player rotation: the gap is the whole
+                        # lineup's, never one pair's, so say it plainly.
+                        _mt_story_copy += (
+                            f' A legal hindsight lineup would have added '
+                            f'{float(_mt_missed["gap"]):.1f}.')
+                _mt_story_sec = (
+                    '<section class="recap-section recap-myteam-story">'
+                    '<div class="recap-section-heading">'
+                    '<h2>Weekly Story</h2></div>'
+                    '<div class="card recap-lineup-card">'
+                    f'<p class="rc-mt-story-copy">'
+                    f'{html.escape(_mt_story_copy)}</p>'
+                    f'<div class="rc-mt-carriers">{_mt_tiles}</div>'
+                    '</div></section>')
+
+            # ── Up Next, My Team: fail-closed on status ──────────────
+            # An eliminated team gets the eliminated state only: no
+            # advancement path, no title odds, no manufactured preview.
+            _mt_status_pre = _status_by_rid.get(_viewer_rid)
+            _mt_upnext = ""
+            _mt_weekly_url = (f"/{_platform}/{_season}/{_league_id}/weekly"
+                              f"?week={selected_week + 1}")
+            if _mt_status_pre and _mt_status_pre[0] == "out":
+                _mt_upnext = (
+                    '<div class="card" style="padding:12px 14px;">'
+                    'Your season is over. This team was eliminated and '
+                    'plays no further games this season.</div>')
+            elif _mt_status_pre and _mt_status_pre[0] == "bye":
+                _mt_upnext = (
+                    '<div class="card" style="padding:12px 14px;">'
+                    'You are on a bye this round. Your playoff run starts '
+                    f'next week. <a href="{_mt_weekly_url}">View next '
+                    'week</a>.</div>')
+            elif _is_playoff_week and _mt_won:
+                _mt_upnext = (
+                    '<div class="card" style="padding:12px 14px;">'
+                    'You advanced. '
+                    f'<a href="{_mt_weekly_url}">View next week</a>.</div>')
+            elif not _is_playoff_week and selected_week < (
+                    available_weeks[-1] if available_weeks else selected_week):
+                _mt_upnext = ""
+            elif not preview_mode:
+                _mt_upnext = (
+                    '<div class="card" style="padding:12px 14px;">'
+                    f'<a href="{_mt_weekly_url}">View next week</a>.</div>')
+            _mt_upnext_sec = ""
+            if _mt_upnext:
+                _mt_upnext_sec = (
+                    '<section class="recap-section recap-myteam-upnext">'
+                    '<div class="recap-section-heading">'
+                    '<h2>Up Next</h2></div>' + _mt_upnext + '</section>')
+
+            # ── Rail: Lineup Efficiency, Mine ────────────────────────
+            if _mt_eff is not None:
+                _mt_rank_txt = (
+                    f' · #{_mt_eff_rank} of {len(efficiency_rows)}'
+                    if _mt_eff_rank else "")
+                _mt_rail.append(
+                    '<section class="recap-section recap-myteam-efficiency">'
+                    '<div class="recap-section-heading">'
+                    '<h2>Lineup Efficiency</h2></div>'
+                    '<div class="card" style="padding:8px 14px;">'
+                    f'<div class="rc-mt-row"><span class="rc-mt-label">'
+                    f'Efficiency</span><span class="rc-mt-value">'
+                    f'{_mt_eff["eff"]:.0f}%{_mt_rank_txt}</span></div>'
+                    f'<div class="rc-mt-row"><span class="rc-mt-label">'
+                    f'Points left</span><span class="rc-mt-value">'
+                    f'{_mt_eff["missed"]:.1f}</span></div>'
+                    f'<div class="rc-mt-row"><span class="rc-mt-label">'
+                    f'Scored</span><span class="rc-mt-value">'
+                    f'{_mt_eff["actual"]:.1f} / {_mt_eff["optimal"]:.1f} '
+                    f'possible</span></div>'
+                    '</div></section>')
 
             _mt_ctx_rows: list = []
             if _mt_standing is not None:
@@ -3036,15 +3400,167 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
                     f'{html.escape(_label)}</span>'
                     f'<span class="rc-mt-value">{_value}</span></div>'
                     for _label, _value in _mt_ctx_rows)
-                _mt_grid.append(
+                _mt_rail.append(
                     '<section class="recap-section recap-myteam-context">'
                     '<div class="recap-section-heading"><h2>Your Team</h2></div>'
                     f'{_RECAP_RAIL_CARDS_CSS}'
                     '<div class="card" style="padding:8px 14px;">'
                     + _rows_html + '</div></section>')
-            if _mt_grid:
-                _mt_parts.append('<div class="recap-myteam-grid">'
-                                 + "".join(_mt_grid) + '</div>')
+
+            # ── Rail: My Activity ────────────────────────────────────
+            # This week's trades and adds for your team only, from the
+            # same canonical activity table the league rail reads. The
+            # producer carries no FAAB amount and no drop list on
+            # waiver rows, so neither is shown. When the sweep has not
+            # landed yet the section is omitted, never guessed; when it
+            # has and your team made no moves, it says so.
+            try:
+                _mt_activity = None
+                if ctx.get("activity_df") is not None:
+                    _mt_activity = _recent_activity(
+                        ctx.get("activity_df"), selected_week, limit=50)
+                if _mt_activity is not None:
+                    # Same row template as the league rail's activity
+                    # (kind chip + player line + meta line with team,
+                    # position and time), one row per added player, so
+                    # a single move still reads as a finished item.
+                    def _mt_ts_label(_ts) -> str:
+                        try:
+                            from datetime import timezone as _tz_utc
+                            from zoneinfo import ZoneInfo
+                            _t = _ts
+                            if getattr(_t, "tzinfo", None) is None:
+                                _t = _t.replace(tzinfo=_tz_utc.utc)
+                            _t = _t.astimezone(ZoneInfo("America/New_York"))
+                            return (f"{_t.strftime('%a')} "
+                                    f"{_t.hour % 12 or 12}:{_t.minute:02d} "
+                                    f"{_t.strftime('%p')}")
+                        except Exception:
+                            return ""
+
+                    _mt_act_rows = []
+                    for _row in _mt_activity:
+                        _data = _row["data"] if isinstance(
+                            _row.get("data"), dict) else {}
+                        _ts = _mt_ts_label(_row.get("ts"))
+                        if _row["kind"] == "waiver" and str(
+                                _data.get("rid") or "") == _viewer_rid:
+                            for _p in _data.get("adds") or []:
+                                _meta = " · ".join(b for b in (
+                                    str(_p.get("team") or ""),
+                                    str(_p.get("pos") or ""), _ts) if b)
+                                _mt_act_rows.append(
+                                    '<div class="rc-act-item rcx-waiver">'
+                                    '<span class="rc-act-kind '
+                                    'rc-act-kind--waiver">Add</span>'
+                                    '<div class="rcx-waiver-main">'
+                                    '<div class="rcx-waiver-line">'
+                                    f'{_mt_player_name(_p)}</div>'
+                                    f'<div class="rcx-waiver-meta">'
+                                    f'{html.escape(_meta)}</div>'
+                                    '</div></div>')
+                        elif _row["kind"] == "trade":
+                            for _tm in _data.get("teams") or []:
+                                if str(_tm.get("roster_id") or "") != _viewer_rid:
+                                    continue
+                                _gets = ", ".join(
+                                    html.escape(str(p.get("name") or ""))
+                                    for p in _tm.get("gets") or [])
+                                _sends = ", ".join(
+                                    html.escape(str(p.get("name") or ""))
+                                    for p in _tm.get("sends") or [])
+                                _bits = []
+                                if _gets:
+                                    _bits.append(f'Got {_gets}')
+                                if _sends:
+                                    _bits.append(f'Sent {_sends}')
+                                if _bits:
+                                    _line = html.escape(" · ".join(_bits))
+                                    _mt_act_rows.append(
+                                        '<div class="rc-act-item rcx-waiver">'
+                                        '<span class="rc-act-kind '
+                                        'rc-act-kind--trade">Trade</span>'
+                                        '<div class="rcx-waiver-main">'
+                                        '<div class="rcx-waiver-line">'
+                                        f'{_line}</div>'
+                                        f'<div class="rcx-waiver-meta">'
+                                        f'{html.escape(_ts)}</div>'
+                                        '</div></div>')
+                    if _mt_act_rows:
+                        _mt_act_body = (
+                            '<div class="card" style="padding:2px 14px;">'
+                            + "".join(_mt_act_rows) + '</div>')
+                    else:
+                        _mt_act_body = (
+                            '<div class="card rc-mt-note-card">'
+                            '<div class="rc-mt-note">No moves this week</div>'
+                            '</div>')
+                    _mt_rail.append(
+                        '<section class="recap-section recap-myteam-activity">'
+                        '<div class="recap-section-heading">'
+                        '<h2>My Activity</h2></div>'
+                        + _mt_act_body + '</section>')
+            except Exception as exc:
+                logger.warning("weekly recap my-team activity failed "
+                               "league=%s week=%s: %s",
+                               ctx.get("league_id"), selected_week, exc)
+
+            # ── Rail: My Injuries ────────────────────────────────────
+            # Your starters on the current injury report, latest week
+            # only (the report is a current snapshot, the same gate
+            # the league Injury Report uses). No Out starters is a
+            # real state and is shown as one.
+            if available_weeks and selected_week == available_weeks[-1]:
+                try:
+                    ensure_injury_bits(ctx)
+                    _mt_pids = {str(p.get("pid") or "")
+                                for p in _mt_starters if p.get("pid")}
+                    _mt_inj = [r for r in _notable_injuries(
+                        ctx.get("injury_df"), _mt_pids, limit=8,
+                        starter_pts=_starter_points_by_pid(
+                            normalized_matchups))
+                        if r["rid"] == _viewer_rid]
+                    if _mt_inj:
+                        _mt_inj_body = (
+                            '<div class="card" style="padding:8px 14px;">'
+                            + "".join(
+                                f'<div class="rc-mt-row"><span class="rc-mt-label">'
+                                f'{html.escape(r["status"])}</span>'
+                                f'<span class="rc-mt-value">'
+                                f'{html.escape(r["player"])}</span></div>'
+                                for r in _mt_inj) + '</div>')
+                    else:
+                        _mt_inj_body = (
+                            '<div class="card rc-mt-note-card">'
+                            '<div class="rc-mt-note">No Out starters</div>'
+                            '</div>')
+                    _mt_rail.append(
+                        '<section class="recap-section recap-myteam-injuries">'
+                        '<div class="recap-section-heading">'
+                        '<h2>My Injuries</h2></div>'
+                        + _mt_inj_body + '</section>')
+                except Exception as exc:
+                    logger.warning("weekly recap my-team injuries failed "
+                                   "league=%s week=%s: %s",
+                                   ctx.get("league_id"), selected_week, exc)
+
+            # Column balance: the main column carries the tall Lineup
+            # Review card; the rail carries the context cards plus the
+            # Weekly Story and Up Next, so neither column ends in a
+            # long empty run (the first build left the rail three short
+            # cards against the full main column).
+            if _mt_story_sec:
+                _mt_rail.insert(2 if len(_mt_rail) >= 2 else len(_mt_rail),
+                                _mt_story_sec)
+            if _mt_upnext_sec:
+                _mt_rail.append(_mt_upnext_sec)
+            if _mt_grid or _mt_rail:
+                _mt_parts.append(
+                    '<div class="recap-myteam-grid">'
+                    '<div class="recap-myteam-main rcx-stack">'
+                    + "".join(_mt_grid) + '</div>'
+                    '<div class="recap-myteam-rail rcx-stack">'
+                    + "".join(_mt_rail) + '</div></div>')
 
             # Personal hero text: swapped in client-side when the My
             # Team view is active (the league hero stays the cached
@@ -3127,6 +3643,48 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
             if _mt_extra:
                 _mt_copy = (_mt_copy + " " + _mt_extra).strip()
 
+            # Personal hero stat strip (mock My Team header): result
+            # and margin, record, seed, streak, and the odds entry the
+            # rail cards already computed. Same rc-hstat template as
+            # the league hero. Title odds for an eliminated team reads
+            # Out (the sim's own value); no movement delta is shown
+            # because no stored odds-movement source covers title
+            # odds. Anything missing is dropped, never faked.
+            _mt_stats: list = []
+            if _mt_m is not None:
+                if _mt_m.get("tied"):
+                    _mt_stats.append((
+                        "Your result",
+                        f"T {_mt_m['w_pts']:.1f} to {_mt_m['l_pts']:.1f}"))
+                elif _mt_won:
+                    _mt_stats.append((
+                        "Your result",
+                        f"Won by {float(_mt_m['margin']):.1f}"))
+                else:
+                    _mt_stats.append((
+                        "Your result",
+                        f"Lost by {float(_mt_m['margin']):.1f}"))
+            if _mt_standing is not None:
+                _mt_stats.append(("Record", _mt_standing["record"]))
+                _mt_seed = (recap_team_context.get(_viewer_rid) or {}).get(
+                    "standing_rank")
+                if _mt_seed:
+                    _mt_stats.append(("Seed", f"#{_mt_seed}"))
+            _mt_streak = ""
+            if _viewer_form and _viewer_form[1]:
+                _mt_streak = _viewer_form[1]
+            elif _streak_by_rid.get(_viewer_rid):
+                _mt_streak = _streak_by_rid[_viewer_rid]
+            if _mt_streak:
+                _mt_stats.append(("Streak", _mt_streak))
+            if _viewer_odds:
+                _mt_stats.append(_viewer_odds)
+            _mt_stats_html = "".join(
+                f'<div class="rc-hstat rc-hstat--mine">'
+                f'<span class="rc-hstat-label">{html.escape(_label)}</span>'
+                f'<span class="rc-hstat-value">{html.escape(_value)}</span></div>'
+                for _label, _value in _mt_stats) or _hero_stats_html
+
             if _mt_parts:
                 myteam_html = (
                     '<div class="recap-view recap-view-myteam" '
@@ -3135,7 +3693,7 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
                     f'data-hero-headline="{html.escape(_mt_headline, quote=True)}" '
                     f'data-hero-copy="{html.escape(_mt_copy, quote=True)}">'
                     '<div class="recap-myteam-herostats" hidden>'
-                    f'{_hero_stats_html}</div>'
+                    f'{_mt_stats_html}</div>'
                     + "".join(_mt_parts) + '</div>')
                 _hero_toggle_html = (
                     '<!--recap-toggle-start-->'
@@ -3291,22 +3849,25 @@ def _recap_client_script(platform, season, league_id, week, *, generic: bool) ->
       }}
     }});
   }}
-  // Tall-rail sticky: the rail is taller than the viewport in most
-  // weeks, so a plain top:76px pin would strand its bottom cards.
-  // When it overflows, offset the stick point so the rail scrolls
-  // with the page until its bottom reaches the viewport bottom,
-  // then sticks there; a short rail keeps the plain top pin.
+  // Bottom-stick rail (approved mock): the CSS stick point reads
+  // --rail-h, so all this script does is keep that measurement
+  // current. The old version set an inline top once at load; the
+  // async activity / story / odds fills then grew the rail and the
+  // stale offset clipped its top card. Re-measure on resize, on the
+  // timed settle passes, and whenever the rail's contents change
+  // (the section fills replace slot nodes inside it).
   var rail = document.querySelector('.weekly-recap .recap-rail');
   function fitRail() {{
     if (!rail) return;
-    if (window.innerWidth <= 1024) {{ rail.style.top = ''; return; }}
-    var h = rail.offsetHeight, vh = window.innerHeight;
-    rail.style.top = (h > vh - 92) ? (vh - h - 16) + 'px' : '76px';
+    rail.style.setProperty('--rail-h', rail.offsetHeight + 'px');
   }}
   fitRail();
   window.addEventListener('resize', fitRail);
   setTimeout(fitRail, 600);
   setTimeout(fitRail, 2500);
+  if (rail && window.MutationObserver) {{
+    new MutationObserver(fitRail).observe(rail, {{ childList: true, subtree: true }});
+  }}
   // League / My Team toggle: present only when a My Team view exists
   // (server-rendered in viewer builds, injected by the my-team fill in
   // generic bodies). Switching hides the league layout and swaps the

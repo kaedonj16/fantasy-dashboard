@@ -324,11 +324,12 @@ def test_recap_bracket_set_week_sections(monkeypatch):
     assert "Alpha side" in bracket_seg
 
     # Power Rankings: the production Playoff line after the last field
-    # team, the two non-field teams in the eliminated treatment.
+    # team, and no eliminated strike on the non-field teams (Kaedon,
+    # 2026-12-29 visual pass: the Standings page's power rankings carry
+    # no strike, so the recap's pair reads one way; the line marks the
+    # cut on its own).
     power_seg = body.split("Power Rankings &middot;")[1]
-    assert power_seg.count("rc-power-out") == 2
-    assert 'rc-power-out" data-rid="7"' in power_seg
-    assert 'rc-power-out" data-rid="8"' in power_seg
+    assert "rc-power-out" not in power_seg
     last_field = max(power_seg.index(f'data-rid="{i}"') for i in range(1, 7))
     assert last_field < power_seg.index("pp-cut")
     assert "Playoff line" in power_seg

@@ -63,5 +63,9 @@ def test_missed_rows_stack_the_full_rotation():
 def test_rail_is_sticky_and_swap_stack_rule_exists():
     from pathlib import Path
     css = (Path(__file__).resolve().parents[1] / "static" / "dashboard.css").read_text()
-    assert ".weekly-recap .recap-rail { position:sticky; top:76px; }" in css
+    # Bottom-stick formula (2026-12-29): the stick point is
+    # min(76px, viewport bottom - measured rail height - 16px), with
+    # --rail-h kept current by the recap client script.
+    assert (".weekly-recap .recap-rail { position:sticky;\n"
+            "        top:min(76px, calc(100dvh - var(--rail-h, 1400px) - 16px)); }") in css
     assert ".weekly-recap .rc-swap-stack { display:flex;" in css
