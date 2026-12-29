@@ -603,3 +603,199 @@ def test_snapshot_write_falls_back_before_migration():
     assert any("br_tag_verb" in sql for sql in conn.calls)
     conn2 = _FakeConn(fail_tagged=False)
     assert write_snapshot_rows(conn2, rows) == 2
+
+
+# ── Kaedon-definition legs (2026-12-28 pattern study) ──────────────
+
+
+def _wr_pool_health(target_pid, target):
+    """40-WR health pool, PPG 20.0 stepping down 0.25; everyone but
+    the target played a full season."""
+    health, index = {}, {}
+    ppg = 20.0
+    for i in range(40):
+        pid = f"w{i}"
+        index[pid] = {"pos": "WR", "name": f"WR {i}", "team": "T"}
+        health[pid] = {"gp": 16, "ppg": ppg, "opp": 120.0, "missed": 2}
+        ppg -= 0.25
+    index[target_pid] = {"pos": "WR", "name": "Target WR", "team": "T"}
+    health[target_pid] = target
+    return health, index
+
+
+def test_injury_discount_buy_watson_shape():
+    """Archetype: real role when healthy (WR17 by rate), missed 7+
+    games, market prices him a full tier below the healthy level.
+    The Buy must fire, with the healthy PPG as the outlook."""
+    import dashboard_services.br_tag_edition as be
+    health, index = _wr_pool_health(
+        "wT", {"gp": 10, "ppg": 16.0, "opp": 95.0, "missed": 8})
+    notes = []
+    calls = be._buy_from_injury_discount(
+        health, index, {"wT": 29}, 2025, notes)
+    assert [c["player_id"] for c in calls] == ["wT"]
+    call = calls[0]
+    assert call["verb"] == "Buy" and call["legs"] == ["injury_discount"]
+    assert call["outlook_ppg"] == 16.0
+    # And the shared Buy gate agrees with the price: outlook tier 2
+    # vs cost tier 3 is the researched one-full-tier discount.
+    dist = sorted(h["ppg"] for h in health.values())
+    assert be.buy_gate(call, {}, {"WR": dist}, {"wT": 150.0},
+                       {"wT": 29}, [])
+
+
+def test_injury_discount_needs_the_discount():
+    """Same injury, no discount (market still prices the healthy
+    level): no call. The injury alone is not the edge."""
+    import dashboard_services.br_tag_edition as be
+    health, index = _wr_pool_health(
+        "wT", {"gp": 10, "ppg": 18.0, "opp": 95.0, "missed": 8})
+    notes = []
+    calls = be._buy_from_injury_discount(
+        health, index, {"wT": 11}, 2025, notes)
+    assert calls == []
+    assert any("did not discount" in n for n in notes)
+
+
+def test_injury_discount_severe_path_capped_medium():
+    """4-7 game season with a starter-rate healthy sample and a
+    full-tier discount: fires on the severe path, confidence
+    capped at Medium (thin graded n in the study)."""
+    import dashboard_services.br_tag_edition as be
+    health, index = {}, {}
+    for i in range(30):
+        pid = f"r{i}"
+        index[pid] = {"pos": "RB", "name": f"RB {i}", "team": "T"}
+        health[pid] = {"gp": 16, "ppg": 18.0 - 0.3 * i, "opp": 220.0,
+                       "missed": 2}
+    index["rT"] = {"pos": "RB", "name": "Target RB", "team": "T"}
+    health["rT"] = {"gp": 5, "ppg": 21.5, "opp": 62.0, "missed": 13}
+    notes = []
+    calls = be._buy_from_injury_discount(
+        health, index, {"rT": 20}, 2025, notes)
+    assert [c["player_id"] for c in calls] == ["rT"]
+    assert calls[0].get("confidence_cap") == "Medium"
+
+
+def test_injury_history_is_not_an_input():
+    """Kaedon's ruling: injury history is not a determinator. The
+    leg's only inputs are the reference season's health, the
+    index, and the current cost - there is no history parameter,
+    and a player whose reference season is short fires on the
+    same terms whether or not earlier seasons were also short
+    (the function cannot see them)."""
+    import inspect
+
+    import dashboard_services.br_tag_edition as be
+    params = list(inspect.signature(
+        be._buy_from_injury_discount).parameters)
+    assert params == ["health", "index", "cost_rank", "season",
+                      "notes"]
+    health, index = _wr_pool_health(
+        "wT", {"gp": 9, "ppg": 16.0, "opp": 88.0, "missed": 9})
+    calls = be._buy_from_injury_discount(
+        health, index, {"wT": 29}, 2025, [])
+    assert [c["player_id"] for c in calls] == ["wT"]
+
+
+def test_season_health_counts_gp_flag_not_points():
+    """McCaffrey 2024: 4 real games. The points-based aggregate
+    count and the gms_active field both lie; the gp flag does
+    not."""
+    import dashboard_services.br_tag_edition as be
+    notes = []
+    health = be.season_health(2024, notes)
+    assert health, notes
+    index = be._players_index()
+    cmc = next(pid for pid, r in index.items()
+               if r.get("name") == "Christian McCaffrey")
+    assert health[cmc]["gp"] == 4
+    assert health[cmc]["missed"] >= 13
+
+
+def test_chart_transition_parse():
+    import dashboard_services.br_tag_edition as be
+    step = be._chart_transition(
+        ["Stage 1 Role: X representative 2025 chart WR3 -> WR2 "
+         "among the remaining room"])
+    assert step and step[0] is True and step[1] == 2
+    flat = be._chart_transition(
+        ["Stage 1 Role: Y representative 2025 chart WR1 -> WR1 "
+         "among the remaining room"])
+    assert flat and flat[0] is False
+    assert be._chart_transition(["no chart here"]) is None
+
+
+def test_tracker_threshold_depends_on_step_up(monkeypatch):
+    """Stepping-up heirs clear the plain band; incumbents need
+    twice the band (P14: 67-71% vs 47% historical conversion)."""
+    import dashboard_services.br_tag_edition as be
+    band = be._tracker_band()["WR"]
+    slots = {
+        "Step Up": {"summed_pts": 1.2 * band, "position": "WR",
+                    "team": "T", "evidence": [], "trigger": None,
+                    "events": 1, "step_up": True, "chart_line": "x"},
+        "Flat Small": {"summed_pts": 1.5 * band, "position": "WR",
+                       "team": "T", "evidence": [], "trigger": None,
+                       "events": 1, "step_up": False,
+                       "chart_line": None},
+        "Flat Big": {"summed_pts": 2.5 * band, "position": "WR",
+                     "team": "T", "evidence": [], "trigger": None,
+                     "events": 1, "step_up": False, "chart_line": None},
+    }
+    monkeypatch.setattr(be, "tracker_inheritance",
+                        lambda notes: slots)
+    monkeypatch.setattr(be, "_name_to_id", lambda: {
+        "step up": "p1", "flat small": "p2", "flat big": "p3"})
+    calls = be._buy_from_tracker([])
+    assert sorted(c["player_id"] for c in calls) == ["p1", "p3"]
+
+
+def _rb_feat_brown(**over):
+    f = {"pos": "RB", "name": "Test RB", "team": "T", "age": 26.0,
+         "gp": 14, "opp": 220.0, "tds": 8.0, "rush_td": 2.0,
+         "rec_td": 2.0, "yards": 1100.0, "ppg": 13.2,
+         "rec_share": 0.595, "rush_att": 165.0, "rush_yd": 668.0,
+         "rec_tgt": 77.0, "rec_yd": 349.0, "pts_ppr": 184.7,
+         "ypc_pct": 0.46, "carry_share": 0.561, "rec_eff_pct": 0.50,
+         "adj_rank": 30}
+    f.update(over)
+    return f
+
+
+def test_fade_recalibrated_brown_shape_fires():
+    """The 2026 Chase Brown profile: 59.5% receiving-led, below-
+    median YPC, 56% carry share, only 2 rushing TDs - no
+    sustainable base, so the recalibrated leg still fades him."""
+    import dashboard_services.br_tag_edition as be
+    feats = {"p1": _rb_feat_brown()}
+    notes = []
+    calls = be._fade_from_stats(feats, {}, {"p1": 40.0}, {"p1": 8},
+                                notes, {})
+    assert len(calls) == 1 and calls[0]["verb"] == "Fade"
+
+
+def test_fade_sustainable_base_vetoes():
+    """Same receiving-led shape WITH the base (62% of team
+    carries, 8 rushing TDs): the receiving work is a bonus on a
+    workload profile - no Fade."""
+    import dashboard_services.br_tag_edition as be
+    feats = {"p1": _rb_feat_brown(carry_share=0.62, rush_td=8.0)}
+    notes = []
+    calls = be._fade_from_stats(feats, {}, {"p1": 40.0}, {"p1": 8},
+                                notes, {})
+    assert calls == []
+    assert any("sustainable rushing base" in n for n in notes)
+
+
+def test_fade_workload_led_and_subthreshold_do_not_fire():
+    import dashboard_services.br_tag_edition as be
+    workload = {"p1": _rb_feat_brown(rec_share=0.30)}
+    assert be._fade_from_stats(workload, {}, {"p1": 40.0},
+                               {"p1": 8}, [], {}) == []
+    # 44% receiving share with three fragility signals: below the
+    # recalibrated 0.45 entry, no call.
+    sub = {"p1": _rb_feat_brown(rec_share=0.44, ypc_pct=0.30, age=29.0,
+                          carry_share=0.50)}
+    assert be._fade_from_stats(sub, {}, {"p1": 40.0}, {"p1": 8},
+                               [], {}) == []
