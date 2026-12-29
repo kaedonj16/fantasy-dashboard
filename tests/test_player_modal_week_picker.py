@@ -1,11 +1,13 @@
 """Week chip selector for the player modal Advanced tab.
 
 The dual-handle slider and the mobile floating panel are gone from the
-modal: the Weeks group is a Full Season pill plus W1..W<max> chips sharing
-the season-pill template. Chips toggle individually, drag-paint adds or
-removes a run, unavailable weeks are disabled, and the selection travels
-to the API as a non-contiguous `weeks` set. These are source-contract
-tests in the style of test_advanced_metrics_week_range.py.
+modal: the Weeks group is a Full Season pill plus small numbers-only
+chips (1..W<max>) sharing the season-pill template, on ONE row with the
+inline WEEKS label and the readout/presets right-aligned. Chips toggle
+individually, drag-paint adds or removes a run, unavailable weeks are
+disabled, and the selection travels to the API as a non-contiguous
+`weeks` set. These are source-contract tests in the style of
+test_advanced_metrics_week_range.py.
 """
 import re
 from pathlib import Path
@@ -38,10 +40,18 @@ def test_shared_week_bar_survives_for_other_surfaces():
 def test_chips_share_the_season_pill_template():
     assert 'class="adv-season-pill adv-week-chip' in MODAL
     assert "' data-week=\"' + w + '\"'" in MODAL or 'data-week="' in MODAL
-    assert ">W' + w + '</button>" in MODAL
-    # One shared template: no chip-specific pill styling of its own.
+    # Numbers-only chips (no W prefix -- the WEEKS label carries it), with
+    # an aria-label spelling the week for assistive tech.
+    assert '\' aria-label="Week \' + w + \'">\' + w + \'</button>\'' in MODAL
+    assert ">W' + w + '</button>" not in MODAL
+    # One shared template: the chip rule only shrinks the pill (padding /
+    # font / min-width) -- no border/background of its own.
     chip_rule = re.search(r"\.adv-week-chip\s*\{([^}]*)\}", CSS)
-    assert chip_rule is None or "border" not in chip_rule.group(1)
+    assert chip_rule is not None
+    assert "border" not in chip_rule.group(1)
+    assert "padding: 1px 6px" in chip_rule.group(1)
+    assert "font-size: 12px" in chip_rule.group(1)
+    assert "min-width: 24px" in chip_rule.group(1)
 
 
 def test_full_season_pill_at_start_of_weeks_row():
@@ -123,14 +133,65 @@ def test_motion_is_reduced_motion_gated():
     assert "advChipPop 160ms ease-out" in CSS
     assert "advChipPop 120ms ease-out" in CSS
     assert "advMetricsIn 350ms ease-out" in CSS
-    assert "advBarIn 350ms ease-out" in CSS
-    assert "translateY(4px)" in CSS
+
+
+def test_bars_slide_from_previous_width_never_repaint_from_zero():
+    # No from-zero bar keyframe anywhere in the update path.
+    assert "advBarIn" not in CSS
+    assert "#advancedMetricsContent.adv-metrics-in .pm-comp-bar" not in CSS
+    # Bars carry a stable per-metric key so widths survive the re-render.
+    assert "data-metric-key=" in MODAL
+    # The update path captures painted widths BEFORE replacing content and
+    # slides each bar from the captured width to its target.
+    assert "function _pmAdvCaptureBarWidths" in MODAL
+    assert "function _pmAdvSlideBars" in MODAL
+    assert "_pmAdvCaptureBarWidths(contentEl)" in MODAL
+    assert "_pmAdvSlideBars(contentEl, _prevBarW)" in MODAL
+    slide = MODAL[MODAL.index("function _pmAdvSlideBars"):MODAL.index("function _pmAdvAnimateIn")]
+    assert "bar.style.transition = 'none'" in slide
+    assert "bar.style.width = prev[k]" in slide
+    assert "width 350ms ease-out" in slide
+    assert "prefers-reduced-motion: reduce" in slide
+    # Capture happens before the innerHTML swap in the render sites.
+    site = MODAL.index("const _prevBarW = _pmAdvCaptureBarWidths(contentEl);")
+    assert site < MODAL.index("contentEl.innerHTML = buildAdvancedMetricsHTML", site)
 
 
 def test_selector_has_no_card_and_chips_wrap_eight_per_row_on_phones():
     ctl = re.search(r"\.adv-time-ctl\s*\{([^}]*)\}", CSS)
     assert ctl and "background" not in ctl.group(1) and "border:" not in ctl.group(1)
-    assert "calc((100% - 42px) / 8)" in CSS
+    assert "calc((100% - 28px) / 8)" in CSS
+
+
+def test_selector_is_compact_inline_labels_one_spacing_rhythm():
+    # Labels sit inline left of their row, not stacked above it.
+    group = re.search(r"\.adv-time-group\s*\{([^}]*)\}", CSS)
+    assert group and "flex-direction: row" in group.group(1)
+    label = re.search(r"\.adv-time-label\s*\{([^}]*)\}", CSS)
+    assert label and "flex: 0 0 48px" in label.group(1)
+    # One 7px rhythm between the two groups; the season pills' own
+    # margin-bottom must not stack on top of it.
+    ctl = re.search(r"\.adv-time-ctl\s*\{([^}]*)\}", CSS)
+    assert ctl and "gap: 7px" in ctl.group(1)
+    pills = re.search(r"\.adv-time-group \.adv-metrics-season-pills\s*\{([^}]*)\}", CSS)
+    assert pills and "margin-bottom: 0" in pills.group(1)
+    # Chips stay on one row at desktop; the readout/presets meta is
+    # right-aligned on that same row.
+    chips = re.search(r"\.adv-week-chips\s*\{([^}]*)\}", CSS)
+    assert chips and "flex-wrap: nowrap" in chips.group(1) and "gap: 4px" in chips.group(1)
+    meta = re.search(r"\.adv-week-meta\s*\{([^}]*)\}", CSS)
+    assert meta and "margin-left: auto" in meta.group(1)
+
+
+def test_exactly_one_full_season_control_and_readout_is_plain_text():
+    # The Full Season pill in the Weeks row is the only full-season click.
+    assert MODAL.count('id="advWeekFullBtn"') == 1
+    assert 'data-wk-preset="full"' not in MODAL
+    # The readout is a plain span: no handler, no button.
+    assert '<span class="adv-week-readout" id="advWeekReadout">' in MODAL
+    # Presets are wired from the meta block they live in.
+    assert "document.getElementById('advWeekMeta')" in MODAL
+    assert 'id="advWeekMeta"' in MODAL
 
 
 def test_sw_cache_bumped():
