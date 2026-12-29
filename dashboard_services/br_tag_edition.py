@@ -194,6 +194,7 @@ while Hampton and Rice both cratered; traced in the spec):
 """
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
@@ -2660,3 +2661,411 @@ def write_edition(edition: Mapping[str, Any]) -> dict:
         json.dump(ledger, fh, indent=1)
     return {"edition": edition_id, "calls": len(edition.get("calls") or []),
             "ledger_added": added}
+
+
+# ── ADP drift revalidation ─────────────────────────────────────
+#
+# An edition freezes its prices at generation, but ADP moves all
+# offseason, and every verb is a price-relative claim: a Target is
+# "our projection beats his price", a Fade is "his price sits
+# above his expected production", an Upside Shot is "starter
+# ceiling at a deep price". When the price moves enough, the
+# claim stops being true - Kaedon's example: if Watson's ADP has
+# improved since the edition froze, the gap may no longer exist
+# and he should stop serving as a Target. Revalidation is the
+# pass that keeps the SERVED edition honest at current prices:
+#
+# - It re-reads the newest Sleeper ADP snapshot for the edition's
+#   basis season (the same loader generation reads) and recomputes
+#   every call's price rank and gap against the call's FROZEN
+#   expected rank. The projection side never moves here - only
+#   the market side is re-measured.
+# - A call whose price premise no longer holds is marked
+#   ``drift.state == "dropped"`` in a NEW serving revision of the
+#   edition (the rN pattern of write_edition): the base snapshot
+#   is never edited, the dropped call stays in the revision's
+#   call list carrying its drift state, and the serving readers
+#   in br_tags skip dropped calls. State is a function of the
+#   CURRENT price, re-evaluated every run: if ADP drifts back,
+#   the next run restores the call. Nothing is one-way.
+# - Every change (dropped / restored / repriced) is appended to
+#   the ledger as a drift event with the old and new gap, the
+#   ADP snapshot stamp, and the date. Frozen history - past
+#   edition snapshots, published ledger entries, tag_at_pick
+#   rows - is never rewritten.
+# - A player who has vanished from the new ADP snapshot cannot
+#   be repriced; his call is left exactly as served (never drop
+#   on missing data) and named in the notes.
+#
+# Cadence: weekly, from generation until the edition's expiry,
+# run by the jobs app the same way generation runs (see
+# scripts/revalidate_br_tags.py). Weekly matches the speed ADP
+# actually moves in the offseason; the pass is idempotent, so a
+# missed or doubled run changes nothing.
+
+_REVISION_RE = re.compile(r"^(?P<base>.+?)(?:-r(?P<n>\d+))?$")
+
+
+def _next_revision_id(edition_id: str) -> str:
+    """The next revision id in the edition's rN sequence:
+    ``2027-preseason`` -> ``2027-preseason-r2``,
+    ``2027-preseason-r7`` -> ``2027-preseason-r8``."""
+    m = _REVISION_RE.match(str(edition_id or ""))
+    if not m:
+        return f"{edition_id}-r2"
+    n = int(m.group("n") or 1) + 1
+    return f"{m.group('base')}-r{n}"
+
+
+def _drift_basis(call: Mapping) -> tuple:
+    """(basis_gap, tier) for a spine-shaped call: the gap frozen
+    at generation and the tier it was minted in. A Target minted
+    strict can never quietly become a floor call as its gap
+    shrinks (or vice versa), so the basis is pinned on the call
+    at the first revalidation that touches it and read back on
+    every later run: tier is ``floor`` when the frozen gap sat
+    in the floor tier for the verb, else ``strict``."""
+    drift = call.get("drift")
+    if isinstance(drift, Mapping) and drift.get("basis_gap") is not None:
+        return drift.get("basis_gap"), drift.get("tier")
+    return call.get("gap"), None
+
+
+def _target_drift(call: Mapping, new_adp, new_rank: int,
+                  exp_rank: int) -> tuple:
+    """(serves, reason, tier) for a Target at the current price.
+    The shipped generation premises, re-checked on price alone:
+    the gap floor for the call's own tier, the Target band, the
+    surface ceiling, and the elite veto."""
+    pos = str(call.get("position") or "").upper()
+    basis_gap, tier = _drift_basis(call)
+    if tier is None:
+        tier = ("floor" if basis_gap is not None
+                and int(basis_gap) < TARGET_MIN_GAP else "strict")
+    min_gap = (TARGET_FLOOR_MIN_GAP if tier == "floor"
+               else TARGET_MIN_GAP)
+    new_gap = int(new_rank) - int(exp_rank)
+    if (new_adp is not None and float(new_adp) <= ELITE_ADP) \
+            or int(new_rank) <= ELITE_POS_RANK.get(pos, 12):
+        return False, (f"priced elite at the current ADP "
+                       f"({pos}{int(new_rank)}): no edge left "
+                       f"to claim"), tier
+    ceiling = SURFACE_CEILING.get(pos)
+    if ceiling is not None and int(new_rank) > ceiling:
+        return False, (f"price drifted past the surface ceiling "
+                       f"({pos}{int(new_rank)} > {pos}{ceiling})"), tier
+    if not _target_priced(new_adp, int(new_rank), pos):
+        return False, (f"price drifted out of the Target band "
+                       f"({pos}{int(new_rank)}, ADP "
+                       f"{float(new_adp):.0f}): Upside-priced now, "
+                       f"and Upside needs its own gates"), tier
+    if new_gap < min_gap:
+        return False, (f"gap closed: {int(basis_gap) if basis_gap is not None else '?'}"
+                       f" -> {new_gap} at the current ADP "
+                       f"({pos}{int(new_rank)} vs projected "
+                       f"{pos}{int(exp_rank)}), under the "
+                       f"{tier} floor of {min_gap}"), tier
+    return True, None, tier
+
+
+def _fade_drift(call: Mapping, new_adp, new_rank: int) -> tuple:
+    """(serves, reason, new_gap_or_None, tier) for a Fade at the
+    current price. Every Fade form requires a popular price, so
+    drifting past FADE_POPULAR_RANK ends any of them. Spine-shaped
+    Fades (they carry a frozen expected rank) also re-check their
+    own leg's gap line; profile Fades (receiving-led, TD-propped)
+    carry no frozen expected rank, so the popular-price premise
+    is the price claim that can drift for them."""
+    pos = str(call.get("position") or "").upper()
+    if int(new_rank) > FADE_POPULAR_RANK:
+        return False, (f"no longer priced popular "
+                       f"({pos}{int(new_rank)} past the top-"
+                       f"{FADE_POPULAR_RANK} cap): nothing left "
+                       f"to fade at that price"), None, None
+    exp_rank = call.get("expected_rank")
+    if exp_rank is None:
+        return True, None, None, None
+    basis_gap, tier = _drift_basis(call)
+    new_gap = int(new_rank) - int(exp_rank)
+    legs = [str(l) for l in call.get("legs") or []]
+    if "spine_overprice" in legs:
+        if tier is None:
+            tier = ("floor" if basis_gap is not None
+                    and int(basis_gap) > -SPINE_FADE_MIN_GAP
+                    else "strict")
+        min_gap = (FADE_FLOOR_MIN_GAP if tier == "floor"
+                   else SPINE_FADE_MIN_GAP)
+        if new_gap > -min_gap:
+            return False, (f"overprice gap closed: "
+                           f"{int(basis_gap) if basis_gap is not None else '?'}"
+                           f" -> {new_gap} at the current ADP, "
+                           f"inside the {tier} line of "
+                           f"-{min_gap}"), new_gap, tier
+        return True, None, new_gap, tier
+    if "rookie_no_production" in legs:
+        if tier is None:
+            tier = ("floor" if basis_gap is not None
+                    and int(basis_gap) > 0 else "strict")
+        max_gap = 2 if tier == "floor" else 0
+        if new_gap > max_gap:
+            return False, (f"the projection now endorses the "
+                           f"price (gap {new_gap} > {max_gap}): "
+                           f"the rookie Fade's premise is gone"), \
+                new_gap, tier
+        return True, None, new_gap, tier
+    # Tier-form spine Fade (price-gate form iii): the expected
+    # rank must stay a full tier below the price rank.
+    if not (_tier(int(exp_rank)) >= _tier(int(new_rank)) + 1):
+        return False, (f"price fell to the projection's tier "
+                       f"({pos}{int(new_rank)} vs projected "
+                       f"{pos}{int(exp_rank)}): the full-tier "
+                       f"overprice is gone"), new_gap, tier
+    return True, None, new_gap, tier
+
+
+def _upside_drift(call: Mapping, new_adp, new_rank: int) -> tuple:
+    """(serves, reason, candidate) for an Upside Shot at the
+    current price: pure band membership. Rising into Target
+    pricing ends the Upside claim (the deep-price premise is
+    gone) but does NOT promote the call - a Target needs the
+    full Target gates (gap + situation leg) at generation, so
+    the riser is reported as a candidate instead. Rising into
+    elite pricing, or drifting past the ADP-300 bound or the
+    surface ceiling, also ends it."""
+    pos = str(call.get("position") or "").upper()
+    if _target_priced(new_adp, int(new_rank), pos):
+        return False, (f"price rose into the Target band "
+                       f"({pos}{int(new_rank)}, ADP "
+                       f"{float(new_adp):.0f}): the deep-price "
+                       f"premise is gone"), True
+    if int(new_rank) <= UPSIDE_ELITE_PRICE_POS_RANK:
+        return False, (f"priced elite at the current ADP "
+                       f"({pos}{int(new_rank)}): graduated out "
+                       f"of the Upside claim"), False
+    if not _upside_priced(new_adp, int(new_rank), pos):
+        return False, (f"price left the Upside band "
+                       f"({pos}{int(new_rank)}, ADP "
+                       f"{float(new_adp):.0f}): past the "
+                       f"ADP-{UPSIDE_ADP_CEILING:.0f} bound or "
+                       f"the surface ceiling"), False
+    return True, None, False
+
+
+def revalidate_edition(edition: Mapping, *, cost=None,
+                       cost_source: Optional[str] = None,
+                       as_of: Optional[str] = None,
+                       index: Optional[Mapping] = None,
+                       notes: Optional[list] = None) -> tuple:
+    """Reprice the CURRENT edition against the newest ADP
+    snapshot. Returns (new_edition, events, notes); new_edition
+    is None when nothing changed (no revision is written for a
+    no-op run). ``cost`` / ``cost_source`` / ``index`` are
+    injectable for tests, exactly as in generate_edition; in
+    production the cost map is re-read from the edition's basis
+    season file and cost_source is that snapshot's basename -
+    the stamp every drift event carries.
+
+    The frozen expected rank on each spine call is the anchor;
+    only the price side moves. Calls without a frozen expected
+    rank (profile Fades) are re-checked on their price premise
+    (the popular cap). Non-spine Buys cannot occur from this
+    generator; one arriving from elsewhere is left as served
+    and named, never silently dropped."""
+    notes = notes if notes is not None else []
+    if not edition or not isinstance(edition.get("calls"), list):
+        notes.append("drift revalidation skipped: no current "
+                     "edition to reprice")
+        return None, [], notes
+    season = int(edition.get("season") or 0)
+    basis = _basis_season(season)
+    try:
+        basis = int((edition.get("costBasis") or {}).get(
+            "adp_season") or basis)
+    except (TypeError, ValueError):
+        pass
+    if cost is None:
+        cost = redraft_cost(basis, notes)
+        if cost_source is None:
+            cost_source = redraft_cost_source(basis)
+    if not cost:
+        notes.append("drift revalidation skipped: no ADP "
+                     "snapshot for the basis season to reprice "
+                     "against (never guessed)")
+        return None, [], notes
+    if index is None:
+        index = _players_index()
+    if as_of is None:
+        from datetime import date
+        as_of = date.today().isoformat()
+    ranks = _cost_ranks(cost, index)
+    events: list = []
+    candidates: list = []
+    unverifiable: list = []
+    new_calls: list = []
+    for raw in edition.get("calls") or []:
+        call = copy.deepcopy(raw)
+        pid = str(call.get("player_id") or "")
+        verb = call.get("verb")
+        drift = call.get("drift") if isinstance(
+            call.get("drift"), Mapping) else {}
+        prev_state = drift.get("state") or "serving"
+        new_adp = cost.get(pid)
+        new_rank = ranks.get(pid)
+        if new_adp is None or new_rank is None:
+            unverifiable.append(str(call.get("name") or pid))
+            new_calls.append(call)
+            continue
+        old_stamp = call.get("cost") if isinstance(
+            call.get("cost"), Mapping) else {}
+        old_rank = old_stamp.get("cost_rank")
+        if old_rank is None:
+            old_rank = call.get("price_rank")
+        old_adp = old_stamp.get("adp")
+        old_gap = drift.get("gap", call.get("gap"))
+        new_gap = None
+        tier = drift.get("tier")
+        reason = None
+        serves = True
+        if verb == "Buy":
+            exp_rank = call.get("expected_rank")
+            if exp_rank is None:
+                notes.append(
+                    f"drift: Buy without a frozen expected rank "
+                    f"left as served (not spine-shaped): "
+                    f"{call.get('name')}")
+                new_calls.append(call)
+                continue
+            serves, reason, tier = _target_drift(
+                call, new_adp, int(new_rank), int(exp_rank))
+            new_gap = int(new_rank) - int(exp_rank)
+        elif verb == "Fade":
+            serves, reason, new_gap, tier = _fade_drift(
+                call, new_adp, int(new_rank))
+        elif verb == "Upside Shot":
+            serves, reason, is_candidate = _upside_drift(
+                call, new_adp, int(new_rank))
+            if is_candidate:
+                candidates.append(str(call.get("name") or pid))
+        else:
+            new_calls.append(call)
+            continue
+        state = "serving" if serves else "dropped"
+        price_moved = (old_rank is None
+                       or int(old_rank) != int(new_rank)
+                       or old_adp is None
+                       or abs(float(old_adp) - float(new_adp)) > 0.05)
+        if state == prev_state and not price_moved:
+            new_calls.append(call)
+            continue
+        basis_gap, _t = _drift_basis(call)
+        call["cost"] = cost_stamp(pid, cost, ranks)
+        if call.get("expected_rank") is not None and new_gap is not None:
+            call["gap"] = new_gap
+            call["price_rank"] = int(new_rank)
+        call["drift"] = {
+            "state": state,
+            "basis_gap": basis_gap,
+            "tier": tier,
+            "gap": new_gap,
+            "price_rank": int(new_rank),
+            "adp": round(float(new_adp), 1),
+            "checked": as_of,
+            "adp_source": cost_source,
+            "reason": reason,
+        }
+        if state != prev_state:
+            events.append({
+                "player_id": pid, "name": call.get("name"),
+                "verb": verb,
+                "action": "dropped" if state == "dropped"
+                else "restored",
+                "old_gap": old_gap, "new_gap": new_gap,
+                "old_price_rank": old_rank,
+                "new_price_rank": int(new_rank),
+                "old_adp": old_adp,
+                "new_adp": round(float(new_adp), 1),
+                "reason": reason if state == "dropped" else
+                "price drifted back inside the call's premise",
+            })
+        elif price_moved:
+            events.append({
+                "player_id": pid, "name": call.get("name"),
+                "verb": verb, "action": "repriced",
+                "old_gap": old_gap, "new_gap": new_gap,
+                "old_price_rank": old_rank,
+                "new_price_rank": int(new_rank),
+                "old_adp": old_adp,
+                "new_adp": round(float(new_adp), 1),
+                "reason": None,
+            })
+        new_calls.append(call)
+    if unverifiable:
+        notes.append(
+            f"drift: {len(unverifiable)} call(s) absent from "
+            f"the new ADP snapshot, left as served (never drop "
+            f"on missing data): "
+            f"{', '.join(sorted(unverifiable)[:5])}")
+    if candidates:
+        notes.append(
+            f"drift: Upside Shot(s) rose into Target pricing "
+            f"and left the Upside board (NOT auto-promoted - a "
+            f"Target needs the full gates at generation): "
+            f"{', '.join(sorted(candidates))}")
+    if not events:
+        notes.append("drift revalidation: every served call's "
+                     "price premise still holds at the current "
+                     "ADP; no revision written")
+        return None, [], notes
+    new_edition = copy.deepcopy(dict(edition))
+    new_edition["edition"] = _next_revision_id(edition.get("edition"))
+    new_edition["asOf"] = as_of
+    new_edition["calls"] = new_calls
+    new_edition["drift"] = {
+        "base_edition": edition.get("edition"),
+        "revalidated": as_of,
+        "adp_season": basis,
+        "adp_source": cost_source,
+        "events": len(events),
+        "dropped": sum(1 for e in events
+                       if e["action"] == "dropped"),
+        "restored": sum(1 for e in events
+                        if e["action"] == "restored"),
+    }
+    return new_edition, events, notes
+
+
+def write_revalidation(edition: Mapping, events: list) -> dict:
+    """Freeze a drift revision: the new snapshot becomes the
+    current edition (the base snapshot is never edited), and the
+    drift events are appended to the ledger. Unlike
+    write_edition this does NOT re-publish the calls: their
+    publication entries live under the generation revision that
+    minted them, and the drift events are the revision's ledger
+    record - one entry per change, append-only like everything
+    else in the ledger."""
+    from dashboard_services import br_tags
+    os.makedirs(br_tags.EDITIONS_DIR, exist_ok=True)
+    edition_id = str(edition["edition"])
+    snapshot_path = os.path.join(br_tags.EDITIONS_DIR,
+                                 edition_id + ".json")
+    with open(snapshot_path, "w", encoding="utf-8") as fh:
+        json.dump(edition, fh, indent=1)
+    with open(br_tags.CURRENT_PATH, "w", encoding="utf-8") as fh:
+        json.dump(edition, fh, indent=1)
+    ledger = br_tags.load_ledger()
+    drift_meta = edition.get("drift") or {}
+    for event in events:
+        ledger["entries"].append({
+            "kind": "drift",
+            "edition": edition_id,
+            "base_edition": drift_meta.get("base_edition"),
+            "season": edition.get("season"),
+            "date": drift_meta.get("revalidated"),
+            "adp_season": drift_meta.get("adp_season"),
+            "adp_source": drift_meta.get("adp_source"),
+            **event,
+        })
+    with open(br_tags.LEDGER_PATH, "w", encoding="utf-8") as fh:
+        json.dump(ledger, fh, indent=1)
+    return {"edition": edition_id, "events": len(events),
+            "ledger_added": len(events)}
