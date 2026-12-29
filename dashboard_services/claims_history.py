@@ -505,6 +505,48 @@ def load_panic_board(season: int, week: int) -> Optional[dict]:
             "rows": board_rows, "excluded": excluded}
 
 
+def latest_panic_board_week(season: int,
+                            max_week: Optional[int] = None) -> Optional[int]:
+    """The newest week with a frozen panic board for the season, at or
+    below ``max_week`` when given, or None when no board is frozen.
+
+    The guides index needs this, not the metrics store's latest week:
+    the store can run a week ahead of the first frozen board (Week 17
+    data lands while the Week 16 board is still the current edition),
+    and asking only about the store's week made a published board
+    vanish from the index the moment the store rolled over.
+    """
+    if not _ensure_panic_tables():
+        return None
+    try:
+        with _get_conn() as conn:
+            if max_week is not None:
+                rows = conn.execute(
+                    """
+                    SELECT MAX(week) AS wk FROM panic_board_snapshots
+                    WHERE season = %s AND week <= %s
+                    """,
+                    (int(season), int(max_week)),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT MAX(week) AS wk FROM panic_board_snapshots
+                    WHERE season = %s
+                    """,
+                    (int(season),),
+                ).fetchall()
+    except Exception:
+        logger.debug("claims_history: latest panic board week failed",
+                     exc_info=True)
+        return None
+    if not rows:
+        return None
+    first = rows[0]
+    wk = first.get("wk") if isinstance(first, dict) else first[0]
+    return int(wk) if wk is not None else None
+
+
 def record_panic_grades(season: int, week: int, grades: List[dict]) -> bool:
     """Persist grading rows for one frozen board (upsert: re-grading
     after stat corrections replaces the row)."""
