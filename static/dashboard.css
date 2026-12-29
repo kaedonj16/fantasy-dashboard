@@ -28526,24 +28526,21 @@ a.pm-avail-row:hover { background: var(--card); }
   .pm-bk-charts-1 { max-width: none; }
 }
 
-/* ── Summary strips (Stats tab + Team tab share the cell pattern) ──────── */
-.pm-stats-strip, .pm-team-strip { display: flex; flex-wrap: wrap; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 18px; margin-bottom: 12px; }
-/* Inset like the Team tab's other sections (the wrap itself is full-bleed,
-   so without this the strip's border sits flush on the modal edges). */
-.pm-team-strip { margin: 14px 18px; }
+/* ── Summary strip (Stats tab cell pattern) ──────── */
+.pm-stats-strip { display: flex; flex-wrap: wrap; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 18px; margin-bottom: 12px; }
 .pm-strip-cell { flex: 1 1 0; min-width: 74px; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 4px 10px; text-align: center; }
 .pm-strip-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); }
 .pm-strip-val { font-size: 15px; font-weight: 800; color: var(--text); font-variant-numeric: tabular-nums; line-height: 1.2; }
 .pm-strip-sub { font-size: 11px; font-weight: 600; color: var(--text-muted); }
 .pm-strip-chip { display: inline-block; font-size: 12px; font-weight: 800; color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); border-radius: var(--radius-sm); padding: 2px 8px; font-variant-numeric: tabular-nums; }
 
-/* ── Summary strips on mobile: fit the text, never split a value ─────────
-   Same stats, same order, same one-strip-per-tab layout as desktop. Cells
+/* ── Summary strip on mobile: fit the text, never split a value ─────────
+   Same stats, same order as desktop. Cells
    shrink as whole units, values and labels stay on one line, and a sub-line
    that shares the value span (target counts, "est.", best-week number)
    drops under its value so it still reads as part of that stat. */
 @media (max-width: 768px) {
-  .pm-stats-strip, .pm-team-strip { padding: 12px 10px; }
+  .pm-stats-strip { padding: 12px 10px; }
   .pm-strip-cell { min-width: 0; padding: 4px 2px; }
   .pm-strip-label { font-size: 10px; white-space: nowrap; }
   .pm-strip-val { font-size: 13.5px; white-space: nowrap; }
@@ -28554,16 +28551,10 @@ a.pm-avail-row:hover { background: var(--card); }
   .pm-stats-strip .pm-strip-cell { flex: 1 1 22%; }
 }
 @media (max-width: 560px) {
-  /* Team strip: whole-cell rows sized by how many stats are showing, so
-     no stat is left alone on a row (5 across becomes 3 + 2, 4 becomes
-     2 + 2). The pm-cells-N class comes from the strip builder. */
-  .pm-team-strip.pm-cells-5 .pm-strip-cell { flex: 1 1 30%; }
-  .pm-team-strip.pm-cells-4 .pm-strip-cell { flex: 1 1 40%; }
   .pm-stats-strip .pm-strip-label { font-size: 9.5px; }
 }
 @media (max-width: 360px) {
-  .pm-stats-strip, .pm-team-strip { padding: 12px 8px; }
-  .pm-team-strip { margin-left: 10px; margin-right: 10px; }
+  .pm-stats-strip { padding: 12px 8px; }
   .pm-strip-cell { padding: 4px 1px; }
   .pm-strip-label { font-size: 9.5px; letter-spacing: 0.03em; }
   /* Seven stats at this width: 3 + 3 + 1 whole cells (six stays 3 + 3). */

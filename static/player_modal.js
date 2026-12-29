@@ -5532,35 +5532,6 @@ function _pmBuildTeamHTML(data) {
 
   const scheduleSec = _pmBuildScheduleHTML(data);
 
-  // Summary strip at the very top of the panel: one cell per fact the
-  // payload actually carries for the focus player, each cell hidden when
-  // its fields are absent. When the depth row carries target counts, the
-  // share renders at one-decimal precision from the counts themselves
-  // (51 of 186 -> 27.4%); otherwise the usage table's integer share shows.
-  const _tsCells = [];
-  if (focusRole && focusRole.order != null) {
-    _tsCells.push(`<div class="pm-strip-cell"><span class="pm-strip-label">Role</span><span class="pm-strip-val">${_pmEsc(pos + focusRole.order)}${team ? ` · ${_pmEsc(team)}` : ''}</span></div>`);
-  }
-  if (focusRole && focusRole.tgt_share != null) {
-    const _tsCounts = (focusRole.targets != null && focusRole.team_targets != null)
-      ? ` <span class="pm-strip-sub">${focusRole.targets} of ${focusRole.team_targets}</span>` : '';
-    const _tsPct = (focusRole.targets != null && focusRole.team_targets)
-      ? (100 * focusRole.targets / focusRole.team_targets).toFixed(1)
-      : focusRole.tgt_share;
-    _tsCells.push(`<div class="pm-strip-cell"><span class="pm-strip-label">Target Share</span><span class="pm-strip-val">${_tsPct}%${_tsCounts}</span></div>`);
-  }
-  if (focusRole && focusRole.snap_pct != null) {
-    _tsCells.push(`<div class="pm-strip-cell"><span class="pm-strip-label">Snap Share</span><span class="pm-strip-val">${focusRole.snap_pct}%${focusRole.snap_pct_source === 'derived' ? ' <span class="pm-strip-sub">est.</span>' : ''}</span></div>`);
-  }
-  if (focusRole && focusRole.rec != null && focusRole.rec_yd != null && focusRole.rec_td != null) {
-    _tsCells.push(`<div class="pm-strip-cell"><span class="pm-strip-label">Receiving</span><span class="pm-strip-val">${focusRole.rec} · ${focusRole.rec_yd} · ${focusRole.rec_td}</span><span class="pm-strip-sub">rec / yd / td</span></div>`);
-  }
-  if (focusRole && focusRole.ppg != null) {
-    const _tsRank = focusRole.ppg_rank != null ? ` <span class="pm-strip-chip">${_pmEsc(pos + focusRole.ppg_rank)}</span>` : '';
-    _tsCells.push(`<div class="pm-strip-cell"><span class="pm-strip-label">PPG</span><span class="pm-strip-val">${Number(focusRole.ppg).toFixed(1)}${_tsRank}</span></div>`);
-  }
-  const teamStrip = _tsCells.length ? `<div class="pm-team-strip pm-cells-${_tsCells.length}">${_tsCells.join('')}</div>` : '';
-
   // Usage-by-week card: the right half of the Room / Usage pair. Built from
   // the payload's focus_weekly series (played weeks only, from the
   // weekly-metrics store). The metric is position-dependent: RBs are used
@@ -5696,7 +5667,6 @@ function _pmBuildTeamHTML(data) {
     : `Current Sleeper depth order and injuries.${_usageSeason != null ? ` All usage is ${_usageSeason}${_maxFwWeek ? ` through Week ${_maxFwWeek}` : ''}.` : ''}${_touchDef} PPR PPG uses PPR scoring. Tap any teammate to open their card.`;
 
   return `<div class="pm-team-wrap">
-    ${teamStrip}
     <div class="pm-team-header">
       <div class="pm-team-wm" aria-hidden="true">${_pmEsc(team)}</div>
       <div class="pm-team-headtop">
