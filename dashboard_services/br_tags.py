@@ -128,8 +128,12 @@ def edition_is_live(edition: Optional[Mapping[str, Any]], *,
 # the edition's season has opened". An edition may instead pin its
 # own opening with a ``surface_from`` date, which then governs.
 # Preview override: the BR_TAGS_PREVIEW env var (checked here,
-# server-side) or an explicit preview=True from a caller that has
-# authenticated the request (the modal API passes it for admins).
+# server-side) or an explicit preview=True from a caller. The one
+# HTTP caller (the modal API) passes it only for a request that is
+# BOTH admin-authenticated AND explicitly asks (?preview=1): a
+# bare admin session is the operator's everyday browsing state,
+# and treating it as a preview made gated editions render for
+# him while the public saw nothing (leak found 2026-12-29).
 
 PREVIEW_ENV = "BR_TAGS_PREVIEW"
 _SEASON_TTL_SECONDS = 900.0  # matches get_nfl_state's own 15-min TTL
@@ -218,6 +222,26 @@ def _call_index(edition: Mapping[str, Any]) -> dict:
         if pid:
             out[pid] = call
     return out
+
+
+def _call_serving(call: Mapping[str, Any]) -> bool:
+    """Whether a call currently serves. ADP-drift revalidation
+    (see br_tag_edition.revalidate_edition) marks a call whose
+    price premise has died ``drift.state == "dropped"`` in a
+    serving revision of the edition; the call stays in the frozen
+    record (and in the data-side reads below) but no surface
+    renders it while the state stands. A later revision restores
+    it if the price drifts back."""
+    drift = call.get("drift")
+    return not (isinstance(drift, Mapping)
+                and drift.get("state") == "dropped")
+
+
+def _serving_index(edition: Mapping[str, Any]) -> dict:
+    """The live-surface index: the edition's calls minus the
+    drift-dropped ones."""
+    return {pid: call for pid, call in _call_index(edition).items()
+            if _call_serving(call)}
 
 
 # ── Modal display derivation ─────────────────────────────────────────
@@ -466,7 +490,7 @@ def get_live_tag(player_id: Any, *, preview: bool = False) -> Optional[dict]:
     edition = load_current_edition()
     if not _edition_servable(edition, preview=preview):
         return None
-    call = _call_index(edition).get(str(player_id or ""))
+    call = _serving_index(edition).get(str(player_id or ""))
     if not call:
         return None
     return slim_tag(call, edition)
@@ -479,7 +503,7 @@ def live_tag_map(*, preview: bool = False) -> dict:
     if not _edition_servable(edition, preview=preview):
         return {}
     return {pid: slim_tag(call, edition)
-            for pid, call in _call_index(edition).items()}
+            for pid, call in _serving_index(edition).items()}
 
 
 def live_edition_stamp(*, preview: bool = False) -> Optional[dict]:
@@ -493,7 +517,7 @@ def live_edition_stamp(*, preview: bool = False) -> Optional[dict]:
         "season": edition.get("season"),
         "asOf": edition.get("asOf"),
         "expiry": edition.get("expiry"),
-        "calls": len(edition.get("calls") or []),
+        "calls": len(_serving_index(edition)),
     }
 
 
@@ -594,7 +618,7 @@ def tag_record(player_id: Any, season: Optional[int] = None, *,
         if not edition_surface_open(ed, preview=preview):
             continue
         call = _call_index(ed).get(pid)
-        if call:
+        if call and _call_serving(call):
             best = (call, ed)
             break
     if best is None:
