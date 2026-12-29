@@ -1212,7 +1212,7 @@ def _cost_evidence_line(call: Mapping) -> Optional[str]:
 
 def generate_edition(season: int, as_of: str, expiry: str,
                      stats=None, cost=None, revision: int = 1,
-                     health=None) -> dict:
+                     health=None, surface_from: str = None) -> dict:
     """Run every provider, apply the v2 logic gates and precedence,
     return (edition, notes). ``stats``/``cost``/``health`` are
     injectable for tests: stats = (agg, weekly), cost =
@@ -1321,6 +1321,13 @@ def generate_edition(season: int, as_of: str, expiry: str,
         "season": int(season),
         "asOf": as_of,
         "expiry": expiry,
+        # Optional per-edition surfacing pin: when present it governs
+        # the draft-season gate in dashboard_services.br_tags (the
+        # edition stays hidden from surfaces until this date). When
+        # absent, the gate opens when the site's current NFL season
+        # reaches the edition's season. Generation/freezing are never
+        # gated either way; only surfacing is.
+        **({"surface_from": surface_from} if surface_from else {}),
         "costBasis": {
             "adp_season": int(season) - 1,
             "adp_source": cost_source,
