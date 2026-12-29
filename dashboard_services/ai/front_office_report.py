@@ -4517,9 +4517,13 @@ def _room_action(pos: str, grade_row: dict, data: dict) -> str:
     return "Hold"
 
 
-def _rooms_strip_html(data: dict, hero: bool = False) -> str:
-    """Team Grade + rooms strip, ONE template shared by the card and
-    the modal hero / Position rooms section."""
+def _rooms_strip_html(data: dict, hero: bool = False,
+                      include_team: bool = True) -> str:
+    """Rooms strip, ONE template shared by the card and the modal hero /
+    Position rooms section. Each segment is position + grade on one
+    baseline line with its action label on one line below. The card
+    passes include_team=False: its Team Grade is the panel's top tier,
+    so the strip is tier 2 with the four positions only."""
     grades = data.get("grades") or []
     if not grades:
         return ""
@@ -4534,19 +4538,22 @@ def _rooms_strip_html(data: dict, hero: bool = False) -> str:
         team_action = str(data["direction"]).replace("_", " ").title()
     elif data.get("playoff_status"):
         team_action = str(data["playoff_status"])
-    segs = [("Team", overall, team_action)]
+    segs = [("Team", overall, team_action)] if include_team else []
     for g in grades:
         pos = str(g.get("pos") or "").upper()
         segs.append((pos, str(g.get("grade") or ""), _room_action(pos, g, data)))
     seg_html = "".join(
         "<div class='for-room-seg'>"
+        "<span class='for-room-top'>"
         f"<span class='for-room-pos'>{html.escape(pos)}</span>"
-        f"<span class='for-room-grade'>{html.escape(grade)}</span>"
+        f"<span class='for-room-grade'>{html.escape(grade)}</span></span>"
         f"<span class='for-room-act'>{html.escape(act)}</span></div>"
         for pos, grade, act in segs
     )
-    # One depth note line, built only from clauses whose data exists.
-    clauses: list[str] = []
+    # Depth is one clean stat line; the health-report counts ride as a
+    # separate callout, never as extra clauses wrapped into the line.
+    depth_clauses: list[str] = []
+    health_clauses: list[str] = []
     roster_rows = data.get("roster_rows") or []
     if roster_rows:
         for pos in _SKILL_POS:
@@ -4554,7 +4561,7 @@ def _rooms_strip_html(data: dict, hero: bool = False) -> str:
                 1 for r in roster_rows
                 if str(r.get("position") or "").upper() == pos)
             if n:
-                clauses.append(f"{pos} {n} rostered")
+                depth_clauses.append(f"{pos} {n}")
         inj_by_pos: dict[str, int] = {}
         for r in data.get("injury_rows") or []:
             p = str(r.get("position") or "").upper()
@@ -4562,12 +4569,20 @@ def _rooms_strip_html(data: dict, hero: bool = False) -> str:
                 inj_by_pos[p] = inj_by_pos.get(p, 0) + 1
         for pos in _SKILL_POS:
             if inj_by_pos.get(pos):
-                clauses.append(f"{pos} {inj_by_pos[pos]} on the health report")
+                health_clauses.append(
+                    f"{pos} {inj_by_pos[pos]} on the health report")
     note_html = (
-        f"<div class='for-rooms-note'>Depth: {html.escape(' · '.join(clauses))}</div>"
-        if clauses else ""
+        f"<div class='for-rooms-note'>Depth: {html.escape(' · '.join(depth_clauses))} rostered</div>"
+        if depth_clauses else ""
     )
+    if health_clauses:
+        note_html += (
+            "<div class='for-rooms-health'>"
+            f"{html.escape(' · '.join(health_clauses))}</div>"
+        )
     cls = "for-rooms for-rooms-hero" if hero else "for-rooms"
+    if not include_team:
+        cls += " for-rooms-pos"
     return f"<div class='{cls}'>{seg_html}</div>{note_html}"
 
 
@@ -5011,18 +5026,27 @@ def render_front_office_card_html(data: dict, ai: dict) -> str:
     sub = f"{team}" if team else ""
     if week_lbl:
         sub = f"{sub} · {week_lbl}" if sub else week_lbl
+    # Headline is full-width and left-aligned; the posture chip rides
+    # inline on the team/week line under it, never in its own column.
+    subrow = ""
+    if chip or sub:
+        subrow = (
+            "<div class='for-card-subrow'>"
+            + (chip or "")
+            + (f"<span class='for-card-sub'>{sub}</span>" if sub else "")
+            + "</div>"
+        )
     mast_main = ""
-    if headline or sub:
+    if headline or subrow:
         mast_main = (
             "<div class='for-card-mast-main'>"
             + (f"<div class='for-card-headline'>{headline}</div>" if headline else "")
-            + (f"<div class='for-card-sub'>{sub}</div>" if sub else "")
+            + subrow
             + "</div>"
         )
-    chip_html = f"<div class='for-card-chiprow'>{chip}</div>" if chip else ""
     verdict_block = (
-        f"<div class='for-card-verdict'>{chip_html}{mast_main}</div>"
-        if (chip or mast_main) else ""
+        f"<div class='for-card-verdict'>{mast_main}</div>"
+        if mast_main else ""
     )
 
     # Meta line: only present fields, one muted line.
@@ -5071,7 +5095,7 @@ def render_front_office_card_html(data: dict, ai: dict) -> str:
             f"<span class='for-tgrade-letter'>{html.escape(overall)}</span>"
             "<div><span class='for-lbl'>Team Grade</span>"
             f"{build_html}</div></div>"
-            f"{_rooms_strip_html(strip_data, hero=False)}"
+            f"{_rooms_strip_html(strip_data, hero=False, include_team=False)}"
             "</div>"
         )
 

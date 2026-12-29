@@ -338,8 +338,9 @@ def test_card_injury_row_is_two_lines():
 
 
 def test_card_masthead_layout():
-    """Redesign v10 card: posture chip (no stamp) before the headline,
-    team/week line under the headline, ONE health line grouped by
+    """Redesign v10 card, masthead updated 2026-12-29 (Kaedon's approved
+    cleanup): headline full-width first, posture chip (no stamp) inline
+    on the team/week line under it, ONE health line grouped by
     designation, top-move arrow, and a quiet week-result row."""
     data = {
         "team_name": "Caleb's Casting Couch",
@@ -361,7 +362,8 @@ def test_card_masthead_layout():
     assert "Caleb&#x27;s Casting Couch · Week 6" in card
     assert "for-card-foot" not in card
     assert "for-stamp" not in card
-    assert card.index("for-posture-chip") < card.index("for-card-headline")
+    assert card.index("for-card-headline") < card.index("for-posture-chip")
+    assert "for-card-subrow" in card
     assert "for-health-line" in card
     assert "WR: Higgins IR" in card
     assert "for-move-arrow" in card
