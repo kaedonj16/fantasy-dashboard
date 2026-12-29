@@ -11863,6 +11863,7 @@ def refresh_league_ctx_section(platform: str, league_id: str, page: str, season:
         if ctx["model_value_table"]:
             _MODEL_VALUE_CACHE = ctx["model_value_table"]
             _MODEL_VALUE_CACHE_TS = time.time()
+            _note_model_value_table(ctx["model_value_table"])
             # Keep the modal's rank sidecar warm for the new table object so the
             # next modal open doesn't pay the one-time build cost.
             try:
@@ -32057,9 +32058,70 @@ def index():
 # and the ETag is stored alongside the payload, so a repeat poll inside
 # the window compares against the cached build. Freshness bound: no
 # viewer sees data older than the TTL plus one poll cycle from this cache.
+#
+# Two layers, two TTL classes (Dec 29): the 12s in-process window fits
+# the live poll, but the endpoint's real off-live traffic is sporadic
+# week-change fetches hours apart -- always cold, always 3.4-6.5s,
+# including for FINALIZED weeks whose render can never change. Entries
+# now also live in the shared store (player_details_store, namespace
+# "ww") so a build on one worker serves all workers, and a finalized
+# week (week <= the ctx's last finalized week) gets a 24h TTL in both
+# layers while the current week keeps the 12s window (the ETag/304 path
+# still gates body downloads). Measured render size: one real matchup
+# slide is ~16KB (16 players/side); a 12-team league's full payload
+# (6 slides + top scorers + highlights + league scores) is ~120-200KB,
+# comfortably inside the store's 512KB envelope -- and the store refuses
+# oversize payloads fail-soft, so an outsized league simply stays
+# in-process-only.
 _WEEKLY_WEEK_RENDER_CACHE: dict = {}
 _WEEKLY_WEEK_RENDER_TTL = 12.0
+_WEEKLY_WEEK_RENDER_TTL_FINAL = 24 * 3600.0
 _WEEKLY_WEEK_RENDER_CACHE_MAX = 64
+_WEEKLY_WEEK_SHARED_NS = "ww"
+
+
+def _weekly_week_render_ttl(week, last_final_week) -> float:
+    """TTL class for a weekly-week render: finalized weeks are immutable,
+    so they cache for a day; anything else keeps the live-poll window."""
+    try:
+        if int(week) <= int(last_final_week or 0):
+            return _WEEKLY_WEEK_RENDER_TTL_FINAL
+    except (TypeError, ValueError):
+        pass
+    return _WEEKLY_WEEK_RENDER_TTL
+
+
+def _weekly_week_shared_get(key, ttl):
+    """(ts, payload, etag) from the shared render cache, or None.
+    Never raises."""
+    try:
+        from dashboard_services import player_details_store as _pds
+        _hit = _pds.get_json(_WEEKLY_WEEK_SHARED_NS, key, ttl)
+        if not _hit:
+            return None
+        _wrapper = _hit.get("payload") or {}
+        if not isinstance(_wrapper, dict) \
+                or not isinstance(_wrapper.get("payload"), dict):
+            return None
+        return (float(_hit.get("ts") or 0), _wrapper["payload"],
+                _wrapper.get("etag"))
+    except Exception:
+        logger.debug("[api_weekly_week] shared cache read failed",
+                     exc_info=True)
+        return None
+
+
+def _weekly_week_shared_put(key, payload, etag, ttl) -> None:
+    """Publish a fresh render to the shared cache. Never raises; an
+    oversize payload is refused by the store and stays in-process-only."""
+    try:
+        from dashboard_services import player_details_store as _pds
+        _pds.set_json(_WEEKLY_WEEK_SHARED_NS, key,
+                      {"payload": payload, "etag": etag},
+                      time.time(), int(ttl))
+    except Exception:
+        logger.debug("[api_weekly_week] shared cache write failed",
+                     exc_info=True)
 
 
 def _weekly_week_response(payload, etag):
@@ -32132,12 +32194,22 @@ def api_weekly_week():
     _api_vid = str((ctx.get("viewer") or {}).get("viewer_roster_id") or "")
 
     # Render-cache hit: serve the stored build (its ETag still gates a 304)
-    # instead of re-rendering every slide for a repeat poll.
+    # instead of re-rendering every slide for a repeat poll. In-process
+    # first, then the shared store (a build on a sibling worker serves
+    # this one); the entry's TTL class follows the week's finality.
     _ww_key = (platform, resolved_league_id, season, week, _api_vid,
                request.args.get("ls") != "0")
+    _ww_ttl = _weekly_week_render_ttl(week, last_final_week)
     _ww_hit = _WEEKLY_WEEK_RENDER_CACHE.get(_ww_key)
-    if _ww_hit and (time.time() - _ww_hit[0]) < _WEEKLY_WEEK_RENDER_TTL:
+    if _ww_hit and (time.time() - _ww_hit[0]) < _ww_hit[3]:
         return _weekly_week_response(_ww_hit[1], _ww_hit[2])
+    _ww_shared = _weekly_week_shared_get(_ww_key, _ww_ttl)
+    if _ww_shared is not None:
+        _WEEKLY_WEEK_RENDER_CACHE[_ww_key] = (
+            _ww_shared[0], _ww_shared[1], _ww_shared[2], _ww_ttl)
+        _prune_ttl_cache(
+            _WEEKLY_WEEK_RENDER_CACHE, _WEEKLY_WEEK_RENDER_CACHE_MAX)
+        return _weekly_week_response(_ww_shared[1], _ww_shared[2])
 
     top_html = render_weekly_top_scorers_for_week(
         resolved_league_id,
@@ -32378,9 +32450,12 @@ def api_weekly_week():
     except Exception:
         logger.debug("[api_weekly_week] etag failed", exc_info=True)
     # Store the build for repeat polls inside the render-cache window; the
-    # stored ETag lets those polls 304 without a rebuild.
-    _WEEKLY_WEEK_RENDER_CACHE[_ww_key] = (time.time(), payload, _ww_etag)
+    # stored ETag lets those polls 304 without a rebuild. Both layers get
+    # the week's TTL class (finalized weeks: 24h; current week: 12s).
+    _WEEKLY_WEEK_RENDER_CACHE[_ww_key] = (
+        time.time(), payload, _ww_etag, _ww_ttl)
     _prune_ttl_cache(_WEEKLY_WEEK_RENDER_CACHE, _WEEKLY_WEEK_RENDER_CACHE_MAX)
+    _weekly_week_shared_put(_ww_key, payload, _ww_etag, _ww_ttl)
     return _weekly_week_response(payload, _ww_etag)
 
 
@@ -33548,6 +33623,7 @@ def get_model_value_table_cached():
 
     _MODEL_VALUE_CACHE = tbl
     _MODEL_VALUE_CACHE_TS = now
+    _note_model_value_table(tbl)
     # A rebuilt value table is the modal precompute trigger: bundles keyed
     # to the old timestamp are stale, so queue a background pass (top
     # valued first) before any click pays a rebuild. Best-effort.
@@ -33578,6 +33654,114 @@ def model_value_cache_version():
         return (_MODEL_VALUE_CACHE_TS, _value_cache_bust_mtime())
     except Exception:
         return (_MODEL_VALUE_CACHE_TS, 0)
+
+
+# ── Shared (cross-worker) model-value version ──────────────────────────────
+# _MODEL_VALUE_CACHE_TS is a per-worker time.time(): each gunicorn worker
+# rebuilds the value table on its own schedule and stamps its own float,
+# so two workers NEVER agree on it. Any cache keyed on that float is
+# therefore per-worker even when the storage layer is shared -- the
+# player-details Redis layer was unreachable cross-worker for exactly
+# this reason (four workers built the same player's payload concurrently,
+# 5-14s each, while a same-worker repeat served in ~280ms).
+#
+# The shared version is a content hash of the table itself: workers
+# holding identical table content derive the identical version, and a
+# genuine rebuild (different content) busts old entries naturally.
+# The hash is computed by _note_model_value_table at the two sites that
+# assign the table + stamp together (the cache rebuild and the league
+# refresh), never per request. When the current globals were NOT set
+# through those sites (no table yet, or a test poking the stamp alone),
+# the version falls back to the local stamp -- per-worker keying as
+# degradation, never an error, and never a version that does not match
+# the table this worker actually holds.
+_MODEL_VALUE_CACHE_VERSION = None       # "mv:<hash>" for the noted table
+_MODEL_VALUE_CACHE_VERSION_FOR = None   # (id(table), ts) it was noted for
+
+
+def _note_model_value_table(tbl) -> None:
+    """Record the shared version for a freshly assigned value table.
+
+    Must be called immediately after _MODEL_VALUE_CACHE and
+    _MODEL_VALUE_CACHE_TS are assigned together. Never raises."""
+    global _MODEL_VALUE_CACHE_VERSION, _MODEL_VALUE_CACHE_VERSION_FOR
+    try:
+        if not tbl:
+            _MODEL_VALUE_CACHE_VERSION = None
+            _MODEL_VALUE_CACHE_VERSION_FOR = None
+            return
+        _h = hashlib.sha256()
+        for _row in tbl:
+            _h.update(json.dumps(
+                _row, sort_keys=True, default=str).encode("utf-8"))
+            _h.update(b"\n")
+        _MODEL_VALUE_CACHE_VERSION = "mv:" + _h.hexdigest()[:24]
+        _MODEL_VALUE_CACHE_VERSION_FOR = (id(tbl), _MODEL_VALUE_CACHE_TS)
+    except Exception:
+        _MODEL_VALUE_CACHE_VERSION = None
+        _MODEL_VALUE_CACHE_VERSION_FOR = None
+
+
+def _model_value_shared_version() -> str:
+    """Content-derived version string for the current value table."""
+    try:
+        if (_MODEL_VALUE_CACHE_VERSION
+                and _MODEL_VALUE_CACHE_VERSION_FOR
+                == (id(_MODEL_VALUE_CACHE), _MODEL_VALUE_CACHE_TS)):
+            return _MODEL_VALUE_CACHE_VERSION
+    except Exception:
+        pass
+    return f"ts:{_MODEL_VALUE_CACHE_TS}"
+
+
+# player_precompute keys bundles/progress on a FLOAT model ts, so the
+# bundle layer needs a shared float, not the hash string: the first
+# worker to build a given table version publishes its rebuild stamp
+# under that version in the shared store, and every worker holding the
+# same content keys its bundles on the published stamp. A publish race
+# can orphan one worker's bundles under its own stamp (they still serve
+# via the bundle store's "latest" pointer as stale); the next version
+# re-converges. Memoized per version in-process; the local stamp is the
+# fallback whenever the shared store is unavailable.
+_MV_SHARED_TS_TTL = 7 * 24 * 3600  # outlives the bundle store's 6h window
+_MV_SHARED_TS_MEMO: dict = {}
+
+
+def _model_value_shared_ts() -> float:
+    """Canonical float stamp for the current table content, shared
+    across workers via the shared store. Never raises."""
+    try:
+        _version = _model_value_shared_version()
+        if _version.startswith("ts:"):
+            return float(_MODEL_VALUE_CACHE_TS or 0)
+        _memo = _MV_SHARED_TS_MEMO.get(_version)
+        if _memo is not None:
+            return _memo
+        _ts = None
+        try:
+            from dashboard_services import player_details_store as _pds
+            _hit = _pds.get_json("mvts", (_version,), _MV_SHARED_TS_TTL)
+            if _hit is not None:
+                _pub = float((_hit.get("payload") or {}).get("ts") or 0) \
+                    if isinstance(_hit.get("payload"), dict) else 0.0
+                if _pub > 0:
+                    _ts = _pub
+            if _ts is None:
+                _ts = float(_MODEL_VALUE_CACHE_TS or 0)
+                _pds.set_json("mvts", (_version,), {"ts": _ts},
+                              time.time(), _MV_SHARED_TS_TTL)
+        except Exception:
+            logger.debug("[model-value] shared ts lookup failed",
+                         exc_info=True)
+            _ts = None
+        if _ts is None:
+            _ts = float(_MODEL_VALUE_CACHE_TS or 0)
+        if len(_MV_SHARED_TS_MEMO) > 8:
+            _MV_SHARED_TS_MEMO.clear()
+        _MV_SHARED_TS_MEMO[_version] = _ts
+        return _ts
+    except Exception:
+        return float(_MODEL_VALUE_CACHE_TS or 0)
 
 
 # Sidecar for the cached model value table: a shared id->row index plus
@@ -40267,7 +40451,8 @@ def _player_bundle_get(player_id, season, modal_lt, modal_ls):
     try:
         from dashboard_services import player_precompute as _pc
         return _pc.get_bundle(
-            player_id, season, modal_lt, modal_ls, _MODEL_VALUE_CACHE_TS)
+            player_id, season, modal_lt, modal_ls,
+            _model_value_shared_ts())
     except Exception:
         logger.debug("[player-precompute] bundle get failed", exc_info=True)
         return None, None
@@ -40281,7 +40466,8 @@ def _player_bundle_put(player_id, season, modal_lt, modal_ls, response):
             return
         from dashboard_services import player_precompute as _pc
         _pc.put_bundle(
-            player_id, season, modal_lt, modal_ls, _MODEL_VALUE_CACHE_TS,
+            player_id, season, modal_lt, modal_ls,
+            _model_value_shared_ts(),
             _player_details_deferred_subset(response))
     except Exception:
         logger.debug("[player-precompute] bundle put failed", exc_info=True)
@@ -40346,7 +40532,8 @@ def _bundle_history_for_league(player_id, season, modal_lt, modal_ls,
     try:
         from dashboard_services import player_precompute as _pc
         _bundle, _status = _pc.get_bundle(
-            player_id, season, modal_lt, modal_ls, _MODEL_VALUE_CACHE_TS,
+            player_id, season, modal_lt, modal_ls,
+            _model_value_shared_ts(),
             allow_stale=False)
         if _bundle is None or _status != "fresh":
             return None
@@ -40396,7 +40583,7 @@ def _run_player_precompute(season, priority_ids=()) -> None:
         try:
             from dashboard_services import player_precompute as _pc
             _table = get_model_value_table_cached() or []
-            _model_ts = _MODEL_VALUE_CACHE_TS
+            _model_ts = _model_value_shared_ts()
             _ordered = _pc.priority_order(_table, priority_ids)
             _prog = _pc.get_progress(season, _model_ts)
             _batch = _pc.next_batch(_ordered, _prog["done"],
@@ -40435,7 +40622,7 @@ def _kick_player_precompute(priority_ids=(), season=None) -> None:
                              or datetime.now().year)
             except Exception:
                 season = datetime.now().year
-        _key = (int(season), _MODEL_VALUE_CACHE_TS,
+        _key = (int(season), _model_value_shared_ts(),
                 tuple(str(p) for p in (priority_ids or ())[:32]))
         with _PC_KICK_LOCK:
             if _key in _PC_KICKED:
@@ -40532,6 +40719,73 @@ def _pd_build_wait(key, timeout_s: float) -> bool:
         if ev is None:
             return False
         return bool(ev.wait(max(0.0, float(timeout_s))))
+    except Exception:
+        return False
+
+
+# ── Cross-worker build claim for player-details ────────────────────────────
+# The coalescing above is per-process, but the server runs several
+# gunicorn workers: the Dec 29 stampede was four workers building the
+# SAME player's payload concurrently (13.5s/14.5s/9.0s/5.3s) because no
+# worker could see another's in-flight build. The claim below lives in
+# the shared store (Redis SET NX with a lease): the claiming worker
+# builds and publishes to the shared payload cache, then releases;
+# siblings wait for that shared entry and only build themselves when
+# the claim expires unfulfilled. The lease is a crash backstop --
+# measured builds finish in well under it, and the builder releases
+# explicitly. Everything is fail-soft: no shared store, no claim, and
+# the request simply builds as before.
+_PD_CLAIM_NS = "pdclaim"
+_PD_CLAIM_LEASE_S = 60
+
+
+def _pd_shared_claim(key):
+    """(status, token) for the cross-worker build claim on key.
+
+    "claimed" -- this worker builds and must release with the token.
+    "held" -- another worker is building; wait for the shared entry.
+    "unavailable" -- no shared store (or it errored); build as before.
+    Never raises."""
+    if key is None:
+        return ("unavailable", None)
+    try:
+        from dashboard_services import player_details_store as _pds
+        if not _pds.enabled():
+            return ("unavailable", None)
+        _token = _pds.claim(_PD_CLAIM_NS, key, _PD_CLAIM_LEASE_S)
+        if _token:
+            return ("claimed", _token)
+        if _pds.claim_held(_PD_CLAIM_NS, key):
+            return ("held", None)
+        return ("unavailable", None)
+    except Exception:
+        return ("unavailable", None)
+
+
+def _pd_shared_release(key, token) -> None:
+    """Release a won claim after the payload put, so woken siblings find
+    the finished payload in the shared cache. Never raises."""
+    if key is None or not token:
+        return
+    try:
+        from dashboard_services import player_details_store as _pds
+        _pds.release_claim(_PD_CLAIM_NS, key, token)
+    except Exception:
+        pass
+
+
+def _pd_shared_wait(cache_key, timeout_s: float) -> bool:
+    """Poll the shared payload cache while another worker builds.
+    Returns True when an entry for cache_key landed. Never raises."""
+    if cache_key is None:
+        return False
+    try:
+        _deadline = time.time() + max(0.0, float(timeout_s))
+        while time.time() < _deadline:
+            if _player_details_cache_get(cache_key) is not None:
+                return True
+            time.sleep(0.25)
+        return _player_details_cache_get(cache_key) is not None
     except Exception:
         return False
 
@@ -41182,22 +41436,28 @@ def api_player_details(player_id: str):
         _ctx_resolved = False
         _pd_build_key = None
         _pd_build_ev = None
+        _pd_claim_token = None
         # Serve a fresh-enough built payload instead of rebuilding it.
         # Speculative requests bypass the cache entirely: their 204 gate
         # below must keep deciding from the live league snapshot.
         _pd_cache_key = None
         _pd_core_key = None
         if not _speculative and _player_details_cache_active():
+            # Key on the SHARED value-table version (content hash), not
+            # the per-worker rebuild stamp: the Redis layer of the
+            # payload cache is only reachable cross-worker when every
+            # worker holding the same table derives the same key.
+            _pd_version = _model_value_shared_version()
             _pd_cache_key = (
                 str(player_id), platform, str(league_id or ""), season,
                 _modal_lt, _modal_ls, str(session.get("account_id") or ""),
-                _MODEL_VALUE_CACHE_TS, _slim, _deferred,
+                _pd_version, _slim, _deferred,
             )
             if _slim:
                 _pd_core_key = (
                     str(player_id), platform, str(league_id or ""), season,
                     _modal_lt, _modal_ls, str(session.get("account_id") or ""),
-                    _MODEL_VALUE_CACHE_TS, True, False,
+                    _pd_version, True, False,
                 )
             _pd_cached = _player_details_cache_get(_pd_cache_key)
             if _pd_cached is not None:
@@ -41278,6 +41538,36 @@ def api_player_details(player_id: str):
                     if _reuse is not None:
                         return _reuse
                 _pd_build_ev = _pd_build_register(_pd_build_key)
+            # Cross-worker single-flight: the coalescing above dedupes
+            # within this worker only. As the builder, claim the build
+            # in the shared store; when a sibling worker already holds
+            # the claim, wait for its payload to land in the shared
+            # cache instead of paying a duplicate build, and only fall
+            # through to our own build when the claim expires
+            # unfulfilled (builder died / lease lapsed / nothing cached).
+            if _pd_build_ev is not None and _pd_build_key is not None:
+                _claim_status, _pd_claim_token = _pd_shared_claim(
+                    _pd_build_key)
+                if _claim_status == "held":
+                    _pd_shared_wait(
+                        _pd_cache_key,
+                        _PD_WAIT_DEFERRED_S if _deferred
+                        else _PD_WAIT_CORE_S)
+                    _pd_cached = _player_details_cache_get(_pd_cache_key)
+                    if _pd_cached is not None:
+                        _pd_build_finish(_pd_build_key, _pd_build_ev)
+                        _pd_build_ev = None
+                        if _deferred:
+                            return jsonify(
+                                _player_details_deferred_subset(_pd_cached))
+                        return jsonify(_pd_cached)
+                    if _deferred:
+                        _reuse = _deferred_from_core_response()
+                        if _reuse is not None:
+                            _pd_build_finish(_pd_build_key, _pd_build_ev)
+                            _pd_build_ev = None
+                            return _reuse
+                    _pd_claim_token = None
         if league_id and _speculative:
             _entry = DASHBOARD_CACHE.get(_cache_key(platform, season, league_id))
             if not _league_ctx_cache_valid(_entry, platform, season, league_id):
@@ -42300,12 +42590,20 @@ def api_player_details(player_id: str):
                 # neutral), so serving it as the core response is safe.
                 _player_details_cache_put(_pd_core_key, response)
 
+        # Release the cross-worker claim AFTER the cache put, so a
+        # sibling waiting on the claim finds the finished payload.
+        if _pd_claim_token:
+            _pd_shared_release(_pd_build_key, _pd_claim_token)
+            _pd_claim_token = None
         _pd_build_finish(_pd_build_key, _pd_build_ev)
         if _deferred:
             return jsonify(_player_details_deferred_subset(response))
         return jsonify(response)
 
     except Exception as e:
+        if _pd_claim_token:
+            _pd_shared_release(_pd_build_key, _pd_claim_token)
+            _pd_claim_token = None
         try:
             _pd_build_finish(_pd_build_key, _pd_build_ev)
         except Exception:
