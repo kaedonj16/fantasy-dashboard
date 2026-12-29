@@ -1893,3 +1893,204 @@ def test_generate_edition_surface_from_pin(monkeypatch):
         2027, "2026-12-28", "2027-09-09", stats=stats, cost=cost,
         proj=proj)
     assert "surface_from" not in unpinned
+
+
+# ── ADP drift revalidation ─────────────────────────────────────
+# An edition freezes price at generation; revalidation reprices
+# the served calls against the newest ADP snapshot and drops (in
+# a new serving revision, never by editing the frozen snapshot)
+# any call whose price premise died. State is a function of the
+# current price: drift back and the call restores.
+
+def _spine_target(**over):
+    call = {
+        "player_id": "8167", "name": "Christian Watson",
+        "position": "WR", "team": "GB", "verb": "Buy",
+        "confidence": "High",
+        "evidence": ["BR projects WR26 (14.1 PPG) against a WR31 "
+                     "price (ADP 66): a 5-spot gap"],
+        "trigger": "Changes if his ADP rises to meet the "
+                   "projection",
+        "legs": ["spine_gap", "injury_discount"],
+        "cost": {"adp": 66.0, "cost_rank": 31},
+        "gap": 5, "expected_rank": 26, "price_rank": 31,
+    }
+    call.update(over)
+    return call
+
+
+def _spine_edition(calls, edition="2027-preseason-r7"):
+    return {"edition": edition, "season": 2027,
+            "asOf": "2026-12-29", "expiry": "2027-09-09",
+            "costBasis": {"adp_season": 2026,
+                          "adp_source": "gen_snapshot.json"},
+            "calls": calls}
+
+
+def _cost_at_rank(pid, pos, rank, adp=None):
+    """A cost map + players index where ``pid`` lands exactly at
+    positional price rank ``rank`` (fillers fill the other slots)."""
+    cost, index = {}, {}
+    for i in range(1, 41):
+        fid = f"f{i}"
+        cost[fid] = 40.0 + i
+        index[fid] = {"pos": pos, "name": f"Filler {i}",
+                      "team": "FA"}
+    cost[pid] = (40.0 + rank - 0.5) if adp is None else adp
+    index[pid] = {"pos": pos, "name": "Test Player", "team": "GB"}
+    return cost, index
+
+
+def test_drift_target_gap_closed_drops_and_drift_back_restores(store,
+                                                              monkeypatch):
+    import dashboard_services.br_tag_edition as gen
+    _site_season(monkeypatch, 2027)
+    base = _spine_edition([_spine_target()])
+    _write_current(store, base)
+    base_snapshot = (store / "editions"
+                     / "2027-preseason-r7.json").read_bytes()
+    assert br_tags.get_live_tag("8167")["verb"] == "Buy"
+    # His ADP improves: WR31 -> WR27, so the gap closes 5 -> 1,
+    # under the strict Target floor of 3. He stops serving.
+    cost, index = _cost_at_rank("8167", "WR", 27)
+    revised, events, _notes = gen.revalidate_edition(
+        base, cost=cost, cost_source="newer_snapshot.json",
+        as_of="2027-02-01", index=index)
+    assert revised is not None
+    assert revised["edition"] == "2027-preseason-r8"
+    assert [(e["action"], e["old_gap"], e["new_gap"])
+            for e in events] == [("dropped", 5, 1)]
+    gen.write_revalidation(revised, events)
+    br_tags._cache.update(path=None, mtime=None, edition=None)
+    assert br_tags.get_live_tag("8167") is None
+    assert "8167" not in br_tags.live_tag_map()
+    # The frozen base snapshot is byte-identical; the ledger
+    # carries the drift event with the snapshot stamp.
+    assert (store / "editions"
+            / "2027-preseason-r7.json").read_bytes() == base_snapshot
+    ledger = br_tags.load_ledger()
+    drift_entries = [e for e in ledger["entries"]
+                     if e.get("kind") == "drift"]
+    assert len(drift_entries) == 1
+    assert drift_entries[0]["action"] == "dropped"
+    assert drift_entries[0]["adp_source"] == "newer_snapshot.json"
+    assert drift_entries[0]["base_edition"] == "2027-preseason-r7"
+    # ADP drifts back to WR31: the gap reopens and he serves
+    # again - the drop was never a one-way deletion.
+    current = br_tags.load_current_edition()
+    cost, index = _cost_at_rank("8167", "WR", 31)
+    revised2, events2, _ = gen.revalidate_edition(
+        current, cost=cost, cost_source="newest_snapshot.json",
+        as_of="2027-02-08", index=index)
+    assert revised2["edition"] == "2027-preseason-r9"
+    assert [(e["action"], e["old_gap"], e["new_gap"])
+            for e in events2] == [("restored", 1, 5)]
+    gen.write_revalidation(revised2, events2)
+    br_tags._cache.update(path=None, mtime=None, edition=None)
+    assert br_tags.get_live_tag("8167")["verb"] == "Buy"
+
+
+def test_drift_stable_gap_leaves_edition_untouched(store):
+    import dashboard_services.br_tag_edition as gen
+    base = _spine_edition([_spine_target()])
+    _write_current(store, base)
+    # Same price as frozen (WR31, ADP 66.0): nothing to revise.
+    cost, index = {}, {}
+    for i in range(30):
+        fid = f"lo{i}"
+        cost[fid] = 30.0 + i
+        index[fid] = {"pos": "WR", "name": f"Lo {i}", "team": "FA"}
+    for i in range(9):
+        fid = f"hi{i}"
+        cost[fid] = 100.0 + i
+        index[fid] = {"pos": "WR", "name": f"Hi {i}", "team": "FA"}
+    cost["8167"] = 66.0
+    index["8167"] = {"pos": "WR", "name": "Christian Watson",
+                     "team": "GB"}
+    revised, events, _notes = gen.revalidate_edition(
+        base, cost=cost, cost_source="same_snapshot.json",
+        as_of="2027-02-01", index=index)
+    assert revised is None and events == []
+    assert not (store / "editions"
+                / "2027-preseason-r8.json").exists()
+    assert br_tags.load_ledger()["entries"] == []
+
+
+def test_drift_fade_whose_gap_closed_is_dropped():
+    import dashboard_services.br_tag_edition as gen
+    fade = {
+        "player_id": "9001", "name": "Overpriced Wideout",
+        "position": "WR", "team": "FA", "verb": "Fade",
+        "confidence": "Medium",
+        "evidence": ["BR projects WR28 against a WR20 price"],
+        "trigger": "Changes if his ADP falls to the projection",
+        "legs": ["spine_overprice"],
+        "cost": {"adp": 30.0, "cost_rank": 20},
+        "gap": -8, "expected_rank": 28, "price_rank": 20,
+    }
+    base = _spine_edition([fade])
+    # Price falls WR20 -> WR24: gap -8 -> -4, inside the strict
+    # spine-overprice line of -6 (and still inside the popular
+    # cap, so the gap is the reason he drops).
+    cost, index = _cost_at_rank("9001", "WR", 24)
+    revised, events, _notes = gen.revalidate_edition(
+        base, cost=cost, cost_source="newer_snapshot.json",
+        as_of="2027-02-01", index=index)
+    assert revised is not None
+    assert [(e["action"], e["old_gap"], e["new_gap"])
+            for e in events] == [("dropped", -8, -4)]
+    assert revised["calls"][0]["drift"]["state"] == "dropped"
+
+
+def test_drift_upside_riser_leaves_board_without_promotion():
+    import dashboard_services.br_tag_edition as gen
+    upside = {
+        "player_id": "7001", "name": "Deep Sleeper",
+        "position": "WR", "team": "FA", "verb": "Upside Shot",
+        "confidence": "Speculative",
+        "evidence": ["starter-level flash at a deep price"],
+        "trigger": "Changes if his price runs",
+        "legs": ["flash_window"],
+        "cost": {"adp": 150.0, "cost_rank": 40},
+    }
+    base = _spine_edition([upside])
+    # His price runs to WR20 / ADP ~60: Target-band pricing.
+    # The Upside claim dies; he is NOT auto-promoted to a Buy.
+    cost, index = _cost_at_rank("7001", "WR", 20, adp=60.0)
+    revised, events, notes = gen.revalidate_edition(
+        base, cost=cost, cost_source="newer_snapshot.json",
+        as_of="2027-02-01", index=index)
+    assert [e["action"] for e in events] == ["dropped"]
+    call = revised["calls"][0]
+    assert call["verb"] == "Upside Shot"
+    assert call["drift"]["state"] == "dropped"
+    assert not any(c["verb"] == "Buy" for c in revised["calls"])
+    assert any("NOT auto-promoted" in n for n in notes)
+
+
+def test_api_br_tag_admin_alone_does_not_preview(store, monkeypatch):
+    """The Job 1 leak (2026-12-29): the operator's permanent
+    admin session silently previewed gated editions, so tags
+    rendered in his normal browsing while the public saw none.
+    Preview now requires the explicit ?preview=1 ask on top of
+    admin auth."""
+    flask = pytest.importorskip("flask")
+    from routes.br_tags_bp import br_tags_bp
+    _write_current(store, _edition())
+    _site_season(monkeypatch, 2026)  # gate closed
+    app = flask.Flask(__name__)
+    app.secret_key = "test"
+    app.register_blueprint(br_tags_bp)
+    client = app.test_client()
+    with client.session_transaction() as sess:
+        sess["is_admin"] = True
+    # Bare admin session: the public view - no tag.
+    assert client.get("/api/br-tag/12501").get_json() == {
+        "tag": None, "edition": None}
+    # Admin + explicit preview ask: the preview opens.
+    body = client.get("/api/br-tag/12501?preview=1").get_json()
+    assert body["tag"]["verb"] == "Buy"
+    # The ask without admin: still closed.
+    anon = app.test_client()
+    assert anon.get("/api/br-tag/12501?preview=1").get_json() == {
+        "tag": None, "edition": None}

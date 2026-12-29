@@ -9,9 +9,14 @@ strip. Display data only; nothing here computes or mutates a tag.
 Surfacing gate: the store hides editions whose season's draft
 season has not opened yet, so this route returns ``{"tag": null}``
 for them exactly as for an untagged player. Previewing a gated
-edition is admin-only: the BR_TAGS_PREVIEW env flag, or an
-admin-authenticated request (``dashboard_services.admin_auth``,
-the site's existing admin pattern).
+edition takes the BR_TAGS_PREVIEW env flag, or an admin-authenticated
+request that ALSO asks for the preview explicitly (``?preview=1``).
+Admin auth alone is not a preview: the operator's everyday browser
+session is admin-marked (a permanent session flag), so treating it
+as one made gated editions render in his normal browsing - he
+could never see the public view (leak found 2026-12-29: the gate
+itself held for anonymous traffic; the modal strip rendered for
+the operator through this path). Preview is opt-in per request.
 """
 from __future__ import annotations
 
@@ -25,14 +30,24 @@ br_tags_bp = Blueprint("br_tags", __name__)
 
 
 def _preview_requested() -> bool:
-    """Admin-only preview of gated editions: env flag on this
-    deployment, or the existing admin session / key auth."""
+    """Preview of gated editions: the env flag on this deployment,
+    or an admin-authenticated request carrying an explicit
+    ``?preview=1``. A bare admin session does NOT preview (see the
+    module docstring: the operator's permanent admin session made
+    gated tags render in ordinary browsing)."""
     try:
         from dashboard_services import br_tags
         if br_tags.preview_enabled():
             return True
     except Exception:
         pass
+    try:
+        from flask import request
+        asked = (request.args.get("preview") or "").strip().lower()
+        if asked not in ("1", "true", "yes"):
+            return False
+    except Exception:
+        return False
     try:
         from dashboard_services.admin_auth import is_admin
         return bool(is_admin())
