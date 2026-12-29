@@ -443,31 +443,33 @@ def test_upside_from_stats_needs_path():
 
 
 # ── Upside Shot elite-cost veto (Kaedon directive, 2026-12-28) ────
-# The Upside Shot claim is cost-defined: a player the trade market
-# already prices elite at his position (FantasyCalc positional value
-# rank inside the top 12) has graduated out of the claim, whatever
-# his redraft ADP or opportunity path says. The Golden shape: WR
-# with a late redraft ADP (125) and a real inheritance path, but a
-# top-12 market positional rank (WR8) and a top-20 overall value.
+# The Upside Shot claim is cost-defined: a player Kaedon's own
+# served values already price elite at his position (served
+# positional value rank, player_value_history source='model',
+# inside the top 12) has graduated out of the claim, whatever his
+# redraft ADP or opportunity path says. The Golden shape: WR with
+# a late redraft ADP (125) and a real inheritance path, but a
+# top-12 served positional rank (his real line: 599.1, WR9,
+# OVR 17 on the site's own values).
 
-_GOLDEN_MARKET = {"p1": {"market_value": 5570.0, "market_pos_rank": 8,
-                         "market_overall_rank": 16}}
+_GOLDEN_SERVED = {"p1": {"served_value": 599.1, "served_pos_rank": 9,
+                         "served_overall_rank": 17}}
 
 
 def test_upside_elite_cost_veto_threshold():
     import dashboard_services.br_tag_edition as gen
     notes = []
     assert gen.upside_elite_cost_veto(
-        "p1", {"p1": {"market_pos_rank": 12}}, notes, "Edge", "WR")
-    assert any("priced elite by market value, WR12" in n for n in notes)
+        "p1", {"p1": {"served_pos_rank": 12}}, notes, "Edge", "WR")
+    assert any("priced elite by served value, WR12" in n for n in notes)
     # Rank 13 is outside the elite band: no veto.
     assert not gen.upside_elite_cost_veto(
-        "p1", {"p1": {"market_pos_rank": 13}}, [], "Edge", "WR")
-    # No market row (or no rank on it): the market does not price
+        "p1", {"p1": {"served_pos_rank": 13}}, [], "Edge", "WR")
+    # No served row (or no rank on it): his system does not price
     # him elite, so the veto cannot fire.
     assert not gen.upside_elite_cost_veto("p1", {}, [], "Ghost", "WR")
     assert not gen.upside_elite_cost_veto(
-        "p1", {"p1": {"market_value": 10.0}}, [], "Ghost", "WR")
+        "p1", {"p1": {"served_value": 10.0}}, [], "Ghost", "WR")
 
 
 def _golden_feat():
@@ -475,7 +477,7 @@ def _golden_feat():
             "age": 24.0, "gp": 16}
 
 
-def test_upside_from_stats_elite_market_vetoes_golden_shape():
+def test_upside_from_stats_elite_served_vetoes_golden_shape():
     import dashboard_services.br_tag_edition as gen
     feats = {"p1": _golden_feat()}
     weekly = {"p1": {w: 19.7 for w in range(1, 18)}}
@@ -484,19 +486,19 @@ def test_upside_from_stats_elite_market_vetoes_golden_shape():
     notes = []
     assert gen._upside_from_stats(
         feats, weekly, {"p1": 125.0}, {"p1"}, notes,
-        market=_GOLDEN_MARKET) == []
+        served=_GOLDEN_SERVED) == []
     assert any("upside veto (priced elite" in n for n in notes)
-    # The same player shape at a genuinely late market price
+    # The same player shape at a genuinely late served price
     # (WR49) still passes, stamp and all.
-    cheap = {"p1": {"market_value": 900.0, "market_pos_rank": 49,
-                    "market_overall_rank": 180}}
+    cheap = {"p1": {"served_value": 60.0, "served_pos_rank": 49,
+                    "served_overall_rank": 180}}
     calls = gen._upside_from_stats(
-        feats, weekly, {"p1": 125.0}, {"p1"}, [], market=cheap)
+        feats, weekly, {"p1": 125.0}, {"p1"}, [], served=cheap)
     assert len(calls) == 1 and calls[0]["verb"] == "Upside Shot"
-    assert calls[0]["cost"]["market_pos_rank"] == 49
+    assert calls[0]["cost"]["served_pos_rank"] == 49
 
 
-def test_upside_from_traits_elite_market_vetoes(monkeypatch):
+def test_upside_from_traits_elite_served_vetoes(monkeypatch):
     import dashboard_services.br_tag_edition as gen
     monkeypatch.setattr(gen, "_startup_adp", lambda notes: {"p1": 150.0})
     result = {"name": "Golden Shape", "position": "WR", "team": "GB",
@@ -504,25 +506,88 @@ def test_upside_from_traits_elite_market_vetoes(monkeypatch):
               "prod_traits": [], "also_earned_traits": []}
     notes = []
     assert gen._upside_from_traits(
-        {"p1": result}, notes, market=_GOLDEN_MARKET) == []
+        {"p1": result}, notes, served=_GOLDEN_SERVED) == []
     assert any("upside veto (priced elite" in n for n in notes)
-    cheap = {"p1": {"market_value": 900.0, "market_pos_rank": 60,
-                    "market_overall_rank": 220}}
-    calls = gen._upside_from_traits({"p1": result}, [], market=cheap)
+    cheap = {"p1": {"served_value": 45.0, "served_pos_rank": 60,
+                    "served_overall_rank": 220}}
+    calls = gen._upside_from_traits({"p1": result}, [], served=cheap)
     assert len(calls) == 1 and calls[0]["verb"] == "Upside Shot"
 
 
-def _elite_upside_call(market_pos_rank):
+def _elite_upside_call(served_pos_rank):
     return {
         "player_id": "p1", "name": "Golden Shape", "position": "WR",
         "team": "GB", "verb": "Upside Shot", "confidence": "Speculative",
         "evidence": ["Costs almost nothing: redraft ADP 125"],
         "trigger": "path closes",
-        "cost": {"adp": 125.0, "cost_rank": 49, "market_value": 5570.0,
-                 "market_pos_rank": market_pos_rank,
-                 "market_overall_rank": 16},
+        "cost": {"adp": 125.0, "cost_rank": 49, "served_value": 599.1,
+                 "served_pos_rank": served_pos_rank,
+                 "served_overall_rank": 17},
         "legs": ["cost_gate", "flash_window", "path_inheritance"],
     }
+
+
+def test_served_values_ranks_from_snapshot(monkeypatch):
+    # The veto and the stamps read Kaedon's own served values:
+    # player_value_history source='model', latest snapshot on or
+    # before the cost basis date, ranks by the 1QB value column
+    # the way the site's own snapshot reader computes them.
+    import contextlib
+    import dashboard_services.br_tag_edition as gen
+    import dashboard_services.db as db
+
+    rows = [
+        {"player_id": "p1", "position": "WR", "value": 599.1,
+         "redraft_value": 210.0},
+        {"player_id": "p2", "position": "WR", "value": 700.0,
+         "redraft_value": 260.0},
+        {"player_id": "p3", "position": "RB", "value": 800.0,
+         "redraft_value": 300.0},
+        {"player_id": "p4", "position": "WR", "value": 50.0,
+         "redraft_value": 20.0},
+        # A draft-pick row valued above everyone: the site's
+        # served ranks are player ranks, so it must not enter the
+        # map or shift either ranking.
+        {"player_id": "pick1", "position": "PICK", "value": 900.0,
+         "redraft_value": None},
+    ]
+
+    class _Res:
+        def __init__(self, one=None, all_=None):
+            self._one, self._all = one, all_
+
+        def fetchone(self):
+            return self._one
+
+        def fetchall(self):
+            return self._all
+
+    class _Conn:
+        def execute(self, sql, params=()):
+            if "MAX(as_of_date)" in sql:
+                assert params == ("2026-12-28",)
+                return _Res(one={"d": "2026-12-27"})
+            assert params == ("2026-12-27",)
+            return _Res(all_=rows)
+
+    @contextlib.contextmanager
+    def _fake_conn():
+        yield _Conn()
+
+    monkeypatch.setattr(db, "get_conn", _fake_conn)
+    notes = []
+    served, stamp = gen.served_values(notes, "2026-12-28")
+    assert stamp == {"source": "player_value_history (source='model')",
+                     "as_of": "2026-12-27"}
+    # Golden's real shape on his own numbers: WR9 in a fuller pool;
+    # here the three-WR pool puts him WR2 of 3, overall 3rd.
+    assert served["p1"]["served_value"] == 599.1
+    assert served["p1"]["served_pos_rank"] == 2
+    assert served["p1"]["served_overall_rank"] == 3
+    assert served["p2"]["served_pos_rank"] == 1
+    assert served["p3"]["served_pos_rank"] == 1
+    assert served["p4"]["served_pos_rank"] == 3
+    assert "pick1" not in served
 
 
 def test_generate_edition_assembly_vetoes_elite_upside(monkeypatch):
@@ -539,7 +604,7 @@ def test_generate_edition_assembly_vetoes_elite_upside(monkeypatch):
     assert [c for c in edition["calls"]
             if c["verb"] == "Upside Shot"] == []
     assert any("upside veto at assembly" in n for n in notes)
-    # The same call at a non-elite market rank survives assembly.
+    # The same call at a non-elite served rank survives assembly.
     monkeypatch.setattr(
         gen, "_upside_from_stats",
         lambda *a, **k: [_elite_upside_call(60)])
@@ -584,18 +649,18 @@ def test_fade_price_gate_blocks_cheap_profile():
         {"p1": 150.0}, {"p1": 40}, {}, [])
 
 
-def test_fade_price_gate_passes_and_stamps_market():
+def test_fade_price_gate_passes_and_stamps_served():
     import dashboard_services.br_tag_edition as gen
     call = _fade_call()
-    market = {"p1": {"market_value": 4321.0, "market_pos_rank": 11,
-                     "market_overall_rank": 40}}
+    served = {"p1": {"served_value": 4321.0, "served_pos_rank": 11,
+                     "served_overall_rank": 40}}
     assert gen.fade_price_gate(
         call, {"p1": {"adj_rank": 30}}, {"p1": 30.0}, {"p1": 14},
-        market, [])
+        served, [])
     assert call["cost"] == {"adp": 30.0, "cost_rank": 14,
-                            "market_value": 4321.0,
-                            "market_pos_rank": 11,
-                            "market_overall_rank": 40}
+                            "served_value": 4321.0,
+                            "served_pos_rank": 11,
+                            "served_overall_rank": 40}
     assert "full tier below" in call["price_note"]
 
 
@@ -617,16 +682,16 @@ def test_cost_stamp_and_evidence_line():
     import dashboard_services.br_tag_edition as gen
     stamp = gen.cost_stamp(
         "p1", {"p1": 13.8}, {"p1": 8},
-        {"p1": {"market_value": 2779.0, "market_pos_rank": 20,
-                "market_overall_rank": 55}})
+        {"p1": {"served_value": 2779.0, "served_pos_rank": 20,
+                "served_overall_rank": 55}})
     assert stamp == {"adp": 13.8, "cost_rank": 8,
-                     "market_value": 2779.0, "market_pos_rank": 20,
-                     "market_overall_rank": 55}
+                     "served_value": 2779.0, "served_pos_rank": 20,
+                     "served_overall_rank": 55}
     call = {"position": "RB", "cost": stamp,
             "price_note": "a top-tier price on a receiving-led profile"}
     line = gen._cost_evidence_line(call)
     assert "Costs RB8 (ADP 14)" in line
-    assert "trade-market value 2,779 (RB20)" in line
+    assert "BR value 2,779 (RB20)" in line
     assert "receiving-led" in line
 
 

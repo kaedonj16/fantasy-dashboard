@@ -42,7 +42,7 @@ predictive, evidence-backed, and NEVER obvious.
   call of every type is based on the player's CURRENT draft price
   and value. Each call carries a cost stamp captured at generation
   (redraft ADP + positional cost rank from the newest Sleeper
-  season file, plus FantasyCalc trade-market value where the site
+  season file, plus Kaedon's own served value where his system
   has it), printed in the evidence and stored in the ledger. No
   cost stamp, no call. A Fade additionally must be price-relative:
   it prints only when the player is priced at least one full tier
@@ -51,8 +51,8 @@ predictive, evidence-backed, and NEVER obvious.
   profile that is already cheap is not a Fade.
 - Upside Shot elite-cost veto (Kaedon directive, 2026-12-28
   follow-up): the Upside Shot claim is cost-defined, so a player
-  the trade market already prices elite at his position
-  (FantasyCalc positional value rank inside the top 12) has
+  his own served values already price elite at his position
+  (served positional value rank inside the top 12) has
   graduated out of the claim and can NEVER be an Upside Shot,
   whatever his redraft ADP or his opportunity path says. The
   veto runs in both Upside providers and again at edition
@@ -170,7 +170,7 @@ def _fade_from_traits(results: Mapping[str, dict], notes: list,
                       feats: Optional[Mapping] = None,
                       cost: Optional[Mapping] = None,
                       cost_rank: Optional[Mapping] = None,
-                      market: Optional[Mapping] = None) -> list:
+                      served: Optional[Mapping] = None) -> list:
     calls = []
     for pid, r in results.items():
         if "TD-Propped" not in (r.get("prod_traits") or []):
@@ -224,7 +224,7 @@ def _fade_from_traits(results: Mapping[str, dict], notes: list,
                 f"{r.get('name')}")
             continue
         if not fade_price_gate(call, feats, cost, cost_rank,
-                               market or {}, notes):
+                               served or {}, notes):
             continue
         calls.append(call)
     return calls
@@ -406,10 +406,10 @@ def _startup_adp(notes: list) -> dict:
 def _upside_from_traits(results: Mapping[str, dict], notes: list,
                         cost: Optional[Mapping] = None,
                         cost_rank: Optional[Mapping] = None,
-                        market: Optional[Mapping] = None) -> list:
+                        served: Optional[Mapping] = None) -> list:
     rd_cost = cost or {}
     rd_rank = cost_rank or {}
-    rd_market = market or {}
+    rd_served = served or {}
     adp = _startup_adp(notes)
     if not adp:
         notes.append("upside provider: no ADP snapshot file")
@@ -440,7 +440,7 @@ def _upside_from_traits(results: Mapping[str, dict], notes: list,
         if not flash:
             notes.append(f"upside no ceiling evidence: {r.get('name')}")
             continue
-        if upside_elite_cost_veto(pid, rd_market, notes,
+        if upside_elite_cost_veto(pid, rd_served, notes,
                                   r.get("name"), pos):
             continue
         calls.append({
@@ -457,7 +457,7 @@ def _upside_from_traits(results: Mapping[str, dict], notes: list,
                         "extends, or the team drafts/signs over him) "
                         "or his cost rises out of the late band"),
             "cost": {"startup_adp": cost, **cost_stamp(
-                pid, rd_cost, rd_rank, rd_market)},
+                pid, rd_cost, rd_rank, rd_served)},
             "legs": ["cost_gate", "flash"],
         })
     return calls
@@ -702,55 +702,98 @@ def redraft_cost_source(season: int) -> Optional[str]:
     return os.path.basename(files[-1]) if files else None
 
 
-def market_values(notes: list):
-    """({player_id: FantasyCalc trade-market row}, stamp) from the
-    site's external market file (data/fantasycalc_api_values.csv,
-    refreshed by the external values scraper). {} with a note when
-    the file is absent: market fields then stay off the cost stamp,
-    they are never guessed."""
-    import csv
-    from datetime import date as _date
-    path = os.path.join(BASE_DIR, "data", "fantasycalc_api_values.csv")
-    if not os.path.exists(path):
-        notes.append("market values file absent: cost stamps carry "
-                     "ADP only this edition")
-        return {}, {}
-    out = {}
+def served_values(notes: list, as_of: Optional[str] = None):
+    """({player_id: served-value row}, stamp) from Kaedon's own
+    served values: ``player_value_history`` source='model', the
+    FC + DynastyProcess + WLS composite the site itself serves
+    (standing rule, 2026-12-28: always his data and numbers for
+    claims, tags, gates and pricing, never an outside source alone
+    where his exist). The snapshot is the latest on or before
+    ``as_of`` (the edition's cost basis date; the newest snapshot
+    when no date is given). Ranks are computed the way the site's
+    own snapshot reader computes them: overall and positional
+    ranks by the 1QB ``value`` column, descending, over player
+    rows only (draft-pick rows in the table are not players and
+    hold no rank). {} with a note when no snapshot is readable
+    in this environment: served fields then stay off the cost
+    stamp; they are never guessed and never backfilled from an
+    outside source."""
     try:
-        with open(path, "r", encoding="utf-8", newline="") as fh:
-            for row in csv.DictReader(fh):
-                pid = str(row.get("sleeper_id") or "")
-                if not pid:
-                    continue
-                def _f(key):
-                    try:
-                        return float(row.get(key))
-                    except (TypeError, ValueError):
-                        return None
-                def _i(key):
-                    v = _f(key)
-                    return int(v) if v is not None else None
-                out[pid] = {
-                    "market_value": _f("value"),
-                    "market_overall_rank": _i("overall_rank"),
-                    "market_pos_rank": _i("position_rank"),
-                    "market_redraft_value": _f("redraft_value"),
-                }
-        stamp = {"source": "fantasycalc_api_values.csv",
-                 "as_of": _date.fromtimestamp(
-                     os.path.getmtime(path)).isoformat()}
+        from dashboard_services.db import get_conn
+        with get_conn() as conn:
+            if as_of:
+                row = conn.execute(
+                    "SELECT MAX(as_of_date) AS d FROM "
+                    "player_value_history WHERE source = 'model' "
+                    "AND as_of_date <= %s",
+                    (str(as_of),)).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT MAX(as_of_date) AS d FROM "
+                    "player_value_history WHERE source = 'model'"
+                ).fetchone()
+            snap = row and row["d"]
+            if not snap:
+                notes.append(
+                    "served values: no player_value_history "
+                    "snapshot on or before the cost basis date: "
+                    "cost stamps carry ADP only this edition")
+                return {}, {}
+            rows = conn.execute(
+                "SELECT player_id, position, value, redraft_value "
+                "FROM player_value_history WHERE source = 'model' "
+                "AND as_of_date = %s AND value > 0",
+                (snap,)).fetchall()
     except Exception as exc:
-        notes.append(f"market values unreadable: {type(exc).__name__}")
+        notes.append(f"served values unreadable: {type(exc).__name__}")
         return {}, {}
+    recs = []
+    for r in rows or []:
+        # Draft-pick rows sit in the same table with their own
+        # values; the site's served ranks are player ranks (Golden
+        # is OVR 17 among players, 28 counting pick rows), so pick
+        # rows never enter the served map or either ranking.
+        if str(r["position"] or "").upper() == "PICK":
+            continue
+        try:
+            v = float(r["value"])
+        except (TypeError, ValueError):
+            continue
+        rv = r.get("redraft_value") if hasattr(r, "get") else None
+        try:
+            rv = float(rv) if rv is not None else None
+        except (TypeError, ValueError):
+            rv = None
+        recs.append({"pid": str(r["player_id"]),
+                     "position": r["position"], "value": v,
+                     "redraft": rv})
+    recs.sort(key=lambda x: -x["value"])
+    out: dict = {}
+    pos_counts: dict = {}
+    for i, rec in enumerate(recs, 1):
+        pos = str(rec["position"] or "").upper()
+        prank = None
+        if pos and pos != "PICK":
+            pos_counts[pos] = pos_counts.get(pos, 0) + 1
+            prank = pos_counts[pos]
+        out[rec["pid"]] = {
+            "served_value": rec["value"],
+            "served_pos_rank": prank,
+            "served_overall_rank": i,
+            "served_redraft_value": rec["redraft"],
+        }
+    stamp = {"source": "player_value_history (source='model')",
+             "as_of": str(snap)}
     return out, stamp
 
 
 def cost_stamp(pid: str, cost: Mapping, cost_rank: Mapping,
-               market: Mapping) -> dict:
+               served: Mapping) -> dict:
     """The current-price stamp every call must carry (Kaedon
     directive): redraft ADP + positional cost rank from the newest
-    Sleeper season file, plus FantasyCalc trade-market value where
-    the site has a row for the player."""
+    Sleeper season file, plus Kaedon's own served value
+    (player_value_history source='model') where his system has a
+    row for the player."""
     stamp: dict = {}
     adp = cost.get(str(pid))
     if adp is not None:
@@ -758,11 +801,11 @@ def cost_stamp(pid: str, cost: Mapping, cost_rank: Mapping,
     crank = cost_rank.get(str(pid))
     if crank is not None:
         stamp["cost_rank"] = crank
-    m = market.get(str(pid)) or {}
-    if m.get("market_value") is not None:
-        stamp["market_value"] = m["market_value"]
-        stamp["market_pos_rank"] = m.get("market_pos_rank")
-        stamp["market_overall_rank"] = m.get("market_overall_rank")
+    m = served.get(str(pid)) or {}
+    if m.get("served_value") is not None:
+        stamp["served_value"] = m["served_value"]
+        stamp["served_pos_rank"] = m.get("served_pos_rank")
+        stamp["served_overall_rank"] = m.get("served_overall_rank")
     return stamp
 
 
@@ -903,7 +946,8 @@ ELITE_ADP = 24.0          # overall redraft ADP ceiling for a Buy
 ELITE_POS_RANK = {"QB": 12, "RB": 12, "WR": 12, "TE": 8}
 FADE_POPULAR_RANK = 24    # top-2 positional tiers: the popular flawed
 UPSIDE_ADP = 109.0        # round 10+ in a 12-team draft
-UPSIDE_ELITE_MARKET_POS_RANK = 12  # FantasyCalc positional value rank
+UPSIDE_ELITE_SERVED_POS_RANK = 12  # served positional value rank
+                                   # (player_value_history 'model')
                                    # inside the top 12 = priced elite:
                                    # graduated out of the Upside Shot
 STARTER_WINDOW = {"QB": 18.0, "RB": 13.0, "WR": 13.0, "TE": 10.0}
@@ -935,35 +979,37 @@ INJURY_SEVERE_MAX_GAMES = 7
 INJURY_SEVERE_MIN_OPP = 40
 
 
-def upside_elite_cost_veto(pid: str, market: Mapping, notes: list,
+def upside_elite_cost_veto(pid: str, served: Mapping, notes: list,
                            name: Any = None,
                            pos: Optional[str] = None) -> bool:
     """Hard elite-cost veto for every Upside Shot (Kaedon directive,
     2026-12-28): the Upside Shot claim is cost-defined (a late-cost
     player whose ceiling is the point at that price), so a player
-    the trade market already prices elite at his position has
-    graduated out of the claim, regardless of the redraft ADP path
-    or the opportunity-inheritance path that brought him here.
-    Elite = FantasyCalc positional value rank inside the top
-    UPSIDE_ELITE_MARKET_POS_RANK, read off the same market rows the
-    cost stamp carries. No market row = the market does not price
-    him elite, no veto. Returns True when vetoed (with a note).
+    Kaedon's own served values already price elite at his position
+    has graduated out of the claim, regardless of the redraft ADP
+    path or the opportunity-inheritance path that brought him here.
+    Elite = served positional value rank (player_value_history
+    source='model', the FC + DynastyProcess + WLS composite the
+    site serves) inside the top UPSIDE_ELITE_SERVED_POS_RANK, read
+    off the same served rows the cost stamp carries. No served
+    row = his system does not price him elite, no veto. Returns
+    True when vetoed (with a note).
 
     Both Upside providers call this before a call is built, and
     edition assembly re-checks the frozen stamp, so no path into
     the tag bypasses the veto."""
-    row = market.get(str(pid)) or {}
-    rank = row.get("market_pos_rank")
-    if rank is None or int(rank) > UPSIDE_ELITE_MARKET_POS_RANK:
+    row = served.get(str(pid)) or {}
+    rank = row.get("served_pos_rank")
+    if rank is None or int(rank) > UPSIDE_ELITE_SERVED_POS_RANK:
         return False
     notes.append(
-        f"upside veto (priced elite by market value, "
+        f"upside veto (priced elite by served value, "
         f"{pos or ''}{int(rank)}): {name}")
     return True
 
 
 def fade_price_gate(call: dict, feats: Mapping, cost: Mapping,
-                    cost_rank: Mapping, market: Mapping,
+                    cost_rank: Mapping, served: Mapping,
                     notes: list) -> bool:
     """Price anchoring for every Fade (Kaedon directive): a Fade is
     a price-relative claim, never a profile-only one. It prints only
@@ -982,7 +1028,7 @@ def fade_price_gate(call: dict, feats: Mapping, cost: Mapping,
       validated for that leg (the fragility stack IS the
       sustainability adjustment there).
 
-    On a pass the full cost stamp (ADP, cost rank, market value) is
+    On a pass the full cost stamp (ADP, cost rank, served value) is
     attached to the call and a price note is set for the evidence.
     """
     pid = str(call["player_id"])
@@ -1013,7 +1059,7 @@ def fade_price_gate(call: dict, feats: Mapping, cost: Mapping,
             f"{call.get('name')} cost {pos}{crank} (tier {ctier}), "
             f"adjusted outlook rank {adj_rank} (tier {adj_tier})")
         return False
-    call["cost"] = cost_stamp(pid, cost, cost_rank, market)
+    call["cost"] = cost_stamp(pid, cost, cost_rank, served)
     if form_i:
         call["price_note"] = (
             f"TD-adjusted outlook {pos}{adj_rank}, a full tier "
@@ -1027,7 +1073,7 @@ def fade_price_gate(call: dict, feats: Mapping, cost: Mapping,
 
 def buy_gate(call: dict, feats: Mapping, pos_ppgs: Mapping,
              cost: Mapping, cost_rank: Mapping, notes: list,
-             market: Optional[Mapping] = None) -> bool:
+             served: Optional[Mapping] = None) -> bool:
     """Anti-obvious + consensus-disagreement gates for every Buy.
     Returns False (with a note) when the call may not print. The
     disagreement margin is computed against the CURRENT price: the
@@ -1057,7 +1103,7 @@ def buy_gate(call: dict, feats: Mapping, pos_ppgs: Mapping,
             f"full tier): {call.get('name')} outlook tier {otier}, "
             f"cost tier {ctier}")
         return False
-    call["cost"] = cost_stamp(pid, cost, cost_rank, market or {})
+    call["cost"] = cost_stamp(pid, cost, cost_rank, served or {})
     if otier <= ctier - 2:
         call["confidence"] = "High"
     return True
@@ -1065,7 +1111,7 @@ def buy_gate(call: dict, feats: Mapping, pos_ppgs: Mapping,
 
 def _fade_from_stats(feats: Mapping, weekly: Mapping, cost: Mapping,
                      cost_rank: Mapping, notes: list,
-                     market: Optional[Mapping] = None) -> list:
+                     served: Optional[Mapping] = None) -> list:
     """The receiving-led RB leg (Chase Brown archetype),
     recalibrated 2026-12-28: popular cost, receiving-led
     production (share >= RECEIVING_LED_MIN_SHARE), at least 2 of 4
@@ -1127,7 +1173,7 @@ def _fade_from_stats(feats: Mapping, weekly: Mapping, cost: Mapping,
             "legs": ["receiving_led_role"],
         }
         if not fade_price_gate(call, feats, cost, cost_rank,
-                               market or {}, notes):
+                               served or {}, notes):
             continue
         calls.append(call)
     return calls
@@ -1136,7 +1182,7 @@ def _fade_from_stats(feats: Mapping, weekly: Mapping, cost: Mapping,
 def _upside_from_stats(feats: Mapping, weekly: Mapping, cost: Mapping,
                        inherit_ids: set, notes: list,
                        cost_rank: Optional[Mapping] = None,
-                       market: Optional[Mapping] = None) -> list:
+                       served: Optional[Mapping] = None) -> list:
     """Window-flash Upside from real weekly stats: late cost, young,
     a 6-week starter-level window already on film, and a path
     (Tracker inheritance into his room, any size). The cost gate
@@ -1158,7 +1204,7 @@ def _upside_from_stats(feats: Mapping, weekly: Mapping, cost: Mapping,
             continue
         if pid not in inherit_ids:
             continue  # no path: the room did not open
-        if upside_elite_cost_veto(pid, market or {}, notes,
+        if upside_elite_cost_veto(pid, served or {}, notes,
                                   f.get("name"), pos):
             continue
         calls.append({
@@ -1176,7 +1222,7 @@ def _upside_from_stats(feats: Mapping, weekly: Mapping, cost: Mapping,
             "trigger": ("Changes if the path closes (the team drafts "
                         "or signs over him) or his cost rises out of "
                         "the late band"),
-            "cost": cost_stamp(pid, cost, cost_rank or {}, market or {}),
+            "cost": cost_stamp(pid, cost, cost_rank or {}, served or {}),
             "legs": ["cost_gate", "flash_window", "path_inheritance"],
         })
     return calls
@@ -1186,8 +1232,8 @@ def _upside_from_stats(feats: Mapping, weekly: Mapping, cost: Mapping,
 
 def _cost_evidence_line(call: Mapping) -> Optional[str]:
     """The printed price line every call carries: current cost from
-    the stamp, the market value where the site has one, and the
-    gate's price note when one was set (Fade disagreement, Buy
+    the stamp, Kaedon's served value where his system has one, and
+    the gate's price note when one was set (Fade disagreement, Buy
     outlook-vs-price)."""
     stamp = call.get("cost") or {}
     pos = str(call.get("position") or "").upper()
@@ -1200,10 +1246,10 @@ def _cost_evidence_line(call: Mapping) -> Optional[str]:
     elif stamp.get("startup_adp") is not None:
         parts.append(
             f"Costs startup ADP {stamp['startup_adp']:.0f}")
-    if stamp.get("market_value") is not None:
-        mv = f"trade-market value {stamp['market_value']:,.0f}"
-        if stamp.get("market_pos_rank") is not None:
-            mv += f" ({pos}{stamp['market_pos_rank']})"
+    if stamp.get("served_value") is not None:
+        mv = f"BR value {stamp['served_value']:,.0f}"
+        if stamp.get("served_pos_rank") is not None:
+            mv += f" ({pos}{stamp['served_pos_rank']})"
         parts.append(mv)
     if call.get("price_note"):
         parts.append(str(call["price_note"]))
@@ -1222,7 +1268,7 @@ def generate_edition(season: int, as_of: str, expiry: str,
     this point without a current cost stamp (ADP or startup ADP)
     is dropped with a note, and every surviving call gets its cost
     printed as an evidence line. The Upside Shot elite-cost veto
-    is also re-checked here, off the call's frozen market stamp,
+    is also re-checked here, off the call's frozen served stamp,
     so it cannot be bypassed by any provider path. A regeneration
     with gate changes is a NEW edition (``revision`` > 1 names it
     ``<season>-preseason-rN``); frozen editions are never edited
@@ -1243,7 +1289,7 @@ def generate_edition(season: int, as_of: str, expiry: str,
     if cost is None:
         cost = redraft_cost(season - 1, notes)
         cost_source = redraft_cost_source(season - 1)
-    market, market_stamp = market_values(notes)
+    served, served_stamp = served_values(notes, as_of)
     feats, pos_ppgs = ({}, {})
     if agg:
         feats, pos_ppgs = stats_features(agg, weekly, index,
@@ -1257,9 +1303,9 @@ def generate_edition(season: int, as_of: str, expiry: str,
             inherit_ids.add(pid)
     candidates = []
     candidates += _fade_from_traits(results, notes, feats, cost,
-                                    cost_rank, market)
+                                    cost_rank, served)
     candidates += _fade_from_stats(feats, weekly, cost, cost_rank,
-                                   notes, market)
+                                   notes, served)
     if health is None:
         health = season_health(season - 1, notes)
     buys = _buy_from_traits(results, notes) + _buy_from_tracker(notes)
@@ -1267,15 +1313,15 @@ def generate_edition(season: int, as_of: str, expiry: str,
                                       season - 1, notes)
     buys = [c for c in buys
             if buy_gate(c, feats, pos_ppgs, cost, cost_rank, notes,
-                        market)]
+                        served)]
     for c in buys:
         if c.pop("confidence_cap", None):
             c["confidence"] = "Medium"
     candidates += buys
     candidates += _upside_from_traits(results, notes, cost, cost_rank,
-                                      market)
+                                      served)
     candidates += _upside_from_stats(feats, weekly, cost, inherit_ids,
-                                     notes, cost_rank, market)
+                                     notes, cost_rank, served)
     precedence = {"Fade": 0, "Buy": 1, "Upside Shot": 2}
     by_player: dict = {}
     for call in sorted(candidates,
@@ -1290,12 +1336,12 @@ def generate_edition(season: int, as_of: str, expiry: str,
         # that skipped the provider-level veto still cannot mint
         # an elite-priced Upside Shot.
         if call.get("verb") == "Upside Shot":
-            mrank = stamp.get("market_pos_rank")
+            mrank = stamp.get("served_pos_rank")
             if (mrank is not None
-                    and int(mrank) <= UPSIDE_ELITE_MARKET_POS_RANK):
+                    and int(mrank) <= UPSIDE_ELITE_SERVED_POS_RANK):
                 notes.append(
                     f"upside veto at assembly (priced elite by "
-                    f"market value, {call.get('position')}"
+                    f"served value, {call.get('position')}"
                     f"{int(mrank)}): {call.get('name')}")
                 continue
         if stamp.get("adp") is None and stamp.get("startup_adp") is None:
@@ -1331,7 +1377,7 @@ def generate_edition(season: int, as_of: str, expiry: str,
         "costBasis": {
             "adp_season": int(season) - 1,
             "adp_source": cost_source,
-            "market": market_stamp,
+            "served": served_stamp,
         },
         "calls": calls,
     }
