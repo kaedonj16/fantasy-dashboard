@@ -277,11 +277,17 @@ def test_tracker_inheritance_sums_and_golden_stays_balanced():
     assert agg["Christian Watson"]["summed_pts"] == pytest.approx(10.5)
     assert agg["Matthew Golden"]["summed_pts"] == pytest.approx(3.1)
     calls = {c["name"]: c for c in _buy_from_tracker([])}
-    # Watson clears the WR band (3.29) on his inheritance: a Buy.
-    assert calls["Christian Watson"]["verb"] == "Buy"
+    # Watson's +10.5 clears the WR band (3.29), but his chart rank
+    # does not move in the feed: he is an incumbent shape, and
+    # since the 2026-12-29 volume curve (incumbents graded at the
+    # same-cost baseline at every size) the tracker leg is
+    # step-up only - no call, however large the inheritance.
+    assert "Christian Watson" not in calls
     # Golden's +3.1 sits inside the band on the only departure in his
     # room: no call. A second departure would sum him over the band.
     assert "Matthew Golden" not in calls
+    # A genuine step-up in the same feed still prints.
+    assert calls["Zach Charbonnet"]["verb"] == "Buy"
 
 
 def test_generate_edition_one_tag_per_player(monkeypatch):
@@ -427,19 +433,177 @@ def test_receiving_led_fade_fires_and_efficiency_vetoes():
                                 []) == []
 
 
-def test_upside_from_stats_needs_path():
+def test_upside_from_stats_gate_v2():
     import dashboard_services.br_tag_edition as gen
     feats = {"p1": _rb_feat(ppg=9.0)}
     weekly = {"p1": {w: 15.0 for w in range(1, 18)}}
     calls = gen._upside_from_stats(feats, weekly, {"p1": 150.0},
                                    {"p1"}, [])
     assert len(calls) == 1 and calls[0]["verb"] == "Upside Shot"
-    # No inheritance into his room: no path, no call.
-    assert gen._upside_from_stats(feats, weekly, {"p1": 150.0},
-                                  set(), []) == []
+    assert "path_inheritance" in calls[0]["legs"]
+    # Gate v2: the tracked-path requirement is gone. The discovery
+    # study showed the 6-week flash alone replicates (35.3%
+    # starter-level) while flash + path coincided in 2 players in
+    # three seasons - the requirement emptied the verb. The flash
+    # without any inheritance still calls, without the path leg.
+    calls = gen._upside_from_stats(feats, weekly, {"p1": 150.0},
+                                   set(), [])
+    assert len(calls) == 1 and calls[0]["verb"] == "Upside Shot"
+    assert "path_inheritance" not in calls[0]["legs"]
+    assert not any("room opened" in e for e in calls[0]["evidence"])
     # Cost inside round 10: not an Upside Shot.
     assert gen._upside_from_stats(feats, weekly, {"p1": 60.0},
                                   {"p1"}, []) == []
+    # Gate v2 ceiling: the deep tail (ADP past ~300) is noise -
+    # the pool's starter rate there is 4.2% and even elite
+    # prospect grades went 0/21. No call at ADP 350.
+    assert gen._upside_from_stats(feats, weekly, {"p1": 350.0},
+                                  {"p1"}, []) == []
+
+
+# ── Upside Shot gate v2: prospect crossover (2026-12-29 study) ────
+# The population the film gate cannot see: a young player whose
+# situation never opened, so no 6-week window exists. Kaedon's own
+# prospect grade (top 10% of his draft class at his position)
+# plus a 3-week starter-level flash graded 41.8% starter-level
+# across six transitions; the grade at top-25% or on low volume
+# alone did not separate.
+
+def _prospect_feat(**kw):
+    f = {"pos": "WR", "name": "Prospect Shape", "team": "T",
+         "age": 23.0, "gp": 10, "opp": 60}
+    f.update(kw)
+    return f
+
+
+def _burst_weekly():
+    # A 3-week starter-level burst (20 PPG) inside an otherwise
+    # quiet season: the best 6-week window (12.5) stays BELOW the
+    # WR starter line (13.0), so the film path cannot fire - only
+    # the prospect path can.
+    w = {wk: 5.0 for wk in range(1, 18)}
+    for wk in (1, 2, 3):
+        w[wk] = 20.0
+    return w
+
+
+_PROSPECTS = {"p1": {"score": 71.2, "year": 2025, "pct": 0.93}}
+
+
+def test_upside_from_prospects_fires_on_v2_shape():
+    import dashboard_services.br_tag_edition as gen
+    feats = {"p1": _prospect_feat()}
+    weekly = {"p1": _burst_weekly()}
+    # The film path sees nothing here (no 6-week window, no path).
+    assert gen._upside_from_stats(feats, weekly, {"p1": 150.0},
+                                  set(), []) == []
+    calls = gen._upside_from_prospects(feats, weekly, {"p1": 150.0},
+                                       _PROSPECTS, [])
+    assert len(calls) == 1 and calls[0]["verb"] == "Upside Shot"
+    assert "prospect_grade" in calls[0]["legs"]
+    assert "flash_window_3wk" in calls[0]["legs"]
+    assert calls[0]["cost"]["adp"] == 150.0
+    # Grade below the top-10% line: the crossover does not fire
+    # (top-25% alone did not separate in the study).
+    low = {"p1": {"score": 58.0, "year": 2025, "pct": 0.80}}
+    assert gen._upside_from_prospects(feats, weekly, {"p1": 150.0},
+                                      low, []) == []
+    # No grade on file: no call.
+    assert gen._upside_from_prospects(feats, weekly, {"p1": 150.0},
+                                      {}, []) == []
+    # Grade but no burst: a quiet season at 8 PPG never flashes.
+    flat = {"p1": {w: 8.0 for w in range(1, 18)}}
+    assert gen._upside_from_prospects(feats, flat, {"p1": 150.0},
+                                      _PROSPECTS, []) == []
+    # Deep tail: ADP 350 is noise even for an elite grade.
+    assert gen._upside_from_prospects(feats, weekly, {"p1": 350.0},
+                                      _PROSPECTS, []) == []
+    # Cost inside round 10: not an Upside Shot at any grade.
+    assert gen._upside_from_prospects(feats, weekly, {"p1": 90.0},
+                                      _PROSPECTS, []) == []
+
+
+def test_prospect_grades_reads_dict_and_tuple_rows(monkeypatch):
+    """The app's pooled DB connections return dict rows; a bare
+    connection returns tuples. The loader must read both -
+    unpacking a dict iterates its keys, which silently emptied
+    the map in the first container generation (the path reported
+    "no rows" on a full table)."""
+    import contextlib
+
+    import dashboard_services.br_tag_edition as gen
+
+    class _Cur:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def execute(self, *a):
+            pass
+
+        def fetchall(self):
+            return self._rows
+
+    class _Conn:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def cursor(self):
+            return _Cur(self._rows)
+
+    def fake_get_conn(rows):
+        @contextlib.contextmanager
+        def _gc(retries=1):
+            yield _Conn(rows)
+        return _gc
+
+    monkeypatch.setenv("DATABASE_URL", "postgres://fake")
+    dict_rows = [
+        {"sleeper_id": "a", "prospect_score": 90.0,
+         "draft_class_year": 2025, "position": "WR"},
+        {"sleeper_id": "b", "prospect_score": 50.0,
+         "draft_class_year": 2025, "position": "WR"},
+        {"sleeper_id": "c", "prospect_score": 10.0,
+         "draft_class_year": 2025, "position": "WR"},
+    ]
+    monkeypatch.setattr("dashboard_services.db.get_conn",
+                        fake_get_conn(dict_rows))
+    notes = []
+    out = gen.prospect_grades(notes)
+    assert out["a"]["pct"] == 1.0 and out["b"]["pct"] > 0.6
+    assert out["c"]["pct"] < 0.4 and not notes
+    tuple_rows = [("a", 90.0, 2025, "WR"), ("b", 50.0, 2025, "WR"),
+                  ("c", 10.0, 2025, "WR")]
+    monkeypatch.setattr("dashboard_services.db.get_conn",
+                        fake_get_conn(tuple_rows))
+    out = gen.prospect_grades([])
+    assert out["a"]["pct"] == 1.0 and out["c"]["score"] == 10.0
+
+
+def test_upside_from_prospects_elite_served_still_vetoes():
+    import dashboard_services.br_tag_edition as gen
+    feats = {"p1": _golden_feat()}
+    weekly = {"p1": _burst_weekly()}
+    top = {"p1": {"score": 88.0, "year": 2025, "pct": 0.97}}
+    # Golden shape on the new path: elite prospect grade and a
+    # real burst, but Kaedon's served values already price him
+    # WR9 - the elite-cost veto runs on this path too.
+    notes = []
+    assert gen._upside_from_prospects(
+        feats, weekly, {"p1": 125.0}, top, notes,
+        served=_GOLDEN_SERVED) == []
+    assert any("upside veto (priced elite" in n for n in notes)
+    # Same shape at a genuinely late served price passes.
+    cheap = {"p1": {"served_value": 900.0, "served_pos_rank": 49,
+                    "served_overall_rank": 180}}
+    calls = gen._upside_from_prospects(
+        feats, weekly, {"p1": 125.0}, top, [], served=cheap)
+    assert len(calls) == 1 and calls[0]["verb"] == "Upside Shot"
 
 
 # ── Upside Shot elite-cost veto (Kaedon directive, 2026-12-28) ────
@@ -921,8 +1085,13 @@ def test_chart_transition_parse():
 
 
 def test_tracker_threshold_depends_on_step_up(monkeypatch):
-    """Stepping-up heirs clear the plain band; incumbents need
-    twice the band (P14: 67-71% vs 47% historical conversion)."""
+    """Volume discipline (2026-12-29 curve): stepping-up heirs
+    clear the plain band (69.8% historical conversion); incumbents
+    get NO call at any size - their graded rate (46.2%) sits on
+    the same-cost baseline (43.6%) in every size tranche, so the
+    old twice-the-band incumbent route is gone. A marginal
+    incumbent at 2.5x the band is exactly the tranche that used
+    to print and no longer does."""
     import dashboard_services.br_tag_edition as be
     band = be._tracker_band()["WR"]
     slots = {
@@ -942,7 +1111,30 @@ def test_tracker_threshold_depends_on_step_up(monkeypatch):
     monkeypatch.setattr(be, "_name_to_id", lambda: {
         "step up": "p1", "flat small": "p2", "flat big": "p3"})
     calls = be._buy_from_tracker([])
-    assert sorted(c["player_id"] for c in calls) == ["p1", "p3"]
+    assert [c["player_id"] for c in calls] == ["p1"]
+
+
+def test_injury_discount_deep_discount_blocked():
+    """Volume discipline (2026-12-29 curve): the Watson shape at
+    a moderate discount (rank gap 12) prints; the same shape
+    priced 28 ranks under his healthy level does not - past a
+    19-rank gap the graded tranche fell under the same-cost
+    baseline (28.6% vs 33.5%), because a discount that deep is
+    the market pricing information, not missed time."""
+    import dashboard_services.br_tag_edition as be
+    health, index = _wr_pool_health(
+        "wT", {"gp": 10, "ppg": 16.0, "opp": 95.0, "missed": 8})
+    # Healthy rank 17 in the fixture pool; cost 29 = gap 12: fires.
+    calls = be._buy_from_injury_discount(
+        health, index, {"wT": 29}, 2025, [])
+    assert [c["player_id"] for c in calls] == ["wT"]
+    # Cost 45 = gap 28 (still a full tier-plus discount): blocked
+    # by the depth ceiling, with the reason in the notes.
+    notes = []
+    calls = be._buy_from_injury_discount(
+        health, index, {"wT": 45}, 2025, notes)
+    assert calls == []
+    assert any("discount too deep" in n for n in notes)
 
 
 def _rb_feat_brown(**over):

@@ -1,0 +1,1298 @@
+{
+ "edition": "2027-preseason-r6",
+ "season": 2027,
+ "asOf": "2026-12-29",
+ "expiry": "2027-09-09",
+ "costBasis": {
+  "adp_season": 2026,
+  "adp_source": "sleeper_season_proj_v2_2026_2026-12-28.json",
+  "market": {
+   "source": "fantasycalc_api_values.csv",
+   "as_of": "2026-12-28"
+  }
+ },
+ "calls": [
+  {
+   "player_id": "9224",
+   "name": "Chase Brown",
+   "position": "RB",
+   "team": "CIN",
+   "verb": "Fade",
+   "confidence": "High",
+   "evidence": [
+    "Receiving drove 60% of his PPR production; the rushing profile does not support the price",
+    "rushing efficiency below the RB median (4.0 yards per carry)",
+    "over half his fantasy production came as a receiver (60%)",
+    "Costs RB8 (ADP 14); trade-market value 2,779 (RB20); a top-tier price on a receiving-led profile the rushing evidence does not support"
+   ],
+   "trigger": "Changes if his rushing role or efficiency jumps in camp, or the receiving share falls while production holds",
+   "legs": [
+    "receiving_led_role"
+   ],
+   "cost": {
+    "adp": 13.8,
+    "cost_rank": 8,
+    "market_value": 2779.0,
+    "market_pos_rank": 20,
+    "market_overall_rank": 60
+   }
+  },
+  {
+   "player_id": "5892",
+   "name": "David Montgomery",
+   "position": "RB",
+   "team": "HOU",
+   "verb": "Fade",
+   "confidence": "High",
+   "evidence": [
+    "Receiving drove 46% of his PPR production; the rushing profile does not support the price",
+    "rushing efficiency below the RB median (3.0 yards per carry)",
+    "age 30 season for a receiving-led back",
+    "Costs RB20 (ADP 47); trade-market value 1,299 (RB51); TD-adjusted outlook RB39, a full tier below the price"
+   ],
+   "trigger": "Changes if his rushing role or efficiency jumps in camp, or the receiving share falls while production holds",
+   "legs": [
+    "receiving_led_role"
+   ],
+   "cost": {
+    "adp": 46.9,
+    "cost_rank": 20,
+    "market_value": 1299.0,
+    "market_pos_rank": 51,
+    "market_overall_rank": 149
+   }
+  },
+  {
+   "player_id": "11564",
+   "name": "Drake Maye",
+   "position": "QB",
+   "team": "NE",
+   "verb": "Fade",
+   "confidence": "High",
+   "evidence": [
+    "Touchdowns ran +4.8 over expectation, top-decile at his position",
+    "Production was TD-led on a flat or shrinking role",
+    "Healthy-sample PPG already down 20% on the same role",
+    "Costs QB3 (ADP 47); trade-market value 3,245 (QB5); TD-adjusted outlook QB23, a full tier below the price"
+   ],
+   "trigger": "Changes if his role expands to a career-high share in camp, or the TD rate normalizes while PPG holds over the first 4 weeks",
+   "legs": [
+    "td_propped_trait",
+    "perf_declining"
+   ],
+   "cost": {
+    "adp": 47.1,
+    "cost_rank": 3,
+    "market_value": 3245.0,
+    "market_pos_rank": 5,
+    "market_overall_rank": 46
+   }
+  },
+  {
+   "player_id": "5850",
+   "name": "Josh Jacobs",
+   "position": "RB",
+   "team": "GB",
+   "verb": "Fade",
+   "confidence": "High",
+   "evidence": [
+    "Receiving drove 46% of his PPR production; the rushing profile does not support the price",
+    "rushing efficiency below the RB median (3.0 yards per carry)",
+    "age 30 season for a receiving-led back",
+    "Costs RB22 (ADP 51); trade-market value 2,713 (RB22); a top-tier price on a receiving-led profile the rushing evidence does not support"
+   ],
+   "trigger": "Changes if his rushing role or efficiency jumps in camp, or the receiving share falls while production holds",
+   "legs": [
+    "receiving_led_role"
+   ],
+   "cost": {
+    "adp": 51.4,
+    "cost_rank": 22,
+    "market_value": 2713.0,
+    "market_pos_rank": 22,
+    "market_overall_rank": 62
+   }
+  },
+  {
+   "player_id": "8150",
+   "name": "Kyren Williams",
+   "position": "RB",
+   "team": "LAR",
+   "verb": "Fade",
+   "confidence": "Medium",
+   "evidence": [
+    "Receiving drove 46% of his PPR production; the rushing profile does not support the price",
+    "age 27 season for a receiving-led back",
+    "only 43% of his team's RB carries",
+    "Costs RB13 (ADP 27); trade-market value 2,615 (RB25); a top-tier price on a receiving-led profile the rushing evidence does not support"
+   ],
+   "trigger": "Changes if his rushing role or efficiency jumps in camp, or the receiving share falls while production holds",
+   "legs": [
+    "receiving_led_role"
+   ],
+   "cost": {
+    "adp": 26.7,
+    "cost_rank": 13,
+    "market_value": 2615.0,
+    "market_pos_rank": 25,
+    "market_overall_rank": 67
+   }
+  },
+  {
+   "player_id": "96",
+   "name": "Aaron Rodgers",
+   "position": "QB",
+   "team": "",
+   "verb": "Buy",
+   "confidence": "Medium",
+   "evidence": [
+    "Missed 8 games in 2026; in the 10 he played he produced 15.5 PPG, QB19 by rate",
+    "The discount is the opportunity: he is priced QB29, a full tier below the QB19 level he produced at when he played",
+    "Costs QB29 (ADP 229); trade-market value 112 (QB56)"
+   ],
+   "trigger": "Changes if he is not a full participant when camp opens, or the team adds a replacement for his role",
+   "legs": [
+    "injury_discount"
+   ],
+   "cost": {
+    "adp": 228.8,
+    "cost_rank": 29,
+    "market_value": 112.0,
+    "market_pos_rank": 56,
+    "market_overall_rank": 328
+   }
+  },
+  {
+   "player_id": "8142",
+   "name": "Alec Pierce",
+   "position": "WR",
+   "team": "IND",
+   "verb": "Buy",
+   "confidence": "High",
+   "evidence": [
+    "As of the 2026 offseason: Josh Downs leaves IND, vacating 18.7 opportunity points at WR.",
+    "Stage 2 Translation: inheritance +5.6 pts (second in the inheritance order).",
+    "His chart role steps up into the opened room: Alec Pierce representative 2025 chart WR2 -> WR2 among the remaining room.",
+    "Costs WR39 (ADP 97); trade-market value 1,614 (WR48)"
+   ],
+   "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+   "legs": [
+    "tracker_inheritance_summed"
+   ],
+   "cost": {
+    "adp": 96.7,
+    "cost_rank": 39,
+    "market_value": 1614.0,
+    "market_pos_rank": 48,
+    "market_overall_rank": 120
+   }
+  },
+  {
+   "player_id": "11579",
+   "name": "Audric Estime",
+   "position": "RB",
+   "team": "NO",
+   "verb": "Buy",
+   "confidence": "High",
+   "evidence": [
+    "Missed 10 games in 2026; in the 8 he played he produced 10.4 PPG, RB33 by rate",
+    "The discount is the opportunity: he is priced RB69, a full tier below the RB33 level he produced at when he played",
+    "Costs RB69 (ADP 237); trade-market value 999 (RB58)"
+   ],
+   "trigger": "Changes if he is not a full participant when camp opens, or the team adds a replacement for his role",
+   "legs": [
+    "injury_discount"
+   ],
+   "cost": {
+    "adp": 237.4,
+    "cost_rank": 69,
+    "market_value": 999.0,
+    "market_pos_rank": 58,
+    "market_overall_rank": 191
+   }
+  },
+  {
+   "player_id": "12490",
+   "name": "Bhayshul Tuten",
+   "position": "RB",
+   "team": "JAX",
+   "verb": "Buy",
+   "confidence": "High",
+   "evidence": [
+    "As of the 2026 offseason: Travis Etienne leaves JAX, vacating 35.0 opportunity points at RB.",
+    "Stage 2 Translation: inheritance +17.5 pts (first in the inheritance order).",
+    "His chart role steps up into the opened room: Bhayshul Tuten representative 2025 chart RB3 -> RB2 among the remaining room.",
+    "Costs RB26 (ADP 62); trade-market value 4,180 (RB11)"
+   ],
+   "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+   "legs": [
+    "tracker_inheritance_summed"
+   ],
+   "cost": {
+    "adp": 62.3,
+    "cost_rank": 26,
+    "market_value": 4180.0,
+    "market_pos_rank": 11,
+    "market_overall_rank": 30
+   }
+  },
+  {
+   "player_id": "12455",
+   "name": "Brashard Smith",
+   "position": "RB",
+   "team": "KC",
+   "verb": "Buy",
+   "confidence": "Medium",
+   "evidence": [
+    "As of the 2026 offseason: Isiah Pacheco leaves KC, vacating 20.0 opportunity points at RB.",
+    "Stage 2 Translation: inheritance +6.0 pts (second in the inheritance order).",
+    "His chart role steps up into the opened room: Brashard Smith representative 2025 chart RB3 -> RB2 among the remaining room.",
+    "Costs RB65 (ADP 226); trade-market value 56 (RB100)"
+   ],
+   "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+   "legs": [
+    "tracker_inheritance_summed"
+   ],
+   "cost": {
+    "adp": 226.3,
+    "cost_rank": 65,
+    "market_value": 56.0,
+    "market_pos_rank": 100,
+    "market_overall_rank": 371
+   }
+  },
+  {
+   "player_id": "8183",
+   "name": "Brock Purdy",
+   "position": "QB",
+   "team": "SF",
+   "verb": "Buy",
+   "confidence": "Medium",
+   "evidence": [
+    "Missed 4 games in 2026; in the 14 he played he produced 21.9 PPG, QB4 by rate",
+    "The discount is the opportunity: he is priced QB15, a full tier below the QB4 level he produced at when he played",
+    "Costs QB15 (ADP 122); trade-market value 3,580 (QB4)"
+   ],
+   "trigger": "Changes if he is not a full participant when camp opens, or the team adds a replacement for his role",
+   "legs": [
+    "injury_discount"
+   ],
+   "cost": {
+    "adp": 122.3,
+    "cost_rank": 15,
+    "market_value": 3580.0,
+    "market_pos_rank": 4,
+    "market_overall_rank": 42
+   }
+  },
+  {
+   "player_id": "11584",
+   "name": "Bucky Irving",
+   "position": "RB",
+   "team": "TB",
+   "verb": "Buy",
+   "confidence": "Medium",
+   "evidence": [
+    "As of the 2026 offseason: Rachaad White leaves TB, vacating 20.0 opportunity points at RB.",
+    "Stage 2 Translation: inheritance +10.0 pts (first in the inheritance order).",
+    "Inheritance of +10.0 opportunity points clears the position noise band",
+    "Costs RB19 (ADP 44); trade-market value 2,983 (RB18)"
+   ],
+   "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+   "legs": [
+    "tracker_inheritance_summed"
+   ],
+   "cost": {
+    "adp": 43.8,
+    "cost_rank": 19,
+    "market_value": 2983.0,
+    "market_pos_rank": 18,
+    "market_overall_rank": 54
+   }
+  },
+  {
+   "player_id": "13296",
+   "name": "Caleb Douglas",
+   "position": "WR",
+   "team": "MIA",
+   "verb": "Buy",
+   "confidence": "High",
+   "evidence": [
+    "Missed 6 games in 2026; in the 12 he played he produced 11.4 PPG, WR34 by rate",
+    "The discount is the opportunity: he is priced WR69, a full tier below the WR34 level he produced at when he played",
+    "Costs WR69 (ADP 199); trade-market value 1,596 (WR49)"
+   ],
+   "trigger": "Changes if he is not a full participant when camp opens, or the team adds a replacement for his role",
+   "legs": [
+    "injury_discount"
+   ],
+   "cost": {
+    "adp": 198.7,
+    "cost_rank": 69,
+    "market_value": 1596.0,
+    "market_pos_rank": 49,
+    "market_overall_rank": 123
+   }
+  },
+  {
+   "player_id": "13279",
+   "name": "Carnell Tate",
+   "position": "WR",
+   "team": "TEN",
+   "verb": "Buy",
+   "confidence": "Medium",
+   "evidence": [
+    "Missed 6 games in 2026; in the 12 he played he produced 14.3 PPG, WR19 by rate",
+    "The discount is the opportunity: he is priced WR30, a full tier below the WR19 level he produced at when he played",
+    "Costs WR30 (ADP 70); trade-market value 4,948 (WR10)"
+   ],
+   "trigger": "Changes if he is not a full participant when camp opens, or the team adds a replacement for his role",
+   "legs": [
+    "injury_discount"
+   ],
+   "cost": {
+    "adp": 69.6,
+    "cost_rank": 30,
+    "market_value": 4948.0,
+    "market_pos_rank": 10,
+    "market_overall_rank": 19
+   }
+  },
+  {
+   "player_id": "4037",
+   "name": "Chris Godwin",
+   "position": "WR",
+   "team": "TB",
+   "verb": "Buy",
+   "confidence": "High",
+   "evidence": [
+    "As of the 2026 offseason: Mike Evans leaves TB, vacating 23.6 opportunity points at WR.",
+    "Stage 2 Translation: inheritance +7.1 pts (second in the inheritance order).",
+    "His chart role steps up into the opened room: Chris Godwin representative 2025 chart WR2 -> WR1 among the remaining room.",
+    "Costs WR37 (ADP 93); trade-market value 490 (WR99)"
+   ],
+   "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+   "legs": [
+    "tracker_inheritance_summed"
+   ],
+   "cost": {
+    "adp": 92.7,
+    "cost_rank": 37,
+    "market_value": 490.0,
+    "market_pos_rank": 99,
+    "market_overall_rank": 247
+   }
+  },
+  {
+   "player_id": "8167",
+   "name": "Christian Watson",
+   "position": "WR",
+   "team": "GB",
+   "verb": "Buy",
+   "confidence": "High",
+   "evidence": [
+    "As of the 2026 offseason: Romeo Doubs leaves GB, vacating 20.9 opportunity points at WR.",
+    "Stage 2 Translation: inheritance +10.5 pts (first in the inheritance order).",
+    "Inheritance of +10.5 opportunity points clears the position noise band",
+    "Costs WR29 (ADP 67); trade-market value 4,455 (WR15)"
+   ],
+   "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+   "legs": [
+    "tracker_inheritance_summed"
+   ],
+   "cost": {
+    "adp": 66.6,
+    "cost_rank": 29,
+    "market_value": 4455.0,
+    "market_pos_rank": 15,
+    "market_overall_rank": 27
+   }
+  },
+  {
+   "player_id": "6790",
+   "name": "D'Andre Swift",
+   "position": "RB",
+   "team": "CHI",
+   "verb": "Buy",
+   "confidence": "Medium",
+   "evidence": [
+    "Missed 4 games in 2026; in the 14 he played he produced 16.9 PPG, RB8 by rate",
+    "The discount is the opportunity: he is priced RB21, a full tier below the RB8 level he produced at when he played",
+    "Costs RB21 (ADP 49); trade-market value 3,167 (RB16)"
+   ],
+   "trigger": "Changes if he is not a full participant when camp opens, or the team adds a replacement for his role",
+   "legs": [
+    "injury_discount"
+   ],
+   "cost": {
+    "adp": 48.8,
+    "cost_rank": 21,
+    "market_value": 3167.0,
+    "market_pos_rank": 16,
+    "market_overall_rank": 47
+   }
+  },
+  {
+   "player_id": "2133",
+   "name": "Davante Adams",
+   "position": "WR",
+   "team": "LAR",
+   "verb": "Buy",
+   "confidence": "Medium",
+   "evidence": [
+    "Missed 12 games in 2026; in the 6 he played he produced 17.0 PPG, WR9 by rate",
+    "The discount is the opportunity: he is priced WR22, a full tier below the WR9 level he produced at when he played",
+    "Short healthy sample (6 games): the call is sized at Medium confidence for that reason",
+    "Costs WR22 (ADP 51); trade-market value 1,666 (WR45)"
+   ],
+   "trigger": "Changes if he is not a full participant when camp opens, or the team adds a replacement for his role",
+   "legs": [
+    "injury_discount"
+   ],
+   "cost": {
+    "adp": 50.9,
+    "cost_rank": 22,
+    "market_value": 1666.0,
+    "market_pos_rank": 45,
+    "market_overall_rank": 117
+   }
+  },
+  {
+   "player_id": "7525",
+   "name": "DeVonta Smith",
+   "position": "WR",
+   "team": "PHI",
+   "verb": "Buy",
+   "confidence": "Medium",
+   "evidence": [
+    "As of the 2026 offseason: A.J. Brown leaves PHI, vacating 29.9 opportunity points at WR.",
+    "Stage 2 Translation: inheritance +14.9 pts (first in the inheritance order).",
+    "His chart role steps up into the opened room: DeVonta Smith representative 2025 chart WR2 -> WR1 among the remaining room.",
+    "Costs WR14 (ADP 33); trade-market value 3,056 (WR24)"
+   ],
+   "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+   "legs": [
+    "tracker_inheritance_summed"
+   ],
+   "cost": {
+    "adp": 33.3,
+    "cost_rank": 14,
+    "market_value": 3056.0,
+    "market_pos_rank": 24,
+    "market_overall_rank": 52
+   }
+  },
+  {
+   "player_id": "5872",
+   "name": "Deebo Samuel",
+   "position": "WR",
+   "team": "SF",
+   "verb": "Buy",
+   "confidence": "High",
+   "evidence": [
+    "Missed 8 games in 2026; in the 10 he played he produced 13.5 PPG, WR25 by rate",
+    "The discount is the opportunity: he is priced WR51, a full tier below the WR25 level he produced at when he played",
+    "Costs WR51 (ADP 130); trade-market value 1,423 (WR54)"
+   ],
+   "trigger": "Changes if he is not a full participant when camp opens, or the team adds a replacement for his role",
+   "legs": [
+    "injury_discount"
+   ],
+   "cost": {
+    "adp": 130.2,
+    "cost_rank": 51,
+    "market_value": 1423.0,
+    "market_pos_rank": 54,
+    "market_overall_rank": 135
+   }
+  },
+  {
+   "player_id": "12514",
+   "name": "Emeka Egbuka",
+   "position": "WR",
+   "team": "TB",
+   "verb": "Buy",
+   "confidence": "Medium",
+   "evidence": [
+    "As of the 2026 offseason: Mike Evans leaves TB, vacating 23.6 opportunity points at WR.",
+    "Stage 2 Translation: inheritance +11.8 pts (first in the inheritance order).",
+    "His chart role steps up into the opened room: Emeka Egbuka representative 2025 chart WR3 -> WR2 among the remaining room.",
+    "Costs WR18 (ADP 38); trade-market value 2,623 (WR27)"
+   ],
+   "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+   "legs": [
+    "tracker_inheritance_summed"
+   ],
+   "cost": {
+    "adp": 38.0,
+    "cost_rank": 18,
+    "market_value": 2623.0,
+    "market_pos_rank": 27,
+    "market_overall_rank": 66
+   }
+  },
+  {
+   "player_id": "12502",
+   "name": "Gunnar Helm",
+   "position": "TE",
+   "team": "TEN",
+   "verb": "Buy",
+   "confidence": "High",
+   "evidence": [
+    "As of the 2026 offseason: Chigoziem Okonkwo leaves TEN, vacating 15.5 opportunity points at TE.",
+    "Stage 2 Translation: inheritance +7.8 pts (first in the inheritance order).",
+    "His chart role steps up into the opened room: Gunnar Helm representative 2025 chart TE2 -> TE1 among the remaining room.",
+    "Costs TE30 (ADP 233); trade-market value 1,101 (TE26)"
+   ],
+   "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+   "legs": [
+    "tracker_inheritance_summed"
+   ],
+   "cost": {
+    "adp": 233.1,
+    "cost_rank": 30,
+    "market_value": 1101.0,
+    "market_pos_rank": 26,
+    "market_overall_rank": 179
+   }
+  },
+  {
+   "player_id": "8131",
+   "name": "Isaiah Likely",
+   "position": "TE",
+   "team": "NYG",
+   "verb": "Buy",
+   "confidence": "Medium",
+   "evidence": [
+    "Missed 4 games in 2026; in the 14 he played he produced 14.8 PPG, TE3 by rate",
+    "The discount is the opportunity: he is priced TE13, a full tier below the TE3 level he produced at when he played",
+    "Costs TE13 (ADP 105); trade-market value 3,444 (TE4)"
+   ],
+   "trigger": "Changes if he is not a full participant when camp opens, or the team adds a replacement for his role",
+   "legs": [
+    "injury_discount"
+   ],
+   "cost": {
+    "adp": 104.7,
+    "cost_rank": 13,
+    "market_value": 3444.0,
+    "market_pos_rank": 4,
+    "market_overall_rank": 44
+   }
+  },
+  {
+   "player_id": "12533",
+   "name": "Jacory Croskey-Merritt",
+   "position": "RB",
+   "team": "WAS",
+   "verb": "Buy",
+   "confidence": "Medium",
+   "evidence": [
+    "Missed 7 games in 2026; in the 11 he played he produced 11.4 PPG, RB26 by rate",
+    "The discount is the opportunity: he is priced RB39, a full tier below the RB26 level he produced at when he played",
+    "Costs RB39 (ADP 115); trade-market value 1,768 (RB40)"
+   ],
+   "trigger": "Changes if he is not a full participant when camp opens, or the team adds a replacement for his role",
+   "legs": [
+    "injury_discount"
+   ],
+   "cost": {
+    "adp": 115.4,
+    "cost_rank": 39,
+    "market_value": 1768.0,
+    "market_pos_rank": 40,
+    "market_overall_rank": 112
+   }
+  },
+  {
+   "player_id": "11646",
+   "name": "Jalen Coker",
+   "position": "WR",
+   "team": "CAR",
+   "verb": "Buy",
+   "confidence": "High",
+   "evidence": [
+    "Missed 4 games in 2026; in the 14 he played he produced 11.6 PPG, WR31 by rate",
+    "The discount is the opportunity: he is priced WR56, a full tier below the WR31 level he produced at when he played",
+    "Costs WR56 (ADP 146); trade-market value 2,040 (WR34)"
+   ],
+   "trigger": "Changes if he is not a full participant when camp opens, or the team adds a replacement for his role",
+   "legs": [
+    "injury_discount"
+   ],
+   "cost": {
+    "adp": 146.3,
+    "cost_rank": 56,
+    "market_value": 2040.0,
+    "market_pos_rank": 34,
+    "market_overall_rank": 97
+   }
+  },
+  {
+   "player_id": "8148",
+   "name": "Jameson Williams",
+   "position": "WR",
+   "team": "DET",
+   "verb": "Buy",
+   "confidence": "Medium",
+   "evidence": [
+    "Missed 4 games in 2026; in the 14 he played he produced 14.1 PPG, WR21 by rate",
+    "The discount is the opportunity: he is priced WR26, a full tier below the WR21 level he produced at when he played",
+    "Costs WR26 (ADP 59); trade-market value 3,151 (WR22)"
+   ],
+   "trigger": "Changes if he is not a full participant when camp opens, or the team adds a replacement for his role",
+   "legs": [
+    "injury_discount"
+   ],
+   "cost": {
+    "adp": 59.2,
+    "cost_rank": 26,
+    "market_value": 3151.0,
+    "market_pos_rank": 22,
+    "market_overall_rank": 48
+   }
+  },
+  {
+   "player_id": "3163",
+   "name": "Jared Goff",
+   "position": "QB",
+   "team": "DET",
+   "verb": "Buy",
+   "confidence": "Medium",
+   "evidence": [
+    "Missed 4 games in 2026; in the 14 he played he produced 18.3 PPG, QB10 by rate",
+    "The discount is the opportunity: he is priced QB16, a full tier below the QB10 level he produced at when he played",
+    "Costs QB16 (ADP 131); trade-market value 2,074 (QB15)"
+   ],
+   "trigger": "Changes if he is not a full participant when camp opens, or the team adds a replacement for his role",
+   "legs": [
+    "injury_discount"
+   ],
+   "cost": {
+    "adp": 131.2,
+    "cost_rank": 16,
+    "market_value": 2074.0,
+    "market_pos_rank": 15,
+    "market_overall_rank": 93
+   }
+  },
+  {
+   "player_id": "13345",
+   "name": "Jonah Coleman",
+   "position": "RB",
+   "team": "DEN",
+   "verb": "Buy",
+   "confidence": "High",
+   "evidence": [
+    "Missed 7 games in 2026; in the 11 he played he produced 15.1 PPG, RB13 by rate",
+    "The discount is the opportunity: he is priced RB48, a full tier below the RB13 level he produced at when he played",
+    "Costs RB48 (ADP 165); trade-market value 4,068 (RB12)"
+   ],
+   "trigger": "Changes if he is not a full participant when camp opens, or the team adds a replacement for his role",
+   "legs": [
+    "injury_discount"
+   ],
+   "cost": {
+    "adp": 164.8,
+    "cost_rank": 48,
+    "market_value": 4068.0,
+    "market_pos_rank": 12,
+    "market_overall_rank": 32
+   }
+  },
+  {
+   "player_id": "9500",
+   "name": "Josh Downs",
+   "position": "WR",
+   "team": "IND",
+   "verb": "Buy",
+   "confidence": "High",
+   "evidence": [
+    "As of the 2026 offseason: Michael Pittman leaves IND, vacating 22.8 opportunity points at WR.",
+    "Stage 2 Translation: inheritance +6.8 pts (second in the inheritance order).",
+    "His chart role steps up into the opened room: Josh Downs representative 2025 chart WR3 -> WR2 among the remaining room.",
+    "Costs WR45 (ADP 114); trade-market value 1,921 (WR37)"
+   ],
+   "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+   "legs": [
+    "tracker_inheritance_summed"
+   ],
+   "cost": {
+    "adp": 113.5,
+    "cost_rank": 45,
+    "market_value": 1921.0,
+    "market_pos_rank": 37,
+    "market_overall_rank": 101
+   }
+  },
+  {
+   "player_id": "9504",
+   "name": "Kayshon Boutte",
+   "position": "WR",
+   "team": "NE",
+   "verb": "Buy",
+   "confidence": "High",
+   "evidence": [
+    "As of the 2026 offseason: Stefon Diggs leaves NE, vacating 21.4 opportunity points at WR.",
+    "Stage 2 Translation: inheritance +6.4 pts (second in the inheritance order).",
+    "His chart role steps up into the opened room: Kayshon Boutte representative 2025 chart WR2 -> WR1 among the remaining room.",
+    "Costs WR67 (ADP 195); trade-market value 395 (WR105)"
+   ],
+   "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+   "legs": [
+    "tracker_inheritance_summed"
+   ],
+   "cost": {
+    "adp": 195.3,
+    "cost_rank": 67,
+    "market_value": 395.0,
+    "market_pos_rank": 105,
+    "market_overall_rank": 264
+   }
+  },
+  {
+   "player_id": "11635",
+   "name": "Ladd McConkey",
+   "position": "WR",
+   "team": "LAC",
+   "verb": "Buy",
+   "confidence": "Medium",
+   "evidence": [
+    "As of the 2026 offseason: Keenan Allen leaves LAC, vacating 23.0 opportunity points at WR.",
+    "Stage 2 Translation: inheritance +11.5 pts (first in the inheritance order).",
+    "Inheritance of +11.5 opportunity points clears the position noise band",
+    "Costs WR15 (ADP 35); trade-market value 2,963 (WR26)"
+   ],
+   "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+   "legs": [
+    "tracker_inheritance_summed"
+   ],
+   "cost": {
+    "adp": 34.8,
+    "cost_rank": 15,
+    "market_value": 2963.0,
+    "market_pos_rank": 26,
+    "market_overall_rank": 56
+   }
+  },
+  {
+   "player_id": "12519",
+   "name": "Luther Burden",
+   "position": "WR",
+   "team": "CHI",
+   "verb": "Buy",
+   "confidence": "High",
+   "evidence": [
+    "As of the 2026 offseason: D.J. Moore leaves CHI, vacating 18.5 opportunity points at WR.",
+    "Stage 2 Translation: inheritance +5.5 pts (second in the inheritance order).",
+    "His chart role steps up into the opened room: Luther Burden representative 2025 chart WR4 -> WR3 among the remaining room.",
+    "Costs WR25 (ADP 55); trade-market value 3,741 (WR18)"
+   ],
+   "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+   "legs": [
+    "tracker_inheritance_summed"
+   ],
+   "cost": {
+    "adp": 55.3,
+    "cost_rank": 25,
+    "market_value": 3741.0,
+    "market_pos_rank": 18,
+    "market_overall_rank": 39
+   }
+  },
+  {
+   "player_id": "11610",
+   "name": "Malik Washington",
+   "position": "WR",
+   "team": "MIA",
+   "verb": "Buy",
+   "confidence": "High",
+   "evidence": [
+    "As of the 2026 offseason: Jaylen Waddle leaves MIA, vacating 26.9 opportunity points at WR.",
+    "Stage 2 Translation: inheritance +4.0 pts (second in the inheritance order).",
+    "His chart role steps up into the opened room: Malik Washington representative 2025 chart WR2 -> WR1 among the remaining room.",
+    "Costs WR61 (ADP 176); trade-market value 967 (WR77)"
+   ],
+   "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+   "legs": [
+    "tracker_inheritance_summed"
+   ],
+   "cost": {
+    "adp": 176.5,
+    "cost_rank": 61,
+    "market_value": 967.0,
+    "market_pos_rank": 77,
+    "market_overall_rank": 196
+   }
+  },
+  {
+   "player_id": "5012",
+   "name": "Mark Andrews",
+   "position": "TE",
+   "team": "BAL",
+   "verb": "Buy",
+   "confidence": "Medium",
+   "evidence": [
+    "As of the 2026 offseason: Isaiah Likely leaves BAL, vacating 14.0 opportunity points at TE.",
+    "Stage 2 Translation: inheritance +7.0 pts (first in the inheritance order).",
+    "Inheritance of +7.0 opportunity points clears the position noise band",
+    "Costs TE15 (ADP 126); trade-market value 818 (TE31)"
+   ],
+   "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+   "legs": [
+    "tracker_inheritance_summed"
+   ],
+   "cost": {
+    "adp": 125.8,
+    "cost_rank": 15,
+    "market_value": 818.0,
+    "market_pos_rank": 31,
+    "market_overall_rank": 203
+   }
+  },
+  {
+   "player_id": "10232",
+   "name": "Michael Wilson",
+   "position": "WR",
+   "team": "ARI",
+   "verb": "Buy",
+   "confidence": "High",
+   "evidence": [
+    "As of the 2026 offseason: Marvin Harrison leaves ARI, vacating 21.1 opportunity points at WR.",
+    "Stage 2 Translation: inheritance +10.5 pts (first in the inheritance order).",
+    "His chart role steps up into the opened room: Michael Wilson representative 2025 chart WR2 -> WR1 among the remaining room.",
+    "Costs WR36 (ADP 88); trade-market value 1,950 (WR36)"
+   ],
+   "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+   "legs": [
+    "tracker_inheritance_summed"
+   ],
+   "cost": {
+    "adp": 87.5,
+    "cost_rank": 36,
+    "market_value": 1950.0,
+    "market_pos_rank": 36,
+    "market_overall_rank": 100
+   }
+  },
+  {
+   "player_id": "9487",
+   "name": "Parker Washington",
+   "position": "WR",
+   "team": "JAX",
+   "verb": "Buy",
+   "confidence": "Medium",
+   "evidence": [
+    "Missed 6 games in 2026; in the 12 he played he produced 13.8 PPG, WR23 by rate",
+    "The discount is the opportunity: he is priced WR31, a full tier below the WR23 level he produced at when he played",
+    "Costs WR31 (ADP 72); trade-market value 4,494 (WR13)"
+   ],
+   "trigger": "Changes if he is not a full participant when camp opens, or the team adds a replacement for his role",
+   "legs": [
+    "injury_discount"
+   ],
+   "cost": {
+    "adp": 72.5,
+    "cost_rank": 31,
+    "market_value": 4494.0,
+    "market_pos_rank": 13,
+    "market_overall_rank": 25
+   }
+  },
+  {
+   "player_id": "12492",
+   "name": "Pat Bryant",
+   "position": "WR",
+   "team": "DEN",
+   "verb": "Buy",
+   "confidence": "High",
+   "evidence": [
+    "Missed 7 games in 2026; in the 11 he played he produced 14.5 PPG, WR18 by rate",
+    "The discount is the opportunity: he is priced WR81, a full tier below the WR18 level he produced at when he played",
+    "Costs WR81 (ADP 227); trade-market value 2,436 (WR28)"
+   ],
+   "trigger": "Changes if he is not a full participant when camp opens, or the team adds a replacement for his role",
+   "legs": [
+    "injury_discount"
+   ],
+   "cost": {
+    "adp": 227.2,
+    "cost_rank": 81,
+    "market_value": 2436.0,
+    "market_pos_rank": 28,
+    "market_overall_rank": 73
+   }
+  },
+  {
+   "player_id": "7600",
+   "name": "Pat Freiermuth",
+   "position": "TE",
+   "team": "PIT",
+   "verb": "Buy",
+   "confidence": "Medium",
+   "evidence": [
+    "Missed 4 games in 2026; in the 14 he played he produced 9.4 PPG, TE11 by rate",
+    "The discount is the opportunity: he is priced TE33, a full tier below the TE11 level he produced at when he played",
+    "Costs TE33 (ADP 240); trade-market value 1,154 (TE22)"
+   ],
+   "trigger": "Changes if he is not a full participant when camp opens, or the team adds a replacement for his role",
+   "legs": [
+    "injury_discount"
+   ],
+   "cost": {
+    "adp": 239.9,
+    "cost_rank": 33,
+    "market_value": 1154.0,
+    "market_pos_rank": 22,
+    "market_overall_rank": 168
+   }
+  },
+  {
+   "player_id": "9754",
+   "name": "Quentin Johnston",
+   "position": "WR",
+   "team": "LAC",
+   "verb": "Buy",
+   "confidence": "High",
+   "evidence": [
+    "As of the 2026 offseason: Keenan Allen leaves LAC, vacating 23.0 opportunity points at WR.",
+    "Stage 2 Translation: inheritance +6.9 pts (second in the inheritance order).",
+    "Inheritance of +6.9 opportunity points clears the position noise band",
+    "Costs WR44 (ADP 112); trade-market value 1,327 (WR58)"
+   ],
+   "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+   "legs": [
+    "tracker_inheritance_summed"
+   ],
+   "cost": {
+    "adp": 111.6,
+    "cost_rank": 44,
+    "market_value": 1327.0,
+    "market_pos_rank": 58,
+    "market_overall_rank": 144
+   }
+  },
+  {
+   "player_id": "12489",
+   "name": "RJ Harvey",
+   "position": "RB",
+   "team": "DEN",
+   "verb": "Buy",
+   "confidence": "Medium",
+   "evidence": [
+    "Missed 8 games in 2026; in the 10 he played he produced 12.5 PPG, RB22 by rate",
+    "The discount is the opportunity: he is priced RB30, a full tier below the RB22 level he produced at when he played",
+    "Costs RB30 (ADP 83); trade-market value 2,229 (RB32)"
+   ],
+   "trigger": "Changes if he is not a full participant when camp opens, or the team adds a replacement for his role",
+   "legs": [
+    "injury_discount"
+   ],
+   "cost": {
+    "adp": 82.9,
+    "cost_rank": 30,
+    "market_value": 2229.0,
+    "market_pos_rank": 32,
+    "market_overall_rank": 85
+   }
+  },
+  {
+   "player_id": "11620",
+   "name": "Rome Odunze",
+   "position": "WR",
+   "team": "CHI",
+   "verb": "Buy",
+   "confidence": "High",
+   "evidence": [
+    "As of the 2026 offseason: D.J. Moore leaves CHI, vacating 18.5 opportunity points at WR.",
+    "Stage 2 Translation: inheritance +9.2 pts (first in the inheritance order).",
+    "Inheritance of +9.2 opportunity points clears the position noise band",
+    "Costs WR28 (ADP 65); trade-market value 3,530 (WR21)"
+   ],
+   "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+   "legs": [
+    "tracker_inheritance_summed"
+   ],
+   "cost": {
+    "adp": 65.4,
+    "cost_rank": 28,
+    "market_value": 3530.0,
+    "market_pos_rank": 21,
+    "market_overall_rank": 43
+   }
+  },
+  {
+   "player_id": "2449",
+   "name": "Stefon Diggs",
+   "position": "WR",
+   "team": "WAS",
+   "verb": "Buy",
+   "confidence": "Medium",
+   "evidence": [
+    "Missed 4 games in 2026; in the 14 he played he produced 11.5 PPG, WR32 by rate",
+    "The discount is the opportunity: he is priced WR41, a full tier below the WR32 level he produced at when he played",
+    "Costs WR41 (ADP 104); trade-market value 1,303 (WR59)"
+   ],
+   "trigger": "Changes if he is not a full participant when camp opens, or the team adds a replacement for his role",
+   "legs": [
+    "injury_discount"
+   ],
+   "cost": {
+    "adp": 104.5,
+    "cost_rank": 41,
+    "market_value": 1303.0,
+    "market_pos_rank": 59,
+    "market_overall_rank": 147
+   }
+  },
+  {
+   "player_id": "5844",
+   "name": "T.J. Hockenson",
+   "position": "TE",
+   "team": "MIN",
+   "verb": "Buy",
+   "confidence": "Medium",
+   "evidence": [
+    "Missed 4 games in 2026; in the 14 he played he produced 11.5 PPG, TE7 by rate",
+    "The discount is the opportunity: he is priced TE19, a full tier below the TE7 level he produced at when he played",
+    "Costs TE19 (ADP 163); trade-market value 1,894 (TE10)"
+   ],
+   "trigger": "Changes if he is not a full participant when camp opens, or the team adds a replacement for his role",
+   "legs": [
+    "injury_discount"
+   ],
+   "cost": {
+    "adp": 163.4,
+    "cost_rank": 19,
+    "market_value": 1894.0,
+    "market_pos_rank": 10,
+    "market_overall_rank": 103
+   }
+  },
+  {
+   "player_id": "9225",
+   "name": "Tank Bigsby",
+   "position": "RB",
+   "team": "JAX",
+   "verb": "Buy",
+   "confidence": "High",
+   "evidence": [
+    "As of the 2026 offseason: Travis Etienne leaves JAX, vacating 35.0 opportunity points at RB.",
+    "Stage 2 Translation: inheritance +17.5 pts (first in the inheritance order).",
+    "His chart role steps up into the opened room: Tank Bigsby representative 2025 chart RB2 -> RB1 among the remaining room.",
+    "Costs RB53 (ADP 182); trade-market value 1,324 (RB50)"
+   ],
+   "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+   "legs": [
+    "tracker_inheritance_summed"
+   ],
+   "cost": {
+    "adp": 181.9,
+    "cost_rank": 53,
+    "market_value": 1324.0,
+    "market_pos_rank": 50,
+    "market_overall_rank": 145
+   }
+  },
+  {
+   "player_id": "6801",
+   "name": "Tee Higgins",
+   "position": "WR",
+   "team": "CIN",
+   "verb": "Buy",
+   "confidence": "Medium",
+   "evidence": [
+    "Missed 5 games in 2026; in the 13 he played he produced 16.9 PPG, WR10 by rate",
+    "The discount is the opportunity: he is priced WR16, a full tier below the WR10 level he produced at when he played",
+    "Costs WR16 (ADP 36); trade-market value 4,208 (WR16)"
+   ],
+   "trigger": "Changes if he is not a full participant when camp opens, or the team adds a replacement for his role",
+   "legs": [
+    "injury_discount"
+   ],
+   "cost": {
+    "adp": 36.0,
+    "cost_rank": 16,
+    "market_value": 4208.0,
+    "market_pos_rank": 16,
+    "market_overall_rank": 29
+   }
+  },
+  {
+   "player_id": "5927",
+   "name": "Terry McLaurin",
+   "position": "WR",
+   "team": "WAS",
+   "verb": "Buy",
+   "confidence": "Medium",
+   "evidence": [
+    "As of the 2026 offseason: Deebo Samuel leaves WAS, vacating 25.8 opportunity points at WR.",
+    "Stage 2 Translation: inheritance +12.9 pts (first in the inheritance order).",
+    "Inheritance of +12.9 opportunity points clears the position noise band",
+    "Costs WR24 (ADP 55); trade-market value 1,221 (WR64)"
+   ],
+   "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+   "legs": [
+    "tracker_inheritance_summed"
+   ],
+   "cost": {
+    "adp": 55.2,
+    "cost_rank": 24,
+    "market_value": 1221.0,
+    "market_pos_rank": 64,
+    "market_overall_rank": 157
+   }
+  },
+  {
+   "player_id": "9753",
+   "name": "Zach Charbonnet",
+   "position": "RB",
+   "team": "SEA",
+   "verb": "Buy",
+   "confidence": "High",
+   "evidence": [
+    "As of the 2026 offseason: Kenneth Walker leaves SEA, vacating 29.3 opportunity points at RB.",
+    "Stage 2 Translation: inheritance +14.6 pts (first in the inheritance order).",
+    "His chart role steps up into the opened room: Zach Charbonnet representative 2025 chart RB2 -> RB1 among the remaining room.",
+    "Costs RB47 (ADP 149); trade-market value 2,626 (RB24)"
+   ],
+   "trigger": "Changes if the team adds a replacement who re-takes the vacated share, or if camp reports reorder the room behind the departure.",
+   "legs": [
+    "tracker_inheritance_summed"
+   ],
+   "cost": {
+    "adp": 149.4,
+    "cost_rank": 47,
+    "market_value": 2626.0,
+    "market_pos_rank": 24,
+    "market_overall_rank": 64
+   }
+  },
+  {
+   "player_id": "11576",
+   "name": "Braelon Allen",
+   "position": "RB",
+   "team": "NYJ",
+   "verb": "Upside Shot",
+   "confidence": "Speculative",
+   "evidence": [
+    "Costs almost nothing: redraft ADP 210, round 10 or later",
+    "Already flashed it: a 6-week window at 14.6 PPG, starter level at RB"
+   ],
+   "trigger": "Changes if his cost rises out of the late band, or the team drafts or signs over him before Week 1",
+   "cost": {
+    "adp": 209.6,
+    "cost_rank": 59,
+    "market_value": 2256.0,
+    "market_pos_rank": 31,
+    "market_overall_rank": 84
+   },
+   "legs": [
+    "cost_gate",
+    "flash_window"
+   ]
+  },
+  {
+   "player_id": "13346",
+   "name": "Denzel Boston",
+   "position": "WR",
+   "team": "CLE",
+   "verb": "Upside Shot",
+   "confidence": "Speculative",
+   "evidence": [
+    "Costs almost nothing: redraft ADP 170, round 10 or later",
+    "The site's prospect model graded him 71, top 10% of his 2026 class at WR, before the situation opened",
+    "Already flashed it in a burst: a 3-week window at 14.2 PPG, starter level at WR"
+   ],
+   "trigger": "Changes if his cost rises out of the late band, or the team drafts or signs over him before Week 1",
+   "cost": {
+    "adp": 169.9,
+    "cost_rank": 60,
+    "market_value": 2258.0,
+    "market_pos_rank": 31,
+    "market_overall_rank": 83
+   },
+   "legs": [
+    "cost_gate",
+    "prospect_grade",
+    "flash_window_3wk"
+   ]
+  },
+  {
+   "player_id": "13337",
+   "name": "Emmett Johnson",
+   "position": "RB",
+   "team": "KC",
+   "verb": "Upside Shot",
+   "confidence": "Speculative",
+   "evidence": [
+    "Costs almost nothing: redraft ADP 202, round 10 or later",
+    "Already flashed it: a 6-week window at 20.0 PPG, starter level at RB"
+   ],
+   "trigger": "Changes if his cost rises out of the late band, or the team drafts or signs over him before Week 1",
+   "cost": {
+    "adp": 202.4,
+    "cost_rank": 57,
+    "market_value": 2141.0,
+    "market_pos_rank": 36,
+    "market_overall_rank": 90
+   },
+   "legs": [
+    "cost_gate",
+    "flash_window"
+   ]
+  },
+  {
+   "player_id": "13298",
+   "name": "KC Concepcion",
+   "position": "WR",
+   "team": "CLE",
+   "verb": "Upside Shot",
+   "confidence": "Speculative",
+   "evidence": [
+    "Costs almost nothing: redraft ADP 121, round 10 or later",
+    "The site's prospect model graded him 74, top 10% of his 2026 class at WR, before the situation opened",
+    "Already flashed it in a burst: a 3-week window at 16.2 PPG, starter level at WR"
+   ],
+   "trigger": "Changes if his cost rises out of the late band, or the team drafts or signs over him before Week 1",
+   "cost": {
+    "adp": 120.9,
+    "cost_rank": 47,
+    "market_value": 3102.0,
+    "market_pos_rank": 23,
+    "market_overall_rank": 49
+   },
+   "legs": [
+    "cost_gate",
+    "prospect_grade",
+    "flash_window_3wk"
+   ]
+  },
+  {
+   "player_id": "13276",
+   "name": "Omar Cooper Jr.",
+   "position": "WR",
+   "team": "NYJ",
+   "verb": "Upside Shot",
+   "confidence": "Speculative",
+   "evidence": [
+    "Costs almost nothing: redraft ADP 192, round 10 or later",
+    "The site's prospect model graded him 68, top 10% of his 2026 class at WR, before the situation opened",
+    "Already flashed it in a burst: a 3-week window at 14.9 PPG, starter level at WR"
+   ],
+   "trigger": "Changes if his cost rises out of the late band, or the team drafts or signs over him before Week 1",
+   "cost": {
+    "adp": 192.2,
+    "cost_rank": 66,
+    "market_value": 2166.0,
+    "market_pos_rank": 32,
+    "market_overall_rank": 89
+   },
+   "legs": [
+    "cost_gate",
+    "prospect_grade",
+    "flash_window_3wk"
+   ]
+  }
+ ]
+}
