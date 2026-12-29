@@ -7606,7 +7606,10 @@ function _advWireWeekChips(playerId, leagueId, season, availableWeeks, selected)
       loadAdvancedMetrics(playerId, leagueId, season);
     });
   }
-  wrap.querySelectorAll('[data-wk-preset]').forEach(function(btn) {
+  // Presets live in the meta block beside the chips row, not inside the
+  // chips container -- scope the lookup to it (falling back to the wrap).
+  const metaEl = document.getElementById('advWeekMeta');
+  (metaEl || wrap).querySelectorAll('[data-wk-preset]').forEach(function(btn) {
     btn.addEventListener('click', function() {
       const n = btn.getAttribute('data-wk-preset') === 'last3' ? 3 : 5;
       if (avail.length <= n) {
@@ -7618,8 +7621,51 @@ function _advWireWeekChips(playerId, leagueId, season, availableWeeks, selected)
   });
 }
 
-// Fade-slide the freshly rendered metrics block in (bars tween via CSS).
-// Motion only; every animation is disabled under prefers-reduced-motion.
+// Capture the currently painted metric-bar widths, keyed by metric, BEFORE
+// a re-render replaces #advancedMetricsContent. Bars carry their metric key
+// in data-metric-key (set by buildAdvancedMetricsHTML's _cells()).
+function _pmAdvCaptureBarWidths(contentEl) {
+  const prev = {};
+  if (!contentEl) return prev;
+  contentEl.querySelectorAll('.pm-comp-bar[data-metric-key]').forEach(function(bar) {
+    const k = bar.getAttribute('data-metric-key');
+    if (!k || prev[k] != null) return;
+    if (bar.style.width) prev[k] = bar.style.width;
+  });
+  return prev;
+}
+
+// Slide each re-rendered bar FROM its previously painted width TO its new
+// width (350ms ease-out) -- a micro-adjust, never a repaint from zero.
+// Bars with no previous counterpart render at target width, unanimated.
+// Instant under prefers-reduced-motion.
+function _pmAdvSlideBars(contentEl, prev) {
+  if (!contentEl || !prev) return;
+  if (window.matchMedia
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const bars = [];
+  contentEl.querySelectorAll('.pm-comp-bar[data-metric-key]').forEach(function(bar) {
+    const k = bar.getAttribute('data-metric-key');
+    if (!k || prev[k] == null) return;
+    const target = bar.style.width;
+    if (!target || target === prev[k]) return;
+    bar.style.transition = 'none';
+    bar.style.width = prev[k];
+    bars.push([bar, target]);
+  });
+  if (!bars.length) return;
+  void contentEl.offsetWidth;  // reflow so the from-width paints first
+  bars.forEach(function(pair) {
+    pair[0].style.transition = 'width 350ms ease-out';
+    pair[0].style.width = pair[1];
+  });
+  setTimeout(function() {
+    bars.forEach(function(pair) { pair[0].style.transition = ''; });
+  }, 400);
+}
+
+// First-ever render of the tab only: fade the metrics block in. Updates go
+// through _pmAdvSlideBars instead -- painted content is never re-animated.
 function _pmAdvAnimateIn(contentEl) {
   if (!contentEl) return;
   contentEl.classList.remove('adv-metrics-in');
@@ -7808,7 +7854,8 @@ function loadAdvancedMetrics(playerId, leagueId, season, weekStart, weekEnd, wee
             chipsHTML += '<button type="button" class="adv-season-pill adv-week-chip'
               + (avail && selSet.has(w) ? ' active' : '')
               + '" data-week="' + w + '"'
-              + (avail ? '' : ' disabled aria-disabled="true"') + '>W' + w + '</button>';
+              + (avail ? '' : ' disabled aria-disabled="true"')
+              + ' aria-label="Week ' + w + '">' + w + '</button>';
           }
           pillsHTML += '<div class="adv-time-group"><div class="adv-time-label">Weeks</div>'
             + '<div class="adv-week-chips" id="advWeekChips">'
@@ -7816,7 +7863,7 @@ function loadAdvancedMetrics(playerId, leagueId, season, weekStart, weekEnd, wee
             + (isFullRange ? ' active' : '') + '" id="advWeekFullBtn">Full Season</button>'
             + chipsHTML
             + '</div>'
-            + '<div class="adv-week-meta">'
+            + '<div class="adv-week-meta" id="advWeekMeta">'
             + '<span class="adv-week-readout" id="advWeekReadout">'
             + _advWeeksReadout(selWeeks, availableWeeks) + '</span>'
             + '<span class="adv-wk-presets">'
@@ -7875,18 +7922,24 @@ function loadAdvancedMetrics(playerId, leagueId, season, weekStart, weekEnd, wee
               ? ranksData.ranks : null;
             const counts = (ranksData && ranksData.counts) ? ranksData.counts : null;
             const bounds = (ranksData && ranksData.bounds) ? ranksData.bounds : null;
+            const _prevBarW = _pmAdvCaptureBarWidths(contentEl);
             contentEl.innerHTML = buildAdvancedMetricsHTML(metricsData, ranks, cfg, weekActive, counts, bounds, ranksData && ranksData.qualification);
-            _pmAdvAnimateIn(contentEl);
+            if (Object.keys(_prevBarW).length) _pmAdvSlideBars(contentEl, _prevBarW);
+            else _pmAdvAnimateIn(contentEl);
             _pmMaybeProFooter(contentEl);
             _pmKickTrending(playerId, metricsData, activeSeason, isCareer, isMultiSeason);
           }).catch(function() {
+            const _prevBarW = _pmAdvCaptureBarWidths(contentEl);
             contentEl.innerHTML = buildAdvancedMetricsHTML(metricsData, null, cfg, weekActive, null, null);
-            _pmAdvAnimateIn(contentEl);
+            if (Object.keys(_prevBarW).length) _pmAdvSlideBars(contentEl, _prevBarW);
+            else _pmAdvAnimateIn(contentEl);
             _pmMaybeProFooter(contentEl);
             _pmKickTrending(playerId, metricsData, activeSeason, isCareer, isMultiSeason);
           });
         } else {
+          const _prevBarW = _pmAdvCaptureBarWidths(contentEl);
           contentEl.innerHTML = buildAdvancedMetricsHTML(metricsData, null, cfg, weekActive, null, null);
+          if (Object.keys(_prevBarW).length) _pmAdvSlideBars(contentEl, _prevBarW);
           _pmMaybeProFooter(contentEl);
           _pmKickTrending(playerId, metricsData, activeSeason, isCareer, isMultiSeason);
         }
@@ -10072,7 +10125,7 @@ function buildAdvancedMetricsHTML(metricsData, ranks, cfg, weekActive, counts, b
     // attribute -- it would surface a second, plain browser tooltip on hover.
     const _defAttr = _desc ? ` data-def="${_desc.replace(/"/g, '&quot;')}" onclick="advShowMetricDef(event)" onmouseenter="advEnterMetricDef(event)" onmouseleave="advLeaveMetricDef(event)"` : '';
     return `<span class="pm-comp-label"${_defAttr}>${m.label}</span>` +
-      `<div class="pm-comp-bar-wrap"><div class="pm-comp-bar" style="width:${fill.toFixed(1)}%;background:${color};"></div></div>` +
+      `<div class="pm-comp-bar-wrap"><div class="pm-comp-bar" data-metric-key="${(m.key || m.label || '').replace(/"/g, '')}" style="width:${fill.toFixed(1)}%;background:${color};"></div></div>` +
       `<div class="pm-comp-val" style="color:${color};">${m.display}${subLine}</div>`;
   }
 

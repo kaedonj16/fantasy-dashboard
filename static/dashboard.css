@@ -26804,13 +26804,13 @@ td.t-g, td.t-o, td.t-r { font-weight: 700; }
     max-width: 520px;
 }
 
-/* ── Season/week time controls (labeled groups, side by side) ─────────────── */
+/* ── Season/week time controls (compact: label inline left of each row) ──── */
 .adv-time-ctl {
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 7px;
     align-items: stretch;
-    margin-bottom: 14px;
+    margin-bottom: 12px;
 }
 
 /* When only the Season group is present (Career / multi-season), span full width. */
@@ -26820,11 +26820,13 @@ td.t-g, td.t-o, td.t-r { font-weight: 700; }
 
 .adv-time-group {
     display: flex;
-    flex-direction: column;
-    gap: 6px;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
 }
 
 .adv-time-label {
+    flex: 0 0 48px;
     font-size: 11px;
     font-weight: 800;
     text-transform: uppercase;
@@ -26840,6 +26842,7 @@ td.t-g, td.t-o, td.t-r { font-weight: 700; }
     -webkit-overflow-scrolling: touch;
     scrollbar-width: none;
     padding-bottom: 2px;
+    margin-bottom: 0;
 }
 
 .adv-time-group .adv-metrics-season-pills::-webkit-scrollbar {
@@ -26857,11 +26860,11 @@ td.t-g, td.t-o, td.t-r { font-weight: 700; }
 }
 
 /* ── Week chip selector (Advanced tab) ───────────────────────────────────
-   The Weeks group is a wrapping row of week chips sharing the season-pill
-   template (same height, font, border, radius, active navy fill), led by
-   the Full Season pill. Unavailable weeks render muted and disabled.
-   Last 3 / Last 5 are small muted text presets; the readout under the row
-   spells the grouped selection. Selector sits directly on the modal
+   The Weeks group is ONE row: inline WEEKS label, the Full Season pill
+   (the single full-season control), then small numbers-only chips sharing
+   the season-pill template, then the readout (plain text) and the Last 3 /
+   Last 5 text presets right-aligned on the same row. Unavailable weeks
+   render muted and disabled. Selector sits directly on the modal
    background: no card, no border. */
 .adv-time-wrap {
     position: relative;
@@ -26869,9 +26872,19 @@ td.t-g, td.t-o, td.t-r { font-weight: 700; }
 
 .adv-week-chips {
     display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
+    flex-wrap: nowrap;
+    gap: 4px;
     align-items: center;
+    min-width: 0;
+}
+
+/* Numbers-only week chips: genuinely small (~24-28px) so the Full Season
+   pill plus all 16 chips fit one desktop row with room to spare. */
+.adv-week-chip {
+    padding: 1px 6px;
+    font-size: 12px;
+    min-width: 24px;
+    text-align: center;
 }
 
 .adv-week-chip:disabled {
@@ -26884,7 +26897,9 @@ td.t-g, td.t-o, td.t-r { font-weight: 700; }
     display: flex;
     align-items: center;
     gap: 12px;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    flex: 0 0 auto;
+    margin-left: auto;
 }
 
 .adv-week-readout {
@@ -26917,20 +26932,37 @@ td.t-g, td.t-o, td.t-r { font-weight: 700; }
     text-decoration: underline;
 }
 
-/* Phones: chips wrap eight per row inside the modal padding. */
+/* Phones: chips wrap eight per row inside the modal padding, and the
+   readout/presets meta flows under the Weeks row. */
 @media (max-width: 640px) {
+    .adv-time-group {
+        flex-wrap: wrap;
+    }
+
+    .adv-week-chips {
+        flex-wrap: wrap;
+    }
+
     .adv-week-chip {
-        flex: 0 0 calc((100% - 42px) / 8);
+        flex: 0 0 calc((100% - 28px) / 8);
         padding-left: 0;
         padding-right: 0;
         text-align: center;
+    }
+
+    .adv-week-meta {
+        flex-wrap: wrap;
+        margin-left: 0;
     }
 }
 
 /* ── Week-selector motion (motion only, never loops) ─────────────────────
    Tapped pills/chips pop as the fill sweeps in; drag-painted chips fill
-   faster; on reload the metrics block fade-slides 4px and the metric bars
-   tween in. All of it is instant under prefers-reduced-motion. */
+   faster; the readout crossfades when it regroups. Metric bars do NOT
+   animate from zero on updates: _pmAdvSlideBars transitions each bar's
+   width from its previously painted width to the new one in JS. The
+   adv-metrics-in fade applies to the first-ever render only. All of it
+   is instant under prefers-reduced-motion. */
 @media (prefers-reduced-motion: no-preference) {
     .adv-week-chip.adv-chip-pop,
     .adv-week-full-btn.adv-chip-pop {
@@ -26948,11 +26980,6 @@ td.t-g, td.t-o, td.t-r { font-weight: 700; }
     #advancedMetricsContent.adv-metrics-in .adv-metrics-grid {
         animation: advMetricsIn 350ms ease-out;
     }
-
-    #advancedMetricsContent.adv-metrics-in .pm-comp-bar {
-        transform-origin: left center;
-        animation: advBarIn 350ms ease-out;
-    }
 }
 
 @keyframes advChipPop {
@@ -26966,13 +26993,8 @@ td.t-g, td.t-o, td.t-r { font-weight: 700; }
 }
 
 @keyframes advMetricsIn {
-    0% { opacity: 0.55; transform: translateY(4px); }
-    100% { opacity: 1; transform: translateY(0); }
-}
-
-@keyframes advBarIn {
-    0% { transform: scaleX(0); }
-    100% { transform: scaleX(1); }
+    0% { opacity: 0.55; }
+    100% { opacity: 1; }
 }
 
 .cmp-week-bar-wrap {
