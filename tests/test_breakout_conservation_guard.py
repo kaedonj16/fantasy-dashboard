@@ -66,11 +66,11 @@ def test_over_subscribed_team_credit_scaled_to_cap():
         total += proj["projected_targets"]
         # Projection was recomputed through the multitask path, not left
         # at the pre-guard value, and it moved DOWN with the usage cut:
-        # on the current calibration scale (PR7 WR uplift 1.22) the
-        # recomputed value must sit below the pre-guard value grossed up
-        # by that uplift (200 x 1.22 = 244).
+        # on the current calibration scale (WR uplift refit to 1.00 on
+        # 2026-12-30) the recomputed value must sit below the pre-guard
+        # value itself (200).
         assert r["season1_ppr"] != 200.0
-        assert r["season1_ppr"] < 200.0 * 1.22
+        assert r["season1_ppr"] < 200.0
         assert proj["season1_ppr"] == r["season1_ppr"]
     assert total == pytest.approx(220.0)
 
