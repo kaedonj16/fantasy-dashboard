@@ -100,7 +100,12 @@ def _read_local(season: int) -> dict:
 
 
 def load_team_play_volume(season: int, *, allow_local: bool | None = None) -> dict:
-    """Read all teams once, DB first; use JSON only outside Render production."""
+    """Read all teams once, DB first; use the on-disk JSON only when the
+    local fallback is explicitly enabled (ALLOW_LOCAL_PLAY_VOLUME=1, dev
+    only). The old default keyed off the RENDER env var -- Render is gone
+    and the Coolify host does not set it, so the fallback silently armed
+    itself in production and a stale cache-dir JSON could be served as
+    current play volume whenever the Postgres read came back empty."""
     season = int(season)
     now = time.monotonic()
     with _cache_lock:
@@ -113,7 +118,7 @@ def load_team_play_volume(season: int, *, allow_local: bool | None = None) -> di
     except Exception as exc:
         logger.info("team_play_volume postgres unavailable season=%s: %s", season, exc)
     if allow_local is None:
-        allow_local = not bool(os.getenv("RENDER"))
+        allow_local = os.getenv("ALLOW_LOCAL_PLAY_VOLUME") == "1"
     if not blob and allow_local:
         try:
             blob = _read_local(season)

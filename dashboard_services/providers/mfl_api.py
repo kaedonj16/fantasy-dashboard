@@ -50,6 +50,46 @@ def _prune_payload_cache() -> None:
         excess = len(_CACHE) - _CACHE_MAX
         for stale, _ in sorted(_CACHE.items(), key=lambda kv: kv[1][0])[:excess]:
             _CACHE.pop(stale, None)
+
+
+def clear_mfl_league_caches(
+    league_id: Optional[str] = None, season: Optional[int] = None,
+) -> None:
+    """Drop cached MFL export payloads so the next fetch is live.
+
+    Call from refresh-league / the ctx rebuild paths: ``_export`` serves
+    every payload from ``_CACHE`` for the per-call TTL (league /
+    standings 1800s, draft results 3600s, most others 300s) and nothing
+    evicted it, so an explicit Refresh Data could silently serve
+    up-to-an-hour-old MFL data even though the league context rebuilt
+    around it -- the same defect the Yahoo / Fleaflicker clearers fixed
+    for those platforms.
+
+    Scoped: only entries keyed to THIS league are evicted -- ``_CACHE``
+    keys are (export_type, league_id, season, cookie, apikey, params) --
+    never a global flush; unrelated leagues keep their cached payloads.
+    With ``season`` given, only that season's entries go; without it,
+    every season of the league. ``league_id=None`` clears the whole
+    cache (tests / ops only).
+    """
+    if league_id is None:
+        _CACHE.clear()
+        return
+    lid = str(league_id)
+    season_i: Optional[int] = None
+    if season is not None:
+        try:
+            season_i = int(season)
+        except (TypeError, ValueError):
+            season_i = None
+    for key in list(_CACHE):
+        if len(key) < 3 or str(key[1]) != lid:
+            continue
+        if season_i is not None and key[2] != season_i:
+            continue
+        _CACHE.pop(key, None)
+
+
 _MFL_COOKIE_RE = re.compile(r"MFL_USER_ID\s*=\s*([^\s;]+)", re.IGNORECASE)
 
 
