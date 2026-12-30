@@ -45408,6 +45408,8 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
       // Playoff fields ride along so updatePlayoffPicture can recount
       // the header line + stage over every card as summaries land
       // (the server line only covered warm leagues at first paint).
+      var _poKeyBefore = (card.dataset.playoffStarted || '') + '/' +
+        (card.dataset.playoffAlive || '');
       if ('playoffs_started' in data) {
         card.dataset.playoffStarted = data.playoffs_started ? 'true' : 'false';
       }
@@ -45427,10 +45429,18 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
       // Standings sort reads data-rank off the cards, which only exists
       // once summaries land: re-apply the sort as each card hydrates so
       // the order corrects itself instead of waiting for a manual change.
+      // The eliminated partition reads the playoff attributes the same
+      // way, so a card whose playoff state just landed re-sorts in
+      // EVERY mode, not only standings (Kaedon, 2026-12-30: eliminated
+      // cards sat in the top row under Urgency because only the
+      // standings path ever re-applied).
       // The sort chip owns its state (window.__pfSortMode, set by the
       // chip's inline script); there is no hidden select anymore.
-      if (window.__pfSortMode && window.__pfSortMode() === 'standings' && window.__pfApplySort) window.__pfApplySort();
+      var _poKeyAfter = (card.dataset.playoffStarted || '') + '/' +
+        (card.dataset.playoffAlive || '');
+      if (window.__pfApplySort && ((window.__pfSortMode && window.__pfSortMode() === 'standings') || _poKeyBefore !== _poKeyAfter)) window.__pfApplySort();
       pfFitMeta(card);
+      pfFitName(card);
       return true;
     }
     if (card.dataset.summaryGood !== 'true') setHtmlIfChanged(stats, '<span class="pf-lg-l">' + escapeHtml(data.message || 'Summary unavailable. Retry.') + '</span>');
@@ -45715,6 +45725,28 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
     if (!card) return;
     var meta = card.querySelector('.pf-lg-meta');
     if (meta) pfFitOneLine(meta, 10);
+  }
+  // Team name (Kaedon, 2026-12-30): NEVER ellipsized. Same fit rule
+  // as the head/meta rows -- the font steps down (floor 11px) until
+  // the full name fits one line beside the checkbox/star/kebab
+  // tools; a name that still cannot fit at the floor wraps to a
+  // second line in full (--wrap) rather than truncating.
+  function pfFitName(card) {
+    if (!card) return;
+    var name = card.querySelector('.pf-lg-name');
+    if (!name) return;
+    name.classList.remove('pf-lg-name--wrap');
+    var title = name.parentElement;
+    if (!title || !title.clientWidth) { pfFitOneLine(name, 11); return; }
+    var others = 0, kids = title.children;
+    for (var i = 0; i < kids.length; i++) {
+      if (kids[i] !== name) others += kids[i].offsetWidth || 0;
+    }
+    var gaps = 5 * Math.max(0, kids.length - 1);
+    var avail = title.clientWidth - others - gaps - 2;
+    if (avail <= 0) return;
+    pfFitOneLine(name, 11, avail);
+    if (name.scrollWidth > avail + 1) name.classList.add('pf-lg-name--wrap');
   }
   function matchupHtml(data) {
     var you = data.you, opp = data.opp, status = data.status || 'pre';
@@ -46355,7 +46387,7 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
     if (!root || location.pathname !== '/portfolio') return;
     if (current) destroy(current);
     var owner = createOwner(root); current = owner; bind(owner); startPolling(owner); startCountdown(owner);
-    owner.cards(false).forEach(function (card) { pfFitMeta(card); schedule(owner, card); });
+    owner.cards(false).forEach(function (card) { pfFitMeta(card); pfFitName(card); schedule(owner, card); });
     if (!window._pfFitResizeBound) {
       window._pfFitResizeBound = true;
       var _pfFitT = null;
@@ -46363,14 +46395,16 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
         if (_pfFitT) clearTimeout(_pfFitT);
         _pfFitT = setTimeout(function () {
           Array.prototype.forEach.call(
-            document.querySelectorAll('.pf-lg-card'), pfFitMeta);
+            document.querySelectorAll('.pf-lg-card'), function (c) {
+              pfFitMeta(c); pfFitName(c);
+            });
           Array.prototype.forEach.call(
             document.querySelectorAll('[data-lg-live]'), pfFitSlotHeads);
         }, 120);
       });
     }
   };
-  window.__brPortfolioCardsTest = { renderSummary: renderSummary, renderMatchup: renderMatchup, identity: identity, pfFitOneLine: pfFitOneLine, pfFitHead: pfFitHead, pfFitMeta: pfFitMeta };
+  window.__brPortfolioCardsTest = { renderSummary: renderSummary, renderMatchup: renderMatchup, identity: identity, pfFitOneLine: pfFitOneLine, pfFitHead: pfFitHead, pfFitMeta: pfFitMeta, pfFitName: pfFitName };
 })();
 
 // ── Portfolio Front Office board + insights (v25) ───────────────────────────

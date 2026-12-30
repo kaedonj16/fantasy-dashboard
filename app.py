@@ -56661,8 +56661,13 @@ def build_portfolio_body(
         ".pf-ap-bar{transition:none;}}"
         ".pf-lg-top{display:flex;align-items:flex-start;gap:8px;min-width:0;}"
         ".pf-lg-title{flex:1;min-width:0;display:flex;align-items:baseline;gap:5px;}"
+        # Team name: NEVER ellipsized (Kaedon, 2026-12-30). The client
+        # fit (pfFitName) steps the font down until the full name fits
+        # one line beside the tools; the --wrap fallback below is the
+        # last resort for a name that still cannot fit at the floor.
         ".pf-lg-name{font-weight:900;font-size:15px;line-height:1.15;text-decoration:none;color:var(--text);"
-        "white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;min-width:0;flex:1 1 auto;}"
+        "white-space:nowrap;display:block;min-width:0;flex:1 1 auto;}"
+        ".pf-lg-name--wrap{white-space:normal;}"
         "a.pf-lg-name:hover{color:var(--accent);}"
         ".pf-lg-off{font-size:11px;color:var(--text-subtle);flex:0 0 auto;white-space:nowrap;}"
         # Meta line: full-card-width block under the top row (league,
@@ -56933,7 +56938,20 @@ def build_portfolio_body(
         "function favs(){if(ACCOUNT)return cards.filter(function(c){return c.getAttribute('data-favorite')==='true';}).map(keyOf);"
         "try{return JSON.parse(localStorage.getItem(KEY))||[];}catch(e){return [];}}"
         "function saveFavs(a){try{localStorage.setItem(KEY,JSON.stringify(a));}catch(e){}}"
+        # Eliminated partition (Kaedon, 2026-12-30, corrected same
+        # day): the final order is four blocks -- starred alive,
+        # starred eliminated, unstarred alive, unstarred eliminated --
+        # each block internally in the chosen sort's order. Starred
+        # eliminated cards are NOT exempt: they sink within the
+        # starred group (below starred alive) but never below an
+        # unstarred card. Same predicate the server sort uses
+        # (playoffs started + not alive), read off the card attributes
+        # renderSummary keeps current as summaries hydrate.
+        "function elimOf(c){return c.getAttribute('data-playoff-started')==='true'&&c.getAttribute('data-playoff-alive')==='false'?1:0;}"
         "function ordered(){var f=favs();return cards.slice().sort(function(a,b){"
+        "var fa=f.indexOf(keyOf(a))<0?1:0,fb=f.indexOf(keyOf(b))<0?1:0;"
+        "if(fa!==fb)return fa-fb;"
+        "var ea=elimOf(a),eb=elimOf(b);if(ea!==eb)return ea-eb;"
         "var ia=f.indexOf(keyOf(a)),ib=f.indexOf(keyOf(b));ia=ia<0?1e9:ia;ib=ib<0?1e9:ib;"
         "if(ia!==ib)return ia-ib;"
         "if(sortMode==='record'){var dw=(+b.getAttribute('data-wins')||0)-(+a.getAttribute('data-wins')||0);if(dw)return dw;"

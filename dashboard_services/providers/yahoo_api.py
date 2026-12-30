@@ -2785,8 +2785,174 @@ def get_draft_analysis_adp(
 
 
 def get_bracket_like(league_id: str, season: int, kind: str, access_token: str) -> List[Dict[str, Any]]:
-    """Yahoo playoff bracket - returns an empty list; bracket rendering is best-effort."""
-    return []
+    """Yahoo winners bracket, derived fail-closed from Yahoo's own data.
+
+    Yahoo publishes no bracket, so until 2026-12-30 this returned []
+    unconditionally and every bracket consumer (the /portfolio card
+    banner included) could never confirm a Yahoo postseason state.
+    The derivation mirrors the Fleaflicker/MFL pattern with Yahoo
+    inputs only:
+
+    - format comes from the league's own settings/meta payload
+      (``num_playoff_teams`` + ``playoff_start_week`` must BOTH be
+      present in the payload -- the ``or 4`` default in
+      get_league_globals is never trusted here), or from a trusted
+      league-rules record when one resolves;
+    - playoff-week scoreboards are read week by week (no roster
+      hydration) and built with derive_bracket_from_matchups;
+    - the final round survives only when exactly ONE game in it is
+      positively confirmed as the championship: both participants in
+      the verified playoff field and (for fields of 3+) both decided
+      winners of the previous round. A final-week consolation game
+      (3rd/5th place, non-qualifier chains) can never pass that gate,
+      so it is dropped rather than mislabeled. Anything unprovable
+      returns [] / an earlier-rounds-only bracket, and the card
+      stores its usual no_bracket / no_final reason.
+    """
+    if str(kind or "winners").lower() != "winners":
+        return []
+    if not access_token:
+        return []
+    try:
+        lk = _league_key_for_season(league_id, season, access_token)
+        raw = _yahoo_get(access_token, f"league/{lk}/settings")
+    except Exception as exc:
+        logger.warning("[yahoo] get_bracket_like settings failed: %s", exc)
+        return []
+    meta = _extract_league_meta(raw) or {}
+    settings = _unwrap_yahoo_list_or_dict(_league_child_block(raw, "settings"))
+    if not settings:
+        settings = _yahoo_settings_dict(_yahoo_league_nodes(raw))
+    playoff_teams = (
+        _safe_int(settings.get("num_playoff_teams"))
+        or _safe_int(meta.get("num_playoff_teams"))
+    )
+    playoff_week_start = (
+        _safe_int(settings.get("playoff_start_week"))
+        or _safe_int(meta.get("playoff_start_week"))
+    )
+    weeks_per_round = 1
+    # A trusted league-rules record (user-confirmed / feed / derived)
+    # wins over the raw payload, and is the only source allowed to
+    # confirm a two-week round length.
+    try:
+        from utils.league_rules import resolved_playoff_format
+        _fmt = resolved_playoff_format(
+            "yahoo", league_id, season,
+            provider_settings={
+                "playoff_teams": playoff_teams,
+                "playoff_week_start": playoff_week_start,
+            },
+            total_rosters=_safe_int(meta.get("num_teams")) or None,
+        )
+    except Exception:
+        _fmt = None
+    if _fmt:
+        playoff_teams = _fmt.get("playoff_teams") or playoff_teams
+        playoff_week_start = _fmt.get("playoff_week_start") or playoff_week_start
+        _len = _fmt.get("playoff_matchup_period_length")
+        if _len is None and _safe_int(_fmt.get("playoff_round_type")) == 2:
+            _len = 2
+        if _safe_int(_len) == 2:
+            weeks_per_round = 2
+    if not playoff_teams or not playoff_week_start:
+        return []
+    # Bracket shape: next power of two >= the field, one round per
+    # power. 6 teams -> 8 -> 3 rounds (QF/SF/F), 4 -> 2, 2 -> 1.
+    _size = 1
+    rounds = 0
+    while _size < int(playoff_teams):
+        _size *= 2
+        rounds += 1
+    if rounds < 1:
+        return []
+    # Seeds from the standings the rosters endpoint carries (wins,
+    # then PF), the same order utils.standings seeds by.
+    seeds: List[int] = []
+    try:
+        rosters = get_rosters(season, league_id, access_token) or []
+        _teams = []
+        for r in rosters:
+            _st = r.get("settings") or {}
+            _pf = (_safe_float(_st.get("fpts")) or 0.0) + \
+                (_safe_float(_st.get("fpts_decimal")) or 0.0) / 100.0
+            _teams.append({
+                "wins": _safe_int(_st.get("wins")) or 0,
+                "ties": _safe_int(_st.get("ties")) or 0,
+                "pf": _pf,
+                "pa": (_safe_float(_st.get("fpts_against")) or 0.0)
+                + (_safe_float(_st.get("fpts_against_decimal")) or 0.0) / 100.0,
+                "_rid": r.get("roster_id"),
+            })
+        from utils.standings import playoff_seed_order
+        _order = playoff_seed_order(_teams) if _teams else []
+        seeds = [int(_teams[i]["_rid"]) for i in _order
+                 if _teams[i].get("_rid") is not None]
+        if len(seeds) != len(_teams):
+            seeds = []
+    except Exception as exc:
+        logger.warning("[yahoo] get_bracket_like seeds failed: %s", exc)
+        seeds = []
+    by_week: Dict[int, List[Dict[str, Any]]] = {}
+    last_week = int(playoff_week_start) + rounds * weeks_per_round - 1
+    for week in range(int(playoff_week_start), last_week + 1):
+        try:
+            sb = _yahoo_get(access_token, f"league/{lk}/scoreboard;week={week}")
+            rows = _matchup_rows_from_scoreboard(sb, week)
+        except Exception as exc:
+            logger.warning(
+                "[yahoo] get_bracket_like scoreboard w%s failed: %s", week, exc)
+            rows = []
+        if rows:
+            by_week[week] = rows
+    if not by_week:
+        return []
+    # The deriver numbers rounds by the weeks present, so a missing
+    # middle week would silently shift every later round one earlier.
+    # Fail closed on any gap: the fetched weeks must be the consecutive
+    # run starting at playoff_week_start.
+    _weeks_present = sorted(by_week)
+    if _weeks_present != list(range(int(playoff_week_start),
+                                     int(playoff_week_start)
+                                     + len(_weeks_present))):
+        return []
+    from utils.standings import derive_bracket_from_matchups
+    out = derive_bracket_from_matchups(
+        by_week, int(playoff_week_start), kind="winners",
+        seed_order=seeds or None, weeks_per_round=weeks_per_round,
+    )
+    if not out:
+        return []
+    # Strict final gate (see docstring): _winners_bracket_only inside
+    # the deriver is deliberately fail-soft, so the card's Final claim
+    # gets its own positive confirmation here.
+    max_r = max(int(m.get("r") or 0) for m in out)
+    if max_r >= rounds:
+        field = set(seeds[: int(playoff_teams)]) if seeds else {
+            int(m[k]) for m in out if int(m.get("r") or 0) == 1
+            for k in ("t1", "t2") if m.get(k) is not None
+        }
+        prev_winners = {
+            str(m.get("w")) for m in out
+            if int(m.get("r") or 0) == max_r - 1 and m.get("w") is not None
+        }
+
+        def _is_final(m):
+            if int(m.get("t1") or 0) not in field or \
+                    int(m.get("t2") or 0) not in field:
+                return False
+            if rounds <= 1:
+                return True
+            return str(m.get("t1")) in prev_winners and \
+                str(m.get("t2")) in prev_winners
+
+        cands = [m for m in out if int(m.get("r") or 0) == max_r and _is_final(m)]
+        if len(cands) != 1:
+            out = [m for m in out if int(m.get("r") or 0) < max_r]
+        else:
+            out = [m for m in out
+                   if int(m.get("r") or 0) < max_r or m is cands[0]]
+    return out
 
 
 def get_league_globals(season: int, league_id: str, access_token: str) -> Dict[str, Any]:
