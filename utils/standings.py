@@ -1841,6 +1841,132 @@ def postseason_finish(winners, roster_id):
     }
 
 
+def confirmed_placement_finish(winners, losers, roster_id, n_teams=None):
+    """One team's CONFIRMED final placement (1-based int) from the two
+    brackets, or None when the brackets do not positively decide it.
+
+    Fail-closed throughout (Kaedon, 2026-12-30): a place is read only
+    from a DECIDED match that names the team -- never from regular
+    season standings order, never from absence, never from an
+    undecided or ambiguous match. Reads, in order:
+
+    - Winners bracket final (its ``p == 1`` match, or the lone
+      last-round match when no ``p`` is set): winner -> 1, loser -> 2.
+    - Winners bracket placement matches (``p`` set, ``p != 1``):
+      winner -> ``p``, loser -> ``p + 1``. A duplicated ``p`` or a
+      team appearing in two placement matches is ambiguous -> None.
+    - Losers bracket final (``p == 1`` / lone final match): its LOSER
+      is last place -> ``n_teams`` (None when ``n_teams`` is not
+      given). Its winner is NOT last (they won the toilet bowl), so
+      they get no place from this match.
+
+    Anything else -- team absent, match undecided, final not
+    positively identified -- returns None.
+    """
+    if roster_id is None:
+        return None
+    rid = str(roster_id)
+
+    def _place(b):
+        p = b.get("p")
+        if p is None:
+            return None
+        try:
+            return int(p)
+        except (TypeError, ValueError):
+            return None
+
+    def _prepare(bracket):
+        matches = [b for b in (bracket or []) if isinstance(b, dict)]
+        by_mid = {}
+        for b in matches:
+            if b.get("m") is not None:
+                by_mid[str(b.get("m"))] = b
+        return matches, by_mid
+
+    def _resolve(b, side, by_mid):
+        v = b.get(side)
+        if v is not None:
+            return str(v)
+        spec = b.get(f"{side}_from")
+        if isinstance(spec, dict):
+            for key in ("w", "l"):
+                if spec.get(key) is not None:
+                    feed = by_mid.get(str(spec.get(key)))
+                    if feed is not None and feed.get(key) is not None:
+                        return str(feed.get(key))
+        return None
+
+    def _in(b, by_mid):
+        return rid in (_resolve(b, "t1", by_mid),
+                       _resolve(b, "t2", by_mid))
+
+    def _decided(b):
+        return b.get("w") is not None and b.get("l") is not None
+
+    def _is_winner(b):
+        return b.get("w") is not None and str(b.get("w")) == rid
+
+    def _final_of(matches, by_mid):
+        """(final_match, ambiguous) -- the bracket's final: its lone
+        p == 1 match when one exists, else the lone last-round match
+        among the non-placement matches (bracket_final_match)."""
+        p1 = [b for b in matches if _place(b) == 1]
+        if len(p1) == 1:
+            return p1[0], False
+        if len(p1) > 1:
+            return None, any(_in(b, by_mid) for b in p1)
+        main = [b for b in matches
+                if _place(b) is None or _place(b) == 1]
+        return bracket_final_match(main), False
+
+    # ---- Winners bracket: final, then placement matches. ----
+    w_matches, w_mid = _prepare(winners)
+    if w_matches:
+        final, ambiguous = _final_of(w_matches, w_mid)
+        if ambiguous:
+            return None
+        if final is not None and _in(final, w_mid) and _decided(final):
+            return 1 if _is_winner(final) else 2
+        by_place: Dict[int, list] = {}
+        for b in w_matches:
+            p = _place(b)
+            if p is not None and p != 1:
+                by_place.setdefault(p, []).append(b)
+        hits = []
+        for p, group in by_place.items():
+            mine = [b for b in group if _in(b, w_mid)]
+            if not mine:
+                continue
+            if len(group) != 1 or len(mine) != 1:
+                return None  # duplicated p / split appearance
+            b = mine[0]
+            if not _decided(b):
+                return None  # named in a placement game, not decided
+            hits.append(p if _is_winner(b) else p + 1)
+        if len(hits) == 1:
+            return hits[0]
+        if len(hits) > 1:
+            return None
+
+    # ---- Losers bracket: only its final, and only its loser. ----
+    l_matches, l_mid = _prepare(losers)
+    if l_matches:
+        final, ambiguous = _final_of(l_matches, l_mid)
+        if ambiguous:
+            return None
+        if final is not None and _in(final, l_mid) and _decided(final):
+            if not _is_winner(final):
+                # Lost the toilet-bowl final: last place, statable
+                # only when the field size is known.
+                try:
+                    return int(n_teams) if n_teams else None
+                except (TypeError, ValueError):
+                    return None
+            return None  # won the losers final: not last place
+    return None
+
+
 def _infer_field(
     seed_ids: List[int],
     actual: List[Dict[str, Any]],

@@ -260,7 +260,8 @@ def test_season_wrapped_repeat_open_hits_cache(monkeypatch):
     renders = {"n": 0}
 
     def fake_render(ctx, season, show_pro_cta=False, viewer=None,
-                    scope="league", team=""):
+                    scope="league", team="", live=False,
+                    confirmed_finish=None):
         renders["n"] += 1
         return "<div class='wrapped-slide'>SEASON</div>"
 
