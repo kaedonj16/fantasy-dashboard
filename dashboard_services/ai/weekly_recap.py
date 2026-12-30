@@ -303,13 +303,23 @@ def _build_team_storylines(
         df_weekly: pd.DataFrame,
         selected_week: int,
         team_by_rid: dict,
+        unsettled_weeks: set | None = None,
 ) -> list[dict]:
-    """For each team, compute record/rank/streak before and after the selected week."""
+    """For each team, compute record/rank/streak before and after the selected week.
+
+    ``unsettled_weeks`` are weeks whose games are not decided results
+    (a non-final leg of a multi-week playoff round, #3982 PR2): their
+    rows are excluded from the W/L sequences exactly like no-game
+    rows, so records, streaks and ranks do not move on a leg. The
+    week's own points still surface via week_result below, with the
+    won flag left None.
+    """
     fin_df = df_weekly[(df_weekly["finalized"] == True) & (df_weekly["week"] <= selected_week)].copy()
     if fin_df.empty:
         return []
 
     fin_df["win"] = fin_df["points"] > fin_df["points_against"]
+    _unsettled = {int(w) for w in (unsettled_weeks or set())}
 
     # Build per-team history sorted by week
     teams: dict[str, dict] = {}
@@ -320,6 +330,8 @@ def _build_team_storylines(
         # the NaN comparison as a tie. Played rows always carry a number.
         if "points_against" in grp.columns:
             grp = grp[grp["points_against"].notna()]
+        if _unsettled:
+            grp = grp[~grp["week"].astype(int).isin(_unsettled)]
         if grp.empty:
             continue
         grp = grp.sort_values("week")
@@ -384,7 +396,8 @@ def _build_team_storylines(
             "pts": float(row["points"]) if pd.notna(row.get("points")) else None,
             "opp_pts": float(row["points_against"]) if pd.notna(row.get("points_against")) else None,
             "won": (bool(row["points"] > row["points_against"])
-                    if pd.notna(row.get("points")) and pd.notna(row.get("points_against")) else None),
+                    if pd.notna(row.get("points")) and pd.notna(row.get("points_against"))
+                    and selected_week not in _unsettled else None),
         }
 
     storylines = []
@@ -546,8 +559,14 @@ def _build_matchup_context(
         division_by_rid: dict | None = None,
         division_names: dict | None = None,
         week_pairs: list | None = None,
+        unsettled: bool = False,
 ) -> list[dict]:
-    """For each matchup this week, compute h2h record and prior meetings this season."""
+    """For each matchup this week, compute h2h record and prior meetings this season.
+
+    ``unsettled`` marks this week's games as not decided (a non-final
+    leg of a multi-week playoff round): the entry keeps both teams'
+    points but names no winner.
+    """
     fin_df = df_weekly[(df_weekly["finalized"] == True) & (df_weekly["week"] <= selected_week)].copy()
     if fin_df.empty:
         return []
@@ -626,7 +645,9 @@ def _build_matchup_context(
             "team_b": team_b,
             "team_a_pts": round(pts_a, 1),
             "team_b_pts": round(pts_b, 1),
-            "winner": (team_a if pts_a > pts_b else team_b if pts_b > pts_a else None),
+            "winner": (None if unsettled else
+                       team_a if pts_a > pts_b else
+                       team_b if pts_b > pts_a else None),
         }
         if div_by_team:
             div_a = div_by_team.get(team_a)
@@ -1237,7 +1258,31 @@ def build_weekly_recap_payload(
     division_names: dict | None = None,
     platform: str | None = None,
 ) -> dict:
-    storylines = _build_team_storylines(df_weekly, selected_week, team_by_rid)
+    settings = (league or {}).get("settings") or {}
+    # Mid-round leg gate (#3982 PR2): a non-final leg of a multi-week
+    # playoff round is only a cumulative lead, never a result. Resolved
+    # through the shared span resolver; the round count follows the
+    # derivation app.py uses for its playoff framing (ceil(log2 of the
+    # playoff field)). Fail-closed: settings establishing no round
+    # length yield one-week spans, so the week always settles and
+    # one-week leagues build exactly the payload they built before.
+    _mid_round_leg = False
+    if selected_week >= int(settings.get("playoff_week_start") or 14):
+        try:
+            import math as _math
+            from dashboard_services.service import playoff_round_for_week
+            _po_teams_pre = int(settings.get("playoff_teams") or 6)
+            _rounds_n = (max(1, _math.ceil(_math.log2(_po_teams_pre)))
+                         if _po_teams_pre > 1 else 1)
+            _ri = playoff_round_for_week(
+                int(settings.get("playoff_week_start") or 14),
+                list(range(1, _rounds_n + 1)), settings, selected_week)
+            _mid_round_leg = bool(_ri and not _ri["round_complete"])
+        except Exception:
+            _mid_round_leg = False
+    storylines = _build_team_storylines(
+        df_weekly, selected_week, team_by_rid,
+        unsettled_weeks={selected_week} if _mid_round_leg else None)
     for storyline in storylines:
         storyline.update((team_context or {}).get(str(storyline["rid"]), {}))
     # Division races for the story, present only in leagues with divisions.
@@ -1266,14 +1311,18 @@ def build_weekly_recap_payload(
         df_weekly, selected_week, team_by_rid,
         division_by_rid=division_by_rid if division_races else None,
         division_names=division_names,
-        week_pairs=_ctx_week_pairs)
+        week_pairs=_ctx_week_pairs,
+        unsettled=_mid_round_leg)
     div_rec_by_team = {row["team"]: row["division_record"]
                        for race in division_races for row in race["teams"]}
 
-    # Identify upsets (lower-ranked-before beats higher-ranked-before)
+    # Identify upsets (lower-ranked-before beats higher-ranked-before).
+    # Mid-round leg: no game this week is decided, so there is no upset
+    # and no blowout winner to name -- the loop is skipped entirely and
+    # both stay empty, like a week with no games.
     upsets = []
     biggest_blowout = None
-    for m in week_matchups_raw:
+    for m in (week_matchups_raw if not _mid_round_leg else []):
         l = m.get("left") or {}
         r = m.get("right") or {}
         l_rid = str(l.get("roster_id") or "")
@@ -1412,6 +1461,7 @@ def build_weekly_recap_payload(
             for s in big_movers
         ],
         "playoff_race": playoff_race,
+        **({"mid_round_leg": True} if _mid_round_leg else {}),
         **({"bracket_set": bracket_set} if bracket_set else {}),
         "matchups": matchup_context,
         "next_week_preview": next_week_preview,
@@ -1495,6 +1545,20 @@ Bracket framing rules for this week:
 - The seeds above are FINAL. Never describe any team as on the bubble, chasing a spot, in playoff position, or still alive for a spot. The first_two_out teams are out.
 - The first round is win-or-go-home. Frame the pairings that way, including in looking_ahead."""
 
+    # Mid-round block: present only when the payload marks this week a
+    # non-final leg of a multi-week playoff round. Empty every other
+    # week, which keeps those prompts byte-identical to before.
+    mid_round_block = ""
+    if payload.get("mid_round_leg"):
+        mid_round_block = """
+
+This week is a non-final leg of a two-week playoff round. The scores in this week's matchups are only a cumulative lead: no team has won, lost, advanced, or been eliminated, and this playoff round continues next week.
+
+Mid-round framing rules for this week:
+- Never say a team won, lost, beat, advanced, moved on, or was eliminated based on this week's scores. Name the higher score as leading, up by the margin, so far.
+- The records and streaks above do not include this week; do not add it to any team's record or streak.
+- Frame the week as the round's first half: who leads, by how much, and what the trailing team needs next week."""
+
     user_prompt = f"""
 Write a weekly recap column for {payload['league_name']}, Week {payload['week']}.
 
@@ -1513,7 +1577,7 @@ Upsets (lower-seeded beat higher-seeded by 3+ ranks): {json.dumps(payload['upset
 Hot streaks (3+ wins in a row): {json.dumps(payload['hot_streaks'])}
 Cold streaks (2+ losses in a row): {json.dumps(payload['cold_streaks'])}
 Big movers (rank moved 2+ spots): {json.dumps(payload['big_movers'])}
-Playoff race: {json.dumps(payload['playoff_race'])}{divisions_block}{bracket_block}
+Playoff race: {json.dumps(payload['playoff_race'])}{divisions_block}{bracket_block}{mid_round_block}
 
 Use the h2h and season_weeks data where it adds something real to the story - rematches, revenge games, scoring trends, a team peaking or fading. Lead with the most compelling storyline. Explain two or three meaningful developments only: unlucky losses, scoring trends, rivalry results, or a real standings-versus-power discrepancy. Do not recap the award cards, list every score, or repeat the scoreboard.
 
@@ -1883,6 +1947,11 @@ def get_weekly_ai_recap(
         # cached before this payload existed, so divisions leagues
         # regenerate once; division-less leagues keep their existing key.
         revision = f"{revision}div"
+    if payload.get("mid_round_leg"):
+        # Mid-round-leg payloads key apart from the settled framing
+        # cached before the gate existed, so a leg week's story
+        # regenerates once with the no-result framing.
+        revision = f"{revision}midleg"
     cache_key = _recap_cache_key(league_id, season, selected_week, platform, revision)
     recap_html = _load_recap_no_ttl(cache_key) or ""
     preview = payload.get("next_week_preview")

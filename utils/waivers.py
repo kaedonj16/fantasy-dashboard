@@ -4526,6 +4526,43 @@ def _playoff_week_start(ctx) -> int:
     return 15
 
 
+def _playoff_mid_round_leg(ctx, week) -> bool:
+    """True when ``week`` is a non-final leg of a multi-week playoff
+    round for this league ctx (#3982 PR2).
+
+    Resolved from the ctx's own league settings via the shared
+    service.week_is_mid_round_leg; the round count follows the
+    derivation the site's playoff framing uses (ceil(log2 of the
+    playoff field)). Fail-closed: no playoff start, no settings, or
+    settings establishing no round length all resolve to False, so
+    one-week leagues behave exactly as before.
+    """
+    try:
+        wk = int(week)
+    except (TypeError, ValueError):
+        return False
+    ctx = ctx or {}
+    settings: dict = {}
+    for _src in (ctx.get("league_settings"),
+                 (ctx.get("league") or {}).get("settings"),
+                 ctx.get("settings")):
+        if isinstance(_src, dict):
+            settings.update(_src)
+    try:
+        pws = int(settings.get("playoff_week_start") or 0)
+        if not pws or wk < pws:
+            return False
+        import math as _math
+        po_teams = int(settings.get("playoff_teams") or 6)
+        rounds_n = (max(1, _math.ceil(_math.log2(po_teams)))
+                    if po_teams > 1 else 1)
+        from dashboard_services.service import week_is_mid_round_leg
+        return bool(week_is_mid_round_leg(
+            pws, list(range(1, rounds_n + 1)), settings, wk))
+    except Exception:
+        return False
+
+
 def streaming_targets(ctx, season, current_week=None, players_index=None, limit=8):
     """Ranked free-agent defenses and kickers for the current week.
 
@@ -4764,7 +4801,15 @@ def _streaming_targets(ctx, season, current_week, players_index, limit):
                     kicker.sort(key=lambda r: (
                         r["playoff_proj_total"] is None,
                         -(r["playoff_proj_total"] or 0.0)))
-                    if kicker[0]["playoff_proj_total"] is not None:
+                    # Settlement gate (#3982 PR2): the settle-it stamp
+                    # tells the manager to lock this kicker in for the
+                    # run. On a non-final leg of a multi-week round the
+                    # round is not decided, so the stamp waits for the
+                    # round's final week; the summed ranking above is
+                    # projection content and still renders.
+                    if kicker[0]["playoff_proj_total"] is not None \
+                            and not _playoff_mid_round_leg(ctx,
+                                                           current_week):
                         kicker[0]["settle_pick"] = True
         except Exception:
             logger.debug("playoff kicker settle ranking failed",

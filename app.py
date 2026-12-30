@@ -11367,7 +11367,7 @@ _AWARDS_FILL_LOCK = threading.Lock()
 
 def _fill_awards_section_async(platform: str, league_id: str, season: int,
                                players_map, users, rosters,
-                               finalized_df) -> None:
+                               finalized_df, league_settings=None) -> None:
     """Background-fill the all-time awards cache for a dashboard section
     read that missed it.
 
@@ -11392,7 +11392,7 @@ def _fill_awards_section_async(platform: str, league_id: str, season: int,
         try:
             compute_awards_alltime(
                 platform, league_id, season, players_map, users, rosters,
-                finalized_df,
+                finalized_df, league_settings=league_settings,
             )
         except Exception:
             logger.debug("[awards-fill] background fill failed", exc_info=True)
@@ -11425,12 +11425,15 @@ def _dashboard_awards_html(ctx: dict):
     platform = ctx.get("platform", "sleeper")
     league_id = ctx["league_id"]
     season = ctx["current_season"]
+    _awards_settings = dict(ctx.get("league_settings") or {})
+    _awards_settings.update((ctx.get("league") or {}).get("settings") or {})
     hit, alltime = awards_alltime_cache_peek(platform, league_id)
     if not hit:
         prep = _dashboard_prep(ctx)
         _fill_awards_section_async(
             platform, league_id, season, ctx.get("players_map"),
             ctx.get("users"), ctx.get("rosters"), prep["finalized_df"],
+            league_settings=_awards_settings,
         )
         return None
     if alltime:
@@ -11440,6 +11443,7 @@ def _dashboard_awards_html(ctx: dict):
         awards = compute_awards_season(
             prep["finalized_df"], ctx.get("players_map"), league_id,
             platform, season, ctx.get("users"), ctx.get("rosters"),
+            league_settings=_awards_settings,
         )
         is_alltime = False
     section = render_awards_section(
