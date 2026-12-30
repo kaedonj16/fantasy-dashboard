@@ -23,6 +23,13 @@ Doctrine constraints baked in:
   * QB: no gate. The library is empty at QB after 109,330 combinations.
   * Year 3 frame: not carried (persistence/incumbency, not step-change).
 
+RB exp-2 carries two tests: the incumbent 60/10 (snap + adjusted target
+share) and 55/7 (snap >= 55% + yards per reception >= 7.0, library R2).
+55/7 is evaluated only when 60/10 does not pass; a 55/7 pass is reported
+under its own test name and is gate-effective identically. Its ypr leg
+inherits the library's population floor: RB seasons under 10 games have
+no library ypr, so the leg stays dark there.
+
 evaluate_library_profile returns a dict:
   {
     "path": "exp2" | "exp1" | None,
@@ -42,10 +49,14 @@ from data_building.breakout_engine.config import (
     PROFILE_GATE_ENABLED,
     PROFILE_GATE_EXP1_ENABLED,
     PROFILE_GATE_EXP2_ENABLED,
+    PROFILE_GATE_RB_557_ENABLED,
     PROFILE_WR_ADJ_TARGET_MIN,
     PROFILE_WR_ADJ_AIR_MIN,
     PROFILE_RB_SNAP_MIN,
     PROFILE_RB_ADJ_TARGET_MIN,
+    PROFILE_RB_557_SNAP_MIN,
+    PROFILE_RB_YPR_MIN,
+    PROFILE_RB_557_MIN_GAMES,
     PROFILE_TE_ADJ_TARGET_MIN,
     PROFILE_TE_ADJ_AIR_MIN,
     PROFILE_EXP1_WR_REC_YDS_PG_MIN,
@@ -63,6 +74,38 @@ def _leg(value, minimum):
         "min": float(minimum),
         "ok": bool(value is not None and float(value) >= float(minimum)),
     }
+
+
+def _yards_per_reception(prev_usage):
+    """Receiving yards / receptions, the library's ypr definition.
+
+    Mirrors components.calculate_player_readiness_score's RB receiving leg
+    (receiving_yards with a rec_yards fallback, over receptions). The 55/7
+    library population was RB seasons with >= 10 games played, so a shorter
+    season has no library ypr at all: return None (leg dark, cannot pass)
+    rather than a rate the test never measured. ypr is likewise undefined
+    with zero receptions.
+    """
+    try:
+        games = float(prev_usage.get("games") or 0)
+    except (TypeError, ValueError):
+        games = 0.0
+    if games < PROFILE_RB_557_MIN_GAMES:
+        return None
+    rec_yards = prev_usage.get("receiving_yards",
+                               prev_usage.get("rec_yards"))
+    receptions = prev_usage.get("receptions")
+    if rec_yards is None or not receptions:
+        return None
+    try:
+        return float(rec_yards) / float(receptions)
+    except (TypeError, ValueError, ZeroDivisionError):
+        return None
+
+
+def _shortfall(legs):
+    return sum(max(0.0, leg["min"] - (leg["value"] or 0.0)) / leg["min"]
+               for leg in legs.values())
 
 
 def _result(path, test, legs, gate_effective):
@@ -110,13 +153,34 @@ def evaluate_library_profile(position: str,
             }
             return _result("exp2", "WR 22/25", legs, gate_effective=True)
         if pos == "RB":
-            legs = {
+            legs_6010 = {
                 "snap_share": _leg(prev_usage.get("snap_share"),
                                    PROFILE_RB_SNAP_MIN),
                 "adj_target_share": _leg(prev_usage.get("adj_target_share"),
                                          PROFILE_RB_ADJ_TARGET_MIN),
             }
-            return _result("exp2", "RB 60/10", legs, gate_effective=True)
+            r_6010 = _result("exp2", "RB 60/10", legs_6010,
+                             gate_effective=True)
+            if r_6010["passed"] or not PROFILE_GATE_RB_557_ENABLED:
+                return r_6010
+            # RB 55/7 (library R2): the strongest RB test by validation
+            # (6/6, pooled 72%) and the one that catches the split-
+            # backfield shape 60/10's snap bar structurally misses
+            # (Gibbs passes 55/7, fails 60/10). Same gate treatment as
+            # 60/10 — phases.py caps profile-only qualifiers identically
+            # regardless of which test opened Path C.
+            legs_557 = {
+                "snap_share": _leg(prev_usage.get("snap_share"),
+                                   PROFILE_RB_557_SNAP_MIN),
+                "yards_per_reception": _leg(
+                    _yards_per_reception(prev_usage), PROFILE_RB_YPR_MIN),
+            }
+            r_557 = _result("exp2", "RB 55/7", legs_557, gate_effective=True)
+            if r_557["passed"]:
+                return r_557
+            # Neither passed: report the nearer test's legs for context.
+            return (r_6010 if _shortfall(legs_6010) <= _shortfall(legs_557)
+                    else r_557)
         if pos == "TE":
             legs = {
                 "adj_target_share": _leg(prev_usage.get("adj_target_share"),
@@ -167,9 +231,6 @@ def evaluate_library_profile(position: str,
                 return _result("exp1", "RB Y1 carry coverage pair", coverage,
                                gate_effective=True)
             # Report the closer pair's legs for near-miss context.
-            def _shortfall(legs):
-                return sum(max(0.0, leg["min"] - (leg["value"] or 0.0))
-                           / leg["min"] for leg in legs.values())
             nearer = receiving if _shortfall(receiving) <= _shortfall(coverage) \
                 else coverage
             name = ("RB Y1 receiving pair" if nearer is receiving
