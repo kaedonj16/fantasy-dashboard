@@ -548,6 +548,48 @@ def test_card_week_result_long_opponent_goes_to_note_not_side():
     assert note.group(1) == "vs Make Kamaraca Great Again"
 
 
+def test_card_grade_strip_is_two_tier_and_chip_inline():
+    # Kaedon 2026-12-29: the card's grade area was a cramped row of five
+    # mini segments (Team + QB/RB/WR/TE) with the verdict chip orphaned
+    # in its own column beside the headline. Approved cleanup: headline
+    # full-width with the chip inline on the team/week line, Team Grade
+    # as the panel's top tier, and the strip below it carrying only the
+    # four positions. Depth is one stat line; health counts are a
+    # separate callout, not clauses wrapped into the Depth line.
+    import re
+
+    sc = _scenario()
+    data = _render_data(sc, _build(sc))
+    data["qb_context"] = {"excess": [{"name": "QB Two"}], "total": 2}
+    data["injury_rows"] = [dict(r) for r in sc["injury_rows"]]
+    for r in data["injury_rows"]:
+        if r["position"] == "TE":
+            r["is_starter"] = True
+    card = fmod.render_front_office_card_html(data, _AI)
+    assert "for-card-chiprow" not in card
+    assert "for-card-subrow" in card
+    assert card.index("for-card-headline") < card.index("for-card-subrow")
+    subrow = re.search(r"for-card-subrow'>(.*?)</div>", card, re.S)
+    assert subrow and "HOLD" in subrow.group(1)
+    assert "Caleb&#x27;s Casting Couch" in subrow.group(1)
+    assert "Week 7" in subrow.group(1)
+
+    assert "for-rooms for-rooms-pos" in card
+    tgrade = card[card.index("for-tgrade"):card.index("for-intel-box")]
+    assert tgrade.count("for-room-seg") == 4
+    assert ">Team</span>" not in tgrade
+    for label in ("Trade chip", "Check actives"):
+        assert label in tgrade
+    note = re.search(r"for-rooms-note'>(.*?)</div>", tgrade, re.S)
+    assert note, "card must render the Depth line inside the grade panel"
+    assert note.group(1) == (
+        "Depth: QB 2 · RB 3 · WR 2 · TE 1 rostered")
+    health = re.search(r"for-rooms-health'>(.*?)</div>", tgrade, re.S)
+    assert health, "health counts must render as their own callout"
+    assert "RB 1 on the health report" in health.group(1)
+    assert "WR 1 on the health report" in health.group(1)
+
+
 def test_last_week_result_unknown_opponent_is_not_a_tie():
     pd = pytest.importorskip("pandas")
     df = pd.DataFrame([

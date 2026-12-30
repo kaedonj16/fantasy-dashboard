@@ -60392,6 +60392,9 @@ a, button, [role="button"], [role="tab"], summary, label,
    team/week line under the headline instead of a separate footer. */
 .for-card-verdict { display: flex; gap: 14px; align-items: center; }
 .for-card-sub { font-size: 12px; color: var(--text-muted); margin-top: 4px; }
+.for-card-mast-main { flex: 1; min-width: 0; }
+.for-card-subrow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 5px; }
+.for-card-subrow .for-card-sub { margin-top: 0; }
 /* Long verdict labels wrap small inside a capped stamp (F3) so the
    masthead row keeps a readable headline column. */
 .for-card-verdict .for-stamp-long { max-width: 118px; }
@@ -60787,16 +60790,22 @@ a, button, [role="button"], [role="tab"], summary, label,
 .for-card-chiprow { flex-shrink: 0; }
 .for-card-meta { font-size: 12px; color: var(--text-muted); }
 .for-tgrade { border: 1px solid var(--border); border-radius: var(--radius); background: var(--card-soft); padding: 10px 12px; }
-.for-tgrade-main { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.for-tgrade-main { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
 .for-tgrade-letter { font-size: 26px; font-weight: 900; line-height: 1; color: var(--text); }
 .for-tgrade-sub { font-size: 12px; color: var(--text-muted); }
 .for-rooms { display: grid; grid-template-columns: repeat(5, 1fr); border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); overflow: hidden; }
-.for-room-seg { min-width: 0; padding: 8px 6px; text-align: center; display: flex; flex-direction: column; gap: 1px; }
+.for-rooms-pos { grid-template-columns: repeat(4, 1fr); }
+.for-tgrade .for-rooms { border: none; border-top: 1px solid var(--border); border-radius: 0; background: transparent; }
+.for-room-seg { min-width: 0; padding: 8px 4px; text-align: center; display: flex; flex-direction: column; gap: 1px; }
+.for-room-top { display: flex; align-items: baseline; justify-content: center; gap: 5px; }
 .for-room-seg + .for-room-seg { border-left: 1px solid var(--border); }
 .for-room-pos { font-size: 10.5px; font-weight: 700; letter-spacing: 0.8px; text-transform: uppercase; color: var(--text-muted); }
 .for-room-grade { font-size: 18px; font-weight: 900; line-height: 1.15; color: var(--text); }
-.for-room-act { font-size: 10.5px; color: var(--text-muted); line-height: 1.25; white-space: normal; }
+.for-room-act { font-size: 10.5px; color: var(--text-muted); line-height: 1.25; white-space: nowrap; }
 .for-rooms-note { font-size: 12px; color: var(--text-muted); margin-top: 6px; line-height: 1.35; }
+.for-rooms-health { margin-top: 6px; font-size: 12px; font-weight: 600; color: #b3541e; background: #fff7ed; border: 1px solid #b3541e33; border-radius: var(--radius-sm); padding: 5px 8px; }
+[data-theme="dark"] .for-rooms-health { background: color-mix(in srgb, #b3541e 16%, var(--card)); border-color: color-mix(in srgb, #b3541e 40%, transparent); }
+.for-hero-strip .for-rooms-health { background: rgba(255, 255, 255, 0.12); border-color: rgba(255, 255, 255, 0.25); color: #fff; }
 .for-rooms-hero { background: transparent; border-color: rgba(255, 255, 255, 0.22); }
 .for-rooms-hero .for-room-seg + .for-room-seg { border-left-color: rgba(255, 255, 255, 0.18); }
 .for-rooms-hero .for-room-pos, .for-rooms-hero .for-room-act { color: rgba(255, 255, 255, 0.72); }
