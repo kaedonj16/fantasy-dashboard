@@ -519,7 +519,22 @@
   function rkSyncModalWatch(card, pid, name) {
     var on = !!rkWatch[pid];
     card.querySelectorAll('.rk-star').forEach(function(s) {
+      var was = s.classList.contains('watching');
       s.classList.toggle('watching', on);
+      // Morph the glyph only on an actual state flip, not on every sync.
+      // Shared .br-star-morph treatment (dashboard.css); this bundle does
+      // not load the app.js motion layer, so the class is replayed here.
+      if (was !== on) {
+        var g = s.querySelector('.wl-star-glyph');
+        if (g) {
+          if (window.brStarMorph) { window.brStarMorph(g); }
+          else if (!window.matchMedia || !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+            g.classList.remove('br-star-morph');
+            void g.offsetWidth;
+            g.classList.add('br-star-morph');
+          }
+        }
+      }
       if (s.classList.contains('player-modal-watchlist-btn')) {
         s.classList.toggle('player-modal-watchlist-btn--active', on);
         s.setAttribute('aria-pressed', on ? 'true' : 'false');

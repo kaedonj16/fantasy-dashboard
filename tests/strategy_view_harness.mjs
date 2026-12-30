@@ -127,6 +127,7 @@ process.on('unhandledRejection', (e) => unhandled.push(e));
 
 // ── Build the loader scope ────────────────────────────────────────────────
 const fnSrc = [
+  'function _strategyGlow(on)',
   'async function loadStrategyView(archetype)',
   'function _strategyGroupState(gk)',
   'async function _strategySimFanout(job)',
