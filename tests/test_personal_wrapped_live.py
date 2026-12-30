@@ -80,7 +80,8 @@ def test_live_without_finish_drops_standing_and_cover_box():
     slides = _live("Beta", 2, None)
     assert "pstanding" not in _kinds(slides)
     cover = _by_kind(slides, "cover")
-    assert [b["label"] for b in cover["boxes"]] == ["Wins", "Points for"]
+    assert [b["label"] for b in cover["boxes"]] == [
+        "Record", "Points for", "Pts / Game"]
     # The share card's FINISH highlight comes from the standing
     # slide, so it is gone too.
     data = H._wrapped_personal_share_data(
@@ -94,7 +95,7 @@ def test_live_with_confirmed_finish_uses_it_everywhere():
     assert standing["big"] == "#5"
     cover = _by_kind(slides, "cover")
     finish_box = next(b for b in cover["boxes"] if b["label"] == "Finish")
-    assert finish_box["num"] == "5"
+    assert finish_box["num"] == "5th"
     data = H._wrapped_personal_share_data(
         "Beta", slides, "Expansion League", 2025)
     finish = next(h for h in data["highlights"] if h["k"] == "FINISH")
@@ -124,7 +125,7 @@ def test_archived_path_is_unchanged():
     assert standing["big"] == "#2"  # runner-up, from the summary
     cover = _by_kind(slides, "cover")
     finish_box = next(b for b in cover["boxes"] if b["label"] == "Finish")
-    assert finish_box["num"] == "2"
+    assert finish_box["num"] == "2nd"
 
 
 def test_overlay_threads_live_kwargs_to_personal_builder(monkeypatch):

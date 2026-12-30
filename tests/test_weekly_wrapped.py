@@ -66,15 +66,17 @@ def test_weekly_cover_slide_branding_and_boxes():
     assert cover["big"] == "Test League"
     assert cover["word1"] == "WEEK 3"
     assert cover["word2"] == "WRAPPED"
-    # Boxes: league total (150.5+90.2+120.0+119.4), closest margin (0.6),
-    # and -- outside the playoff window -- the top-score fallback box.
+    # Boxes (overview composition): league total (150.5+90.2+120.0+
+    # 119.4), the week's top score, then the closest margin. No
+    # playoff picture exists in this fixture, so no fourth box.
     boxes = cover["boxes"]
     assert boxes[0] == {"num": "480.1", "dp": 1, "suffix": "",
                         "label": "TOTAL PTS"}
-    assert boxes[1] == {"num": "0.6", "dp": 1, "suffix": "",
-                        "label": "CLOSEST MARGIN"}
-    assert boxes[2] == {"num": "150.5", "dp": 1, "suffix": "",
+    assert boxes[1] == {"num": "150.5", "dp": 1, "suffix": "",
                         "label": "TOP SCORE · Alpha"}
+    assert boxes[2] == {"num": "0.6", "dp": 1, "suffix": "",
+                        "label": "CLOSEST MARGIN"}
+    assert len(boxes) == 3
 
 
 def test_weekly_scoreboard_games_and_totals():
@@ -1356,15 +1358,19 @@ def test_weekly_deck_matches_mock_order_for_settled_week(offline_client):
                      "coaching", "standings", "playoffs", "gotw", "ohmy"]
     by_kind = {s["kind"]: s for s in slides}
 
-    # Cover box 3 is the playoff count, agreeing with the Playoff Picture
-    # slide itself: 4 in, 4 out, nobody left alive.
+    # Cover box 4 is the playoff count, agreeing with the Playoff Picture
+    # slide itself: 4 in, 4 out, nobody left alive. Boxes 2-3 are the
+    # week's top score and its closest margin (overview composition).
     pp = by_kind["playoffs"]
     assert len(pp["clinched"]) == 4 and len(pp["eliminated"]) == 4
     assert pp["alive"] == []
     boxes = by_kind["cover"]["boxes"]
     assert boxes[0]["num"] == "959.3"
-    assert boxes[1]["num"] == "0.6"
-    assert boxes[2] == {"num": "4", "dp": 0, "suffix": " IN",
+    assert boxes[1]["num"] == "155.3"
+    assert boxes[1]["label"] == "TOP SCORE · Gamma"
+    assert boxes[2]["num"] == "0.6"
+    assert boxes[2]["label"] == "CLOSEST MARGIN"
+    assert boxes[3] == {"num": "4", "dp": 0, "suffix": " IN",
                         "label": "4 OUT · 0 ALIVE"}
 
     # The Headline is composed from the settlement, not invented.
@@ -1423,8 +1429,8 @@ def test_weekly_deck_matches_mock_order_for_settled_week(offline_client):
 
 
 def test_weekly_pre_playoff_window_deck_has_no_playoff_slide():
-    """Before the stretch run: no Playoff Picture slide, the Cover's third
-    box falls back to the top score, and the deck keeps the mock's order
+    """Before the stretch run: no Playoff Picture slide, the Cover's
+    second box is the top score, and the deck keeps the mock's order
     for the slides it does have."""
     from unittest import mock
     from dashboard_services.pages import history_page as H
@@ -1443,7 +1449,8 @@ def test_weekly_pre_playoff_window_deck_has_no_playoff_slide():
     assert kinds == ["cover", "headline", "scoreboard", "performers", "ohmy"]
     assert "playoffs" not in kinds
     cover = slides[0]
-    assert cover["boxes"][2]["label"] == "TOP SCORE · Alpha"
+    assert cover["boxes"][1]["label"] == "TOP SCORE · Alpha"
+    assert cover["boxes"][2]["label"] == "CLOSEST MARGIN"
 
 
 def test_weekly_live_diff_markup_contract():

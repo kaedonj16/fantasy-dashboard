@@ -12121,34 +12121,45 @@ select:focus {
     padding-right: 0;
 }
 
-/* The eliminated card's Wrapped launcher is a text action in the
-   "Your Recap is ready." row, not the gradient pill it is on the
-   history page: strip the button chrome inside .os-matchup-next so
-   it matches .os-section-link, and hide the star icon (the row is a
-   sentence, not a feature banner). The mount div stays empty until
-   the deck is fetched; the overlay itself is position:fixed. */
+/* The eliminated card's Wrapped launcher is a real CTA under the
+   "Your Recap is ready." line (Kaedon, 2026-12-30: the stripped
+   13px text link read as a sentence, not an action): solid site
+   navy, white 14px/700 label, star icon visible, block-level so it
+   spans the card content width under the sentence. Scoped to
+   .os-matchup-next only -- History and other launchers keep the
+   gradient pill. The mount div stays empty until the deck is
+   fetched; the overlay itself is position:fixed, and the shared
+   .wrapped-launch-loading class still dims/spins it on click. */
 .os-matchup-next .wrapped-launch {
-    display: inline;
-    background: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    width: 100%;
+    box-sizing: border-box;
+    margin-top: 10px;
+    background: #122d4b;
     border: 0;
-    box-shadow: none;
-    padding: 0;
-    font-size: 13px;
-    font-weight: 600;
-    letter-spacing: normal;
-    color: var(--accent);
-    vertical-align: baseline;
+    box-shadow: 0 6px 18px rgba(18, 45, 75, .28);
+    padding: 10px 18px;
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: .01em;
+    color: #fff;
+    border-radius: var(--radius);
+    cursor: pointer;
 }
 
 .os-matchup-next .wrapped-launch:hover {
-    transform: none;
-    box-shadow: none;
-    text-decoration: underline;
-    opacity: .85;
+    background: #1e3a5f;
+    transform: translateY(-1px);
+    box-shadow: 0 10px 24px rgba(18, 45, 75, .32);
+    text-decoration: none;
+    opacity: 1;
 }
 
 .os-matchup-next .wrapped-launch i {
-    display: none;
+    display: inline-block;
 }
 
 /* One spacing rhythm for every hub panel stack (in-season + offseason):
@@ -54437,6 +54448,35 @@ table.rz-bs-table tr[data-pid]:not([data-pid=""]) td.rz-bs-pname { cursor: point
     color: rgba(255, 255, 255, .5);
 }
 
+/* Tap zones anchor to the STAGE on desktop, not the viewport
+   (2026-12-30): the base rules above size them 40%/60% of the
+   full-screen overlay, so on a wide window the centered 460px
+   stage caught only the leftmost sliver of the prev zone. Same
+   stage geometry (--wrap-w / --wrap-h, centered) the progress and
+   close chrome is positioned from. This block must stay AFTER the
+   base .wrapped-tap rules: equal specificity, later wins. Below
+   768px the stage is full-bleed and the base rules already match
+   it. Chrome buttons keep z-index 6, above the zones' 4. */
+@media (min-width: 768px) {
+    .wrapped-tap-prev {
+        left: calc(50% - var(--wrap-w) / 2);
+        width: calc(var(--wrap-w) * .4);
+        top: calc((100vh - var(--wrap-h)) / 2);
+        top: calc((100dvh - var(--wrap-h)) / 2);
+        bottom: auto;
+        height: var(--wrap-h);
+    }
+
+    .wrapped-tap-next {
+        right: calc(50% - var(--wrap-w) / 2);
+        width: calc(var(--wrap-w) * .6);
+        top: calc((100vh - var(--wrap-h)) / 2);
+        top: calc((100dvh - var(--wrap-h)) / 2);
+        bottom: auto;
+        height: var(--wrap-h);
+    }
+}
+
 /* PRO finale slide (client-side, free users only): end-of-deck upsell. The
    tap zones sit above slides, so hide them while the PRO slide is active and
    let the slide's own buttons (and a tap-anywhere-to-close) take over. */
@@ -70813,7 +70853,10 @@ html.br-scroll-locked {
 .tw-h2h-end-r { right: 0; text-align: left; color: #4ade80; }
 
 .tw-cover-team {
-    margin-top: auto;
+    /* Grouped with the cover title block (2026-12-30): a normal
+       rhythm margin, not margin-top:auto -- auto pushed the team
+       name to the slide bottom and left a dead middle third. */
+    margin-top: 3cqw;
     padding-top: 2.6cqw;
     border-top: 1px solid rgba(127, 140, 160, .4);
 }
@@ -70831,6 +70874,87 @@ html.br-scroll-locked {
     margin-top: 1cqw;
     opacity: .85;
     line-height: 1.5;
+}
+
+/* Cover overview (2026-12-30): the verdict line and contents list
+   share one template across every Wrapped deck type. The verdict is
+   a sky panel under the stat grid; its strong segment takes the
+   slide accent. The contents list is numbered by real slide number
+   (generated from the final slide list at render time). */
+.tw-cover-verdict {
+    margin: 3cqw 0 0;
+    background: rgba(56, 189, 248, .10);
+    border: 1px solid rgba(56, 189, 248, .22);
+    border-radius: 14px;
+    padding: 2.4cqw 3cqw;
+    font-size: clamp(13px, 3.2cqw, 15px);
+    line-height: 1.5;
+    font-weight: 600;
+}
+
+.tw-cover-verdict strong {
+    color: var(--tacc, #38bdf8);
+    font-weight: 800;
+}
+
+/* Light-ground slides (the Timo light themes): the sky tint is
+   invisible on a light field, so the panel flips to a navy tint. */
+.wrapped-timo-light .tw-cover-verdict {
+    background: rgba(18, 45, 75, .08);
+    border-color: rgba(18, 45, 75, .25);
+}
+
+.tw-cover-contents {
+    margin-top: 3.5cqw;
+}
+
+.tw-cover-contents .tw-cc-h {
+    font-size: clamp(10px, 2.4cqw, 12px);
+    font-weight: 800;
+    letter-spacing: .2em;
+    text-transform: uppercase;
+    opacity: .6;
+    margin-bottom: .5cqw;
+}
+
+.tw-cover-contents ol {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.tw-cover-contents li {
+    display: flex;
+    gap: 3cqw;
+    align-items: baseline;
+    padding: 1.5cqw 0;
+    border-top: 1px solid rgba(127, 140, 160, .35);
+}
+
+.tw-cover-contents li:first-child {
+    border-top: 0;
+}
+
+.tw-cover-contents .tw-cc-n {
+    font-family: "Anton", sans-serif;
+    font-size: clamp(14px, 3.5cqw, 17px);
+    line-height: 1;
+    color: var(--tacc, #38bdf8);
+    width: 5.7cqw;
+    flex: none;
+}
+
+.tw-cover-contents .tw-cc-t {
+    font-size: clamp(13.5px, 3.3cqw, 15.5px);
+    font-weight: 700;
+}
+
+.tw-cover-contents .tw-cc-d {
+    margin-left: auto;
+    text-align: right;
+    font-size: clamp(11.5px, 2.8cqw, 13px);
+    font-weight: 500;
+    opacity: .65;
 }
 
 .tw-stackbar {
