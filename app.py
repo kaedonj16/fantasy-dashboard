@@ -56926,6 +56926,7 @@ def build_portfolio_body(
         "if(d.skipped)parts.push(d.skipped+' skipped');"
         "if(d.failed)parts.push(d.failed+' failed');"
         "head.textContent=parts.length?parts.join(' · '):'No leagues have Autopilot on.';"
+        "if((d.ran||d.executed)&&window.brRingCheckSVG){var ring=document.createElement('span');ring.innerHTML=window.brRingCheckSVG('done');ring.style.marginRight='6px';head.insertBefore(ring,head.firstChild);}"
         "runRes.appendChild(head);"
         "(d.leagues||[]).forEach(function(l){"
         "var div=document.createElement('div');div.textContent=runLine(l);runRes.appendChild(div);});"

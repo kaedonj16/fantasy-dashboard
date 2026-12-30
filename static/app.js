@@ -1058,7 +1058,17 @@ window.showToast = (function () {
     var c = getContainer();
     var t = document.createElement('div');
     t.className = 'toast toast-' + type;
-    t.textContent = message;
+    if (type === 'success' && window.brRingCheckSVG) {
+      // Success toasts are the site's generic completion surface: the
+      // shared ring-to-check resolves at the front of the message.
+      var ring = document.createElement('span');
+      ring.innerHTML = window.brRingCheckSVG('done');
+      ring.style.marginRight = '7px';
+      t.appendChild(ring);
+      t.appendChild(document.createTextNode(message));
+    } else {
+      t.textContent = message;
+    }
     c.appendChild(t);
     // Trigger enter animation
     requestAnimationFrame(function () {
@@ -3618,11 +3628,16 @@ window.emptyState = emptyState;
     function numNode(el) {
       return (el && el.querySelector && el.querySelector('.num')) || el;
     }
+    function valOf(el) {
+      if (!el) return NaN;
+      var odo = el.getAttribute && el.getAttribute('data-br-odo-to');
+      return odo != null ? parseFloat(odo) : parseFloat(el.textContent);
+    }
     var scoreTargets = [];
     for (var j = 0; j < newScores.length; j++) {
       scoreTargets.push({
-        from: oldScores[j] ? parseFloat(numNode(oldScores[j]).textContent) : NaN,
-        to: parseFloat(numNode(newScores[j]).textContent)
+        from: oldScores[j] ? valOf(numNode(oldScores[j])) : NaN,
+        to: valOf(numNode(newScores[j]))
       });
     }
     if (applyFn) applyFn();
@@ -3638,7 +3653,7 @@ window.emptyState = emptyState;
     for (var m = 0; m < liveScores.length && m < scoreTargets.length; m++) {
       var s = scoreTargets[m];
       if (!isNaN(s.from) && !isNaN(s.to) && s.from !== s.to) {
-        window.brCountUp(numNode(liveScores[m]), { from: s.from, to: s.to, dp: 1, dur: 500 });
+        window.brOdometer(numNode(liveScores[m]), { from: s.from, to: s.to, dp: 1, dur: 500 });
       }
     }
   };
@@ -3669,6 +3684,136 @@ window.emptyState = emptyState;
       el.textContent = fmt(from + (to - from) * e);
       if (p < 1) requestAnimationFrame(tick);
     })(performance.now());
+  };
+
+  // Odometer: roll a number's digit columns in place from `from` to `to`
+  // (same opts shape as brCountUp). The element's text is replaced by
+  // .br-odo columns for the roll, then restored to the plain formatted
+  // value when the roll lands, so readers that parse textContent between
+  // rolls always see a plain number. While a roll is in flight the final
+  // value rides on data-br-odo-to for those same readers. Reduced motion:
+  // the value just sets.
+  window.brOdometer = function (el, opts) {
+    if (!el) return;
+    opts = opts || {};
+    var to = opts.to != null ? opts.to : parseFloat(el.getAttribute('data-countup'));
+    if (to == null || isNaN(to)) return;
+    var dp = opts.dp != null ? opts.dp : 0;
+    var pre = opts.prefix || '', suf = opts.suffix || '';
+    var from = opts.from != null ? opts.from : 0;
+    var fmt = function (n) { return pre + n.toFixed(dp) + suf; };
+    var run = (el._brOdoRun || 0) + 1; el._brOdoRun = run;
+    if (reduce || from === to || isNaN(from)) {
+      el.textContent = fmt(to);
+      if (el.removeAttribute) el.removeAttribute('data-br-odo-to');
+      return;
+    }
+    var dur = opts.dur || 550;
+    // Degrade to the plain count-up anywhere the DOM cannot build the
+    // columns (minimal embeds / test shims): the value still animates,
+    // just without the roll.
+    if (!(el.setAttribute && el.removeAttribute && el.appendChild && document.createElement)) {
+      window.brCountUp(el, { from: from, to: to, dp: dp, prefix: pre, suffix: suf, dur: dur });
+      return;
+    }
+    var fromStr = fmt(from), toStr = fmt(to);
+    // Right-align the two strings so columns share place value; a column
+    // that exists only in the target rolls in from blank.
+    var len = Math.max(fromStr.length, toStr.length);
+    var pad = function (s) { while (s.length < len) s = ' ' + s; return s; };
+    fromStr = pad(fromStr); toStr = pad(toStr);
+    var up = to > from;
+    el.setAttribute('data-br-odo-to', String(to));
+    el.setAttribute('aria-label', toStr.trim());
+    var wrap = document.createElement('span');
+    wrap.className = 'br-odo';
+    wrap.setAttribute('aria-hidden', 'true');
+    var strips = [];
+    for (var i = 0; i < len; i++) {
+      var tc = toStr.charAt(i), fc = fromStr.charAt(i);
+      if (!/\d/.test(tc)) {
+        var st = document.createElement('span');
+        st.textContent = tc === ' ' ? ' ' : tc;
+        wrap.appendChild(st);
+        continue;
+      }
+      var col = document.createElement('span');
+      col.className = 'br-odo-col';
+      var strip = document.createElement('span');
+      strip.className = 'br-odo-strip';
+      var digits = '012345678901234567890123456789';
+      for (var d = 0; d < digits.length; d++) {
+        var dg = document.createElement('span');
+        dg.textContent = digits.charAt(d);
+        strip.appendChild(dg);
+      }
+      var startD = /\d/.test(fc) ? parseInt(fc, 10) : 0;
+      var endD = parseInt(tc, 10);
+      // Start in the middle copy of the strip; roll one wrap at most.
+      var startIdx = 10 + startD;
+      var endIdx = 10 + endD;
+      if (up && endIdx < startIdx) endIdx += 10;
+      if (!up && endIdx > startIdx) endIdx -= 10;
+      strip.style.transform = 'translateY(' + (-startIdx) + 'em)';
+      strip.style.transitionDuration = dur + 'ms';
+      strip.setAttribute('data-br-odo-end', String(endIdx));
+      col.appendChild(strip);
+      wrap.appendChild(col);
+      strips.push(strip);
+    }
+    el.textContent = '';
+    el.appendChild(wrap);
+    // Force reflow so the transition runs from the start offsets.
+    void el.offsetWidth;
+    strips.forEach(function (s) {
+      s.style.transform = 'translateY(' + (-parseInt(s.getAttribute('data-br-odo-end'), 10)) + 'em)';
+    });
+    setTimeout(function () {
+      if (el._brOdoRun !== run) return;
+      // If something else repainted the element mid-roll, its value wins.
+      var first = el.firstElementChild || (el.children && el.children[0]);
+      if (first && first.className !== 'br-odo') return;
+      if (!first && el.textContent !== '') return;
+      el.textContent = fmt(to);
+      el.removeAttribute('data-br-odo-to');
+    }, dur + 80);
+  };
+
+  // Squash and stretch for toggle knobs: one delegated listener adds
+  // .br-squashing to the switch for the 220ms of its slide; the shared
+  // keyframes in dashboard.css stretch the knob to scaleX(1.22) at the
+  // midpoint. Covers the standings Detailed switch, the ScoreZone
+  // Director switch and the notification-settings switches (.np-thumb).
+  document.addEventListener('change', function (e) {
+    var t = e.target;
+    if (!t || t.type !== 'checkbox') return;
+    var sw = null;
+    if (t.closest && t.closest('.st-detail-toggle')) sw = t.parentElement.querySelector('.st-detail-switch');
+    else if (t.closest && t.closest('.otc-pill-switch')) sw = t.closest('.otc-pill-switch');
+    else if (t.closest && t.closest('label') && t.parentElement.querySelector('.np-thumb')) sw = t.parentElement;
+    if (!sw || reduce) return;
+    sw.classList.remove('br-squashing');
+    void sw.offsetWidth;
+    sw.classList.add('br-squashing');
+    setTimeout(function () { sw.classList.remove('br-squashing'); }, 260);
+  });
+  document.addEventListener('click', function (e) {
+    var sw = e.target && e.target.closest ? e.target.closest('.rz-dir-switch') : null;
+    if (!sw || reduce) return;
+    sw.classList.remove('br-squashing');
+    void sw.offsetWidth;
+    sw.classList.add('br-squashing');
+    setTimeout(function () { sw.classList.remove('br-squashing'); }, 260);
+  });
+
+  // Shared ring-to-check SVG (classes in dashboard.css). state is
+  // 'running' while real work is in flight, 'done' when it completes.
+  window.brRingCheckSVG = function (state) {
+    return '<svg class="br-ring-check is-' + (state === 'done' ? 'done' : 'running')
+      + '" viewBox="0 0 24 24" aria-hidden="true">'
+      + '<circle class="br-rc-track" cx="12" cy="12" r="8"></circle>'
+      + '<circle class="br-rc-prog" cx="12" cy="12" r="8"></circle>'
+      + '<path class="br-rc-check" pathLength="100" d="M8 12.5l2.6 2.6L16 9.5"></path></svg>';
   };
 
   // FLIP reorder: measure children, run `mutate()` (which reorders/replaces
@@ -4922,7 +5067,7 @@ window._brPromoBusy = function () {
       + '<label style="position:relative;display:inline-block;width:36px;height:20px;flex-shrink:0;">'
       + '<input type="checkbox" ' + attr + '="' + val + '"' + (on ? ' checked' : '') + ' style="opacity:0;width:0;height:0;">'
       + '<span style="position:absolute;inset:0;background:' + (on ? 'var(--accent,#3b82f6)' : 'var(--border)') + ';border-radius:20px;cursor:pointer;transition:background .15s;" class="np-track"></span>'
-      + '<span style="position:absolute;top:2px;left:' + (on ? '18px' : '2px') + ';width:16px;height:16px;background:#fff;border-radius:50%;transition:left .15s;pointer-events:none;" class="np-thumb"></span>'
+      + '<span style="position:absolute;top:2px;left:' + (on ? '18px' : '2px') + ';width:16px;height:16px;background:#fff;border-radius:50%;transition:left .22s cubic-bezier(.2,.8,.3,1);pointer-events:none;" class="np-thumb"></span>'
       + '</label>'
       + '</div>';
   }
@@ -5016,7 +5161,7 @@ window._brPromoBusy = function () {
       + '<label style="position:relative;display:inline-block;width:36px;height:20px;flex-shrink:0;">'
       + '<input type="checkbox" data-picker-digest="1"' + (digestOn ? ' checked' : '') + ' style="opacity:0;width:0;height:0;">'
       + '<span style="position:absolute;inset:0;background:' + (digestOn ? 'var(--accent,#3b82f6)' : 'var(--border)') + ';border-radius:20px;cursor:pointer;transition:background .15s;" class="np-track"></span>'
-      + '<span style="position:absolute;top:2px;left:' + (digestOn ? '18px' : '2px') + ';width:16px;height:16px;background:#fff;border-radius:50%;transition:left .15s;pointer-events:none;" class="np-thumb"></span>'
+      + '<span style="position:absolute;top:2px;left:' + (digestOn ? '18px' : '2px') + ';width:16px;height:16px;background:#fff;border-radius:50%;transition:left .22s cubic-bezier(.2,.8,.3,1);pointer-events:none;" class="np-thumb"></span>'
       + '</label></div>'
       + '<div style="display:flex;gap:10px;margin-top:14px;position:sticky;bottom:-20px;background:var(--card,#fff);padding:10px 0 20px;">'
       + '<button id="ppDone" style="flex:1;background:var(--accent,#3b82f6);color:#fff;border:none;border-radius:10px;padding:10px;font-size:13px;font-weight:700;cursor:pointer;">Done</button>'
@@ -25165,10 +25310,8 @@ document.addEventListener('DOMContentLoaded', function() {
       e.stopPropagation();
       navPillsContainer.classList.toggle('nav-open');
 
-      // Update hamburger icon
-      navToggle.innerHTML = navPillsContainer.classList.contains('nav-open')
-        ? '<img src="/static/images/xmark-solid.png" style="width:16px;height:16px;" alt="">'
-        : '<img src="/static/images/bars-solid.png" style="width:16px;height:16px;" alt="">';
+      // The hamburger icon morphs to an X via CSS on aria-expanded
+      // (dashboard.css #navToggle rules); the SVG itself never swaps.
       syncNavExpanded();
     });
 
@@ -25183,7 +25326,6 @@ document.addEventListener('DOMContentLoaded', function() {
     document.addEventListener('click', function(e) {
       if (!navToggle.contains(e.target) && !navPillsContainer.contains(e.target)) {
         navPillsContainer.classList.remove('nav-open');
-        navToggle.innerHTML = '<img src="/static/images/bars-solid.png" style="width:16px;height:16px;" alt="">';
         syncNavExpanded();
       }
     });
@@ -25193,7 +25335,6 @@ document.addEventListener('DOMContentLoaded', function() {
       pill.addEventListener('click', function() {
         if (pill.closest('.nav-pill-dropdown-wrapper')) return;  // dropdown trigger - keep hamburger open
         navPillsContainer.classList.remove('nav-open');
-        navToggle.innerHTML = '<img src="/static/images/bars-solid.png" style="width:16px;height:16px;" alt="">';
         syncNavExpanded();
       });
     });
@@ -25202,7 +25343,6 @@ document.addEventListener('DOMContentLoaded', function() {
     navPillsContainer.querySelectorAll('.nav-pill-dropdown-item').forEach(item => {
       item.addEventListener('click', function() {
         navPillsContainer.classList.remove('nav-open');
-        navToggle.innerHTML = '<img src="/static/images/bars-solid.png" style="width:16px;height:16px;" alt="">';
         syncNavExpanded();
         const wrapper = document.getElementById('playersNavDropdown');
         if (wrapper) wrapper.classList.remove('open');
@@ -25707,6 +25847,11 @@ document.addEventListener('DOMContentLoaded', function() {
     }
     if (loadingState) loadingState.style.display = 'block';
     if (summaryState) summaryState.style.display = 'none';
+    // Edge glow on the Front Office card for exactly the generate: the
+    // finally below removes it on every exit path (success, paywall,
+    // error), which is also where the loading state hides.
+    const gmCard = loadingState ? loadingState.closest('.cc-fo-card') : null;
+    if (gmCard) gmCard.classList.add('br-edge-glow');
 
     try {
       const response = await fetch('/api/gm-memo', {
@@ -25782,6 +25927,7 @@ document.addEventListener('DOMContentLoaded', function() {
         emptyState.appendChild(errorDiv);
       }
     } finally {
+      if (gmCard) gmCard.classList.remove('br-edge-glow');
       generateGmMemoBtn.disabled = false;
       generateGmMemoBtn.removeAttribute('aria-busy');
       generateGmMemoBtn.style.display = '';
@@ -39224,6 +39370,9 @@ function setupFunAwardsGrid() {
 
     if (!html) { closeDropdown(); return; }
     dropdown.innerHTML = html;
+    // Suggestion groups fade in with a slight stagger (CSS class in
+    // dashboard.css); typed results never carry it.
+    dropdown.classList.add('br-sugg-in');
     _flatResults = Array.from(dropdown.querySelectorAll('[data-ns-kind]'));
     _focusIdx = -1;
     _suggShowing = true;
@@ -39235,6 +39384,7 @@ function setupFunAwardsGrid() {
     const q = query.trim().toLowerCase();
     if (!q) { renderSuggestions(); return; }
     _suggShowing = false;
+    dropdown.classList.remove('br-sugg-in');
 
     const cmdMatches = matchCommands(q);
     const teamMatches = matchTeams(q);
@@ -39327,7 +39477,7 @@ function setupFunAwardsGrid() {
   }
 
   function openDropdown() { dropdown.classList.add('open'); }
-  function closeDropdown() { dropdown.classList.remove('open'); _focusIdx = -1; _suggShowing = false; }
+  function closeDropdown() { dropdown.classList.remove('open', 'br-sugg-in'); _focusIdx = -1; _suggShowing = false; }
 
   function setFocus(idx) {
     const items = dropdown.querySelectorAll('.nav-search-result, .nav-search-cmd');
@@ -47066,6 +47216,12 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
         }
         genBtn.disabled = true;
         genBtn.textContent = 'Generating…';
+        // Edge glow on the Front Office card for exactly the build:
+        // every settle path below removes it (success, failure, retry
+        // exhaustion and the catch).
+        var pfCard = document.getElementById('pfMovesCard');
+        if (pfCard) pfCard.classList.add('br-edge-glow');
+        var ddGlowOff = function () { if (pfCard) pfCard.classList.remove('br-edge-glow'); };
         var fetcher = window.brFetchWithTimeout || window.fetch;
         // The server waits out an in-flight league scan before it
         // answers (up to ~40s), so the fetch timeout has to cover
@@ -47088,6 +47244,7 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
             return;
           }
           genBtn.disabled = false;
+          ddGlowOff();
           if (d && d.ok && d.brief) {
             // The Brief: kicker, standfirst, prose paragraphs of
             // spans (strong marks player names and numbers), then
@@ -47141,6 +47298,7 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
           }
           }).catch(function () {
             genBtn.disabled = false;
+            ddGlowOff();
             genBtn.textContent = 'Open Front Office';
             dd.innerHTML = '<div class="pf-dd-b">Could not build the deep dive. The board above is current.</div>';
             dd.hidden = false;
