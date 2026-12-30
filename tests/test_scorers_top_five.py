@@ -93,14 +93,15 @@ def test_render_weekly_top_scorers_for_week_depth():
     assert render(top_n=5).count("class='wk-srow'") == 5
 
 
-# ── Case 2 sort label: the panel must name the metric it ranks by ──────
+# ── Case 2 sort: start-score order kept, NO sort label printed ────────
 
 def test_projection_week_labels_its_sort_metric(monkeypatch):
     """With a start-score pool the rows rank by start score while the
-    printed points stay projections, so the panel must say "Ranked by
-    start score" (2026-12-30: Allen 25.1 over Burrow 26.5 with no label
-    read as a mis-ordered list). Without a pool it ranks and labels by
-    projection."""
+    printed points stay projections; without a pool they rank by
+    projection. Either way the panel prints NO sort label (Kaedon,
+    2026-12-30: "Remove the label, keep start-score order" - a
+    "Ranked by ..." note shipped earlier that day and he ruled it
+    back out). The sort assertions below are unchanged."""
     import pandas as pd
 
     import app as appmod
@@ -125,15 +126,18 @@ def test_projection_week_labels_its_sort_metric(monkeypatch):
         lambda *a, **k: {"kind": "score", "by_pos": {},
                          "by_pid": {"q1": 50.0, "q2": 99.0}})
     html = render()
-    assert "Ranked by start score" in html
+    assert "Ranked by start score" not in html
     assert "Ranked by projection" not in html
+    assert "wk-scorers-note" not in html
     assert html.index("Score Leader") < html.index("Proj Leader")
 
     monkeypatch.setattr(
         appmod, "start_score_pool_scores",
         lambda *a, **k: {"kind": None, "by_pos": {}, "by_pid": {}})
     html = render()
-    assert "Ranked by projection" in html
+    assert "Ranked by projection" not in html
+    assert "Ranked by start score" not in html
+    assert "wk-scorers-note" not in html
     assert html.index("Proj Leader") < html.index("Score Leader")
 
 

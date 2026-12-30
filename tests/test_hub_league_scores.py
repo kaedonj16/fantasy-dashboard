@@ -197,8 +197,10 @@ def test_ls_tab_fetches_and_renders():
         "platform": "sleeper", "leagueId": "123", "season": "2026",
         "apiBody": {
             "matchups": [
-                {"left": {"name": "You", "score": 100.5, "proj": 110.2},
-                 "right": {"name": "Opp", "score": 95.3, "proj": 105.1},
+                {"left": {"name": "You", "score": 100.5, "proj": 110.2,
+                          "roster_id": "1", "is_you": True},
+                 "right": {"name": "Opp", "score": 95.3, "proj": 105.1,
+                           "roster_id": "2", "is_you": False},
                  "win_prob": 65.5, "status": "in", "is_you": True},
                 {"left": {"name": "Team C", "score": 80.0, "proj": 90.0},
                  "right": {"name": "Team D", "score": 85.0, "proj": 88.0},
@@ -217,7 +219,10 @@ def test_ls_tab_fetches_and_renders():
     assert out["matchupTabActive"] is False
     assert out["lsLoaded"] == "true"
     html = out["leagueHtml"]
-    assert "Your matchup" in html
+    # The viewer's team carries the star marker; the badge text is
+    # gone entirely (Kaedon, 2026-12-30 round 2).
+    assert "ls-you-star" in html
+    assert "Your matchup" not in html
     assert "is-you" in html
     assert "100.5" in html
     assert "Live" in html
@@ -300,8 +305,10 @@ def test_ls_uses_embedded_data_without_fetch():
     from them instantly instead of making a separate (slow) API fetch."""
     embedded = {
         "matchups": [
-            {"left": {"name": "You", "score": 100.5, "proj": 110.2},
-             "right": {"name": "Opp", "score": 95.3, "proj": 105.1},
+            {"left": {"name": "You", "score": 100.5, "proj": 110.2,
+                      "roster_id": "1", "is_you": True},
+             "right": {"name": "Opp", "score": 95.3, "proj": 105.1,
+                       "roster_id": "2", "is_you": False},
              "win_prob": 65.5, "status": "in", "is_you": True},
         ],
         "week": 3,
@@ -313,7 +320,8 @@ def test_ls_uses_embedded_data_without_fetch():
     })
     assert out["fetchCalls"] == []
     html = out["leagueHtml"]
-    assert "Your matchup" in html
+    assert "ls-you-star" in html
+    assert "Your matchup" not in html
     assert "100.5" in html
     assert "m-win-bar" in html
     assert out.get("lsLoaded") == "true"

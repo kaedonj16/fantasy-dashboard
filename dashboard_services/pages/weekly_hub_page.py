@@ -520,29 +520,16 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
         if _lw_swap_count else ""
     )
 
-    # ── Scout / Playoff Path launchers + modals (2026-12-30) ─────────
-    # Scout is a report, not a list: it no longer lives in the rail
-    # tabs. The rail (and the mobile card, under the panels) carries a
-    # launcher card with a one-line summary; the report renders in a
-    # modal in the site's .for-modal grammar. The summary comes from
-    # build_scout_body's own data (opponent + softest spot); when it
-    # can't be derived the line fails closed to a plain description.
-    if _scout_summary and _scout_summary.get("opponent"):
-        _scout_summary_line = (
-            f"vs {_html.escape(str(_scout_summary['opponent']))} · softest vs "
-            f"{_html.escape(str(_scout_summary.get('soft_group') or ''))}"
-        )
-    else:
-        _scout_summary_line = "Opponent breakdown"
-    _scout_launcher_html = (
-        '<button type="button" class="hub-launcher" data-hub-open="scout">'
-        '<span class="hub-launcher-main">'
-        '<span class="hub-launcher-title">Scout</span>'
-        f'<span class="hub-launcher-sub" data-hub-scout-summary>{_scout_summary_line}</span>'
-        '</span>'
-        '<span class="hub-launcher-open">Open</span>'
-        '</button>'
-    )
+    # ── Scout / Playoff Path: rail TABS that open modals (2026-12-30) ──
+    # Both are reports, not lists: they live in the right rail's tab
+    # bar (Scorers / Lineup / Scout / Playoff Path), and the Scout /
+    # Playoff Path tabs fire their .for-modal modals instead of
+    # switching panels - the same behaviour the mobile Scout tab has
+    # always had. (They briefly lived as launcher cards under the
+    # rail; Kaedon ruled the same day: "they should be tabs at the
+    # top.") The Scout tab carries the data-hub-open hook the modal
+    # script binds; its old launcher summary line is gone with the
+    # cards, so _scout_summary is no longer rendered here.
     _scout_modal_html = (
         '<div class="for-modal-overlay hub-modal-overlay" id="hubScoutModal" hidden>'
         '<div class="for-modal hub-modal hub-modal-wide" role="dialog" aria-modal="true" aria-label="Scout report">'
@@ -552,29 +539,37 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
         '</div></div>'
     )
     # Playoff Path: same treatment, gated exactly where it is today
-    # (final-weeks window / playoff mode, _hub_playoff_path_live). Its
-    # summary starts as a plain line; the modal loader replaces it
-    # with the bracket_path head line once the scenarios payload
-    # lands, and removes the launchers if the payload's own gate
-    # says no (mirroring the tab's removal behaviour).
+    # (final-weeks window / playoff mode, _hub_playoff_path_live).
+    # The tab carries the data attrs the modal loader needs; if the
+    # scenarios payload's own gate says no once loaded, the loader
+    # removes every [data-hub-open="path"] entry (tab + mobile row),
+    # mirroring the old tab's removal behaviour.
     _path_live = _hub_playoff_path_live(
         (_league_for_preview.get("settings") or {}).get("playoff_week_start"),
         current_week, last_final_week, season_complete, offseason_mode,
     )
-    _path_launcher_html = ""
+    _path_tab_html = ""
+    _path_mobile_html = ""
     _path_modal_html = ""
     if _path_live:
-        _path_launcher_html = (
-            '<button type="button" class="hub-launcher" data-hub-open="path"'
+        _path_data_attrs = (
             f' data-league-id="{_html.escape(str(league_id), quote=True)}"'
             f' data-platform="{_html.escape(str(platform), quote=True)}"'
-            f' data-season="{_html.escape(str(season), quote=True)}">'
-            '<span class="hub-launcher-main">'
-            '<span class="hub-launcher-title">Playoff Path</span>'
-            '<span class="hub-launcher-sub" data-hub-path-summary>Your bracket path and title odds</span>'
-            '</span>'
-            '<span class="hub-launcher-open">Open</span>'
-            '</button>'
+            f' data-season="{_html.escape(str(season), quote=True)}"'
+        )
+        _path_tab_html = (
+            '<button class="tab-btn wk-path-tab" data-tab="path" '
+            'data-hub-open="path"' + _path_data_attrs + '>Playoff Path</button>'
+        )
+        # Mobile: the five-tab bar has no room for a sixth tab, so the
+        # Matchups panel carries a tab-style Playoff Path button at
+        # its top (the launcher card that sat at the panel's bottom is
+        # gone). Desktop hides this row; its tab bar has the real tab.
+        _path_mobile_html = (
+            '<div class="hub-path-mobile-row">'
+            '<button type="button" class="ls-tab hub-path-mobile-btn" '
+            'data-hub-open="path"' + _path_data_attrs + '>Playoff Path</button>'
+            '</div>'
         )
         _path_modal_html = (
             '<div class="for-modal-overlay hub-modal-overlay" id="hubPathModal" hidden>'
@@ -589,19 +584,6 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
             '</div></div>'
             '</div></div></div>'
         )
-    _hub_launchers_html = (
-        '<div class="hub-launchers">'
-        f'{_scout_launcher_html}{_path_launcher_html}'
-        '</div>'
-    )
-    # Mobile-only Playoff Path launcher inside the Matchups panel (the
-    # mock places it there; the after-panels launcher above covers the
-    # rail and sits under the Scorers panel on mobile).
-    _path_launcher_mobile_html = (
-        _path_launcher_html.replace(
-            'class="hub-launcher"', 'class="hub-launcher hub-launcher-mobile"')
-        if _path_launcher_html else ""
-    )
     _wk_matchups_btn = (
         '<button class="tab-btn active" data-tab="matchups">Matchups</button>'
         if _show_matchup_preview else ""
@@ -650,8 +632,13 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
                     ) or None
             except Exception:
                 _ls_seed_by_rid = None
+            # Viewer-free build (viewer_rid=""): this payload is
+            # embedded in bodies that get cached per league, so a
+            # baked is_you would be served to every viewer (the
+            # 2026-12-30 badge leak). The client stamps is_you from
+            # window._viewerRid at render time.
             _ls_payload = build_league_scores_list(
-                default_matchups, _hub_vid, _ls_statuses, _ls_proj_map,
+                default_matchups, "", _ls_statuses, _ls_proj_map,
                 proj_lookup=_ls_pid_proj, frac_lookup=_ls_frac,
                 margin_lookup=make_margin_lookup(
                     team_game_lookup or {},
@@ -661,9 +648,29 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
                 gotw_flags=_gotw_flags, div_by_rid=_hub_div_by_rid,
                 seed_by_rid=_ls_seed_by_rid,
             )
+            # Rail block riding the same payload: the week's
+            # Highlights items for the bottom of the left rail.
+            # Fails closed to absent. (The Playoff Bracket block was
+            # unhooked from the rail on Kaedon's 2026-12-30 round-2
+            # ruling; build_playoff_bracket_summary stays in
+            # matchups.py for other surfaces.)
+            _ls_highlights = []
+            try:
+                from app import _weekly_highlights_summary
+                _ls_highlights = _weekly_highlights_summary(
+                    df_weekly, default_week,
+                    proj_by_roster=ctx.get("proj_by_roster") or {},
+                    matchups_by_week=matchups_by_week,
+                    playoff_week_start=int(
+                        (_league_for_preview.get("settings") or {}).get(
+                            "playoff_week_start") or 0) or None,
+                )
+            except Exception:
+                _ls_highlights = []
             _ls_embedded_json = (
                 '<script type="application/json" id="ls-embedded-data">'
-                + json.dumps({"matchups": _ls_payload, "week": int(default_week)})
+                + json.dumps({"matchups": _ls_payload, "week": int(default_week),
+                              "highlights": _ls_highlights})
                 + "</script>"
             )
         except Exception:
@@ -696,13 +703,13 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
         _wk_matchups_panel = f"""
             <div class="tab-panel active" data-tab="matchups">
               <div class="matchups-shell">
+                {_path_mobile_html}
                 {_ls_tabs_html}
                 {_ls_embedded_json}
                 {_rzm_holder}
                 <div id="weeklyMatchupsContainer">
                   {matchup_html}
                 </div>
-                {_path_launcher_mobile_html}
               </div>
             </div>"""
     _wk_scorers_panel_cls = "tab-panel" if _show_matchup_preview else "tab-panel active"
@@ -731,8 +738,9 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
             {_wk_matchups_btn}
             {_wk_league_btn}
             <button class="{_wk_scorers_cls}" data-tab="scorers">Scorers</button>
-            <button class="tab-btn wk-scout-tab" data-tab="scout">Scout</button>
             <button class="tab-btn" data-tab="optimal">Lineup{_lw_chip}</button>
+            <button class="tab-btn wk-scout-tab" data-tab="scout" data-hub-open="scout">Scout</button>
+            {_path_tab_html}
           </div>
           <div class="tab-panels">
             {_wk_matchups_panel}
@@ -745,7 +753,6 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
               <div id="optimalLineupContent" aria-live="polite">{optimal_panel_content}</div>
             </div>
           </div>
-          {_hub_launchers_html}
         </div>
       </main>
     </div>
@@ -1135,6 +1142,13 @@ function wkActivateTab(tab) {{
   // view inside the Matchups panel, driven through the ls-tabs machinery.
   // On desktop the League tab is hidden and the ls-tabs row inside the
   // carousel column does this job, so fall back to the desktop default.
+  if (tab === 'path') {{
+    // Playoff Path is a modal fired from its tab (2026-12-30), never a
+    // panel: open it and leave the current panel/tab state untouched.
+    var pathBtn = container.querySelector('.tab-btn[data-tab="path"]');
+    if (pathBtn && window.__hubOpenPath) window.__hubOpenPath(pathBtn);
+    return;
+  }}
   if (tab === 'scout') {{
     // Scout is a modal now (2026-12-30), not a panel: on desktop the
     // base view stays on the rail default (Scorers). Scout still
@@ -1207,10 +1221,9 @@ if (!window.__wkLeagueTabBound && document.addEventListener) {{
     if (!btn) return;
     var tab = btn.getAttribute('data-tab');
     if (tab === 'scout') {{
-      // Scout opens its modal at every width (the button itself is
-      // mobile-only; the desktop rail uses the launcher card). Stop
-      // the generic card-tab handler from hunting for a scout panel
-      // that no longer exists.
+      // Scout opens its modal at every width (tab in the rail bar on
+      // desktop, fifth tab on mobile). Stop the generic card-tab
+      // handler from hunting for a scout panel that no longer exists.
       e.preventDefault();
       e.stopPropagation();
       wkActivateTab('scout');
@@ -1219,6 +1232,14 @@ if (!window.__wkLeagueTabBound && document.addEventListener) {{
         su.searchParams.set('tab', 'scout');
         history.replaceState(null, '', su.toString());
       }} catch (err) {{}}
+      return;
+    }}
+    if (tab === 'path') {{
+      // Playoff Path tab fires its modal at every width; there is no
+      // path panel for the generic handler to switch to.
+      e.preventDefault();
+      e.stopPropagation();
+      wkActivateTab('path');
       return;
     }}
     if (window.matchMedia('(min-width: 1100px)').matches) return;
@@ -1294,7 +1315,13 @@ if (!window.__wkLeagueTabBound && document.addEventListener) {{
     leftRail.setAttribute('aria-label', 'League Scores');
     var railTitle = document.createElement('div');
     railTitle.className = 'hub-rail-title';
-    railTitle.textContent = 'League Scores';
+    var railName = document.createElement('span');
+    railName.textContent = 'League Scores';
+    var railMeta = document.createElement('span');
+    railMeta.className = 'hub-rail-meta';
+    railMeta.setAttribute('data-hub-rail-meta', '');
+    railTitle.appendChild(railName);
+    railTitle.appendChild(railMeta);
     leftRail.appendChild(railTitle);
     var centerCol = document.createElement('div'); centerCol.className = 'wk-hub-col wk-hub-col-match';
     var rightCol = document.createElement('div');  rightCol.className = 'wk-hub-col wk-hub-col-tabs';
@@ -1488,10 +1515,11 @@ def _hub_generic_script(platform, season, league_id) -> str:
 _WK_HUB_MODALS_JS = """
 <script>
 // Scout / Playoff Path modals (2026-12-30). Both reports live in
-// .for-modal shells rendered with the hub body; the rail launcher
-// cards (and the mobile Scout tab, routed through wkActivateTab)
-// open them. Bound once at document level: the hub body can be
-// swapped in again by soft navigation.
+// .for-modal shells rendered with the hub body; the rail/mobile tab
+// buttons (routed through wkActivateTab) and the mobile Matchups
+// panel's Playoff Path row open them via the [data-hub-open] hooks
+// below. Bound once at document level: the hub body can be swapped
+// in again by soft navigation.
 window.hubOpenModal = function(id) {
   var o = document.getElementById(id);
   if (o) o.hidden = false;
@@ -1499,42 +1527,14 @@ window.hubOpenModal = function(id) {
 window.hubCloseModal = function(o) {
   if (o) o.hidden = true;
 };
-// The Scout launcher's one-line summary is the requesting viewer's
-// own (the generic body is cached per league), so the /api/weekly-tab
-// fill stamps it from the response, mirroring __hubSetSwapChip. A
-// missing summary leaves the plain line alone (fail closed).
-window.__hubSetScoutSummary = function(s) {
-  if (!s || !s.opponent || !s.soft_group) return;
-  document.querySelectorAll('[data-hub-scout-summary]').forEach(function(el) {
-    el.textContent = 'vs ' + s.opponent + ' · softest vs ' + s.soft_group;
-  });
-};
+// Kept for the /api/weekly-tab fill's call contract: the Scout
+// launcher card that carried the summary line is gone (Scout is a
+// tab now), so there is nothing to stamp - the fill's scout_summary
+// is simply unused.
+window.__hubSetScoutSummary = function(s) {};
 (function() {
   if (window.__wkHubModalsBound) return;
   window.__wkHubModalsBound = true;
-
-  function pathHeadText(bp) {
-    // Mirrors _renderBracketPath's head logic in app.js, as text for
-    // the launcher summary line.
-    if (!bp) return '';
-    if (bp.is_bye) {
-      return bp.feeding
-        ? 'On a bye. Next opponent comes from ' + (bp.feeding.t1 || 'TBD') +
-          ' vs ' + (bp.feeding.t2 || 'TBD') + '.'
-        : 'On a bye this week.';
-    }
-    if (bp.next_opponent) {
-      return 'Win and you face ' + bp.next_opponent +
-        (bp.next_round_name ? ' in the ' + bp.next_round_name : '') + '.';
-    }
-    if (bp.next_winner_of) {
-      return 'Win and you face the winner of ' +
-        (bp.next_winner_of.t1 || 'TBD') + ' vs ' +
-        (bp.next_winner_of.t2 || 'TBD') + '.';
-    }
-    if (bp.current_round_name === 'Final') return 'Win and you win the league.';
-    return '';
-  }
 
   function loadPlayoffPath(btn) {
     var panel = document.getElementById('playoffPathPanel');
@@ -1556,19 +1556,14 @@ window.__hubSetScoutSummary = function(s) {
       if (oddsData && oddsData.is_complete && scen && scen.bracket_path) {
         panel.innerHTML = _renderBracketPath(scen.bracket_path);
         if (window.normalizeClickableAccessibility) normalizeClickableAccessibility(panel);
-        var head = pathHeadText(scen.bracket_path);
-        if (head) {
-          document.querySelectorAll('[data-hub-path-summary]').forEach(function(el) {
-            el.textContent = head;
-          });
-        }
         return;
       }
       if (!oddsData || oddsData.error || !oddsData.odds || !oddsData.odds.length
           || oddsData.is_complete || !scen || !scen.show) {
         // The scenarios gate says no Path for this league right now:
-        // remove the launchers outright (never a placeholder),
-        // mirroring the Playoff Path tab's own removal behaviour.
+        // remove the entries outright (rail tab + mobile row, never
+        // a placeholder), mirroring the Playoff Path tab's own
+        // removal behaviour.
         document.querySelectorAll('[data-hub-open="path"]').forEach(function(el) {
           el.remove();
         });
@@ -1580,6 +1575,13 @@ window.__hubSetScoutSummary = function(s) {
       if (window.normalizeClickableAccessibility) normalizeClickableAccessibility(panel);
     });
   }
+
+  // wkActivateTab's path case routes here: open the modal and kick
+  // the (TTL-guarded) scenarios load off the tab's own data attrs.
+  window.__hubOpenPath = function(btn) {
+    window.hubOpenModal('hubPathModal');
+    if (btn) loadPlayoffPath(btn);
+  };
 
   document.addEventListener('click', function(e) {
     var t = e.target;

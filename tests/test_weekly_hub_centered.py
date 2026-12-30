@@ -8,9 +8,33 @@ Mobile keeps the current tab behaviour as ONE sticky bar with five
 tabs labelled Matchups / League / Scorers / Scout / Lineup.
 
 2026-12-30 follow-ups: the League tab is "League", not "Scores"
-(Scores next to Scorers read as a duplicate); the right rail tabs are
-Scorers / Lineup only - Scout and Playoff Path are launcher cards
-opening .for-modal modals, and Lineup renders the compact rail shape.
+(Scores next to Scorers read as a duplicate); Lineup renders the
+compact rail shape. Scout and Playoff Path briefly sat in the rail
+as launcher cards under the panels; Kaedon ruled the same day that
+they belong in the tab bar at the top (Scorers / Lineup / Scout /
+Playoff Path), the Scout / Playoff Path tabs firing their .for-modal
+modals instead of switching panels. Later the same day: the hub is
+contained at the .shell-data width (1400px), both rails restyled to
+the mock (League Scores header meta, placement/status card heads,
+initials avatars, Playoff Bracket + Highlights blocks at the bottom
+of the left rail; scorer rows with initials discs and wrapping team
+names), and the "Your matchup" badge leak is fixed at the build:
+hub League Scores payloads are viewer-free and the client stamps
+is_you from the actual viewer's roster id. Round 2 (still
+2026-12-30): the rails flatten to one panel each (no card inside a
+card), the game rows and scorer rows compact (30px discs), the
+VIEWING tag and the badge text are removed (a star after the
+viewer's own team name is the only marker), the Playoff Bracket
+block comes back out of the rail, and Highlights stays as a styled
+flat section with no markers. Round 3 (still 2026-12-30): every
+colour experiment on the Highlights block (icon chips, sky values,
+a heading tick, a per-row sky wash) was tried and rejected, and
+Kaedon's final ruling is "go back to what you had originally" -
+the block ships in its round-2 form exactly. Round 3's only code
+changes: long Top Scorers player names step down a size by length
+tier (render_top_three stamps .wk-nm-s1/.wk-nm-s2) so they hold
+one line instead of wrapping, and the Scorers panel/rows carry
+less horizontal padding.
 """
 from __future__ import annotations
 
@@ -63,12 +87,12 @@ def test_hub_mobile_five_tab_labels():
     assert 'data-tab="league">Scores</button>' not in src
     assert 'data-tab="matchups">Matchups</button>' in src
     assert 'data-tab="scorers">Scorers</button>' in src
-    assert 'data-tab="scout">Scout</button>' in src
+    assert 'data-tab="scout" data-hub-open="scout">Scout</button>' in src
     assert 'data-tab="optimal">Lineup' in src
     # Mobile tab bar sticks under the nav.
     css = _read("static", "dashboard.css")
     start = css.index("Weekly Hub centered three-column")
-    block = css[start:start + 9000]
+    block = css[start:start + 18000]
     assert "#weeklyLeftTabs .tab-bar" in block
     assert "position: sticky" in block
 
@@ -131,12 +155,12 @@ def test_rail_scorers_use_mock_compact_geometry():
     # mock's measured compact values.
     css = _read("static", "dashboard.css")
     start = css.index("Top Scorers compactness ported from the approved mock")
-    block = css[start:start + 3500]
+    block = css[start:start + 4200]
     assert ".wk-hub-three #weeklyLeftTabs.wk-desktop .wk-srow { flex: none; }" in block
-    assert "grid-template-columns: 14px 38px minmax(0, 1fr) 56px" in block
-    assert "height: 50px" in block
-    assert ".wk-hub-three .wk-srow[data-top] { height: 58px; }" in block
-    assert ".wk-hub-three .wk-pos-head { height: 36px; }" in block
+    assert "grid-template-columns: 14px 32px minmax(0, 1fr) 56px" in block
+    assert "height: 44px" in block
+    assert ".wk-hub-three .wk-srow[data-top] { height: 50px; }" in block
+    assert ".wk-hub-three .wk-pos-head { height: 32px; }" in block
     assert ".wk-hub-three .wk-nm { font-size: 13.5px; }" in block
     assert ".wk-hub-three .wk-tm { font-size: 11.5px; }" in block
 
@@ -157,35 +181,49 @@ def test_scout_is_a_modal_not_a_rail_panel():
     assert 'id="hubScoutModal"' in src
     assert 'id="hubScoutModalBody">{scout_panel_content}' in src
     assert "data-hub-lazy-tab='scout'" in src
-    # Rail launcher card with the summary slot the fill stamps.
-    assert 'data-hub-open="scout"' in src
-    assert "data-hub-scout-summary" in src
-    assert "__hubSetScoutSummary" in src
-    # The Scout tab button is mobile-only (opens the modal via
-    # wkActivateTab's scout case + the capture-phase interception).
+    # Scout is a TAB at the top of the rail (Kaedon, 2026-12-30:
+    # "they should be tabs at the top") carrying the modal hook; the
+    # launcher cards under the panels are gone.
+    assert 'data-tab="scout" data-hub-open="scout"' in src
+    assert "hub-launcher" not in src.replace("rzm-hub-launcher", "")
+    assert "_hub_launchers_html" not in src
+    assert "data-hub-scout-summary" not in src
+    # The tab opens the modal via wkActivateTab's scout case + the
+    # capture-phase interception, at every width.
     assert 'class="tab-btn wk-scout-tab" data-tab="scout"' in src
     assert "if (tab === 'scout') {{" in src
     assert "hubOpenModal('hubScoutModal')" in src
     css = _read("static", "dashboard.css")
-    assert "#weeklyLeftTabs .wk-scout-tab { display: none; }" in css
-    assert "#weeklyLeftTabs.wk-desktop .wk-scout-tab { display: none; }" in css
+    # The Scout tab is no longer hidden on desktop.
+    assert "#weeklyLeftTabs .wk-scout-tab { display: none; }" not in css
+    assert "#weeklyLeftTabs.wk-desktop .wk-scout-tab { display: none; }" not in css
     # The overlay's display:flex must not defeat the hidden attribute.
     assert ".hub-modal-overlay[hidden] { display: none; }" in css
 
 
-def test_playoff_path_launcher_and_modal_gated_like_the_tab():
+def test_playoff_path_tab_and_modal_gated_like_the_tab():
     src = _read("dashboard_services", "pages", "weekly_hub_page.py")
     assert "_hub_playoff_path_live" in src
     assert 'data-hub-open="path"' in src
     assert 'id="hubPathModal"' in src
     assert 'id="playoffPathPanel"' in src
     # The modal loader mirrors initPlayoffPath: same endpoints, same
-    # renderers, gate-no removes the launchers.
+    # renderers, gate-no removes the entries.
     assert "/api/playoff-scenarios" in src
     assert "_renderBracketPath" in src
     assert "_renderPlayoffPath" in src
-    # Mobile copy of the launcher inside the Matchups panel.
-    assert "hub-launcher-mobile" in src
+    # Playoff Path is a tab in the rail bar (gated by _path_live) ...
+    assert 'class="tab-btn wk-path-tab" data-tab="path"' in src
+    assert "if (tab === 'path') {{" in src
+    assert "__hubOpenPath" in src
+    # ... and on mobile a tab-style button at the TOP of the Matchups
+    # panel (no room for a sixth tab; the bottom launcher card is gone).
+    assert "hub-path-mobile-btn" in src
+    assert "hub-launcher-mobile" not in src
+    css = _read("static", "dashboard.css")
+    # Desktop hides the in-panel row; mobile hides the real tab.
+    assert ".hub-path-mobile-row { display: none; }" in css
+    assert "#weeklyLeftTabs .wk-path-tab { display: none; }" in css
 
 
 def test_playoff_path_gate_helper_windows():
@@ -384,3 +422,276 @@ def test_scout_summary_stamped_from_real_edges():
     empty = {"viewer": {"viewer_roster_id": "1"}}
     build_scout_body(empty)
     assert "scout_summary" not in empty
+
+
+# ── 2026-12-30 rail restyle: containment, mock rails, badge fix ──────
+
+def test_hub_contained_at_shell_data_width_desktop_only():
+    css = _read("static", "dashboard.css")
+    start = css.index("Weekly Hub containment + rail restyle")
+    block = css[start:start + 1500]
+    # The mock is a contained, centered column; 1400px is the site's
+    # sanctioned .shell-data width. Desktop scope only - mobile and
+    # the center column's own rules are untouched by this section.
+    assert ".page-layout.weekly-hub" in block
+    assert "max-width: 1400px" in block
+    assert "margin-inline: auto" in block
+    assert "@media (min-width: 1100px)" in block
+
+
+def test_hub_ls_payloads_are_viewer_free_star_stamped_client_side():
+    """Regression for the live badge leak (Kaedon, 2026-12-30): the
+    3rd Place Game carried a "Your matchup" badge for a viewer whose
+    team had no game that week. Hub League Scores payloads ride
+    cached bodies / the weekly-week render cache, so they must be
+    built with NO viewer: the viewer's-team star is stamped by the
+    client from window._viewerRid, never baked at build time.
+    Round 2 (same day): the badge itself is gone entirely - no
+    "Your matchup" text anywhere in the hub render; a small star
+    after the viewer's own team name is the only marker."""
+    src = _read("dashboard_services", "pages", "weekly_hub_page.py")
+    # The embedded payload is built viewer-free in both hub builds.
+    assert 'default_matchups, "", _ls_statuses, _ls_proj_map' in src
+    app = _read("app.py")
+    # /api/weekly-week: same viewer-free payload build ...
+    assert 'matchups, "", status_by_pid, _api_ls_proj_map' in app
+    # ... and its viewer is resolved from the request, not read off
+    # the shared league ctx's stamp.
+    wk = app[app.index("def api_weekly_week"):]
+    wk = wk[:wk.index("@app.route", 10)]
+    assert "get_viewer_session_for_league(" in wk
+    assert '(ctx.get("viewer") or {}).get("viewer_roster_id")' not in wk
+    # Client: a payload's baked flag can only survive when it agrees
+    # with the actual viewer's rid - the render re-derives is_you
+    # whenever a viewer rid exists, and the payloads above never
+    # carry one in the first place.
+    js = _read("static", "app.js")
+    assert "is_you is re-derived client-side" in js
+    # The marker is the star, stamped per team from the roster id,
+    # and the badge text is gone from the render entirely.
+    assert "ls-you-star" in js and "fa-star" in js
+    assert "ls-you-badge" not in js
+    assert "Your matchup" not in js[js.index("Weekly hub: League Scores tab"):]
+    # The payload builder carries the per-side flag the star falls
+    # back to on per-request API payloads (viewer-free builds leave
+    # it False; the client stamp above is what lights it in the hub).
+    mu = _read("dashboard_services", "matchups.py")
+    assert '"is_you": bool(viewer_rid) and rid == str(viewer_rid)' in mu
+
+
+def test_bracket_summary_from_confirmed_bracket_only():
+    pytest_mod = __import__("pytest")
+    pytest_mod.importorskip("pandas")
+    from dashboard_services.matchups import build_playoff_bracket_summary
+
+    def game(rid_a, name_a, pts_a, rid_b, name_b, pts_b, tag_kw):
+        m = {
+            "left": {"roster_id": rid_a, "name": name_a, "pts_total": pts_a},
+            "right": {"roster_id": rid_b, "name": name_b, "pts_total": pts_b},
+        }
+        m.update(tag_kw)
+        return m
+
+    champ = game("7", "Trustfund QBs", 134.5, "5", "Pitt Playoff Poopers",
+                 120.0, {"bracket": "winners", "bracket_round": 3,
+                         "bracket_total_rounds": 3})
+    third = game("4", "Fire Lincoln Riley", 120.4, "6",
+                 "Make Kamaraca Great Again", 117.8,
+                 {"bracket": "winners", "placement": 3})
+    fifth = game("1", "Nunky Figgas", 123.9, "3", "reg season warriors",
+                 102.3, {"bracket": "winners", "placement": 5})
+    plain = game("2", "A", 10.0, "8", "B", 9.0, {})
+    mbw = {16: [champ, third, fifth, plain]}
+    out = build_playoff_bracket_summary(mbw, last_final_week=16,
+                                        playoff_week_start=15)
+    labels = [o["label"] for o in out]
+    assert labels == ["Champion", "3rd place", "5th place"]
+    assert out[0]["winner"] == "Trustfund QBs"
+    assert out[0]["status"] == "final"
+    assert out[1]["winner"] == "Fire Lincoln Riley"
+    assert out[2]["winner"] == "Nunky Figgas"
+    # Not-yet-final week: in-progress line with the leader first.
+    out2 = build_playoff_bracket_summary(mbw, last_final_week=15,
+                                         playoff_week_start=15)
+    assert out2 and out2[0]["status"] == "in"
+    # No bracket provenance anywhere: fail closed, no block.
+    assert build_playoff_bracket_summary({16: [plain]}, 16, 15) == []
+    assert build_playoff_bracket_summary(mbw, 16, None) == []
+
+
+def test_highlights_summary_matches_the_four_items():
+    import pytest
+
+    pytest.importorskip("pandas")
+    import pandas as pd
+
+    import app as appmod
+
+    df = pd.DataFrame([
+        {"week": 16, "owner": "Trustfund QBs", "roster_id": 7,
+         "matchup_id": 1, "points": 134.5, "proj": 120.0, "finalized": True},
+        {"week": 16, "owner": "Pitt Playoff Poopers", "roster_id": 5,
+         "matchup_id": 1, "points": 120.0, "proj": 118.0, "finalized": True},
+        {"week": 16, "owner": "Fire Lincoln Riley", "roster_id": 4,
+         "matchup_id": 2, "points": 120.4, "proj": 110.0, "finalized": True},
+        {"week": 16, "owner": "Make Kamaraca Great Again", "roster_id": 6,
+         "matchup_id": 2, "points": 117.8, "proj": 109.0, "finalized": True},
+    ])
+    items = appmod._weekly_highlights_summary(df, 16)
+    assert [i["label"] for i in items] == [
+        "Highest Score", "Lowest Score", "Closest Game", "Biggest Blowout"]
+    assert items[0]["name"] == "Trustfund QBs" and items[0]["value"] == 134.5
+    assert items[1]["name"] == "Make Kamaraca Great Again"
+    assert items[2]["value"] == 2.6  # 120.4 - 117.8
+    assert items[3]["value"] == 14.5  # 134.5 - 120.0
+    # Fail closed: no data, no items.
+    assert appmod._weekly_highlights_summary(pd.DataFrame(), 16) == []
+
+
+def test_rail_blocks_ride_the_ls_payload_and_render_in_hub():
+    src = _read("dashboard_services", "pages", "weekly_hub_page.py")
+    assert '"highlights": _ls_highlights' in src
+    app = _read("app.py")
+    assert '"highlights": _api_ls_highlights' in app
+    js = _read("static", "app.js")
+    assert "_lsHighlightsHtml" in js and "Highlights" in js
+    # Round 2 (Kaedon, 2026-12-30): the Playoff Bracket block is
+    # unhooked from the hub rail entirely - no payload key, no
+    # renderer. The helper stays in matchups.py for other surfaces.
+    assert '"bracket"' not in src
+    assert '"bracket": _api_ls_bracket' not in app
+    assert "_lsBracketHtml" not in js
+    # Rail header meta slot is built by the reflow and stamped by the
+    # render ("Week 16 · 1 live").
+    assert "data-hub-rail-meta" in src
+    assert "data-hub-rail-meta" in js
+
+
+def test_rail_ls_card_mock_treatment_css():
+    css = _read("static", "dashboard.css")
+    start = css.index("League Scores rows, mock treatment")
+    block = css[start:start + 6000]
+    # Round 2 flattening (Kaedon, 2026-12-30): the game rows are
+    # flat sections of the one rail panel - no card chrome of their
+    # own, hairline dividers between games, compact type.
+    assert ".ls-card {" in block and "border: none" in block
+    assert "background: transparent" in block
+    assert ".ls-card + .ls-card" in block
+    assert "border-top: 1px solid var(--border)" in block
+    # The open game gets only the subtle row highlight.
+    assert ".ls-card.is-viewing" in block and "background: var(--accent-soft)" in block
+    # The viewer's-team star, and the styled Highlights rows.
+    assert ".ls-you-star" in block
+    assert ".ls-head-tags" in block and ".ls-head-status" in block
+    assert ".ls-ava" in block
+    assert ".ls-block" in block and ".ls-hl-label" in block
+    assert ".ls-hl-row + .ls-hl-row" in block
+    # Gone entirely: the VIEWING chip, the bracket block styles and
+    # the "Your matchup" badge class.
+    assert "ls-viewing-chip" not in css
+    assert "ls-brk" not in css
+    assert "ls-you-badge" not in css
+    # No banned pill radius anywhere in the new block.
+    assert "border-radius: 999px" not in block
+
+
+def test_scorer_rows_initials_disc_and_team_name_wrap():
+    css = _read("static", "dashboard.css")
+    # Initials disc in the position colour replaces the bust slot.
+    assert ".wk-ava {" in css
+    assert "background: var(--wk-pos)" in css
+    # Team names in the scorer meta line wrap, never ellipsize
+    # (Kaedon, 2026-12-30: "fix truncation for top scorers teams") -
+    # the same treatment the League rail names got. Player names
+    # (.wk-nm) keep their ellipsis treatment.
+    tm = css.index("#weeklyLeftTabs .wk-tm {")
+    tm_block = css[tm:tm + 300]
+    assert "white-space: normal" in tm_block
+    assert "text-overflow: clip" in tm_block
+    nm = css.index("\n.wk-nm {")
+    nm_block = css[nm:nm + 300]
+    assert "text-overflow: ellipsis" in nm_block
+
+
+def test_highlights_rows_are_the_round2_original():
+    # Round 3 final ruling (Kaedon, 2026-12-30): "go back to what
+    # you had originally." Every colour experiment on this block
+    # (icon chips, sky values, a heading tick, a per-row sky wash)
+    # was tried and rejected; the block is the ROUND-2 form exactly:
+    # plain flat rows, muted uppercase label + emphasised value in
+    # the default text colour, team line under it, hairline dividers
+    # between items. No icons, pills, discs, sky values, heading
+    # tint or row wash anywhere in it.
+    js = _read("static", "app.js")
+    assert "_LS_HL_ICONS" not in js
+    for gone in ("ls-hl-ico", "ls-hl-pill", "ls-hl-num", "hl-marker"):
+        assert gone not in js
+    # The round-2 row shape, plain values.
+    assert '<span class="ls-hl-main">' in js and '<span class="ls-hl-val">' in js
+    assert "Number(it.value || 0).toFixed(1) + ' pt'" in js
+    css = _read("static", "dashboard.css")
+    start = css.index(".ls-hl-row {")
+    block = css[start:start + 1600]
+    assert "grid-template-areas" in block and ".ls-hl-main" in block
+    assert "padding: 7px 0" in block
+    assert ".ls-hl-row + .ls-hl-row { border-top: 1px solid var(--border); }" in block
+    for gone in (".ls-hl-ico", ".ls-hl-pill", ".ls-hl-num", ".ls-hl-marker",
+                 ".ls-block-title::after"):
+        assert gone not in css
+    # No sky anywhere in the block's rules.
+    hl_end = css.index("/* Scorer rows, mock treatment", start)
+    assert "#38bdf8" not in css[start:hl_end]
+
+
+def test_scorer_long_names_get_fit_tier():
+    # Round 3: long player names step DOWN a size (tier class from
+    # render_top_three) so they hold one line; short names untiered.
+    import pytest
+
+    pytest.importorskip("pandas")
+    from dashboard_services.service import render_top_three
+
+    top_by_pos = {"WR": [
+        {"pid": "1", "name": "Jaxon Smith-Njigba", "nfl": "SEA",
+         "pts": 27.2, "owner_id": "x"},
+        {"pid": "2", "name": "Christian McCaffrey", "nfl": "SF",
+         "pts": 24.0, "owner_id": "x"},
+        {"pid": "3", "name": "Josh Allen", "nfl": "BUF",
+         "pts": 20.0, "owner_id": "x"},
+    ]}
+    html_out = render_top_three(top_by_pos, [], {}, positions=["WR"])
+    assert "wk-nm wk-nm-s1 player-clickable" in html_out  # 18 chars
+    assert "wk-nm wk-nm-s2 player-clickable" in html_out  # 19 chars
+    assert "class='wk-nm player-clickable' style" in html_out  # 10 chars
+    css = _read("static", "dashboard.css")
+    # Desktop rail steps, floored at 11px, one line (nowrap).
+    assert ".wk-hub-three .wk-nm.wk-nm-s1 { font-size: 12px; white-space: nowrap; }" in css
+    assert ".wk-hub-three .wk-nm.wk-nm-s2 { font-size: 11px; white-space: nowrap; }" in css
+    assert ".wk-hub-three .wk-srow[data-top] .wk-nm.wk-nm-s1 { font-size: 13.5px; }" in css
+    assert ".wk-hub-three .wk-srow[data-top] .wk-nm.wk-nm-s2 { font-size: 12px; }" in css
+    # Mobile Scorers panel steps.
+    assert "#weeklyLeftTabs:not(.wk-desktop) .wk-nm.wk-nm-s1" in css
+    assert "#weeklyLeftTabs:not(.wk-desktop) .wk-nm.wk-nm-s2" in css
+
+
+def test_scorers_padding_reduced_in_rail_and_mobile():
+    # Round 3 (Kaedon, 2026-12-30): the Scorers panel/rows carry
+    # noticeably less horizontal padding so rows use more of the
+    # rail width - desktop rail panel 10px -> 4px and rows 2px -> 0,
+    # mobile panel 12px -> 6px and rows 4px -> 0.
+    css = _read("static", "dashboard.css")
+    assert ".wk-hub-three .wk-scorers-panel { padding: 4px 4px 10px; }" in css
+    assert "padding: 4px 4px 6px;" in css
+    assert "padding: 4px 10px 6px" not in css
+    assert "padding: 4px 10px 10px" not in css
+    assert "#weeklyLeftTabs:not(.wk-desktop) .wk-scorers-panel { padding: 4px 6px 8px; }" in css
+    assert "#weeklyLeftTabs:not(.wk-desktop) .wk-srow { padding: 0; }" in css
+
+
+def test_rail_tab_bar_four_tabs_compact():
+    css = _read("static", "dashboard.css")
+    start = css.index("Rail tab bar: four tabs share the 302px rail")
+    block = css[start:start + 1600]
+    assert ".wk-hub-three #weeklyLeftTabs .tab-btn" in block
+    assert 'data-tab="path"] { order: 4; }' in block
+    assert "font-size: 12.5px" in block

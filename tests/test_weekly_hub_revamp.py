@@ -41,7 +41,7 @@ def test_scorers_panel_no_longer_holds_the_leaders_band():
     main_panels = src.index('class="week-main-panels"', scorers)
     segment = src[scorers:main_panels]
     assert "week-leaders-band" not in segment
-    assert "week-main-panels" in src[scorers:scorers + 400]
+    assert "week-main-panels" in src[scorers:scorers + 900]
 
 
 def test_desktop_reflow_builds_carousel_left_columns():

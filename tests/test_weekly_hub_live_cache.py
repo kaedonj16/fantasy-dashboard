@@ -98,6 +98,12 @@ def weekly_week_env(monkeypatch):
     monkeypatch.setattr(
         appmod, "get_league_ctx_from_cache",
         lambda *a, **k: _fake_ctx(state["viewer_rid"]))
+    # Viewer identity is resolved per request from the session
+    # resolver (2026-12-30 badge-leak fix), never from the shared
+    # ctx's stamp; the fixture models identity through it.
+    monkeypatch.setattr(
+        appmod, "get_viewer_session_for_league",
+        lambda *a, **k: {"viewer_roster_id": state["viewer_rid"]})
     monkeypatch.setattr(appmod, "ensure_weekly_bits", lambda ctx: None)
     monkeypatch.setattr(appmod, "render_weekly_top_scorers_for_week", _top)
     monkeypatch.setattr(appmod, "_render_weekly_highlights", lambda *a, **k: "HL")

@@ -79,53 +79,53 @@ def test_points_bar_scales_to_position_leader(monkeypatch):
     assert "<span class='wk-pt'>36.1</span>" in html
 
 
-def test_headshot_present_renders_bust_without_badge(monkeypatch):
+def test_headshot_present_renders_initials_disc_not_bust(monkeypatch):
+    # Kaedon, 2026-12-30: the rail rows take the approved mock's
+    # initials disc (position colour), not the large headshot bust -
+    # the busts made the live rows taller/looser than the mock.
     html = _render(monkeypatch, {"100": {"espnID": "3915511"}}, {
         "QB": [{"pid": "100", "name": "Joe Burrow", "nfl": "CIN", "pts": 42.5}],
     }, ["QB"])
     qb = _section(html, "QB")
-    assert "class='wk-face'" in qb
-    assert "a.espncdn.com/combiner/i?img=/i/headshots/nfl/players/full/3915511.png" in qb
-    # No fallback badge anywhere in a row whose headshot resolved.
+    assert "class='wk-ava'" in qb and ">JB</span>" in qb
+    assert "class='wk-face'" not in qb
     assert "team-badge" not in qb
 
 
-def test_stored_headshot_string_also_resolves(monkeypatch):
+def test_stored_headshot_string_still_renders_initials(monkeypatch):
     html = _render(monkeypatch, {}, {
         "QB": [{"pid": "100", "name": "Joe Burrow", "nfl": "CIN", "pts": 42.5,
                 "espnHeadshot": "https://a.espncdn.com/i/headshots/nfl/players/full/3915511.png"}],
     }, ["QB"])
-    assert "class='wk-face'" in html and "3915511.png" in html
+    assert "class='wk-ava'" in html and ">JB</span>" in html
+    assert "class='wk-face'" not in html
 
 
-def test_defense_gets_two_tone_team_badge(monkeypatch):
+def test_defense_gets_initials_disc(monkeypatch):
     html = _render(monkeypatch, {}, {
         "DEF": [{"pid": "DEN", "name": "Denver D/ST", "nfl": "DEN", "pts": 12.0}],
     }, ["DEF"])
     sec = _section(html, "DEF")
     assert "class='wk-face'" not in sec
-    # brTeamBadge mirror: team-badge classes, primary field, secondary stripe.
-    assert 'class="team-badge team-badge-md wk-badge"' in sec
-    assert "--badge-primary:#FB4F14;--badge-secondary:#002244" in sec
-    assert 'aria-label="DEN">DEN</span>' in sec
+    assert "class='wk-ava'" in sec and ">DD</span>" in sec
 
 
-def test_kicker_without_headshot_gets_team_badge(monkeypatch):
+def test_kicker_without_headshot_gets_initials_disc(monkeypatch):
     html = _render(monkeypatch, {}, {
         "K": [{"pid": "400", "name": "Some Kicker", "nfl": "DAL", "pts": 11.0}],
     }, ["K"])
     sec = _section(html, "K")
     assert "class='wk-face'" not in sec
-    assert "--badge-primary:#003594;--badge-secondary:#869397" in sec
-    assert 'aria-label="DAL">DAL</span>' in sec
+    assert "class='wk-ava'" in sec and ">SK</span>" in sec
 
 
-def test_kicker_with_headshot_uses_it(monkeypatch):
+def test_kicker_with_headshot_still_gets_initials(monkeypatch):
     html = _render(monkeypatch, {"500": {"espnID": "4362628"}}, {
         "K": [{"pid": "500", "name": "Brandon Aubrey", "nfl": "DAL", "pts": 14.0}],
     }, ["K"])
     sec = _section(html, "K")
-    assert "class='wk-face'" in sec and "team-badge" not in sec
+    assert "class='wk-ava'" in sec and ">BA</span>" in sec
+    assert "class='wk-face'" not in sec and "team-badge" not in sec
 
 
 def test_css_contract():

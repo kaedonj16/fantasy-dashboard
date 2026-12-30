@@ -298,21 +298,49 @@ def _scorer_team_badge(team) -> str:
             f'aria-label="{abbr}">{abbr}</span>')
 
 
+def _scorer_initials(name: str) -> str:
+    """First alphanumeric char of each of the first two words, so a
+    name like "Jaxon Smith-Njigba" reads JS."""
+    chars = []
+    for w in str(name or "").split():
+        ch = next((c for c in w if c.isalnum()), "")
+        if ch:
+            chars.append(ch.upper())
+        if len(chars) == 2:
+            break
+    return "".join(chars) or "?"
+
+
 def _scorer_identity_html(pos: str, row: dict, team: str) -> str:
-    """Identity slot for one scorer row. A player with an ESPN headshot
-    gets the bust image (transparent combiner PNG, flush with the row
-    bottom via .wk-face; no disc or badge behind it). A DEF row has no
-    person, so it always gets the two-tone team badge as a rounded rect;
-    any other row with no headshot available (a kicker without one, a
-    pid the index cannot resolve) falls back to that same badge for his
-    NFL team, never an initials disc."""
-    if pos != "DEF":
-        url = _scorer_headshot_url(row)
-        if url:
-            return (f"<img class='wk-face' src='{html.escape(url, quote=True)}' "
-                    f"alt='' loading='lazy' decoding='async' "
-                    f"onerror='this.remove()'>")
+    """Identity slot for one scorer row: the initials disc in the
+    position colour from the approved Weekly Hub mock (Kaedon,
+    2026-12-30 - the live rows' large headshot busts were taller and
+    looser than the mock's rail rows). The section already carries
+    --wk-pos, so the disc needs no inline colour. A row with no name
+    to take initials from falls back to the two-tone team badge."""
+    name = row.get("name") or ""
+    if name:
+        return (f"<span class='wk-ava' aria-hidden='true'>"
+                f"{html.escape(_scorer_initials(name))}</span>")
     return _scorer_team_badge(team or row.get("pid") or "")
+
+
+def _scorer_name_fit_class(name: str) -> str:
+    """Length tier for a scorer-row player name (Kaedon, 2026-12-30
+    round 3: "make the font size shrink as it is bigger like JSN").
+    Long names step DOWN a size in the hub's Scorers rows so they
+    stay on one line instead of wrapping and growing the row; the
+    size steps themselves live in the hub-scoped CSS (.wk-nm-s1 /
+    .wk-nm-s2 under .wk-hub-three for the desktop rail and under
+    #weeklyLeftTabs:not(.wk-desktop) for the mobile panel),
+    floored at 11px. Short names carry no tier and keep the
+    standard size."""
+    n = len(str(name or "").strip())
+    if n >= 19:
+        return " wk-nm-s2"
+    if n >= 17:
+        return " wk-nm-s1"
+    return ""
 
 
 def render_top_three(top_by_pos: dict, rosters, roster_map, positions: list = None,
@@ -357,7 +385,8 @@ def render_top_three(top_by_pos: dict, rosters, roster_map, positions: list = No
             # Make player name clickable
             pid = r.get("pid", "")
             player_name = r['name']
-            clickable_attrs = f" class='wk-nm player-clickable' style='cursor:pointer;' data-player-id='{pid}' data-player-name='{player_name}'" if pid else " class='wk-nm'"
+            fit_cls = _scorer_name_fit_class(player_name)
+            clickable_attrs = f" class='wk-nm{fit_cls} player-clickable' style='cursor:pointer;' data-player-id='{pid}' data-player-name='{player_name}'" if pid else f" class='wk-nm{fit_cls}'"
 
             # Make team name clickable
             team_clickable = f"<span class='team-clickable' style='cursor:pointer;' data-roster-id='{roster_id}' data-team-name='{owner}'>{owner}</span>" if roster_id else owner

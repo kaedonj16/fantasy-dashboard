@@ -90,7 +90,7 @@ def test_weekly_week_builds_league_scores_by_default(weekly_week_env):
     assert resp.status_code == 200
     body = resp.get_json()
     assert body["ok"] is True
-    assert body["league_scores"] == {"matchups": [], "week": 8}
+    assert body["league_scores"] == {"matchups": [], "week": 8, "highlights": []}
     assert calls["proj_lookups"] == 1
 
 
@@ -103,7 +103,7 @@ def test_weekly_week_skips_league_scores_on_auto_refresh(weekly_week_env):
     assert body["ok"] is True
     # Same response shape; the LS payload is simply not built for a caller
     # that provably never reads it.
-    assert body["league_scores"] == {"matchups": [], "week": 8}
+    assert body["league_scores"] == {"matchups": [], "week": 8, "highlights": []}
     assert calls["proj_lookups"] == 0
 
 
