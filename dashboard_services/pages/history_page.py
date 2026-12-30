@@ -2953,19 +2953,43 @@ def _build_wrapped_slides(history_ctx: dict, summary: dict, league_name: str, se
     slides = []
 
     # ── 1. Cover ──────────────────────────────────────────────────────────
+    # The approved overview composition, league edition: the champion
+    # identity rides directly under the title, then four boxes from
+    # fields the summary already computes (champion record, total
+    # points, highest week, closest game -- the trades count keeps
+    # its old fallback slot when no closest game is known).
     _boxes = []
+    _champ_record = str(summary.get("champion_record", "") or "")
+    if champ and _champ_record and _champ_record != "-":
+        _boxes.append({"num": _champ_record, "dp": 0, "label": "Champion record"})
     if total_pf:
-        _boxes.append({"num": f"{total_pf:.0f}", "dp": 0, "label": "Total points"})
+        _boxes.append({"num": f"{total_pf:,.0f}", "dp": 0, "label": "Total points"})
     if summary.get("highest_week_value"):
         _boxes.append({"num": f"{_safe_float(summary['highest_week_value']):.1f}",
                        "dp": 1, "label": "Highest week"})
-    if act.get("total_trades"):
-        _boxes.append({"num": str(act["total_trades"]), "dp": 0, "label": "Trades made"})
-    elif summary.get("closest_margin"):
+    if summary.get("closest_margin"):
         _boxes.append({"num": f"{_safe_float(summary['closest_margin']):.1f}",
                        "dp": 1, "label": "Closest game"})
-    slides.append(_slide("cover", f"{season} SEASON", big=league_name,
-                         word1="SEASON", word2="WRAPPED", boxes=_boxes))
+    elif act.get("total_trades"):
+        _boxes.append({"num": str(act["total_trades"]), "dp": 0, "label": "Trades made"})
+    _cover_slide = _slide("cover", f"{season} SEASON",
+                          big=champ or league_name,
+                          word1="SEASON", word2="WRAPPED", boxes=_boxes)
+    if champ:
+        _cover_slide["sub"] = league_name
+        # Verdict line from the summary's own fields only: the crown
+        # (with its record when known) and the season's closest game.
+        _verdict = f"{champ} took the crown"
+        if _champ_record and _champ_record != "-":
+            _verdict += f" at {_champ_record}"
+            _cover_slide["cover_verdict_strong"] = _champ_record
+        if summary.get("closest_margin"):
+            _verdict += (f", and the closest game all season was decided "
+                         f"by {_safe_float(summary['closest_margin']):.1f}.")
+        else:
+            _verdict += "."
+        _cover_slide["cover_verdict"] = _verdict
+    slides.append(_cover_slide)
 
     # ── 2. Champion ───────────────────────────────────────────────────────
     if champ:
@@ -3534,17 +3558,53 @@ def _build_season_personal_slides(history_ctx: dict, summary: dict,
     tdf = df[df["owner"] == team].sort_values("week") if not df.empty else df
     slides = []
 
-    # 1. Cover (cover boxes are count-up numerics, like the league cover;
-    # the Finish box rides only on a known finish -- see live note above)
-    _cover_boxes = [{"num": str(_safe_int(srow.get("Wins"), 0)), "dp": 0,
-                     "label": "Wins"},
-                    {"num": f"{pf:.0f}", "dp": 0, "label": "Points for"}]
+    # Player leaders ride the cover too (the verdict line below), so
+    # they are resolved before the cover slide is built; the Position
+    # Mix / MVP sections further down reuse the same lookup.
+    leaders = _wrapped_player_leaders(history_ctx) or {}
+    _bt = (leaders.get("by_team") or {}).get(str(rid)) or {}
+    _pmap = history_ctx.get("players_map") or history_ctx.get("players_index") or {}
+
+    # 1. Cover (the approved overview composition: full record, points
+    # for, points per game, finish -- the Finish box rides only on a
+    # known finish, see the live note above; Pts/Game divides the
+    # deck's own points-for by the games its own stats row covers
+    # (W+L+T from the same regular-season aggregation), never a
+    # hardcoded week count)
+    _games = (_safe_int(srow.get("Wins"), 0) + _safe_int(srow.get("Losses"), 0)
+              + _safe_int(srow.get("Ties"), 0))
+    _cover_boxes = [{"num": record, "dp": 0, "label": "Record"},
+                    {"num": f"{pf:,.0f}", "dp": 0, "label": "Points for"}]
+    if _games:
+        _cover_boxes.append({"num": f"{pf / _games:.1f}", "dp": 1,
+                             "label": "Pts / Game"})
     if finish is not None:
-        _cover_boxes.append({"num": str(finish), "dp": 0, "label": "Finish"})
-    slides.append(_slide(
+        _cover_boxes.append({"num": _wrapped_ordinal(int(finish)), "dp": 0,
+                             "label": "Finish"})
+    _cover_slide = _slide(
         "cover", f"{season} SEASON · {league_name}",
         big=team, word1="YOUR", word2="SEASON",
-        boxes=_cover_boxes))
+        boxes=_cover_boxes)
+    # Verdict line: one sentence from this deck's own Position Mix
+    # data (top position's share of the mix total + that position's
+    # top scorer). Omitted entirely when the mix data is absent.
+    _pos_pts = _bt.get("pos_pts") or {}
+    _mix_total = sum(_safe_float(v) for v in _pos_pts.values())
+    if _pos_pts and _mix_total > 0:
+        _top_pos = max(_pos_pts, key=lambda p: _safe_float(_pos_pts[p]))
+        _top_share = _safe_float(_pos_pts[_top_pos]) / _mix_total * 100.0
+        _top_best = str(((_bt.get("pos_best") or {}).get(_top_pos) or {})
+                        .get("name") or "")
+        _plural = {"QB": "quarterbacks", "RB": "running backs",
+                   "WR": "receivers", "TE": "tight ends",
+                   "K": "kickers", "DEF": "defense"}.get(_top_pos, "")
+        if _plural and _top_best:
+            _strong = f"{_top_share:.0f}% of your points"
+            _cover_slide["cover_verdict"] = (
+                f"Your {_plural} did the heavy lifting: {_strong}, "
+                f"led by {_top_best}.")
+            _cover_slide["cover_verdict_strong"] = _strong
+    slides.append(_cover_slide)
 
     # 2. Archetype + badges
     _arch, _badges = _wrapped_personal_archetype(
@@ -3562,10 +3622,6 @@ def _build_season_personal_slides(history_ctx: dict, summary: dict,
                                       "n": _season_line,
                                       "note": f"{pf:.1f} points for"}],
                              bgword="STYLE"))
-
-    leaders = _wrapped_player_leaders(history_ctx) or {}
-    _bt = (leaders.get("by_team") or {}).get(str(rid)) or {}
-    _pmap = history_ctx.get("players_map") or history_ctx.get("players_index") or {}
 
     # 3. Position mix
     if _bt.get("pos_pts"):
@@ -4540,15 +4596,58 @@ def _wrapped_timo_body(s, *, scope="league", weekly=False, season="",
                 f"<span>{E(str(b.get('label') or ''))}</span></div>")
         return f"<div class='{cls}'>{''.join(out)}</div>" if out else ""
 
+    def verdict_html(vslide):
+        # The cover's one-line verdict (shared across deck types):
+        # a sky panel under the stat grid, with the deck-supplied
+        # strong segment bolded in the slide accent. Weekly decks
+        # carry no cover_verdict of their own -- their headline
+        # sentence fills the same slot. Empty when neither exists.
+        v = str(vslide.get("cover_verdict") or "").strip()
+        if not v and weekly:
+            v = str(vslide.get("cover_headline") or "").strip()
+        if not v:
+            return ""
+        strong = str(vslide.get("cover_verdict_strong") or "").strip()
+        if strong and strong in v:
+            _a, _b = v.split(strong, 1)
+            inner = f"{E(_a)}<strong>{E(strong)}</strong>{E(_b)}"
+        else:
+            inner = E(v)
+        return f"<p class='tw-cover-verdict'>{inner}</p>"
+
+    def contents_html(vslide):
+        items = vslide.get("cover_contents") or []
+        if not items:
+            return ""
+        rows = "".join(
+            "<li>"
+            f"<span class='tw-cc-n'>{E(str(it.get('n') or ''))}</span>"
+            f"<span class='tw-cc-t'>{E(str(it.get('t') or ''))}</span>"
+            + (f"<span class='tw-cc-d'>{E(str(it.get('d') or ''))}</span>"
+               if it.get("d") else "")
+            + "</li>"
+            for it in items)
+        return ("<div class='tw-cover-contents'>"
+                "<div class='tw-cc-h'>Inside this Wrapped</div>"
+                f"<ol>{rows}</ol></div>")
+
     body = None
     _body_cls = ""
     if kind in ("cover", "intro"):
         if weekly:
+            # Same grouped structure as the season covers: the
+            # identity (the team for a Personal deck, the league for
+            # a League deck) rides directly under the title.
+            _wname = (team_name if scope == "personal" and team_name
+                      else big)
             body = (kick
                     + f"<h2 class='tw-huge tw-huge-word'>{E(str(s.get('word1') or ''))}<br>"
                       f"<span class='tw-sky'>{E(str(s.get('word2') or ''))}</span></h2>"
+                    + (f"<div class='tw-cover-team'><div class='tw-team-name'>"
+                       f"{E(_wname)}</div></div>" if _wname else "")
                     + boxes_grid(s.get("boxes"))
-                    + translate(str(s.get("cover_headline") or sub)))
+                    + verdict_html(s)
+                    + contents_html(s))
         else:
             lines = "".join(
                 f"<div><span>{E(str(h.get('k') or ''))}</span>"
@@ -4556,15 +4655,23 @@ def _wrapped_timo_body(s, *, scope="league", weekly=False, season="",
                 for h in (s.get("highlights") or []))
             lines_html = (f"<div class='tw-final-lines'>{lines}</div>"
                           if lines else "")
+            # Cover regroup (2026-12-30): the team identity rides
+            # directly under the title block, ahead of the stat boxes,
+            # so kicker / title / team / stats read as one grouped
+            # block -- the team name used to render last, pinned to
+            # the slide bottom by .tw-cover-team's margin-top:auto,
+            # which stranded it under a dead middle third.
             body = (kick
                     + f"<h2 class='tw-huge tw-huge-word'>{E(str(s.get('word1') or ''))}<br>"
                       f"<span class='tw-sky'>{E(str(s.get('word2') or ''))}</span></h2>"
-                    + boxes_grid(s.get("boxes"))
-                    + lines_html
                     + f"<div class='tw-cover-team'><div class='tw-team-name'>"
                       f"{E(big)}</div>"
                     + (f"<div class='tw-team-meta'>{E(sub)}</div>" if sub else "")
-                    + "</div>")
+                    + "</div>"
+                    + boxes_grid(s.get("boxes"))
+                    + verdict_html(s)
+                    + contents_html(s)
+                    + lines_html)
     elif kind == "champion":
         final_row = ""
         if s.get("scoreline") and s.get("final_opp"):
@@ -5171,6 +5278,74 @@ def _ms_play_svg(dense: bool = False) -> str:
     )
 
 
+_COVER_SMALL_WORDS = {"the", "to", "of", "a", "an", "in", "on", "by", "vs"}
+
+
+def _cover_smart_title(text) -> str:
+    """Title-case an ALL-CAPS slide eyebrow for the cover contents
+    list, keeping small words lowercase mid-phrase ("ROAD TO THE
+    TITLE" -> "Road to the Title", "POSITION MIX" -> "Position Mix")."""
+    out = []
+    for i, w in enumerate(str(text or "").split()):
+        lw = w.lower()
+        if not w.isupper() and not w.islower():
+            out.append(w)
+        elif i and lw in _COVER_SMALL_WORDS:
+            out.append(lw)
+        else:
+            out.append(lw[:1].upper() + lw[1:])
+    return " ".join(out)
+
+
+def _cover_contents_name(s: dict) -> str:
+    kind = str(s.get("kind") or "")
+    if kind == "recap":
+        # The share-card finale closes every deck: the mock's name
+        # for that slot.
+        return "The Finish"
+    eb = str(s.get("eyebrow") or "").strip()
+    if (eb and "·" not in eb and len(eb.split()) <= 4
+            and not any(ch.isdigit() for ch in eb)):
+        return _cover_smart_title(eb)
+    return _TIMO_HEAD_BY_KIND.get(kind) or _cover_smart_title(eb) or kind
+
+
+def _cover_contents_desc(s: dict) -> str:
+    t = str(s.get("title") or "").strip()
+    if t:
+        if t == t.upper():
+            t = t[:1].upper() + t[1:].lower()
+        return t
+    sub = str(s.get("sub") or "").strip()
+    if sub:
+        d = sub.split(" · ")[0].split(". ")[0]
+        if len(d) > 57:
+            d = d[:57].rsplit(" ", 1)[0].rstrip() + "..."
+        return d
+    return ""
+
+
+def _wrapped_cover_contents(slides: list) -> list:
+    """The cover's contents list, generated from the deck's FINAL
+    slide list (post-gates, finale included): slides 3 and 4 plus
+    the closing slide, each with its real 1-based slide number, so
+    the numbers always match the deck the user pages through."""
+    if len(slides) < 4:
+        return []
+    picks = []
+    for idx in (2, 3, len(slides) - 1):
+        if idx > 0 and idx not in picks:
+            picks.append(idx)
+    out = []
+    for i in picks:
+        _name = _cover_contents_name(slides[i])
+        _desc = _cover_contents_desc(slides[i])
+        if _desc.lower().rstrip(".") == _name.lower().rstrip("."):
+            _desc = ""  # a description that just repeats the name adds nothing
+        out.append({"n": f"{i + 1:02d}", "t": _name, "d": _desc})
+    return out
+
+
 def _wrapped_overlay_markup(slides: list, share_data: dict | None = None,
                             season=None, ns: str = "wrapped",
                             footer_label: str | None = None,
@@ -5216,8 +5391,16 @@ def _wrapped_overlay_markup(slides: list, share_data: dict | None = None,
         sub = (f"<div class='wrapped-divider'></div>"
                f"<div class='wrapped-sub'>{_esc(str(s['sub']))}</div>")
 
+        _s_render = s
+        if _si == 0 and kind in ("cover", "intro"):
+            # The cover carries the contents list built from this
+            # final slide list (see _wrapped_cover_contents).
+            _contents = _wrapped_cover_contents(slides)
+            if _contents:
+                _s_render = dict(s)
+                _s_render["cover_contents"] = _contents
         _timo_body = _wrapped_timo_body(
-            s, scope=scope, weekly=(ns == "weekly-wrapped"),
+            _s_render, scope=scope, weekly=(ns == "weekly-wrapped"),
             season=season_txt, league_name=str(league_name_hint),
             team_name=str(team or ""))
         if _timo_body is not None:
@@ -7691,19 +7874,20 @@ def _build_weekly_wrapped_slides(ctx: dict, league_name: str, season, week,
                       "sub": "", "text": _headline, "bgword": "HEADLINE",
                       "stories": _stories[:3]})
 
+    # Cover boxes (the approved overview composition, weekly edition):
+    # the week's total, its top score, its closest margin, and the
+    # playoff in/out count when the playoff picture exists -- every
+    # field already computed for this deck, in that order.
     _boxes = [{"num": f"{league_pts:.1f}", "dp": 1, "suffix": "",
-               "label": "TOTAL PTS"}]
+               "label": "TOTAL PTS"},
+              {"num": f"{hi_pts:.1f}", "dp": 1, "suffix": "",
+               "label": f"TOP SCORE · {hi_team}"}]
     if nb is not None:
         _boxes.append({"num": f"{nb['margin']:.1f}", "dp": 1, "suffix": "",
                        "label": "CLOSEST MARGIN"})
     if _playoff_slide:
         _boxes.append({"num": str(len(_clinched)), "dp": 0, "suffix": " IN",
                        "label": f"{len(_eliminated)} OUT · {len(_alive)} ALIVE"})
-    else:
-        # Outside the playoff-picture window the third box falls back to
-        # the week's top team total (the most honest stat the week has).
-        _boxes.append({"num": f"{hi_pts:.1f}", "dp": 1, "suffix": "",
-                       "label": f"TOP SCORE · {hi_team}"})
     slides.insert(0, {"kind": "cover", "eyebrow": f"WEEK {week}",
                       "num": False, "big": str(league_name), "dp": 0, "suffix": "",
                       "label": "", "sub": "", "boxes": _boxes,
@@ -7776,6 +7960,9 @@ def _build_weekly_personal_slides(ctx: dict, league_name: str, season,
     if opp_name:
         _boxes.append({"num": f"{opp_pts:.1f}", "dp": 1, "suffix": "",
                        "label": f"{opp_name}".upper()[:24]})
+        # Fourth box: the game's margin, from the same two scores.
+        _boxes.append({"num": f"{abs(my_pts - opp_pts):.1f}", "dp": 1,
+                       "suffix": "", "label": "MARGIN"})
     _boxes.append({"num": str(week + 1), "dp": 0, "suffix": "",
                    "label": "NEXT WEEK"})
     slides.append({"kind": "cover", "eyebrow": f"WEEK {week}",

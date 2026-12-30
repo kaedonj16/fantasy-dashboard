@@ -76,7 +76,7 @@ def test_personal_season_deck_shape_for_champion():
     ]
     cover = slides[0]
     assert cover["big"] == "Alpha"
-    assert {b["label"] for b in cover["boxes"]} >= {"Wins", "Points for"}
+    assert {b["label"] for b in cover["boxes"]} >= {"Record", "Points for"}
 
 
 def test_personal_archetype_from_real_facts():

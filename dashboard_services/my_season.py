@@ -306,6 +306,11 @@ def build_my_season_slides(agg: dict, season, display_name: str) -> list:
     if agg["playoff_known"]:
         boxes.append({"text": f"{agg['playoff_in']} of {agg['playoff_known']}",
                       "label": "In playoff position"})
+    if agg["games"]:
+        # Fourth cover box: the combined win rate the aggregate
+        # already computes for the Combined Record slide.
+        boxes.append({"text": f"{agg['win_pct'] * 100:.1f}%",
+                      "label": "Win rate"})
     slides.append(_slide(
         "cover", "PORTFOLIO WRAPPED · ALL YOUR LEAGUES", "navy",
         big=str(display_name or "Your season"),
