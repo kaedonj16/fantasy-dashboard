@@ -759,13 +759,25 @@ def playoff_state_for_ctx(ctx: dict, platform: str, roster_id,
         try:
             from dashboard_services.platform_api import get_bracket
             from utils.standings import bracket_alive_rids
-            _scope = nullcontext()
-            if str(platform or "").lower() == "espn" and account_id:
-                from dashboard_services.providers.espn_api import (
-                    espn_account_scope,
-                )
-                _scope = espn_account_scope(account_id)
-            with _scope:
+            # espn_account_scope is a @contextmanager generator: the
+            # manager it returns is SINGLE-USE and cannot be re-entered.
+            # The winners fetch and the losers fetch below each need a
+            # FRESH one -- reusing the first manager for the second
+            # ``with`` raises AttributeError, which the inner except
+            # swallowed, leaving _brackets_seen False and the card
+            # bannerless with reason no_bracket even though the winners
+            # bracket had loaded (pinned live 2026-12-30 on Revenge of
+            # the Picks / Gibbs It To Me, ESPN 1152061929, and on The
+            # Gridiron: every ESPN summary with an account_id hit it).
+            def _mk_scope():
+                if str(platform or "").lower() == "espn" and account_id:
+                    from dashboard_services.providers.espn_api import (
+                        espn_account_scope,
+                    )
+                    return espn_account_scope(account_id)
+                return nullcontext()
+
+            with _mk_scope():
                 wb = get_bracket(
                     str(platform or "sleeper"),
                     str(ctx.get("resolved_league_id") or ctx.get("league_id") or ""),
@@ -783,7 +795,7 @@ def playoff_state_for_ctx(ctx: dict, platform: str, roster_id,
             try:
                 from dashboard_services.platform_api import get_bracket as _gb
                 from utils.standings import postseason_card_info
-                with _scope:
+                with _mk_scope():
                     lb = _gb(
                         str(platform or "sleeper"),
                         str(ctx.get("resolved_league_id") or ctx.get("league_id") or ""),
