@@ -4212,7 +4212,7 @@
 
 
   // ── Dynamicity (2026-11-15): updates land instead of swapping ─────────────
-  var _dynPrev = { nflKey: null, nflScores: null, clock: '', sit: '', hero: {} };
+  var _dynPrev = { nflKey: null, nflScores: null, clock: '', sit: '', hero: {}, heroScores: {} };
   var _dynFlashHero = false;
   var _dynEntered = false;
 
@@ -4622,14 +4622,20 @@
           if (from == null || isNaN(from) || isNaN(to) || from === to) return;
           el.classList.add('rz-score-flash-team');
           el.style.setProperty('--rz-flash', _dynTeamColor(i === 0 ? g.away : g.home));
-          var t0 = null;
-          var step = function(ts) {
-            if (!t0) t0 = ts;
-            var k = Math.min(1, (ts - t0) / 300);
-            el.textContent = String(Math.round(from + (to - from) * k));
-            if (k < 1) requestAnimationFrame(step); else el.textContent = String(to);
-          };
-          requestAnimationFrame(step);
+          // Roll the digit columns in place (shared brOdometer); fall
+          // back to the plain count if app.js did not provide it.
+          if (window.brOdometer) {
+            window.brOdometer(el, { from: from, to: to, dp: 0, dur: 450 });
+          } else {
+            var t0 = null;
+            var step = function(ts) {
+              if (!t0) t0 = ts;
+              var k = Math.min(1, (ts - t0) / 300);
+              el.textContent = String(Math.round(from + (to - from) * k));
+              if (k < 1) requestAnimationFrame(step); else el.textContent = String(to);
+            };
+            requestAnimationFrame(step);
+          }
         });
         if (pill && _dynPrev.clock && pill.textContent !== _dynPrev.clock) pill.classList.add('rz-changed-flash');
         if (sit && _dynPrev.sit && sit.textContent !== _dynPrev.sit) sit.classList.add('rz-changed-flash');
@@ -4652,6 +4658,21 @@
         card.querySelectorAll('.rz-mch-score').forEach(function(el) { el.classList.add('rz-score-cross'); });
       }
       _dynPrev.hero[key] = side;
+      // Hero fantasy scores roll in place when they move (shared
+      // brOdometer), keyed by roster id so a re-render of the same
+      // matchup animates from the last value it showed.
+      if (window.brOdometer) {
+        card.querySelectorAll('.rz-mch-score').forEach(function(el) {
+          var rid = el.getAttribute('data-score-rid');
+          if (!rid) return;
+          var to = parseFloat(el.textContent);
+          var from = _dynPrev.heroScores[rid];
+          if (!reduced && from != null && !isNaN(from) && !isNaN(to) && from !== to) {
+            window.brOdometer(el, { from: from, to: to, dp: 1, dur: 500 });
+          }
+          if (!isNaN(to)) _dynPrev.heroScores[rid] = to;
+        });
+      }
     });
     if (_dynFlashHero) {
       _dynFlashHero = false;

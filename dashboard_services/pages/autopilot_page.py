@@ -190,6 +190,22 @@ _CHECK_SVG = (
     'stroke-linejoin="round"><path pathLength="100" d="M4.5 12.5l5 5L19.5 7"/></svg>'
 )
 
+# Shared ring-to-check template (classes in dashboard.css .br-ring-check;
+# same markup window.brRingCheckSVG returns in app.js). The ring sweeps
+# while a move executes and resolves into the drawn check on completion.
+_RING_RUNNING_SVG = (
+    '<svg class="br-ring-check is-running" viewBox="0 0 24 24" aria-hidden="true">'
+    '<circle class="br-rc-track" cx="12" cy="12" r="8"></circle>'
+    '<circle class="br-rc-prog" cx="12" cy="12" r="8"></circle>'
+    '<path class="br-rc-check" pathLength="100" d="M8 12.5l2.6 2.6L16 9.5"></path></svg>'
+)
+_RING_DONE_SVG = (
+    '<svg class="br-ring-check is-done" viewBox="0 0 24 24" aria-hidden="true">'
+    '<circle class="br-rc-track" cx="12" cy="12" r="8"></circle>'
+    '<circle class="br-rc-prog" cx="12" cy="12" r="8"></circle>'
+    '<path class="br-rc-check" pathLength="100" d="M8 12.5l2.6 2.6L16 9.5"></path></svg>'
+)
+
 
 def _slot_name(slot_id) -> str:
     try:
@@ -715,7 +731,11 @@ _JS = """
     if(!queue||!indexes.length){return;}
     var planId=queue.getAttribute('data-plan-id');
     rows.forEach(function(r){r.classList.add('ap-running');
-      $all('button',r).forEach(function(x){x.disabled=true;});});
+      $all('button',r).forEach(function(x){x.disabled=true;});
+      // Ring sweeps in the outcome slot while the move really executes.
+      var rout=r.querySelector('[data-ap-outcome]');
+      if(rout){rout.hidden=false;rout.className='ap-status ap-st-queue';
+        rout.innerHTML=__AP_RING_RUN__+'Running';}});
     setBusy(btn,true,'Running');
     post(base+'/execute',{plan_id:parseInt(planId,10),groups:indexes}).then(function(res){
       setBusy(btn,false);
@@ -729,6 +749,7 @@ _JS = """
         var out=r.querySelector('[data-ap-outcome]');
         if(!out||!g){
           $all('button',r).forEach(function(x){x.disabled=false;});
+          if(out){out.hidden=true;out.innerHTML='';}
           return;
         }
         anySettled=true; out.hidden=false;
@@ -736,7 +757,7 @@ _JS = """
           anyExecuted=true;
           r.classList.add('ap-done');
           out.className='ap-status ap-st-ok';
-          out.innerHTML=__AP_CHECK__+(g.outcome==='executed'?'Executed &middot; Verified':'Already in place');
+          out.innerHTML=__AP_RING_DONE__+(g.outcome==='executed'?'Executed &middot; Verified':'Already in place');
         } else if(g.outcome==='skipped_locked'||g.outcome==='skipped_status'){
           // Not a failure: the move was overtaken by a kickoff or a
           // status change. Settle it quietly, no shake.
@@ -761,13 +782,17 @@ _JS = """
         setTimeout(function(){softRefresh();},1150);
       } else if(!anySettled){
         rows.forEach(function(r){
-          $all('button',r).forEach(function(x){x.disabled=false;});});
+          $all('button',r).forEach(function(x){x.disabled=false;});
+          var fout=r.querySelector('[data-ap-outcome]');
+          if(fout){fout.hidden=true;fout.innerHTML='';}});
         flash('The run did not complete. Try again.');
       }
     }).catch(function(){
       setBusy(btn,false);
       rows.forEach(function(r){r.classList.remove('ap-running');
-        $all('button',r).forEach(function(x){x.disabled=false;});});
+        $all('button',r).forEach(function(x){x.disabled=false;});
+        var fout=r.querySelector('[data-ap-outcome]');
+        if(fout){fout.hidden=true;fout.innerHTML='';}});
       flash('The run did not complete. Try again.');
     });
   }
@@ -1351,7 +1376,9 @@ def build_autopilot_body(platform: str, season: int, league_id: str,
 
     roster_json = html.escape(json.dumps(roster_map), quote=True)
     protected_json = html.escape(json.dumps(protected_ids), quote=True)
-    js = _JS.replace("__AP_CHECK__", json.dumps(_CHECK_SVG))
+    js = (_JS.replace("__AP_CHECK__", json.dumps(_CHECK_SVG))
+             .replace("__AP_RING_RUN__", json.dumps(_RING_RUNNING_SVG))
+             .replace("__AP_RING_DONE__", json.dumps(_RING_DONE_SVG)))
     body = f"""
 <div class="ap-wrap" id="apRoot" data-ap-platform="{e(str(platform))}" data-ap-season="{int(season)}" data-ap-league="{e(str(league_id))}" data-ap-mode="{e(mode)}" data-ap-roster="{roster_json}" data-ap-protected="{protected_json}">
 <style>{_CSS}</style>
