@@ -1884,6 +1884,8 @@ def team_live_totals(
         sum of all actual points for starters (p['pts'])
     live_proj_total:
         - players not started      -> use pregame projection
+                                      (unless ruled out via
+                                      injury_by_pid: banked only)
         - players in progress       -> live projected final
                                        (banked points + remaining projection)
         - players final             -> use actual
@@ -1947,6 +1949,12 @@ def team_live_totals(
                 live_proj_total += live_final_from_frac(
                     actual, proj_val, frac, p.get("pos") or "",
                 )
+        elif is_ruled_out(injury_by_pid, pid):
+            # Ruled out before kickoff: he banks what he has (nothing,
+            # pregame) and projects no more. His proj_map entry can
+            # still carry a full projection, so the designation, not
+            # the projection, decides -- same as the win-prob paths.
+            live_proj_total += actual
         else:
             live_proj_total += proj_val
 
@@ -2307,13 +2315,17 @@ def compute_win_prob(
     script adjustment is applied, the prior behaviour.
 
     ``injury_by_pid`` is an optional {pid: injury_status} map (Sleeper
-    feed shape). An IN-PROGRESS starter whose designation is a
+    feed shape). A starter whose designation is a
     ruled-out-for-the-game status (see is_ruled_out) banks his actual
     points and carries no remaining projection or variance: he will
-    not play again in this game. Questionable / Doubtful designations
-    change nothing, and neither do designations on not-yet-started
-    players (a pregame Out starter's projection already prices him
-    at ~0 in the pending branch, so there is nothing to double-count).
+    not play again in this game. That holds for a not-yet-started
+    starter too: a pregame Out starter used to stay in the pending
+    branch on the assumption his feed projection already priced him
+    at ~0, but proj_map can carry his full projection (verified: a
+    pregame Out starter with a 20.0 projection was priced at the full
+    20.0), so the designation now zeroes him explicitly instead of
+    trusting the projection to do it. Questionable / Doubtful
+    designations change nothing.
 
     Small-pool tail: when the total pending pool across both teams is
     <= _SMALL_POOL_MAX players (and the matchup carries a full slate of
@@ -2359,9 +2371,10 @@ def compute_win_prob(
             pos = p.get("pos") or ""
             if status == STATUS_FINAL:
                 locked += actual
-            elif status == STATUS_IN_PROGRESS and is_ruled_out(injury_by_pid, pid):
-                # Ruled out mid-game: banked points only, no remaining
-                # slice and no variance (see the docstring note).
+            elif is_ruled_out(injury_by_pid, pid):
+                # Ruled out for the game, mid-game or before kickoff:
+                # banked points only, no remaining slice and no
+                # variance (see the docstring note).
                 locked += actual
             elif status == STATUS_IN_PROGRESS:
                 frac = frac_lookup(p) if frac_lookup else None
@@ -2558,9 +2571,10 @@ def _line_pending_slices(team, status_by_pid, proj_map, frac_lookup, margin_look
     full projection. Each pending entry also carries the full pregame
     projection (the Lab profile is fit on the full game, then scaled
     down to the remaining slice) and the fraction of the game left.
-    An in-progress starter ruled out for the game (injury_by_pid, see
-    is_ruled_out) banks his score and carries NO slice, exactly as in
-    compute_win_prob, so the sim and the analytic fallback agree.
+    A starter ruled out for the game (injury_by_pid, see
+    is_ruled_out), in progress or not yet started, banks his score
+    and carries NO slice, exactly as in compute_win_prob, so the sim
+    and the analytic fallback agree.
     """
     locked = 0.0
     pending = []
@@ -2582,7 +2596,7 @@ def _line_pending_slices(team, status_by_pid, proj_map, frac_lookup, margin_look
         pos = p.get("pos") or ""
         if status == STATUS_FINAL:
             locked += actual
-        elif status == STATUS_IN_PROGRESS and is_ruled_out(injury_by_pid, pid):
+        elif is_ruled_out(injury_by_pid, pid):
             locked += actual
         elif status == STATUS_IN_PROGRESS:
             frac = frac_lookup(p) if frac_lookup else None
@@ -2642,10 +2656,10 @@ def simulate_matchup_line(
     compute_win_prob for the win bar and renders no line.
 
     ``injury_by_pid`` ({pid: injury_status}) zeroes the remaining
-    slice of an in-progress starter ruled out for the game, exactly
-    as compute_win_prob does; the sim's cache key is built from the
-    resulting locked/pending split, so an Out designation re-sims
-    instead of serving the pre-injury line.
+    slice of a starter ruled out for the game, in progress or not
+    yet started, exactly as compute_win_prob does; the sim's cache
+    key is built from the resulting locked/pending split, so an Out
+    designation re-sims instead of serving the pre-injury line.
     """
     try:
         import numpy as np
