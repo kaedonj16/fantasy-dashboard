@@ -150,11 +150,18 @@ def _rk_adp_pair_cell(row: dict) -> str:
                          _rk_pick_str(row.get("avg_pick")), "pr-adp")
 
 
-def _rk_board_row_html(r: dict) -> str:
+def _rk_board_row_html(r: dict, show_value: bool = True,
+                       show_adp: bool = True) -> str:
     """One board row, mirroring the client's rkBoardRow markup.
 
     The watchlist star is the only client-only piece (it reads
     localStorage); the client render adds it back on load.
+
+    show_value / show_adp are the class-level market gates (the same
+    facts _prospects_ssr caches as "mkt"): when a class has no real
+    value (or no ADP) anywhere, the pair cell is not rendered at all
+    instead of a column of dashes nobody can act on. A class with
+    data keeps the cells, dashes included for rows without a fact.
     """
     pid = r.get("player_id") or ""
     pos = str(r.get("position") or "").upper()
@@ -192,7 +199,10 @@ def _rk_board_row_html(r: dict) -> str:
              if pos else "")
     meta_html = f'<span class="rk-meta">{meta}</span>' if meta else ""
     cells = "".join(_rk_stat_cell(r, key, cls) for key, cls in _RK_PCT_CELLS)
-    cells += _rk_value_pair_cell(r) + _rk_adp_pair_cell(r)
+    if show_value:
+        cells += _rk_value_pair_cell(r)
+    if show_adp:
+        cells += _rk_adp_pair_cell(r)
     return (
         f'<div class="pr-player-row pr-grid-row" data-pid="{_rk_esc(pid)}" '
         f'role="button" tabindex="0" aria-label="{_rk_esc(r.get("name") or "")}">'
@@ -254,14 +264,13 @@ def _prospects_ssr():
             except (TypeError, ValueError):
                 return None
             return None if f != f else f
-        _ssr_cache["mkt"] = (
-            any(r.get("has_value") and
-                (_num(r.get("sf_value")) is not None or
-                 _num(r.get("value")) is not None) for r in rows),
-            any(_rk_pick_str(r.get("sf_avg_pick")) is not None or
-                _rk_pick_str(r.get("avg_pick")) is not None
-                for r in rows),
-        )
+        has_val = any(r.get("has_value") and
+                      (_num(r.get("sf_value")) is not None or
+                       _num(r.get("value")) is not None) for r in rows)
+        has_adp = any(_rk_pick_str(r.get("sf_avg_pick")) is not None or
+                      _rk_pick_str(r.get("avg_pick")) is not None
+                      for r in rows)
+        _ssr_cache["mkt"] = (has_val, has_adp)
 
         def _rank_key(r):
             v = r.get("overall_rank")
@@ -285,7 +294,8 @@ def _prospects_ssr():
             if band and band != last_band:
                 parts.append(_rk_band_divider_html(band))
                 last_band = band
-            parts.append(_rk_board_row_html(r))
+            parts.append(_rk_board_row_html(
+                r, show_value=has_val, show_adp=has_adp))
             items.append(r)
         _ssr_cache["items"] = items
         rows_html = "".join(parts)

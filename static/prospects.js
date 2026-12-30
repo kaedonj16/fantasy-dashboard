@@ -237,8 +237,13 @@
       rkStatCell(r, RK_PCT_BOARD[0], 'pr-prod') +
       rkStatCell(r, RK_PCT_BOARD[1], 'pr-eff') +
       rkStatCell(r, RK_PCT_BOARD[2], 'pr-brk') +
-      rkValuePairCell(r) +
-      rkAdpPairCell(r) +
+      // Class-level market gates, mirroring the SSR row builder: a
+      // class with no real value (or no ADP) anywhere on the loaded
+      // board does not render the pair cell at all, instead of a
+      // column of dashes. rkSyncMarketColumns hides the header and
+      // drops the grid track for the same classes.
+      (rkBoardHasValue() ? rkValuePairCell(r) : '') +
+      (rkBoardHasAdp() ? rkAdpPairCell(r) : '') +
       rkGradeCell(r) +
     '</div>';
   }

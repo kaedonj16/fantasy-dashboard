@@ -661,6 +661,14 @@ def _rankings_page(position: str | None = None):
     )
 
 
+@seo_pages_bp.route("/rankings")
+def rankings_index():
+    # Bare /rankings has no page of its own; the dynasty board is the
+    # canonical rankings landing (same 301 pattern as the slug
+    # canonicalization below).
+    return redirect("/rankings/dynasty", code=301)
+
+
 @seo_pages_bp.route("/rankings/dynasty")
 def rankings_dynasty():
     return _rankings_page(None)

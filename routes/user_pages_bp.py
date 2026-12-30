@@ -6117,6 +6117,33 @@ def api_portfolio_refresh():
         except Exception:
             logger.debug("portfolio refresh bust touch failed league=%s",
                          league_id, exc_info=True)
+        # Provider payload caches are per-process and per-platform:
+        # clear them directly for this league, the way
+        # /api/refresh-league does, instead of relying on the kicked
+        # background rebuild to clear them indirectly. If that build
+        # is busy or dropped, the rebuild that eventually runs would
+        # otherwise read pre-bust provider payloads (Yahoo up to 300s
+        # stale, Fleaflicker standings up to 1800s). Fail-soft: a
+        # clearer error never blocks the kick.
+        try:
+            if platform == "sleeper":
+                from utils.utils import clear_league_provider_cache_for_league
+                clear_league_provider_cache_for_league(league_id)
+            elif platform == "espn":
+                from dashboard_services.providers.espn_api import (
+                    clear_espn_league_caches)
+                clear_espn_league_caches(league_id, season)
+            elif platform == "yahoo":
+                from dashboard_services.providers.yahoo_api import (
+                    clear_yahoo_league_caches)
+                clear_yahoo_league_caches(league_id)
+            elif platform == "fleaflicker":
+                from dashboard_services.providers.fleaflicker_api import (
+                    clear_fleaflicker_league_caches)
+                clear_fleaflicker_league_caches(league_id, season)
+        except Exception:
+            logger.debug("portfolio refresh provider clear failed league=%s",
+                         league_id, exc_info=True)
         _kick_summary_refresh(account_id, membership)
         results.append({"ok": True, "pending": True,
                         "platform": platform, "league_id": league_id,
