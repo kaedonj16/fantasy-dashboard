@@ -15069,15 +15069,18 @@ button.compare-roles-comp:hover .compare-roles-comp-name { text-decoration: unde
 .pb-trow--winner .pb-tname { font-weight: 800; }
 .pb-trow--winner .pb-tscore { color: var(--accent); font-weight: 800; }
 
-/* Decided match, losing side: the site's eliminated treatment (same
-   values as .po-row-eliminated): the row dims, the name and the
-   record/PF sub-line strike through and go muted. The score keeps its
-   own styling, like the Outlook pill does on the po- table. */
+/* Decided match, losing side: the row dims and the name and the
+   record/PF sub-line go muted. The score keeps its own styling, like
+   the Outlook pill does on the po- table. No resting strike-through:
+   at card sizes (11-12.5px) a line-through on .pb-tname is drawn once
+   per inline box inside it (the seed span and the name span carry
+   different metrics), so the two lines band into a smear over the
+   glyphs, and the struck record/PF numbers read as garbled. Dim +
+   muted carries the eliminated read cleanly; the recap animation
+   still draws its strike with the ::after line when it plays. */
 .pb-trow--loser { opacity: .55; }
 .pb-trow--loser .pb-tname,
 .pb-trow--loser .pb-tsub {
-    text-decoration: line-through;
-    text-decoration-thickness: 1.5px;
     color: var(--text-muted);
 }
 .pb-trow--loser .pb-tname .team-clickable { color: var(--text-muted); }
@@ -15088,9 +15091,9 @@ button.compare-roles-comp:hover .compare-roles-comp-name { text-decoration: unde
    app.js (brInitBracketAnims) plays them once, in sequence, from the
    fully rendered static state. No hooks, no JS, or reduced motion
    leaves exactly the static bracket above. The loser strike draws in
-   over the resting text-decoration state via prep/striking classes the
-   JS toggles; cleanup removes every class again, so the end state is
-   byte-for-byte the static render. */
+   over the resting dimmed state via the ::after line the prep/striking
+   classes toggle; cleanup removes every class again, so the end state
+   is byte-for-byte the static render. */
 .pb-wrap--anim { position: relative; }
 .pb-wrap--anim .pb-match,
 .pb-wrap--anim .pb-mpair { position: relative; }
@@ -59364,6 +59367,35 @@ a, button, [role="button"], [role="tab"], summary, label,
 }
 .st-tblscroll > .standings-table,
 .st-tblscroll > .standings-shares-table { margin: 0; }
+
+/* Desktop standings: bound the table's own scroll region so the
+   horizontal scrollbar sits inside the viewport instead of at the foot
+   of a full-height table. With Detailed on, the table runs ~1,470px
+   wide inside a ~930px column (two-col 1fr/1fr): the columns past
+   Win % were only reachable from a thin scrollbar below the fold, so
+   they read as cut off. The thead and the Seed/Team panes are already
+   sticky, so the table now scrolls both ways inside its frame (the
+   bounded-scroll pattern .dr-board-scroll uses). Touch widths keep
+   the natural-height page scroll; the Value Share wrapper (a sibling
+   under #stSharesInner) is untouched. */
+@media (min-width: 641px) {
+    #stStandingsInner .st-tblscroll {
+        max-height: calc(100vh - 280px);
+        overflow-y: auto;
+        scrollbar-width: auto;
+    }
+    #stStandingsInner .st-tblscroll::-webkit-scrollbar {
+        width: 10px;
+        height: 10px;
+    }
+    #stStandingsInner .st-tblscroll::-webkit-scrollbar-thumb {
+        background: var(--border);
+        border-radius: var(--radius);
+    }
+    #stStandingsInner .st-tblscroll::-webkit-scrollbar-track {
+        background: var(--card-soft);
+    }
+}
 
 /* Mobile standings: keep the PLAYOFF LINE label centered in the VISIBLE
    part of the horizontally scrolling table. The cut row's cell spans the
