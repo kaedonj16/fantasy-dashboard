@@ -5477,7 +5477,6 @@
     }).join('');
   }
 
-  var _FEED_ICON = { td: '🏈', gain: '🟢', neg: '⚠️', target: '🎯' };
 
   function _eid(ev) {
     return ev.playId || [ev.pid || '0', ev.kind || 'event', ev.desc || '', ev.playSortTs || ev.ts || 0].join(':');

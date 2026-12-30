@@ -8505,7 +8505,7 @@ def render_wrapped_share_page(*, overlay_html: str, share_data: dict | None,
   }}
   .wrapped-share-cta a {{
     pointer-events: auto; display: inline-flex; align-items: center; gap: 8px;
-    padding: 12px 22px; border-radius: 999px; font-weight: 800; font-size: 15px;
+    padding: 12px 22px; border-radius: 99px; font-weight: 800; font-size: 15px;
     color: #fff; text-decoration: none;
     background: linear-gradient(135deg, #38bdf8, #818cf8);
     box-shadow: 0 8px 30px rgba(56, 189, 248, .35);

@@ -1513,7 +1513,7 @@ html:has(.guide-article-page){scroll-behavior:smooth;}
 .guide-catnav{position:sticky;top:8px;z-index:6;display:flex;gap:6px;
   flex-wrap:wrap;padding:8px 0;background:var(--bg);}
 .guide-catnav a{font-size:12.5px;font-weight:700;color:var(--accent);
-  text-decoration:none;border:1px solid var(--border);border-radius:999px;
+  text-decoration:none;border:1px solid var(--border);border-radius:var(--radius-pill);
   padding:5px 11px;background:var(--card-soft);}
 /* End-of-article CTA: one shared block on every guide article. The
    guide's paired tool/board (GUIDE_TOOL_LINKS in guides_content) plus

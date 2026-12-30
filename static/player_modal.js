@@ -6074,7 +6074,7 @@ function _buildWeeklyBkTabHTML(data) {
   const isInitial  = data.score_basis === 'initial_role';
   const provPill   = provisional
     ? `<span title="Limited current-season sample; read as an early signal."
-         style="padding:3px 9px;border-radius:999px;background:var(--surface-2,rgba(255,255,255,0.06));
+         style="padding:3px 9px;border-radius:var(--radius-pill);background:var(--surface-2,rgba(255,255,255,0.06));
          color:var(--text-muted);font-size:11px;font-weight:700;text-transform:none;letter-spacing:0;">Provisional</span>`
     : '';
   const scoreCard = `

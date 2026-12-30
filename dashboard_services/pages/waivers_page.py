@@ -660,7 +660,7 @@ def build_waivers_body(platform: str, season: int, league_id: str, ctx: dict) ->
 .wv-cmp-a.wv-compare-win, .wv-cmp-b.wv-compare-win { color: var(--win); font-weight: 800; }
 .wv-compare-win .wv-cmp-v {
   background: color-mix(in srgb, var(--win) 15%, transparent);
-  padding: 3px 10px; border-radius: 999px;
+  padding: 3px 10px; border-radius: 99px;
 }
 .wv-compare-lose { color: var(--text-muted); font-weight: 700; }
 .wv-cmp-hcol:first-child { text-align: right; }

@@ -1259,7 +1259,7 @@ def _pricing_body(league_id: str | None = None, platform: str = "sleeper") -> st
           Activating your premium access&hellip;
         </p>
         <p id="sub-billing" style="display:none;color:var(--text);font-weight:700;margin:-18px 0 28px;font-size:15px;"></p>
-        <div id="sub-spinner" style="margin:0 auto 16px;width:32px;height:32px;border:3px solid #e5e7eb;border-top-color:#2563eb;border-radius:50%;animation:paywall-spin .8s linear infinite;"></div>
+        <div id="sub-spinner" style="margin:0 auto 16px;width:32px;height:32px;border:3px solid #e5e7eb;border-top-color:#38bdf8;border-radius:50%;animation:paywall-spin .8s linear infinite;"></div>
         <div id="sub-invite" style="display:none;text-align:left;margin:0 0 20px;padding:16px;border:1px solid var(--border);border-radius:12px;background:var(--bg-alt, #f8fafc);">
           <div style="font-size:15px;font-weight:700;margin-bottom:6px;">PRO is on for your league</div>
           <p style="margin:0 0 12px;font-size:13px;color:var(--text-muted);line-height:1.5;">
@@ -1269,13 +1269,13 @@ def _pricing_body(league_id: str | None = None, platform: str = "sleeper") -> st
             <input id="sub-invite-url" type="text" readonly
               style="flex:1;min-width:0;padding:10px 12px;border-radius:8px;border:1px solid var(--border);background:var(--card);font-size:13px;color:var(--text);"/>
             <button type="button" id="sub-invite-copy"
-              style="flex-shrink:0;padding:10px 14px;border-radius:8px;border:none;background:#2563eb;color:#fff;font-weight:700;font-size:13px;cursor:pointer;">
+              style="flex-shrink:0;padding:10px 14px;border-radius:8px;border:none;background:#122d4b;color:#fff;font-weight:700;font-size:13px;cursor:pointer;">
               Copy invite
             </button>
           </div>
           <p id="sub-invite-copied" style="display:none;margin:8px 0 0;font-size:13px;color:#16a34a;">Invite link copied.</p>
         </div>
-        <a id="sub-return" href="{safe_return or '/pricing'}" style="display:none;margin-top:8px;padding:12px 28px;border-radius:9px;background:linear-gradient(135deg,#122d4b,#2563eb);color:white;font-weight:700;text-decoration:none;font-size:15px;">Continue to dashboard</a>
+        <a id="sub-return" href="{safe_return or '/pricing'}" style="display:none;margin-top:8px;padding:12px 28px;border-radius:9px;background:linear-gradient(135deg,#122d4b,#38bdf8);color:white;font-weight:700;text-decoration:none;font-size:15px;">Continue to dashboard</a>
         <button type="button" id="sub-portal" style="display:none;margin-top:8px;padding:12px 28px;border-radius:9px;border:1px solid var(--border);background:var(--card);color:var(--text);font-weight:700;font-size:15px;cursor:pointer;">Manage subscription</button>
       </div>
     </div>
@@ -1793,14 +1793,14 @@ def page_league_pro_invite(platform: str, season: int, league_id: str):
     body = f"""
     <div class="card central" style="max-width:520px;text-align:center;">
       <div class="card-body" style="padding:40px 28px;">
-        <div style="font-size:28px;margin-bottom:14px;"><i class="fa-solid fa-unlock" style="color:#2563eb;"></i></div>
+        <div style="font-size:28px;margin-bottom:14px;"><i class="fa-solid fa-unlock" style="color:#122d4b;"></i></div>
         <h1 style="margin:0 0 10px;font-size:22px;">Your league unlocked PRO</h1>
         <p style="margin:0 0 22px;color:var(--text-muted);font-size:15px;line-height:1.55;">
           A league mate already paid for shared premium. Sign in as a manager in this
           league to use Trade Intel, Breakouts, Front Office, and the rest of PRO.
         </p>
         <a href="{html.escape(primary_href, quote=True)}"
-           style="display:inline-block;padding:12px 22px;border-radius:9px;background:linear-gradient(135deg,#122d4b,#2563eb);color:#fff;font-weight:700;text-decoration:none;font-size:15px;">
+           style="display:inline-block;padding:12px 22px;border-radius:9px;background:linear-gradient(135deg,#122d4b,#38bdf8);color:#fff;font-weight:700;text-decoration:none;font-size:15px;">
           {html.escape(primary_label)}
         </a>
         {secondary}

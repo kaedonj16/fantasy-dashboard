@@ -675,7 +675,7 @@ function addPremiumBadge(element) {
   badge.style.cssText = `
     display: inline-block;
     padding: 2px 8px;
-    background: linear-gradient(135deg, #122d4b 0%, #2563eb 100%);
+    background: linear-gradient(135deg, #122d4b 0%, #38bdf8 100%);
     color: white;
     font-size: 11px;
     font-weight: 600;
@@ -779,7 +779,7 @@ window.refreshLeagueProInviteCta = async function refreshLeagueProInviteCta() {
     el.setAttribute('role', 'status');
     // Lift above the mobile dock nav so the CTA button isn't clipped behind it;
     // --dock-safe-bottom is 0 on desktop and the dock height + safe area on mobile.
-    el.style.cssText = 'position:fixed;bottom:calc(24px + var(--dock-safe-bottom, 0px));right:24px;z-index:9998;max-width:min(320px, calc(100vw - 48px));background:var(--card);border:1px solid var(--border);border-top:3px solid #2563eb;border-radius:14px;box-shadow:0 12px 40px rgba(0,0,0,.22);padding:16px 18px;display:flex;flex-direction:column;gap:10px;';
+    el.style.cssText = 'position:fixed;bottom:calc(24px + var(--dock-safe-bottom, 0px));right:24px;z-index:9998;max-width:min(320px, calc(100vw - 48px));background:var(--card);border:1px solid var(--border);border-top:3px solid #38bdf8;border-radius:14px;box-shadow:0 12px 40px rgba(0,0,0,.22);padding:16px 18px;display:flex;flex-direction:column;gap:10px;';
     if (data.is_league_buyer) {
       if (!data.invite_path) return;
       el.innerHTML = `
@@ -793,7 +793,7 @@ window.refreshLeagueProInviteCta = async function refreshLeagueProInviteCta() {
           PRO is on for every manager. Copy a link they can open to sign in.
         </p>
         <button type="button" data-copy
-          style="padding:10px 12px;border:none;border-radius:9px;background:#2563eb;color:#fff;font-weight:700;font-size:13px;cursor:pointer;">
+          style="padding:10px 12px;border:none;border-radius:9px;background:#122d4b;color:#fff;font-weight:700;font-size:13px;cursor:pointer;">
           Copy invite link
         </button>`;
     } else if (data.has_premium) {
@@ -808,7 +808,7 @@ window.refreshLeagueProInviteCta = async function refreshLeagueProInviteCta() {
           A league mate unlocked shared premium. Try the Trade Hub or the Breakout Engine.
         </p>
         <a href="/${encodeURIComponent(ctx.platform || 'sleeper')}/${encodeURIComponent(ctx.season || '')}/${encodeURIComponent(lid)}/trade?tab=suggestions"
-           style="display:inline-block;text-align:center;padding:10px 12px;border-radius:9px;background:#2563eb;color:#fff;font-weight:700;font-size:13px;text-decoration:none;">
+           style="display:inline-block;text-align:center;padding:10px 12px;border-radius:9px;background:#122d4b;color:#fff;font-weight:700;font-size:13px;text-decoration:none;">
           Open Trade Hub
         </a>`;
     } else {
@@ -826,7 +826,7 @@ window.refreshLeagueProInviteCta = async function refreshLeagueProInviteCta() {
           A league mate unlocked shared premium. Claim access to try Trade Intel and the Breakout Engine.
         </p>
         <a href="${claimHref}"
-           style="display:inline-block;text-align:center;padding:10px 12px;border-radius:9px;background:#2563eb;color:#fff;font-weight:700;font-size:13px;text-decoration:none;">
+           style="display:inline-block;text-align:center;padding:10px 12px;border-radius:9px;background:#122d4b;color:#fff;font-weight:700;font-size:13px;text-decoration:none;">
           Claim league PRO
         </a>`;
     }

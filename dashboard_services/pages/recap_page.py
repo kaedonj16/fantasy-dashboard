@@ -374,7 +374,7 @@ _RECAP_INJURIES_CSS = """<style>
   }
   .rc-inj-top { display:flex; align-items:center; gap:10px; min-width:0; }
   .rc-inj-status { font-size:11px; font-weight:800; letter-spacing:.05em; padding:3px 7px;
-                   border-radius:999px; color:var(--rc-inj); flex-shrink:0;
+                   border-radius:var(--radius-pill); color:var(--rc-inj); flex-shrink:0;
                    background:color-mix(in srgb, var(--rc-inj) 14%, transparent); }
   .rc-inj-main { min-width:0; }
   .rc-inj-name { flex:1; min-width:0; font-size:15px; font-weight:600; white-space:normal; overflow:visible; text-overflow:clip; overflow-wrap:anywhere; }
@@ -395,7 +395,7 @@ _RECAP_ACTIVITY_CSS = """<style>
   }
   .rc-act-head { display:flex; align-items:center; gap:8px; margin-bottom:5px; }
   .rc-act-kind { font-size:11px; font-weight:800; letter-spacing:.06em; text-transform:uppercase;
-                 padding:3px 7px; border-radius:999px; }
+                 padding:3px 7px; border-radius:var(--radius-pill); }
   .rc-act-kind--trade { color:var(--accent); background:color-mix(in srgb, var(--accent) 14%, transparent); }
   .rc-act-kind--waiver { color:var(--win); background:color-mix(in srgb, var(--win) 14%, transparent); }
   .rc-act-kind--injury { color:var(--loss); background:color-mix(in srgb, var(--loss) 14%, transparent); }
@@ -2329,8 +2329,8 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
         preview_banner = """
 <div class="recap-preview-watermark" style="position:relative;margin-bottom:16px;">
   <div style="display:flex;align-items:center;gap:10px;padding:12px 16px;
-              border:1px solid var(--accent);border-radius:8px;background:rgba(99,102,241,0.08);">
-    <span style="font-size:18px;">👁️</span>
+              border:1px solid var(--accent);border-radius:8px;background:rgba(56,189,248,0.08);">
+    <span style="font-size:18px;color:var(--accent);"><i class="fa-solid fa-eye"></i></span>
     <div style="font-size:13px;color:var(--text);">
       <strong>Preview week</strong> -- this is sample data, not your league’s results.
       Your real weekly recap will appear here after Week 1 completes.
@@ -2339,7 +2339,7 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
   <div aria-hidden="true" style="pointer-events:none;position:absolute;inset:0;overflow:hidden;border-radius:8px;">
     <div style="position:absolute;top:50%;left:-10%;right:-10%;transform:rotate(-12deg);
                 text-align:center;font-size:28px;font-weight:800;letter-spacing:.18em;
-                color:rgba(99,102,241,0.18);text-transform:uppercase;">SAMPLE</div>
+                color:rgba(18,45,75,0.18);text-transform:uppercase;">SAMPLE</div>
   </div>
 </div>"""
 

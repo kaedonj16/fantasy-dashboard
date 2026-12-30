@@ -82,7 +82,7 @@ table.nt-rank tbody tr.nt-sel td{{background:var(--accent-soft);box-shadow:inset
 table.nt-rank tbody tr.nt-sel td:first-child{{box-shadow:inset 2px 0 0 var(--accent),inset 0 2px 0 var(--accent),inset 0 -2px 0 var(--accent)}}
 table.nt-rank tbody tr.nt-sel td:last-child{{box-shadow:inset -2px 0 0 var(--accent),inset 0 2px 0 var(--accent),inset 0 -2px 0 var(--accent)}}
 table.nt-rank th.nt-sorted .nt-thbtn{{font-weight:700;color:var(--text)}}
-.nt-rbadge{{display:inline-block;min-width:32px;text-align:center;font-size:11px;font-weight:800;padding:2px 6px;border-radius:999px;background:var(--row);color:var(--text-muted)}}
+.nt-rbadge{{display:inline-block;min-width:32px;text-align:center;font-size:11px;font-weight:800;padding:2px 6px;border-radius:var(--radius-pill);background:var(--row);color:var(--text-muted)}}
 .nt-rbadge.nt-gold{{background:color-mix(in srgb,var(--gold) 16%,transparent);color:var(--gold)}}
 .nt-rbadge.nt-tier-g{{background:color-mix(in srgb,var(--win) 15%,transparent);color:var(--win)}}
 .nt-rbadge.nt-tier-b{{background:color-mix(in srgb,var(--loss) 15%,transparent);color:var(--loss)}}
@@ -113,7 +113,7 @@ table.nt-rank td.nt-mcol{{padding:5px 3px}}
 .nt-pcard.nt-empty{{padding:28px 20px;text-align:center;color:var(--text-muted)}}
 .nt-pcard.nt-empty h2{{color:var(--text);margin:0 0 6px;font-size:18px}}
 .nt-backrow{{margin:0 0 12px}}
-.nt-back{{background:var(--card);border:1px solid var(--border);color:var(--text);border-radius:999px;padding:10px 18px;font-size:15px;font-weight:700;cursor:pointer;min-height:44px;font-family:inherit}}
+.nt-back{{background:var(--card);border:1px solid var(--border);color:var(--text);border-radius:var(--radius-pill);padding:10px 18px;font-size:15px;font-weight:700;cursor:pointer;min-height:44px;font-family:inherit}}
 .nt-back:active{{transform:scale(.98)}}
 .nt-phead2{{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:16px 18px 14px;border-bottom:1px solid var(--border)}}
 .nt-pid{{display:flex;align-items:center;gap:12px}}

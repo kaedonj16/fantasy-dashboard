@@ -10666,7 +10666,7 @@ def _reconnect_page_shell(title, body_html):
         "p{color:#94a3b8;margin:0 0 16px;font-size:15px;line-height:1.5;}"
         ".league-line{color:#e2e8f0;}"
         ".actions{display:flex;flex-direction:column;align-items:center;gap:12px;margin-top:8px;}"
-        "a.primary,button.primary{display:inline-block;padding:10px 20px;background:#3b82f6;color:#fff;"
+        "a.primary,button.primary{display:inline-block;padding:10px 20px;background:#122d4b;color:#fff;"
         "border-radius:8px;text-decoration:none;font-weight:600;font-size:15px;border:0;cursor:pointer;}"
         "button.primary:disabled{opacity:.6;cursor:wait;}"
         "a.secondary{color:#94a3b8;font-size:13px;text-decoration:underline;}"
@@ -10743,7 +10743,7 @@ def _branded_status_page(
                                             ".logo{font-size:13px;font-weight:700;color:#38bdf8;letter-spacing:.04em;margin-bottom:24px;}"
                                             "h2{margin:0 0 8px;font-size:22px;}p{color:#94a3b8;margin:0 0 24px;font-size:15px;}"
                                             ".actions{display:flex;flex-direction:column;align-items:center;gap:12px;}"
-                                            "a.primary{display:inline-block;padding:10px 20px;background:#3b82f6;color:#fff;"
+                                            "a.primary{display:inline-block;padding:10px 20px;background:#122d4b;color:#fff;"
                                             "border-radius:8px;text-decoration:none;font-weight:600;font-size:15px;}"
                                             "a.secondary{color:#94a3b8;font-size:13px;text-decoration:underline;}</style>"
                                             "</head><body><div class='box'>"
@@ -10877,7 +10877,7 @@ def handle_500(e):
                                             ".logo{font-size:13px;font-weight:700;color:#38bdf8;letter-spacing:.04em;margin-bottom:24px;}"
                                             "h2{margin:0 0 8px;font-size:22px;}p{color:#94a3b8;margin:0 0 24px;font-size:15px;}"
                                             ".links{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;}"
-                                            "a.primary{display:inline-block;padding:10px 20px;background:#3b82f6;color:#fff;"
+                                            "a.primary{display:inline-block;padding:10px 20px;background:#122d4b;color:#fff;"
                                             "border-radius:8px;text-decoration:none;font-weight:600;font-size:15px;}"
                                             "a.secondary{display:inline-block;padding:10px 20px;background:transparent;"
                                             "border:1px solid #334155;color:#94a3b8;"
@@ -10913,7 +10913,7 @@ def handle_404(e):
                                             ".code{font-size:72px;font-weight:800;color:#1e3a5f;line-height:1;margin:0 0 16px;}"
                                             "h2{margin:0 0 8px;font-size:22px;}p{color:#94a3b8;margin:0 0 24px;font-size:15px;}"
                                             ".links{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;}"
-                                            "a.primary{display:inline-block;padding:10px 20px;background:#3b82f6;color:#fff;"
+                                            "a.primary{display:inline-block;padding:10px 20px;background:#122d4b;color:#fff;"
                                             "border-radius:8px;text-decoration:none;font-weight:600;font-size:15px;}"
                                             "a.secondary{display:inline-block;padding:10px 20px;background:transparent;"
                                             "border:1px solid #334155;color:#94a3b8;"
@@ -58460,7 +58460,7 @@ def shared_trade_page(share_id: str):
         # Render a friendly page instead of a bare 404
         body = """
         <div style="max-width:520px;margin:60px auto;text-align:center;padding:0 16px;">
-          <div style="font-size:48px;margin-bottom:16px;">🏈</div>
+          <div style="font-size:48px;margin-bottom:16px;color:var(--accent);"><i class="fa-solid fa-football"></i></div>
           <h2 style="font-size:22px;font-weight:700;margin:0 0 8px;">Trade link not found</h2>
           <p style="color:var(--text-muted);margin:0 0 24px;">This link may have expired or the trade was never saved.</p>
           <a href="/trade" style="display:inline-block;padding:10px 24px;background:var(--accent,#3b82f6);color:#fff;border-radius:8px;text-decoration:none;font-weight:600;">Open Trade Calculator</a>
@@ -59020,7 +59020,7 @@ def shared_outcome_page(share_id: str):
         from app import render_page
         body = """
         <div style="max-width:520px;margin:60px auto;text-align:center;padding:0 16px;">
-          <div style="font-size:48px;margin-bottom:16px;">🏈</div>
+          <div style="font-size:48px;margin-bottom:16px;color:var(--accent);"><i class="fa-solid fa-football"></i></div>
           <h2 style="font-size:22px;font-weight:700;margin:0 0 24px;">Trade outcome not found</h2>
           <p style="color:var(--text-muted);margin:0 0 24px;">This link may have expired or the outcome was never shared.</p>
           <a href="/trade" style="display:inline-block;padding:10px 24px;background:var(--accent,#3b82f6);color:#fff;border-radius:8px;text-decoration:none;font-weight:600;">Open Trade Calculator</a>

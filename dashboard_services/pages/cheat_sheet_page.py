@@ -400,8 +400,8 @@ _CHEAT_HTML = r"""
   .cs-hist-vp-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin: 0 0 5px; }
   .cs-hist-vp-k { font-size: 13px; font-weight: 700; color: var(--cs-ink, var(--text)); min-width: 0; overflow-wrap: anywhere; }
   .cs-hist-vp-v { font-family: var(--cs-mono); font-size: 13px; font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .cs-hist-vp-track { height: 9px; border-radius: 999px; background: var(--cs-surface-2, var(--card)); overflow: hidden; }
-  .cs-hist-vp-fill { height: 100%; border-radius: 999px; }
+  .cs-hist-vp-track { height: 9px; border-radius: 99px; background: var(--cs-surface-2, var(--card)); overflow: hidden; }
+  .cs-hist-vp-fill { height: 100%; border-radius: 99px; }
   .cs-hist-vp-fill.is-hist { background: var(--cs-pos); }
   .cs-hist-vp-fill.is-mkt { background: var(--cs-line-strong, var(--border)); }
   .cs-hist-edge { display: flex; align-items: center; gap: 7px; margin: 11px 0 0; font-size: 13px; line-height: 1.4; color: var(--cs-ink-soft, var(--text-muted)); }
@@ -419,8 +419,8 @@ _CHEAT_HTML = r"""
   .cs-hist-tp-main { flex: 1; min-width: 0; }
   .cs-hist-tp-label { font-size: 13px; font-weight: 700; color: var(--cs-ink, var(--text)); line-height: 1.3; overflow-wrap: anywhere; }
   .cs-hist-tp-meta { font-family: var(--cs-mono); font-size: 11px; color: var(--cs-ink-faint, var(--text-muted)); margin-top: 1px; }
-  .cs-hist-tp-bar { width: 84px; height: 6px; border-radius: 999px; background: var(--cs-surface-2, var(--card)); overflow: hidden; flex-shrink: 0; }
-  .cs-hist-tp-fill { height: 100%; border-radius: 999px; }
+  .cs-hist-tp-bar { width: 84px; height: 6px; border-radius: 99px; background: var(--cs-surface-2, var(--card)); overflow: hidden; flex-shrink: 0; }
+  .cs-hist-tp-fill { height: 100%; border-radius: 99px; }
   .cs-hist-tp-fill.is-up { background: var(--cs-pos); }
   .cs-hist-tp-fill.is-neutral { background: var(--cs-line-strong, var(--border)); }
   .cs-hist-tp-pct { font-family: var(--cs-mono); font-size: 13px; font-weight: 800; font-variant-numeric: tabular-nums; width: 58px; text-align: right; white-space: nowrap; color: var(--cs-ink, var(--text)); }
@@ -514,7 +514,7 @@ _CHEAT_HTML = r"""
   .cs-trends-scout { margin: 0; padding: 10px 12px; border: 1px solid var(--cs-line, var(--border)); border-radius: 12px; background: var(--cs-surface, var(--card)); min-height: 0; overflow: auto; }
   .cs-trends-scout.is-idle { max-height: none; overflow: visible; padding: 8px 10px; }
   .cs-trends-scout-chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 6px; }
-  .cs-trends-chip { font: inherit; font-size: 11px; font-weight: 700; cursor: pointer; border: 1px solid var(--cs-pos); color: var(--cs-pos); background: var(--cs-pos-bg); border-radius: 999px; padding: 2px 8px; }
+  .cs-trends-chip { font: inherit; font-size: 11px; font-weight: 700; cursor: pointer; border: 1px solid var(--cs-pos); color: var(--cs-pos); background: var(--cs-pos-bg); border-radius: var(--radius-pill); padding: 2px 8px; }
   .cs-trends-chip.is-clear { border-color: var(--cs-line, var(--border)); color: var(--cs-ink-soft, var(--text-muted)); background: transparent; }
   .cs-trends-scout-list { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 12px; }
   .cs-trends-player { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; font: inherit; cursor: pointer; border: 0; background: transparent; border-radius: 8px; padding: 4px 2px; color: var(--cs-ink, var(--text)); }
@@ -533,7 +533,7 @@ _CHEAT_HTML = r"""
   .cs-trends-profile > .cs-trends-sec-head > div { min-width: 0; }
   .cs-trends-profile > .cs-trends-sec-head h3 { margin: 0 0 2px; }
   .cs-trends-profile > .cs-trends-sec-head p { font-size: 13px; font-weight: 800; color: var(--cs-ink, var(--text)); line-height: 1.25; }
-  .cs-trends-profile-n { flex-shrink: 0; font-family: var(--cs-mono); font-size: 11px; font-weight: 700; color: var(--cs-ink-soft, var(--text-muted)); margin: 0; padding: 3px 8px; border-radius: 999px; background: color-mix(in srgb, var(--cs-ink, #0f172a) 6%, transparent); }
+  .cs-trends-profile-n { flex-shrink: 0; font-family: var(--cs-mono); font-size: 11px; font-weight: 700; color: var(--cs-ink-soft, var(--text-muted)); margin: 0; padding: 3px 8px; border-radius: var(--radius-pill); background: color-mix(in srgb, var(--cs-ink, #0f172a) 6%, transparent); }
   .cs-trends-profile-stats { display: grid; gap: 8px; }
   .cs-trends-profile-tiers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 0; }
   .cs-trends-profile-tier { min-width: 0; border: 1px solid var(--cs-line, var(--border)); border-radius: 10px; padding: 7px 8px 8px; background: color-mix(in srgb, var(--cs-ink, #0f172a) 3%, var(--cs-surface, var(--card))); }
@@ -610,7 +610,7 @@ _CHEAT_HTML = r"""
   .cs-hist-banner-cap { min-width: 0; }
   .cs-hist-banner-lead { font-size: 15px; font-weight: 800; line-height: 1.25; color: var(--cs-ink, var(--text)); }
   .cs-hist-banner-sub { font-size: 13px; color: var(--cs-ink-soft, var(--text-muted)); line-height: 1.4; margin-top: 3px; }
-  .cs-hist-conf { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; font-family: var(--cs-mono); font-size: 11px; font-weight: 700; letter-spacing: .03em; color: var(--cs-pos); background: var(--cs-pos-bg); border-radius: 999px; padding: 3px 9px; }
+  .cs-hist-conf { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; font-family: var(--cs-mono); font-size: 11px; font-weight: 700; letter-spacing: .03em; color: var(--cs-pos); background: var(--cs-pos-bg); border-radius: var(--radius-pill); padding: 3px 9px; }
   .cs-hist-conf i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; display: inline-block; flex-shrink: 0; }
   .cs-hist-tiers { display: flex; gap: 8px; }
   .cs-hist-tier { flex: 1; border: 1px solid var(--cs-line, var(--border)); border-radius: 10px; padding: 9px 10px; background: color-mix(in srgb, var(--cs-ink, #0f172a) 3%, var(--cs-surface, var(--card))); }
