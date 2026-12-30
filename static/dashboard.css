@@ -11822,15 +11822,22 @@ select:focus {
     background: rgba(255, 255, 255, 0.2);
     flex-shrink: 0;
 }
+/* All four hero stats stay visible inside the strip's existing width:
+   the stats row never scrolls sideways. Cells share the available width
+   equally and shrink (min-width: 0), labels/values stay on one line, and
+   the small sub text wraps inside its own cell instead of forcing the
+   row wider than the strip (which clipped "This week" off the right
+   edge). */
 .os-hero-strip-stats {
     display: flex;
-    gap: 22px;
+    gap: 16px;
     flex: 1;
     min-width: 0;
-    overflow-x: auto;
+    overflow: hidden;
 }
 .os-hero-strip-stat {
-    flex-shrink: 0;
+    flex: 1 1 0;
+    min-width: 0;
     cursor: pointer;
 }
 .os-hero-strip-stat .sl {
@@ -11839,6 +11846,7 @@ select:focus {
     letter-spacing: 0.08em;
     color: rgba(255, 255, 255, 0.55);
     text-transform: uppercase;
+    white-space: nowrap;
 }
 .os-hero-strip-stat .sv {
     font-size: 17px;
@@ -11846,6 +11854,7 @@ select:focus {
     font-variant-numeric: tabular-nums;
     color: #fff;
     margin-top: 2px;
+    white-space: nowrap;
 }
 .os-hero-strip-stat .ss {
     font-size: 10px;
@@ -11853,6 +11862,7 @@ select:focus {
     color: rgba(255, 255, 255, 0.55);
     margin-top: 1px;
     line-height: 1.3;
+    overflow-wrap: break-word;
 }
 .os-hero-strip-stat:hover .sv {
     color: #38bdf8;
