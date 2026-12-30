@@ -11492,6 +11492,21 @@ def refresh_league_ctx_section(platform: str, league_id: str, page: str, season:
         clear_activity_cache_for_league(resolved_league_id)
     except Exception:
         logger.debug("suppressed exception", exc_info=True)
+    if platform == "sleeper":
+        # The activity clearer above does not cover _fetch_league, so the
+        # league object itself (scoring settings, roster positions, total
+        # rosters) survived a section refresh on its 300s TTL while every
+        # other platform's payload caches were busted below. Clear the
+        # Sleeper provider caches too, symmetric with ESPN/Yahoo/
+        # Fleaflicker/MFL and with the ctx rebuild path.
+        try:
+            from utils.utils import clear_league_provider_cache_for_league
+            # Phase 1: matchup payloads are evicted only for the weeks
+            # the rebuild will re-fetch, same as the ctx rebuild path.
+            clear_league_provider_cache_for_league(
+                resolved_league_id, matchup_weeks=_nonfinal_matchup_weeks(ctx))
+        except Exception:
+            logger.debug("suppressed exception", exc_info=True)
     if platform == "espn":
         try:
             from dashboard_services.providers.espn_api import clear_espn_league_caches
@@ -11514,6 +11529,14 @@ def refresh_league_ctx_section(platform: str, league_id: str, page: str, season:
                 clear_fleaflicker_league_caches,
             )
             clear_fleaflicker_league_caches(resolved_league_id, viewed_season)
+        except Exception:
+            logger.debug("suppressed exception", exc_info=True)
+    if platform == "mfl":
+        try:
+            from dashboard_services.providers.mfl_api import (
+                clear_mfl_league_caches,
+            )
+            clear_mfl_league_caches(resolved_league_id, viewed_season)
         except Exception:
             logger.debug("suppressed exception", exc_info=True)
 
@@ -20403,6 +20426,14 @@ def _get_league_ctx_from_cache_impl(
                     clear_fleaflicker_league_caches(league_id, season)
                 except Exception:
                     logger.debug("[refresh] Fleaflicker provider cache clear failed", exc_info=True)
+            elif platform == "mfl":
+                try:
+                    from dashboard_services.providers.mfl_api import (
+                        clear_mfl_league_caches,
+                    )
+                    clear_mfl_league_caches(league_id, season)
+                except Exception:
+                    logger.debug("[refresh] MFL provider cache clear failed", exc_info=True)
             rss_before = None
             try:
                 import psutil

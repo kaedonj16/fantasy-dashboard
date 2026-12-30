@@ -4,6 +4,7 @@
   var rkFeaturedOnly = true;  // board view: featured pool by default, every load
   var rkSearch    = '';
   var rkLoaded    = false;
+  var rkFetchInFlight = false;  // a class/rankings fetch is outstanding
   var rkPipelinePaused = false;
   var rkDraftYear = null;
   var rkDraftComplete = false;
@@ -2619,12 +2620,25 @@
     })();
   }
 
-  // Show the loading skeleton as the board's ONLY content: the rows,
-  // header, count, and empty/error states of the previous board are
-  // cleared in the same pass, so the skeleton can never stack on top
-  // of rendered rows while a fetch is in flight.
+  // Cold load (no rows painted yet): show the loading skeleton as the
+  // board's only content -- rows, header, count, and empty/error states
+  // are cleared in the same pass, so the skeleton can never stack on
+  // top of rendered rows while a fetch is in flight.
+  // Refresh / class switch with a board already painted: keep the
+  // painted rows, header, and count on screen (refresh is in-place
+  // only, matching rankings.js) and swap in the new payload when it
+  // lands; a failed fetch then leaves the last-good board standing
+  // instead of an empty list under the error line.
   function rkShowLoading() {
     var listEl = document.getElementById('rkList');
+    var hasRows = !!(listEl && listEl.querySelector('.pr-player-row'));
+    var errEl = document.getElementById('rkError');
+    if (errEl) errEl.style.display = 'none';
+    if (hasRows) {
+      var loadEl = document.getElementById('rkLoading');
+      if (loadEl) loadEl.style.display = 'none';
+      return;
+    }
     if (listEl) listEl.innerHTML = '';
     var headEl = document.getElementById('rkTableHeader');
     if (headEl) headEl.style.display = 'none';
@@ -2632,10 +2646,8 @@
     if (countEl) countEl.style.display = 'none';
     var emptyEl = document.getElementById('rkEmpty');
     if (emptyEl) emptyEl.style.display = 'none';
-    var errEl = document.getElementById('rkError');
-    if (errEl) errEl.style.display = 'none';
-    var loadEl = document.getElementById('rkLoading');
-    if (loadEl) loadEl.style.display = '';
+    var loadEl2 = document.getElementById('rkLoading');
+    if (loadEl2) loadEl2.style.display = '';
   }
 
   // A failed fetch hides the skeleton without touching its markup;
@@ -2643,6 +2655,7 @@
   // on screen the board stays and the failure is silent, matching the
   // fail-soft server render).
   function rkLoadFailed() {
+    rkFetchInFlight = false;
     var loadEl = document.getElementById('rkLoading');
     if (loadEl) loadEl.style.display = 'none';
     var hasRows = !!document.querySelector('#rkList .pr-player-row');
@@ -2674,6 +2687,7 @@
   // load and every Class-selector switch share this path, so filters,
   // sort, count, and tags behave identically per class.
   function rkApplyBoard(data) {
+    rkFetchInFlight = false;
     document.getElementById('rkLoading').style.display = 'none';
     var rkErrEl = document.getElementById('rkError');
     if (rkErrEl) rkErrEl.style.display = 'none';
@@ -2717,6 +2731,7 @@
   function rkSetClass(sel) {
     rkViewSel = String(sel);
     rkLoaded = false;
+    rkFetchInFlight = true;
     rkShowLoading();
     fetch('/api/prospects/rankings?year=' + encodeURIComponent(rkViewSel))
       .then(function(r){ return r.json(); })
@@ -2749,9 +2764,11 @@
         if (rkLoaded) { clearInterval(iv); resolve(); return; }
         // rkLoadFailed with rows already on the board keeps those rows
         // and hides both states: that is the loader's own settled
-        // failure mode, not a hang.
+        // failure mode, not a hang. rkFetchInFlight separates it from a
+        // refresh still waiting on its fetch (which also keeps the old
+        // rows painted with the skeleton hidden).
         var loadEl = document.getElementById('rkLoading');
-        if (Date.now() - started > 800 && loadEl && loadEl.style.display === 'none' &&
+        if (Date.now() - started > 800 && !rkFetchInFlight && loadEl && loadEl.style.display === 'none' &&
             document.querySelector('#rkList .pr-player-row')) {
           clearInterval(iv); resolve(); return;
         }

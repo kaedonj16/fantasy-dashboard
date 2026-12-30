@@ -317,6 +317,17 @@ def api_refresh_league():
             clear_fleaflicker_league_caches(league_id, season)
         except Exception:
             logger.debug("suppressed exception", exc_info=True)
+    # MFL: same story, worse TTLs -- league / standings ride an 1800s
+    # payload cache and draft results 3600s, so a refresh could serve
+    # up-to-an-hour-old MFL data.
+    if platform == "mfl":
+        try:
+            from dashboard_services.providers.mfl_api import (
+                clear_mfl_league_caches,
+            )
+            clear_mfl_league_caches(league_id, season)
+        except Exception:
+            logger.debug("suppressed exception", exc_info=True)
     # Draft grades are peer-relative to this league. Drop cached grade payloads
     # so a switch into this room rebuilds Value/Starters against its teams.
     try:

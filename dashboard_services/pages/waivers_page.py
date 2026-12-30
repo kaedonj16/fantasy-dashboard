@@ -2318,6 +2318,24 @@ function wvStatsRow(p) {{
 }}
 
 // ── Load ──────────────────────────────────────────────────────────────────────
+// A section counts as painted when it holds real rendered content --
+// not the loading skeleton and not an empty/error state. Refresh paths
+// keep painted content on screen (refresh is in-place only): the
+// skeleton is only for a cold load, and a failed refresh keeps the
+// last-good content instead of replacing it with the error state.
+function wvHasPainted(id) {{
+  const el = document.getElementById(id);
+  if (!el || !el.firstElementChild) return false;
+  return !el.querySelector('.skeleton, .empty-state, .loading-state, .loading-state-msg');
+}}
+function wvRefreshFailed(id, message, retry) {{
+  if (wvHasPainted(id)) {{
+    if (window.brToast) window.brToast(message + ' Showing the last loaded data.');
+    return;
+  }}
+  window.brErrorState(id, message, retry);
+}}
+
 function wvLoadCandidates() {{
   const requestSeq = ++wvCandidateRequestSeq;
   const requestedHorizon = wvHorizon;
@@ -2337,7 +2355,9 @@ function wvLoadCandidates() {{
   // Without an identified roster we can't claim personalized improvement (#1).
   const bm = document.getElementById('wvBestMovesTitle');
   if (bm) bm.textContent = window._viewerRid ? 'Best moves for your team' : 'Top available players';
-  window.brLoadingState('wvWaiverList', {{ rows: 4, compact: true, message: 'Loading ' + requestedHorizon.replace('_', ' ') + ' recommendations' }});
+  if (!wvHasPainted('wvWaiverList')) {{
+    window.brLoadingState('wvWaiverList', {{ rows: 4, compact: true, message: 'Loading ' + requestedHorizon.replace('_', ' ') + ' recommendations' }});
+  }}
   // Bound the wait: the controller existed but nothing ever timed it
   // out, so a hung backend left the loading skeleton up forever. This
   // endpoint gets 45s, not the 20s the sibling sections use: a cold
@@ -2372,7 +2392,7 @@ function wvLoadCandidates() {{
       if (requestSeq !== wvCandidateRequestSeq || requestedHorizon !== wvHorizon || requestedPos !== wvCurrentPos || requestedContext !== `${{WV_PLATFORM}}:${{WV_SEASON}}:${{WV_LEAGUE_ID}}`) return;
       if (!ok || d.error) {{
         wvCandidateLoad = {{ seq: requestSeq, ok: false, at: Date.now() }};
-        window.brErrorState('wvWaiverList', (d && d.error) || 'Unable to load waiver data.', wvLoadCandidates);
+        wvRefreshFailed('wvWaiverList', (d && d.error) || 'Unable to load waiver data.', wvLoadCandidates);
         return;
       }}
       wvWaiverData = d.candidates || [];
@@ -2407,7 +2427,7 @@ function wvLoadCandidates() {{
       // a real failure for this request: fall into the retry state.
       if (err && err.name === 'AbortError' && !candTimedOut) return;
       wvCandidateLoad = {{ seq: requestSeq, ok: false, at: Date.now() }};
-      window.brErrorState('wvWaiverList', 'Unable to load waiver data.', wvLoadCandidates);
+      wvRefreshFailed('wvWaiverList', 'Unable to load waiver data.', wvLoadCandidates);
     }});
 }}
 
@@ -2764,7 +2784,9 @@ function wvStartSitVisible() {{
 }}
 function wvFetchStartSit() {{
   wvStartSitAttempts++;
-  window.brLoadingState('wvStartSit', {{ rows: 3, compact: true, message: 'Loading lineup' }});
+  if (!wvHasPainted('wvStartSit')) {{
+    window.brLoadingState('wvStartSit', {{ rows: 3, compact: true, message: 'Loading lineup' }});
+  }}
   // Abort if the backend hangs (e.g. slow league-context fetch) so the panel
   // falls through to the error state with a retry instead of skeletons forever.
   var ssController = (typeof AbortController !== 'undefined') ? new AbortController() : null;
@@ -2776,7 +2798,7 @@ function wvFetchStartSit() {{
     ssSettled = true;
     if (ssTimer) clearTimeout(ssTimer);
     if (ssFailsafe) clearTimeout(ssFailsafe);
-    window.brErrorState('wvStartSit', 'Unable to load lineup data.', wvLoadStartSit);
+    wvRefreshFailed('wvStartSit', 'Unable to load lineup data.', wvLoadStartSit);
   }}
   if (ssController) {{
     ssTimer = setTimeout(function() {{ try {{ ssController.abort(); }} catch (_) {{}} }}, 20000);
@@ -2818,7 +2840,7 @@ function wvFetchStartSit() {{
           setTimeout(wvFetchStartSit, 4000);
           return;
         }}
-        window.brErrorState('wvStartSit', d.message || 'Unable to load lineup data.', wvLoadStartSit);
+        wvRefreshFailed('wvStartSit', d.message || 'Unable to load lineup data.', wvLoadStartSit);
         return;
       }}
       if (state === 'empty_roster') {{

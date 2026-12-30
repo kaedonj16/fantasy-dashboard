@@ -630,9 +630,10 @@ def build_prospects_body(is_admin: bool = False) -> str:
     </div>
 
     <!-- Loading: flat skeleton rows in the board's own grid, so the
-         swap to real rows keeps the geometry. Shown only while a fetch
-         is in flight, and never together with rendered rows (the JS
-         clears the board in the same pass that shows it). -->
+         swap to real rows keeps the geometry. Shown only on a cold
+         load while a fetch is in flight, and never together with
+         rendered rows (a refresh keeps the painted board and swaps
+         the new payload in when it lands). -->
     <div id="rkLoading" class="sk-list" style="margin-top:4px;">
       <div class="pr-grid-row rk-sk-row" aria-hidden="true"><span class="pr-rank"><span class="skeleton rk-sk-bar" style="width:24px"></span></span><span class="rk-player"><span class="skeleton rk-sk-bar rk-sk-name" style="width:44%"></span><span class="skeleton rk-sk-bar rk-sk-meta" style="width:29%"></span></span><span class="rk-pct"><span class="skeleton rk-sk-bar" style="width:20px"></span></span><span class="rk-pct pr-eff"><span class="skeleton rk-sk-bar" style="width:20px"></span></span><span class="rk-pct pr-brk"><span class="skeleton rk-sk-bar" style="width:20px"></span></span><span class="rk-pair pr-val"><span class="skeleton rk-sk-bar" style="width:32px"></span><span class="skeleton rk-sk-bar" style="width:32px"></span></span><span class="rk-pair pr-adp"><span class="skeleton rk-sk-bar" style="width:32px"></span><span class="skeleton rk-sk-bar" style="width:32px"></span></span><span class="pr-grade"><span class="skeleton rk-sk-bar" style="width:28px"></span></span></div>
       <div class="pr-grid-row rk-sk-row" aria-hidden="true"><span class="pr-rank"><span class="skeleton rk-sk-bar" style="width:24px"></span></span><span class="rk-player"><span class="skeleton rk-sk-bar rk-sk-name" style="width:37%"></span><span class="skeleton rk-sk-bar rk-sk-meta" style="width:25%"></span></span><span class="rk-pct"><span class="skeleton rk-sk-bar" style="width:20px"></span></span><span class="rk-pct pr-eff"><span class="skeleton rk-sk-bar" style="width:20px"></span></span><span class="rk-pct pr-brk"><span class="skeleton rk-sk-bar" style="width:20px"></span></span><span class="rk-pair pr-val"><span class="skeleton rk-sk-bar" style="width:32px"></span><span class="skeleton rk-sk-bar" style="width:32px"></span></span><span class="rk-pair pr-adp"><span class="skeleton rk-sk-bar" style="width:32px"></span><span class="skeleton rk-sk-bar" style="width:32px"></span></span><span class="pr-grade"><span class="skeleton rk-sk-bar" style="width:28px"></span></span></div>
