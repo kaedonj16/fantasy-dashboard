@@ -356,6 +356,86 @@ ROTATION_USAGE_SCORE = 10
 MINIMAL_USAGE_SCORE = 5
 
 # ==============================================================================
+# NAMED-TEST LIBRARY LEGS (Dec 2026)
+# ==============================================================================
+# Source: named_tests_library_2026-12-25.md + breakout_engine_test_legs_brief.
+# Adjusted shares divide a player's totals by his team's totals IN THE GAMES
+# HE PLAYED. The library showed the full-season definition loses to adjusted
+# on coverage and failer rate at WR and RB, so readiness and the profile
+# gates read ONLY the adjusted fields (adj_target_share, adj_air_share,
+# adj_carry_share, adj_rec_yd_share on prev_usage). Missing adjusted data =
+# no signal: the leg contributes nothing and never falls back to a
+# full-season share or any other plausible default.
+#
+# Production (PPG / per-game yardage-total) legs are NOT imported into
+# readiness scoring anywhere: the library's pooled hit rates describe the
+# tests, not the engine, and the engine's own hit model owns its numbers.
+
+# Readiness share sub-score: max points added inside player_readiness.
+READINESS_SHARE_MAX = 20.0        # WR / RB full weight
+READINESS_SHARE_TE_MAX = 8.0      # TE watchlist weight (library Step 6: TE
+                                  # legs are context, never gates — the
+                                  # readiness credit is capped accordingly)
+
+# Share bucket tables: (minimum share, fraction of the leg's half-weight).
+# Below the lowest rung the fraction ramps linearly to 0.
+SHARE_BUCKETS_WR_TARGET = [(0.25, 1.0), (0.22, 0.85), (0.18, 0.65),
+                           (0.14, 0.45), (0.10, 0.25)]
+SHARE_BUCKETS_WR_AIR = [(0.30, 1.0), (0.25, 0.85), (0.20, 0.65),
+                        (0.15, 0.45), (0.10, 0.25)]
+SHARE_BUCKETS_RB_SNAP = [(0.65, 1.0), (0.60, 0.85), (0.50, 0.65),
+                         (0.40, 0.45), (0.30, 0.25)]
+SHARE_BUCKETS_RB_TARGET = [(0.14, 1.0), (0.10, 0.85), (0.08, 0.65),
+                           (0.06, 0.45), (0.04, 0.25)]
+SHARE_BUCKETS_TE_TARGET = [(0.20, 1.0), (0.15, 0.85), (0.12, 0.65),
+                           (0.09, 0.45), (0.06, 0.25)]
+SHARE_BUCKETS_TE_AIR = [(0.20, 1.0), (0.15, 0.85), (0.12, 0.65),
+                        (0.08, 0.45), (0.05, 0.25)]
+
+# First-down efficiency legs (readiness efficiency buckets, extending the
+# YPT/catch-rate pattern; library brief section 3). Max points each.
+EFFICIENCY_FD_MAX = 8.0
+FD_PER_TARGET_BUCKETS = [(0.45, 1.0), (0.40, 0.80), (0.35, 0.60),
+                         (0.30, 0.40), (0.25, 0.20)]   # WR, per target
+FD_PER_REC_BUCKETS = [(0.55, 1.0), (0.50, 0.80), (0.45, 0.60),
+                      (0.40, 0.40), (0.35, 0.20)]      # TE, per reception
+RUSH_FD_RATE_BUCKETS = [(0.28, 1.0), (0.25, 0.80), (0.22, 0.60),
+                        (0.19, 0.40), (0.16, 0.20)]    # RB, per carry
+
+# ---------------------------------------------------------------------------
+# Library profile gates (brief Steps 2 + 2b). A pass qualifies the player on
+# profile beside the opportunity/readiness gates in phases.py. TE passes are
+# watchlist flags only and never open the gate (Step 6). QB: no gate exists —
+# the library is empty at QB after 109,330 combinations tried.
+# ---------------------------------------------------------------------------
+PROFILE_GATE_ENABLED = True
+PROFILE_GATE_EXP2_ENABLED = True   # Step 2: exp-2 (Year 2 profile) path
+PROFILE_GATE_EXP1_ENABLED = False  # Step 2b: exp-1 rookie-profile CANDIDATE
+                                   # path — HELD (2026-12-30). Backward eras
+                                   # flatter it (47% hits 2017-2021) but the
+                                   # recent window graded 1/7 (14%); it stays
+                                   # off until the forward era (2025 class on
+                                   # the completed 2026 season) validates it.
+                                   # The path's logic is unit-tested with the
+                                   # flag monkeypatched on.
+
+# Step 2 incumbent tests (profile season = Year 2).
+PROFILE_WR_ADJ_TARGET_MIN = 0.22   # "22/25"
+PROFILE_WR_ADJ_AIR_MIN = 0.25
+PROFILE_RB_SNAP_MIN = 0.60         # "60/10"
+PROFILE_RB_ADJ_TARGET_MIN = 0.10
+PROFILE_TE_ADJ_TARGET_MIN = 0.15   # "15/15" (watchlist weight)
+PROFILE_TE_ADJ_AIR_MIN = 0.15
+
+# Step 2b rookie-profile tests (profile season = Year 1).
+PROFILE_EXP1_WR_REC_YDS_PG_MIN = 50.0    # volume+efficiency family
+PROFILE_EXP1_WR_YPT_MIN = 8.0
+PROFILE_EXP1_RB_ADJ_TARGET_MIN = 0.10    # pure receiving pair
+PROFILE_EXP1_RB_ADJ_REC_YD_MIN = 0.06
+PROFILE_EXP1_RB_ADJ_CARRY_MIN = 0.40     # carry-share coverage pair
+PROFILE_EXP1_RB_RUSH_YDS_PG_MIN = 50.0
+
+# ==============================================================================
 # ROLE TRAJECTORY SCORE - Thresholds
 # ==============================================================================
 

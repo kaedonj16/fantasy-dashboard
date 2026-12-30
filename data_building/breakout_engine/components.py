@@ -184,6 +184,25 @@ def _score_bucket(value: float, thresholds: List[Tuple[float, float]], default: 
     return default
 
 
+def _share_fraction(value, buckets) -> Optional[float]:
+    """
+    Map an adjusted share to a 0-1 fraction via descending
+    [(minimum_share, fraction), ...] buckets. Below the lowest rung the
+    fraction ramps linearly to 0. Returns None when the share itself is
+    missing: missing adjusted data is NO signal, never a default.
+    """
+    if value is None:
+        return None
+    v = _safe_float(value, 0.0)
+    for minimum, fraction in buckets:
+        if v >= minimum:
+            return fraction
+    lowest_min, lowest_fraction = buckets[-1]
+    if lowest_min > 0:
+        return lowest_fraction * _clamp(v / lowest_min, 0.0, 1.0)
+    return 0.0
+
+
 # ==============================================================================
 # PASS-CATCHER OPPORTUNITY POOLING (WR + TE)
 # ==============================================================================
@@ -1418,6 +1437,7 @@ def calculate_player_readiness_score(
 
     efficiency_score = 0.0
     raw_efficiency_score = 0.0
+    fd_efficiency_score = 0.0
     sample_multiplier = 1.0
     # Position-specific adjustments (set below)
     wr_fp_penalty = 0.0
@@ -1455,7 +1475,14 @@ def calculate_player_readiness_score(
         else:
             cr_score = 0
 
-        raw_efficiency_score = ypt_score + cr_score
+        # Library FD leg (brief section 3): first downs per target joins the
+        # efficiency buckets. Missing FD data = no leg, never a default.
+        _fd_frac = _share_fraction(prev_usage.get("fd_per_target"),
+                                   FD_PER_TARGET_BUCKETS)
+        if _fd_frac is not None:
+            fd_efficiency_score = _fd_frac * EFFICIENCY_FD_MAX
+
+        raw_efficiency_score = ypt_score + cr_score + fd_efficiency_score
         sample_multiplier = min(
             _sample_confidence(prev_targets, full_confidence=50, min_confidence=0.35),
             games_conf)
@@ -1520,7 +1547,13 @@ def calculate_player_readiness_score(
         else:
             cr_score = 0
 
-        raw_efficiency_score = ypt_score + cr_score
+        # Library FD leg (brief section 3): first downs per reception.
+        _fd_frac = _share_fraction(prev_usage.get("fd_per_rec"),
+                                   FD_PER_REC_BUCKETS)
+        if _fd_frac is not None:
+            fd_efficiency_score = _fd_frac * EFFICIENCY_FD_MAX
+
+        raw_efficiency_score = ypt_score + cr_score + fd_efficiency_score
         # Higher min_confidence shrinks TE scores toward mean - stabilizes outliers
         sample_multiplier = min(
             _sample_confidence(prev_targets, full_confidence=50, min_confidence=TE_SAMPLE_MIN_CONFIDENCE),
@@ -1542,7 +1575,25 @@ def calculate_player_readiness_score(
         else:
             ypc_score = 5
 
-        if yards_per_target >= RB_ELITE_YARDS_PER_TARGET:
+        # Library R2: the RB receiving leg is yards per RECEPTION (the
+        # engine previously read only yards per target, which conflates
+        # catch rate into the efficiency read). Fall back to the YPT bucket
+        # when reception data is absent.
+        _rec_yards = prev_usage.get("receiving_yards", prev_usage.get("rec_yards"))
+        _receptions = prev_usage.get("receptions")
+        yards_per_rec = None
+        if _rec_yards is not None and _receptions:
+            yards_per_rec = _safe_float(_rec_yards, 0) / _safe_float(_receptions, 0)
+        if yards_per_rec is not None:
+            if yards_per_rec >= 9.0:
+                rec_score = EFFICIENCY_RECEIVING_RB_MAX
+            elif yards_per_rec >= 7.0:
+                rec_score = 10
+            elif yards_per_rec > 0:
+                rec_score = 5
+            else:
+                rec_score = 0
+        elif yards_per_target >= RB_ELITE_YARDS_PER_TARGET:
             rec_score = EFFICIENCY_RECEIVING_RB_MAX
         elif yards_per_target >= RB_GOOD_YARDS_PER_TARGET:
             rec_score = 10
@@ -1551,7 +1602,13 @@ def calculate_player_readiness_score(
         else:
             rec_score = 0
 
-        raw_efficiency_score = ypc_score + rec_score
+        # Library FD leg (brief section 3): rushing first downs per carry.
+        _fd_frac = _share_fraction(prev_usage.get("rush_fd_rate"),
+                                   RUSH_FD_RATE_BUCKETS)
+        if _fd_frac is not None:
+            fd_efficiency_score = _fd_frac * EFFICIENCY_FD_MAX
+
+        raw_efficiency_score = ypc_score + rec_score + fd_efficiency_score
         carry_multiplier = _sample_confidence(prev_carries, full_confidence=80, min_confidence=0.35)
         target_multiplier = _sample_confidence(prev_targets, full_confidence=25, min_confidence=0.35)
         sample_multiplier = min(
@@ -1667,6 +1724,46 @@ def calculate_player_readiness_score(
     # Apply position-specific adjustments
     base_score += skill_lift + wr_fp_penalty
 
+    # ── Library share sub-score (brief Step 1) ────────────────────────────
+    # Adjusted (games-played) share legs join readiness: WR adj target +
+    # adj air, RB snap + adj target, TE adj shares at watchlist weight.
+    # A missing adjusted field contributes NO leg (the present leg carries
+    # the sub-score alone); no adjusted data at all = 0, never a fallback
+    # to the full-season share. Sample-shrunk by actual games played, the
+    # same cap the efficiency buckets use.
+    share_score = 0.0
+    share_data_available = False
+    if position in ("WR", "RB", "TE"):
+        if position == "WR":
+            _leg_fracs = [
+                _share_fraction(prev_usage.get("adj_target_share"),
+                                SHARE_BUCKETS_WR_TARGET),
+                _share_fraction(prev_usage.get("adj_air_share"),
+                                SHARE_BUCKETS_WR_AIR),
+            ]
+            _share_max = READINESS_SHARE_MAX
+        elif position == "RB":
+            _leg_fracs = [
+                _share_fraction(prev_usage.get("snap_share"),
+                                SHARE_BUCKETS_RB_SNAP),
+                _share_fraction(prev_usage.get("adj_target_share"),
+                                SHARE_BUCKETS_RB_TARGET),
+            ]
+            _share_max = READINESS_SHARE_MAX
+        else:
+            _leg_fracs = [
+                _share_fraction(prev_usage.get("adj_target_share"),
+                                SHARE_BUCKETS_TE_TARGET),
+                _share_fraction(prev_usage.get("adj_air_share"),
+                                SHARE_BUCKETS_TE_AIR),
+            ]
+            _share_max = READINESS_SHARE_TE_MAX
+        _present = [f for f in _leg_fracs if f is not None]
+        if _present:
+            share_data_available = True
+            share_score = (sum(_present) / len(_present)) * _share_max * games_conf
+    base_score += share_score
+
     # --- Injury status modifier ---
     injury_status_penalty = 0.0
     injury_history_penalty = 0.0
@@ -1707,6 +1804,17 @@ def calculate_player_readiness_score(
         "usage_baseline_score": round(usage_baseline_score, 2) if not is_drafted_rookie else None,
         "is_rookie": is_drafted_rookie,
         "skill_lift": round(skill_lift, 2),
+        "fd_efficiency_score": round(fd_efficiency_score, 2),
+        "share_score": round(share_score, 2),
+        "share_data_available": share_data_available,
+        "adj_target_share": (round(float(prev_usage["adj_target_share"]), 4)
+                             if prev_usage.get("adj_target_share") is not None else None),
+        "adj_air_share": (round(float(prev_usage["adj_air_share"]), 4)
+                          if prev_usage.get("adj_air_share") is not None else None),
+        "adj_carry_share": (round(float(prev_usage["adj_carry_share"]), 4)
+                            if prev_usage.get("adj_carry_share") is not None else None),
+        "adj_rec_yd_share": (round(float(prev_usage["adj_rec_yd_share"]), 4)
+                             if prev_usage.get("adj_rec_yd_share") is not None else None),
         "contested_catch_penalty": round(wr_fp_penalty, 2),
         "injury_status": injury_status_used,
         "injury_status_penalty": round(injury_status_penalty, 2),

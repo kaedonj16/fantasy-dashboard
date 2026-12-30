@@ -949,6 +949,14 @@ def load_all_player_usage(season: int) -> Dict[str, Dict]:
                 'avg_off_snap_pct': snap_share,
                 'opportunity_share': target_share,
                 'target_share': target_share,
+                # Adjusted (games-played) shares from the ingestion pipeline
+                # (named-test library legs). Each passes through only when
+                # present — absent stays absent so readiness and the
+                # profile gates see "no signal", never a default.
+                **{k: float(usage[k]) for k in (
+                    'adj_target_share', 'adj_air_share',
+                    'adj_carry_share', 'adj_rec_yd_share')
+                   if usage.get(k) is not None},
                 # Efficiency
                 'yards_per_carry': round(ypc, 2),
                 'yards_per_target': round(yards_per_target, 2),

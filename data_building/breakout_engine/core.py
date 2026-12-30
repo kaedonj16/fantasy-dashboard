@@ -30,6 +30,7 @@ from .db_helpers import (
 )
 from .explainability import ExplainabilityEngine
 from .phases import PhaseDetector
+from .profile_gates import evaluate_library_profile
 from .projections import project_player_stats
 from .role_classifier import RoleClassifier
 from .transactions import TransactionImpactAnalyzer
@@ -379,9 +380,17 @@ class BreakoutEngine:
         component_scores['confidence'] = score
         component_details['confidence'] = details
 
+        # Library profile gate (brief Steps 2/2b): Year 1/2 players who pass
+        # their position's named-test profile qualify on profile.
+        profile_gate = evaluate_library_profile(
+            position, player.get('years_exp', 0), prev_usage
+        )
+        if profile_gate.get('path'):
+            component_details['library_profile'] = profile_gate
+
         # Calculate aggregate score using phase-based weights
         aggregate_score = PhaseDetector.calculate_aggregate_score(
-            component_scores, self.phase
+            component_scores, self.phase, profile_gate=profile_gate
         )
 
         # Generate explainability

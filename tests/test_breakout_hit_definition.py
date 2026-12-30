@@ -1,6 +1,7 @@
 """PR4: one hit definition (grading 1.15x), boosts removed, curve capped,
-Platt intercept for global-borrowing positions, retrained model has no
-hand-curve positions."""
+global-borrowing positions served by the fitted model (Platt intercept
+when thin, the plain _global block once a position clears the hit bar),
+retrained model has no hand-curve positions."""
 import json
 import pathlib
 
@@ -24,14 +25,18 @@ def test_no_curve_positions_and_te_has_own_block():
     assert MODEL["positions"]["TE"]["auc"] >= MODEL["positions"]["_global"]["auc"]
 
 
-def test_qb_uses_global_plus_platt_intercept():
+def test_qb_uses_global_block():
     assert "QB" not in MODEL["positions"]
-    assert MODEL["position_intercepts"]["QB"] == pytest.approx(0.5483, abs=0.01)
+    assert "QB" not in MODEL["curve_positions"]
+    # v2 (pooled 2018-2024 retrain): QB has 25 training hits, above the
+    # trainer's 15-hit min-hits bar, so QB borrows the _global block
+    # directly. The v1 model (2022-2024 only, 10 QB hits) needed the
+    # Platt intercept correction for that borrow; the intercept path is
+    # only for sub-15-hit borrowers, and the hand curve is never used.
+    assert "QB" not in (MODEL.get("position_intercepts") or {})
     feats = {f: 50.0 for f in mp._HIT_MODEL_FEATURES}
-    with_intercept = mp._hit_prob_from_model(MODEL, "QB", feats)
-    bare = dict(MODEL); bare["position_intercepts"] = {}
-    without = mp._hit_prob_from_model(bare, "QB", feats)
-    assert with_intercept > without  # positive QB intercept lifts the global block
+    p = mp._hit_prob_from_model(MODEL, "QB", feats)
+    assert p is not None and 0.0 < p < 1.0
 
 
 def test_curve_boosts_removed_and_cap_binds(monkeypatch):

@@ -91,8 +91,12 @@ def main():
                     help="actually overwrite the live model on adoption (default: dry-run)")
     # trainer passthrough
     ap.add_argument("--target", choices=("top_n", "breakout"), default="breakout")
-    ap.add_argument("--growth", type=float, default=1.40)
-    ap.add_argument("--min-delta", type=float, default=3.5)
+    # Canonical label defaults (same hit definition the gate grades against
+    # and season_grading uses): >= 1.15x prior PPG, no absolute-delta leg.
+    # The old defaults (1.40 / +3.5) trained challengers on a different
+    # target than they were graded on (study, 2026-12-30).
+    ap.add_argument("--growth", type=float, default=1.15)
+    ap.add_argument("--min-delta", type=float, default=0.0)
     ap.add_argument("--C", type=float, default=0.3)
     ap.add_argument("--allow-negative", action="store_true")
     args = ap.parse_args()
