@@ -67,8 +67,8 @@ def test_render_badge_uses_data_age_not_poll_failure():
 
 # ── Sticky offset = real nav height ──────────────────────────────────────────
 def test_rz_nav_h_tracks_measured_nav_heights_per_breakpoint():
-    # Desktop >=1025: 99px measured (87 + the nav's max(12px, inset) top pad)
-    assert "--rz-nav-h: calc(87px + max(12px, env(safe-area-inset-top)));" in CSS
+    # Desktop >=1025: 72px measured (66 + the nav's max(6px, inset) top pad)
+    assert "--rz-nav-h: calc(66px + max(6px, env(safe-area-inset-top)));" in CSS
     # 769-1024: 67px measured (55 + same 12px pad formula)
     assert "--rz-nav-h: calc(55px + max(12px, env(safe-area-inset-top)));" in CSS
     # <=768: 59px measured (49 + the mobile nav's max(10px, inset) top pad)

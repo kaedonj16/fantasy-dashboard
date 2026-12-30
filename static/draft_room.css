@@ -408,7 +408,7 @@
   }
   /* ── Slim sticky command bar (Phase 2 draft-view redesign) ── */
   .dr-cmdbar {
-    position: sticky; top: 89px; z-index: 50;
+    position: sticky; top: 62px; z-index: 50;
     display: flex; align-items: center; gap: 14px;
     min-height: 58px; padding: 8px 14px;
     background: var(--card); border: 1px solid var(--border); border-bottom: none;
@@ -474,7 +474,7 @@
     flex: none; padding: 0 8px; }
   .dr-cmdbar a.dr-opts-trigger.dr-cs-trigger:hover { color: var(--accent,#38bdf8); border-color: var(--accent,#38bdf8); }
   /* ── Draft progress line ── */
-  .dr-progressline { position: sticky; top: 147px; z-index: 49; background: var(--card);
+  .dr-progressline { position: sticky; top: 120px; z-index: 49; background: var(--card);
     border: 1px solid var(--border); border-radius: 0 0 14px 14px;
     padding: 8px 14px 10px; margin-bottom: 12px;
     box-shadow: var(--shadow-sm, 0 2px 8px rgba(15, 23, 42, 0.05)); }
@@ -915,10 +915,10 @@
   /* Best Available panel: keeps the old .dr-side id/class so the mobile sheet
      logic keeps working; the tab strip is gone, so this is the player pool. */
   .dr-pool-panel { display: flex; flex-direction: column;
-    position: sticky; top: 199px; align-self: start; max-height: calc(100vh - 211px); z-index: 20; }
+    position: sticky; top: 172px; align-self: start; max-height: calc(100vh - 184px); z-index: 20; }
   /* Slim assistant rail */
   .dr-rail { display: flex; flex-direction: column; gap: 12px; min-width: 0;
-    position: sticky; top: 199px; align-self: start; max-height: calc(100vh - 211px);
+    position: sticky; top: 172px; align-self: start; max-height: calc(100vh - 184px);
     overflow-y: auto; scrollbar-width: thin; }
   .dr-rail .dr-panel { flex: none; }
   /* Collapsible assistant rail: collapse it and the board takes the freed

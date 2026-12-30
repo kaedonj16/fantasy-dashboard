@@ -254,6 +254,7 @@ html[data-theme="dark"] .fp-discord-icon {
     z-index: 100;
 }
 
+
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
     .top-nav {
         background: color-mix(in srgb, var(--bg) 78%, transparent);
@@ -274,6 +275,21 @@ html[data-theme="dark"] .fp-discord-icon {
     width: 180px;
     height: auto;
     max-width: 42vw;
+}
+
+/* Desktop nav shrink (2026-12-30), matching dashboard.css: above 1024px
+   the bar totals 72px (144px logo capped 59px tall + 6px vertical
+   padding + 1px border). Tablet/phone rules are untouched. */
+@media (min-width: 1025px) {
+    .top-nav {
+        padding-top: max(6px, env(safe-area-inset-top));
+        padding-bottom: 6px;
+    }
+
+    .nav-left .site-logo {
+        width: 144px;
+        max-height: 59px;
+    }
 }
 
 .nav-left > a {

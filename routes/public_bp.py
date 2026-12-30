@@ -1504,7 +1504,7 @@ _GUIDE_STYLE = """
 html:has(.guide-article-page){scroll-behavior:smooth;}
 .guide-article-page .static-section-title{scroll-margin-top:72px;}
 @media(min-width:1025px){
-  .guide-article-page .static-section-title{scroll-margin-top:108px;}}
+  .guide-article-page .static-section-title{scroll-margin-top:81px;}}
 .guide-article-page .static-section-title:target{
   animation:guide-sec-flash 1.2s ease-out;}
 @keyframes guide-sec-flash{

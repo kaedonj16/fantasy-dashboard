@@ -3007,6 +3007,7 @@ html[data-theme="dark"] img[src*="discord-brands-solid.png"] {
 }
 
 
+
 .nav-left {
     display: flex;
     align-items: center;
@@ -4403,6 +4404,27 @@ svg.settings-opening-icon {
 .nav-header-main .site-logo {
     width: 180px;
     height: auto;
+}
+
+/* Desktop nav shrink (2026-12-30): Kaedon picked 72px from the nav-height
+   mock. Above 1024px the bar is 59px of logo (144px wide, capped 59px tall
+   so the light 512x211 and dark 512x216 marks render the same height) +
+   6px top/bottom padding + the 1px bottom border = 72px total. Scoped to
+   min-width:1025px so the tablet (<=1024px) and phone (<=768px) nav rules
+   below keep their own padding/logo sizes untouched. Every sticky offset
+   that clears this bar tracks it through --rz-nav-h (see the ScoreZone
+   token block). */
+@media (min-width: 1025px) {
+    .top-nav {
+        padding-top: max(6px, env(safe-area-inset-top));
+        padding-bottom: 6px;
+    }
+
+    .nav-left .site-logo,
+    .nav-header-main .site-logo {
+        width: 144px;
+        max-height: 59px;
+    }
 }
 
 .league-switcher {
@@ -20017,7 +20039,7 @@ a.signed-home-league:hover {
     display: flex;
     flex-direction: column;
     position: sticky;
-    top: 108px;
+    top: calc(var(--rz-nav-h, 72px) + 9px);
     height: fit-content;
 }
 
@@ -34022,12 +34044,13 @@ table.mid-table {
 
 /* Desktop only (the sticky-sidebar layout): cap the analytics panels to the
    viewport so a long list (Roster Intel, Value) scrolls inside the sidebar
-   instead of forcing you to scroll the whole teams page. 108px = sidebar sticky
-   top; the rest covers the tab strip + card padding + a little breathing room.
+   instead of forcing you to scroll the whole teams page. 81px = sidebar sticky
+   top (72px nav + 9px); the rest covers the tab strip + card padding + a
+   little breathing room.
    Mobile (<=1180px) is a full-width tab, so it scrolls with the page as normal. */
 @media (min-width: 1281px) {
     .teams-sidebar .teams-analytics-card .tab-panels {
-        max-height: calc(100vh - 183px);
+        max-height: calc(100vh - 156px);
         overflow-y: auto;
     }
 }
@@ -45625,7 +45648,8 @@ button:disabled {
        here; it used to also clear the sticky ScoreZone header) = the
        .top-nav's real height, measured in
        a Playwright harness with the real nav markup + this stylesheet
-       (Chromium, safe-area insets 0): 99px desktop (>=1025px, 180px logo),
+       (Chromium, safe-area insets 0): 72px desktop (>=1025px, 144px logo
+       capped 59px tall + 6px vertical padding, the 2026-12-30 shrink),
        67px at 769-1024px (102px logo), 59px at <=768px (92px logo, pills and
        utilities hidden). The old flat 62px matched NONE of them: on phones it
        left a slit under the nav that scrolled feed content showed through,
@@ -45634,7 +45658,7 @@ button:disabled {
        written as max(padding, env(safe-area-inset-top)) -- the exact formula
        the nav's own padding-top uses -- so in a standalone PWA, where the
        inset grows the nav, the offset grows with it 1:1. */
-    --rz-nav-h: calc(87px + max(12px, env(safe-area-inset-top)));
+    --rz-nav-h: calc(66px + max(6px, env(safe-area-inset-top)));
     /* Live green for ScoreZone live states (pill status, live dot, impact
        lines). One token instead of hard-coded #16a34a copies, so dark mode
        brightens it in exactly one place below. */
@@ -63135,7 +63159,7 @@ em.gneg { background: var(--loss); }
 .td-scrim.open { opacity: 1; pointer-events: auto; }
 .td-drawer {
     position: fixed;
-    top: 99px;
+    top: var(--rz-nav-h, 72px);
     right: 0;
     bottom: 0;
     width: 540px;
@@ -66673,18 +66697,18 @@ html:not([data-theme="dark"]) .home-pro-inner { background: #f2f7fb; }
 .wk-hub-col-match .matchups-shell {
     position: sticky;
     /* Clear the sticky .top-nav: top: 12px stuck the shell UNDER the
-       nav (99px tall on desktop), clipping the first card's top team
+       nav (72px tall on desktop), clipping the first card's top team
        line behind it (Kaedon, 2026-12-16). --rz-nav-h is the nav's
        measured height per breakpoint (the ScoreZone sticky offset);
        the 12px is the breathing gap the old rule intended. */
-    top: calc(var(--rz-nav-h, 99px) + 12px);
+    top: calc(var(--rz-nav-h, 72px) + 12px);
 }
 
 /* Anchor / scrollIntoView landings on the hub's matchup shell stop
    below the sticky nav too. The !important outranks the global
    <=1280px scroll-margin reset further up this file. */
 .weekly-hub .matchups-shell {
-    scroll-margin-top: calc(var(--rz-nav-h, 99px) + 12px) !important;
+    scroll-margin-top: calc(var(--rz-nav-h, 72px) + 12px) !important;
 }
 
 /* ── Weekly Hub centered three-column (2026-12-29, approved mock
@@ -66707,8 +66731,8 @@ html:not([data-theme="dark"]) .home-pro-inner { background: #f2f7fb; }
     }
     .wk-hub-three .hub-rail-left {
         position: sticky;
-        top: calc(var(--rz-nav-h, 99px) + 12px);
-        max-height: calc(100vh - var(--rz-nav-h, 99px) - 24px);
+        top: calc(var(--rz-nav-h, 72px) + 12px);
+        max-height: calc(100vh - var(--rz-nav-h, 72px) - 24px);
         overflow-y: auto;
         padding: 12px;
     }
@@ -66722,8 +66746,8 @@ html:not([data-theme="dark"]) .home-pro-inner { background: #f2f7fb; }
     }
     .wk-hub-three .wk-hub-col-tabs {
         position: sticky;
-        top: calc(var(--rz-nav-h, 99px) + 12px);
-        max-height: calc(100vh - var(--rz-nav-h, 99px) - 24px);
+        top: calc(var(--rz-nav-h, 72px) + 12px);
+        max-height: calc(100vh - var(--rz-nav-h, 72px) - 24px);
         overflow-y: auto;
     }
     /* The old two-column layout stuck the matchup shell in its own
@@ -71748,7 +71772,7 @@ html.br-scroll-locked {
 .it-seg button { appearance: none; border: none; border-right: 1px solid var(--m-line-soft); background: transparent; cursor: pointer; font: inherit; font-size: 12.5px; font-weight: 700; padding: 6px 11px; color: var(--m-muted); }
 .it-seg button:last-child { border-right: none; }
 .it-seg button.on { background: var(--m-navy); color: #fff; }
-.it-filterbar { position: sticky; top: 68px; z-index: 20; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; background: var(--m-surface); border: 1px solid var(--m-line); border-radius: 12px; box-shadow: var(--m-shadow); padding: 8px; margin-top: 16px; }
+.it-filterbar { position: sticky; top: var(--rz-nav-h, 72px); z-index: 20; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; background: var(--m-surface); border: 1px solid var(--m-line); border-radius: 12px; box-shadow: var(--m-shadow); padding: 8px; margin-top: 16px; }
 .it-chipset { display: inline-flex; align-items: center; gap: 2px; flex-wrap: nowrap; background: var(--m-surface2); border: 1px solid var(--m-line-soft); border-radius: 99px; padding: 3px; }
 .it-chip { appearance: none; border: none; background: transparent; cursor: pointer; color: var(--m-muted); font: inherit; font-weight: 700; font-size: 13px; line-height: 1; padding: 0 12px; height: 32px; border-radius: 99px; white-space: nowrap; }
 .it-chip:hover { color: var(--m-navy); }
