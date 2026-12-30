@@ -397,6 +397,22 @@ def _calculate_rolling_windows(weekly_stats: list[dict], window_size: int = 4) -
     }
 
 
+def _adjusted_shares(acc, played_tw, tw_targets, tw_air, tw_recyd, tw_carries):
+    """Games-played adjusted shares for one player (named-test library
+    definition): his totals divided by his team's totals over only the
+    (team, week) pairs he played. None where a denominator is missing."""
+    den_t = sum(tw_targets.get(k, 0.0) for k in played_tw)
+    den_air = sum(tw_air.get(k, 0.0) for k in played_tw)
+    den_c = sum(tw_carries.get(k, 0.0) for k in played_tw)
+    den_ry = sum(tw_recyd.get(k, 0.0) for k in played_tw)
+    return {
+        "adj_target_share": (acc["targets"] / den_t) if den_t > 0 else None,
+        "adj_air_share": (acc["air_yards"] / den_air) if den_air > 0 else None,
+        "adj_carry_share": (acc["carries"] / den_c) if den_c > 0 else None,
+        "adj_rec_yd_share": (acc["rec_yards"] / den_ry) if den_ry > 0 else None,
+    }
+
+
 def build_usage_rows_for_season(
         season: int,
         weeks: Optional[list[int]] = None,
@@ -420,6 +436,13 @@ def build_usage_rows_for_season(
 
     accum: dict[str, dict[str, float]] = {}
     weekly_tracking: dict[str, list[dict[str, float]]] = {}  # Track week-by-week for rolling windows
+    # Team-week totals + played team-weeks for adjusted (games-played)
+    # shares — the named-test library definition.
+    team_week_targets: dict[tuple, float] = {}
+    team_week_air_yards: dict[tuple, float] = {}
+    team_week_rec_yards: dict[tuple, float] = {}
+    team_week_carries: dict[tuple, float] = {}
+    player_played_tw: dict[str, set] = {}
 
     for week, players in season_stats.items():
         if not isinstance(players, dict):
@@ -439,6 +462,7 @@ def build_usage_rows_for_season(
             receptions = float(stats.get("rec", 0) or 0)
             rec_yards = float(stats.get("rec_yd", 0) or 0)
             rec_tds = float(stats.get("rec_td", 0) or 0)
+            air_yards = float(stats.get("rec_air_yd", 0) or 0)
 
             carries = float(stats.get("rush_att", stats.get("rushing_att", 0)) or 0)
             rush_yards = float(
@@ -465,6 +489,7 @@ def build_usage_rows_for_season(
                 "targets": 0.0,
                 "receptions": 0.0,
                 "rec_yards": 0.0,
+                "air_yards": 0.0,
                 "rec_tds": 0.0,
                 "carries": 0.0,
                 "rush_yards": 0.0,
@@ -501,6 +526,7 @@ def build_usage_rows_for_season(
             acc["targets"] += targets
             acc["receptions"] += receptions
             acc["rec_yards"] += rec_yards
+            acc["air_yards"] += air_yards
             acc["rec_tds"] += rec_tds
             acc["carries"] += carries
             acc["rush_yards"] += rush_yards
@@ -533,6 +559,19 @@ def build_usage_rows_for_season(
             name = meta.get("name")
             raw_team = meta.get("team")
             team = canon_team(raw_team) if raw_team else None
+
+            # Team-week totals for adjusted shares. Attribute the week to
+            # the player's team THAT season (nflverse map) when known.
+            _attr_team = season_team_map.get(pid) or raw_team
+            _attr_team = canon_team(_attr_team) if _attr_team else None
+            if _attr_team:
+                _tw = (_attr_team, week)
+                team_week_targets[_tw] = team_week_targets.get(_tw, 0.0) + targets
+                team_week_air_yards[_tw] = team_week_air_yards.get(_tw, 0.0) + air_yards
+                team_week_rec_yards[_tw] = team_week_rec_yards.get(_tw, 0.0) + rec_yards
+                team_week_carries[_tw] = team_week_carries.get(_tw, 0.0) + carries
+                if played:
+                    player_played_tw.setdefault(pid, set()).add(_tw)
 
             if name and team:
                 player_name_key = normalize_name(name)
@@ -572,6 +611,10 @@ def build_usage_rows_for_season(
                 "avg_pass_int": 0.0,
                 "total_targets": 0.0,
                 "target_share": 0.0,
+                "adj_target_share": None,
+                "adj_air_share": None,
+                "adj_carry_share": None,
+                "adj_rec_yd_share": None,
             }
         else:
             # CRITICAL FIX: Calculate rolling window features
@@ -601,6 +644,10 @@ def build_usage_rows_for_season(
                 "avg_pass_int": acc["pass_int"] / g,
                 "total_targets": acc.get("total_targets", 0.0),
                 "target_share": acc.get("target_share", 0.0),
+                # Adjusted (games-played) shares; None = no signal.
+                **_adjusted_shares(acc, player_played_tw.get(pid, set()),
+                                   team_week_targets, team_week_air_yards,
+                                   team_week_rec_yards, team_week_carries),
                 # Rolling window features
                 "last_4_weeks_ppg": rolling_windows["last_4_weeks_ppg"],
                 "last_4_weeks_snap_pct": rolling_windows["last_4_weeks_snap_pct"],

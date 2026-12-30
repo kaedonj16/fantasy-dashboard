@@ -6,7 +6,7 @@ and provides appropriate component score weights for each phase.
 """
 
 from datetime import date
-from typing import Dict
+from typing import Dict, Optional
 
 from .config import (
     PHASE_WEIGHTS,
@@ -132,7 +132,8 @@ class PhaseDetector:
     def calculate_aggregate_score(
             cls,
             component_scores: Dict[str, float],
-            phase: str
+            phase: str,
+            profile_gate: Optional[Dict] = None
     ) -> float:
         """
         Calculate weighted aggregate breakout score based on phase.
@@ -227,7 +228,16 @@ class PhaseDetector:
             and trajectory >= BREAKOUT_ASCENSION_TRAJ_MIN
         )
 
-        if not (opportunity_breakout or ascension_breakout):
+        # Path C — library profile (brief Steps 2 + 2b): a Year 1/2 player
+        # whose just-finished season passes his position's named-test
+        # profile qualifies on profile even with a modest
+        # opportunity_opened score — the passing profile IS the readiness
+        # evidence. profile_gate comes from profile_gates.evaluate_library_
+        # profile; only WR/RB passes are gate-effective there (TE passes
+        # are watchlist flags and arrive with passed=False).
+        profile_breakout = bool(profile_gate and profile_gate.get('passed'))
+
+        if not (opportunity_breakout or ascension_breakout or profile_breakout):
             curved = min(curved, BREAKOUT_GATE_FAIL_CAP)
         elif not opportunity_breakout:
             # Qualified via ascension but NOT via a real opening — cap below the

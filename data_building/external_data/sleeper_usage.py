@@ -78,9 +78,12 @@ def build_usage_map_for_season(
     accum: Dict[str, Dict[str, float]] = {}
     player_team: Dict[str, Optional[str]] = {}
     player_team_weeks: Dict[str, set] = {}
+    player_played_team_weeks: Dict[str, set] = {}
     team_week_opportunities: Dict[tuple, float] = {}
     team_week_targets: Dict[tuple, float] = {}
     team_week_carries: Dict[tuple, float] = {}
+    team_week_air_yards: Dict[tuple, float] = {}
+    team_week_rec_yards: Dict[tuple, float] = {}
     weeks_list = list(weeks)
     # Weeks whose cache must be refetched even when populated — the in-progress
     # week, whose file otherwise freezes on its first (partial) fetch and would
@@ -115,6 +118,7 @@ def build_usage_map_for_season(
             receptions = float(stats.get("rec", 0) or 0)
             rec_yards = float(stats.get("rec_yd", 0) or 0)
             rec_tds = float(stats.get("rec_td", 0) or 0)
+            air_yards = float(stats.get("rec_air_yd", 0) or 0)
 
             carries = float(stats.get("rush_att", stats.get("rushing_att", 0)) or 0)
             # Rushing yards only. Do NOT fall back to any passing field: a pocket
@@ -137,6 +141,8 @@ def build_usage_map_for_season(
                 team_week_opportunities[team_week] = team_week_opportunities.get(team_week, 0.0) + targets + carries
                 team_week_targets[team_week] = team_week_targets.get(team_week, 0.0) + targets
                 team_week_carries[team_week] = team_week_carries.get(team_week, 0.0) + carries
+                team_week_air_yards[team_week] = team_week_air_yards.get(team_week, 0.0) + air_yards
+                team_week_rec_yards[team_week] = team_week_rec_yards.get(team_week, 0.0) + rec_yards
 
             ppr = float(stats.get("pts_ppr", 0) or 0)
             half_ppr = float(stats.get("pts_half_ppr", 0) or 0)
@@ -162,6 +168,7 @@ def build_usage_map_for_season(
                 "targets": 0.0,
                 "receptions": 0.0,
                 "rec_yards": 0.0,
+                "air_yards": 0.0,
                 "rec_tds": 0.0,
                 "carries": 0.0,
                 "rush_yards": 0.0,
@@ -192,12 +199,16 @@ def build_usage_map_for_season(
 
             if played:
                 acc["games"] = acc.get("games", 0) + 1
+                if attributed_team:
+                    player_played_team_weeks.setdefault(str(pid), set()).add(
+                        (attributed_team, int(w)))
 
             acc["off_snaps"] += off_snaps
             acc["off_snap_pct"] += off_snap_pct
             acc["targets"] += targets
             acc["receptions"] += receptions
             acc["rec_yards"] += rec_yards
+            acc["air_yards"] += air_yards
             acc["rec_tds"] += rec_tds
             acc["carries"] += carries
             acc["rush_yards"] += rush_yards
@@ -302,8 +313,27 @@ def build_usage_map_for_season(
                 "avg_pass_int": 0.0,
                 "total_targets": 0.0,
                 "target_share": 0.0,
+                "adj_target_share": None,
+                "adj_air_share": None,
+                "adj_carry_share": None,
+                "adj_rec_yd_share": None,
             }
             continue
+
+        # Adjusted (games-played) shares: team totals over only the weeks
+        # this player actually played — the named-test library definition.
+        # None when a denominator is unavailable (no signal, never faked).
+        _played_tw = player_played_team_weeks.get(str(pid), set())
+        _adj_den_t = sum(team_week_targets.get(k, 0.0) for k in _played_tw)
+        _adj_den_air = sum(team_week_air_yards.get(k, 0.0) for k in _played_tw)
+        _adj_den_c = sum(team_week_carries.get(k, 0.0) for k in _played_tw)
+        _adj_den_ry = sum(team_week_rec_yards.get(k, 0.0) for k in _played_tw)
+        _adj = {
+            "adj_target_share": (acc["targets"] / _adj_den_t) if _adj_den_t > 0 else None,
+            "adj_air_share": (acc["air_yards"] / _adj_den_air) if _adj_den_air > 0 else None,
+            "adj_carry_share": (acc["carries"] / _adj_den_c) if _adj_den_c > 0 else None,
+            "adj_rec_yd_share": (acc["rec_yards"] / _adj_den_ry) if _adj_den_ry > 0 else None,
+        }
 
         usage[pid] = {
             "games": g,
@@ -354,6 +384,7 @@ def build_usage_map_for_season(
             "season_carries": acc["carries"],
             "team_opportunities": player_team_opportunities.get(str(pid)),
             "season_team": player_team.get(str(pid)),
+            **_adj,
         }
 
     return usage

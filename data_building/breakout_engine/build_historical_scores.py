@@ -79,6 +79,9 @@ _WEEKLY_COLS = [
     "receiving_yards", "receiving_tds", "rushing_yards", "rushing_tds",
     "attempts", "passing_yards", "passing_tds", "interceptions",
     "fantasy_points_ppr",
+    # Named-test library legs: air yards feed the adjusted air share;
+    # first downs feed the readiness FD efficiency buckets.
+    "receiving_air_yards", "receiving_first_downs", "rushing_first_downs",
 ]
 
 
@@ -110,8 +113,12 @@ VALID_TEAMS = frozenset({
     "TEN", "WAS",
 })
 
-# Seasons where nfl_data_py snap counts are available
-SNAP_COUNT_SEASONS = {2022, 2023, 2024}
+# Seasons where nfl_data_py snap counts are available. Verified by download
+# back to 2016 (study addendum, 2026-12-30): the old {2022, 2023, 2024}
+# hardcode did not block old-season builds, but it scored them snap-blind
+# (snap_share 0, readiness share flag dark, ~5.4 points light per player),
+# so every season the data supports is listed.
+SNAP_COUNT_SEASONS = set(range(2016, 2026))
 
 # Phase for all historical scores (pre-season offseason prediction)
 HIST_PHASE = "offseason"
@@ -266,17 +273,14 @@ def _load_usage_season_from_cache(
         snap_share     = float(u.get("avg_off_snap_pct") or 0)
         ppr_ppg        = float(u.get("ppr_ppg") or 0)
 
-        # For partial-season players (<14 games) project to a full 17-game season
-        # using the per-game average, so their usage isn't systematically under-counted.
-        # For full-season players, prefer the explicit season total when available.
-        if games < 14:
-            targets       = round(avg_targets  * 17)
-            carries       = round(avg_carries  * 17)
-            pass_attempts = round(avg_pass_att * 17)
-        else:
-            targets       = int(float(u.get("total_targets") or 0) or round(avg_targets * games))
-            carries       = round(avg_carries  * games)
-            pass_attempts = round(avg_pass_att * games)
+        # Actual totals only (named-test brief Step 1): partial seasons are
+        # NO LONGER projected to a full 17 games. The old projection fed
+        # readiness denominators the player never earned; sample-confidence
+        # shrinkage keys off actual games played instead. Prefer the
+        # explicit season total when the cache carries one.
+        targets       = int(float(u.get("total_targets") or 0) or round(avg_targets * games))
+        carries       = round(avg_carries  * games)
+        pass_attempts = round(avg_pass_att * games)
 
         ypt = round(avg_rec_yards  / avg_targets    , 2) if avg_targets > 0    else 0.0
         ypc = round(avg_rush_yards / avg_carries    , 2) if avg_carries > 0    else 0.0
@@ -294,6 +298,9 @@ def _load_usage_season_from_cache(
             "games": games,
             "targets": targets,
             "carries": carries,
+            "receptions": round(avg_receptions * games),
+            "receiving_yards": round(avg_rec_yards * games, 1),
+            "rushing_yards": round(avg_rush_yards * games, 1),
             "pass_attempts": pass_attempts,
             "snap_share": snap_share,
             "avg_off_snap_pct": snap_share,
@@ -304,6 +311,13 @@ def _load_usage_season_from_cache(
             "catch_rate": cr,
             "target_share": float(u.get("target_share") or 0),
             "opportunity_share": float(u.get("target_share") or 0),
+            # Adjusted (games-played) shares pass through when the ingestion
+            # pipeline emitted them; absent stays absent (no signal), the
+            # readiness legs and profile gates never fabricate them.
+            **{k: float(u[k]) for k in (
+                "adj_target_share", "adj_air_share",
+                "adj_carry_share", "adj_rec_yd_share")
+               if u.get(k) is not None},
             "avg_targets": avg_targets,
             "avg_carries": avg_carries,
             "avg_receptions": avg_receptions,
@@ -634,6 +648,9 @@ def load_usage_stats(
                 passing_tds=("passing_tds", "sum"),
                 interceptions=("interceptions", "sum"),
                 fantasy_points_ppr=("fantasy_points_ppr", "sum"),
+                receiving_air_yards=("receiving_air_yards", "sum"),
+                receiving_first_downs=("receiving_first_downs", "sum"),
+                rushing_first_downs=("rushing_first_downs", "sum"),
             )
             .reset_index()
         )
@@ -701,6 +718,37 @@ def load_usage_stats(
                     "ppr": float(_safe(_r.fantasy_points_ppr, 0)),
                 })
             del _pw
+
+        # Team-week totals + each player's played (team, week) set, for the
+        # ADJUSTED (games-played) shares the named-test library is built on:
+        # a player's share denominator is his team's total over the weeks HE
+        # played, not the full season. Team totals come from the unfiltered
+        # REG frame (every position); played weeks from his own rows.
+        _reg_raw = weekly_raw[weekly_raw["season_type"] == "REG"]
+        _tw = (
+            _reg_raw.groupby(["recent_team", "season", "week"])
+            .agg(tw_targets=("targets", "sum"),
+                 tw_air=("receiving_air_yards", "sum"),
+                 tw_recyd=("receiving_yards", "sum"),
+                 tw_carries=("carries", "sum"))
+            .reset_index()
+        )
+        team_week_totals: dict[tuple, dict] = {
+            (str(r["recent_team"]), int(r["season"]), int(r["week"])): {
+                "targets": float(_safe(r["tw_targets"], 0)),
+                "air": float(_safe(r["tw_air"], 0)),
+                "recyd": float(_safe(r["tw_recyd"], 0)),
+                "carries": float(_safe(r["tw_carries"], 0)),
+            }
+            for _, r in _tw.iterrows()
+        }
+        del _reg_raw, _tw
+        played_team_weeks: dict[tuple, set] = {}
+        for _pid, _seas, _team, _wk in zip(
+                weekly["player_id"], weekly["season"],
+                weekly["recent_team"], weekly["week"]):
+            played_team_weeks.setdefault((str(_pid), int(_seas)), set()).add(
+                (str(_team), int(_seas), int(_wk)))
 
         # The raw weekly frames and the H1/H2 intermediates are no longer needed
         # once the per-season aggregate (agg) and the lookups are built. Free them
@@ -805,6 +853,12 @@ def load_usage_stats(
             ypc = rush_yards / carries  if carries > 0  else 0.0
             ypt = rec_yards  / targets  if targets > 0  else 0.0
             catch_rate   = receptions  / targets  if targets > 0  else 0.0
+            # Raw (pre-vacancy-adjustment) totals: the adjusted shares and
+            # FD rates describe the season as actually played.
+            _raw_targets, _raw_carries, _raw_rec_yards = targets, carries, rec_yards
+            _air_yards  = float(_safe(row["receiving_air_yards"], 0))
+            _rec_fds    = float(_safe(row["receiving_first_downs"], 0))
+            _rush_fds   = float(_safe(row["rushing_first_downs"], 0))
             # Injury-vacancy re-base: volume metrics (and PPR) are replaced
             # by the availability-blended per-game rates; per-touch
             # efficiency above intentionally stays on the raw sample.
@@ -819,6 +873,23 @@ def load_usage_stats(
             ppr_ppg      = ppr / max(games, 1)
             team_total_t = team_targets_by_season.get((team, season), 1)
             target_share = targets / max(team_total_t, 1)
+
+            # Adjusted (games-played) shares: team totals over only the
+            # (team, week) pairs this player actually played.
+            _den = {"targets": 0.0, "air": 0.0, "recyd": 0.0, "carries": 0.0}
+            for _tw_key in played_team_weeks.get((gsis_id, season), set()):
+                _tot = team_week_totals.get(_tw_key)
+                if _tot:
+                    for _k in _den:
+                        _den[_k] += _tot[_k]
+            adj_target_share = (_raw_targets / _den["targets"]
+                                if _den["targets"] > 0 else None)
+            adj_air_share = (_air_yards / _den["air"]
+                             if _den["air"] > 0 else None)
+            adj_carry_share = (_raw_carries / _den["carries"]
+                               if _den["carries"] > 0 else None)
+            adj_rec_yd_share = (_raw_rec_yards / _den["recyd"]
+                                if _den["recyd"] > 0 else None)
 
             entry = {
                 "gsis_id": gsis_id,
@@ -847,6 +918,26 @@ def load_usage_stats(
                 "avg_off_snap_pct": 0.0,
                 "opportunity_share": target_share,
                 "target_share": round(target_share, 4),
+                # Named-test library legs (adjusted shares + FD rates).
+                # Shares stay None when the denominator is missing so
+                # consumers see "no signal", never a fabricated 0.
+                "adj_target_share": (round(adj_target_share, 4)
+                                     if adj_target_share is not None else None),
+                "adj_air_share": (round(adj_air_share, 4)
+                                  if adj_air_share is not None else None),
+                "adj_carry_share": (round(adj_carry_share, 4)
+                                    if adj_carry_share is not None else None),
+                "adj_rec_yd_share": (round(adj_rec_yd_share, 4)
+                                     if adj_rec_yd_share is not None else None),
+                "air_yards": int(_air_yards),
+                "receiving_first_downs": int(_rec_fds),
+                "rushing_first_downs": int(_rush_fds),
+                "fd_per_target": (round(_rec_fds / _raw_targets, 4)
+                                  if _raw_targets > 0 else None),
+                "fd_per_rec": (round(_rec_fds / receptions, 4)
+                               if receptions > 0 else None),
+                "rush_fd_rate": (round(_rush_fds / _raw_carries, 4)
+                                 if _raw_carries > 0 else None),
                 "avg_targets": round(targets / max(games, 1), 2),
                 "avg_carries": round(carries / max(games, 1), 2),
                 "avg_receptions": round(receptions / max(games, 1), 2),
@@ -1587,8 +1678,15 @@ def score_one_player(
     component_scores["confidence"] = s
     component_details["confidence"] = d
 
+    # Library profile gate (brief Steps 2/2b)
+    from data_building.breakout_engine.profile_gates import evaluate_library_profile
+    profile_gate = evaluate_library_profile(position, years_exp, prev_usage)
+    if profile_gate.get("path"):
+        component_details["library_profile"] = profile_gate
+
     # Aggregate score
-    aggregate = PhaseDetector.calculate_aggregate_score(component_scores, HIST_PHASE)
+    aggregate = PhaseDetector.calculate_aggregate_score(
+        component_scores, HIST_PHASE, profile_gate=profile_gate)
 
     # Multitask predictions (skip for rookies)
     if is_rookie:

@@ -58,6 +58,11 @@ from data_building.breakout_engine import multitask_predictions as MP  # noqa: E
 
 MODEL_PATH = Path(__file__).resolve().parent / "hit_probability_model.json"
 
+# Shipped-model generation. v2 (2026-12-30): canonical pooled retrain on
+# score seasons 2018-2024 (legs build) + recent-seasons Platt fine-tune,
+# replacing the v1 fit (2022-2024, leaky-convention calibration block).
+MODEL_VERSION = 2
+
 # Feature name -> score-row key(s) to read it from. The model fits on the six RAW
 # component scores (MP._HIT_MODEL_FEATURES); breakout_score is kept here too because
 # the curve fallback/baseline still keys off the aggregate.
@@ -547,7 +552,7 @@ def main():
         print(f"  curve positions (too thin, keep empirical curve): {', '.join(curve_positions)}")
 
     model = {
-        "version": 1,
+        "version": MODEL_VERSION,
         "trained_at": date.today().isoformat(),
         "seasons": args.seasons,
         "features": FEATURES,
