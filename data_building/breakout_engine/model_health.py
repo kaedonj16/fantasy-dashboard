@@ -151,6 +151,161 @@ def blend_metric_fn(weight: float) -> Callable[[dict], float]:
     return lambda r: weight * r["score"] + (1.0 - weight) * r["prob"]
 
 
+# ---------------------------------------------------------------------------
+# Hardened adoption gate (2026-12-30 model study + backward-expansion addendum)
+#
+# The bare gate_metric comparison flipped KEEP/ADOPT between rebuilds when it
+# was judged on the 2022-2024 footing (n=114 eval rows): Precision@10 is taken
+# on 10-row tops, so single slices swing the verdict. The hardened gate:
+#
+#   * judges on the EXPANDED graded pool — score seasons 2016-2024 under the
+#     canonical breakout label (get_breakout_pids) — as the primary verdict;
+#     on that footing (n=248 for 2018-2024) the verdict was stable;
+#   * reports per-season slices as diagnostics only — a slice can never veto
+#     or carry the pooled verdict;
+#   * attaches a paired-bootstrap interval to the gate-metric difference and
+#     returns HOLD (too close to call) when the interval covers zero, instead
+#     of letting sampling noise coin-flip an ADOPT/KEEP.
+
+GATE_EVAL_SEASONS = tuple(range(2016, 2025))
+GATE_MIN_ROWS = 200        # pooled footing floor for a decisive verdict
+GATE_MIN_SEASONS = 6       # (the old 2022-2024 footing was 114 rows / 3 seasons)
+GATE_BOOTSTRAP_RESAMPLES = 2000
+GATE_BOOTSTRAP_SEED = 20261230
+
+
+def _gate_from_probs(probs_by_season: dict[int, list[float]],
+                     hits_by_season: dict[int, list[int]]) -> float:
+    """Gate metric from precomputed per-season prob/hit lists.
+
+    Mirrors pooled_metrics + gate_metric exactly (AUC pooled over all rows,
+    mean of per-season Precision@10) but works on plain lists, so the
+    bootstrap can resample candidates without re-applying a model to rows.
+    """
+    all_probs: list[float] = []
+    all_hits: list[int] = []
+    p10s: list[float] = []
+    for season in sorted(probs_by_season):
+        probs = probs_by_season[season]
+        hits = hits_by_season[season]
+        if not probs:
+            continue
+        all_probs += probs
+        all_hits += hits
+        p10s.append(_precision_at_k(probs, hits, 10))
+    return gate_metric({
+        "auc": _auc(all_probs, all_hits),
+        "mean_p_at_10": sum(p10s) / len(p10s) if p10s else 0.0,
+    })
+
+
+def season_gate_metrics(rows_by_season: dict[int, list[dict]],
+                        score_fn: Callable[[dict], float]) -> dict[int, float]:
+    """Per-season gate metric for ONE model — the gate report's diagnostic
+    slices. A single season is noise (P@10 on a 10-row top); these numbers
+    inform the report but never the verdict."""
+    out: dict[int, float] = {}
+    for season, rows in sorted(rows_by_season.items()):
+        if rows:
+            out[season] = gate_metric(pooled_metrics({season: rows}, score_fn))
+    return out
+
+
+def gate_bootstrap(rows_by_season: dict[int, list[dict]],
+                   champ_fn: Callable[[dict], float],
+                   chal_fn: Callable[[dict], float],
+                   resamples: int = GATE_BOOTSTRAP_RESAMPLES,
+                   seed: int = GATE_BOOTSTRAP_SEED,
+                   level: float = 0.95) -> dict:
+    """Paired bootstrap of the gate-metric difference (challenger - champion).
+
+    Candidates are resampled with replacement WITHIN each season (preserving
+    the season mix and each season's P@10 top), the same resample is scored
+    under both models, and the percentile interval of the difference across
+    `resamples` draws is returned. Deterministic for a given seed.
+    """
+    import random
+
+    seasons = [s for s in sorted(rows_by_season) if rows_by_season[s]]
+    champ_probs = {s: [champ_fn(r) for r in rows_by_season[s]] for s in seasons}
+    chal_probs = {s: [chal_fn(r) for r in rows_by_season[s]] for s in seasons}
+    hits = {s: [r["hit"] for r in rows_by_season[s]] for s in seasons}
+
+    result = {
+        "champ_gate": _gate_from_probs(champ_probs, hits),
+        "chal_gate": _gate_from_probs(chal_probs, hits),
+        "per_season": {
+            "champion": season_gate_metrics(rows_by_season, champ_fn),
+            "challenger": season_gate_metrics(rows_by_season, chal_fn),
+        },
+        "seasons": seasons,
+        "n": sum(len(hits[s]) for s in seasons),
+        "resamples": resamples,
+        "valid_resamples": 0,
+        "level": level,
+        "delta": 0.0,
+        "ci_low": None,
+        "ci_high": None,
+    }
+    result["delta"] = result["chal_gate"] - result["champ_gate"]
+
+    rng = random.Random(seed)
+    deltas: list[float] = []
+    for _ in range(resamples):
+        bp_c: dict[int, list[float]] = {}
+        bp_x: dict[int, list[float]] = {}
+        bh: dict[int, list[int]] = {}
+        for s in seasons:
+            n = len(hits[s])
+            idx = [rng.randrange(n) for _ in range(n)]
+            bp_c[s] = [champ_probs[s][i] for i in idx]
+            bp_x[s] = [chal_probs[s][i] for i in idx]
+            bh[s] = [hits[s][i] for i in idx]
+        if len({h for s in seasons for h in bh[s]}) < 2:
+            continue  # single-class resample: AUC undefined, skip
+        deltas.append(_gate_from_probs(bp_x, bh) - _gate_from_probs(bp_c, bh))
+    result["valid_resamples"] = len(deltas)
+    if len(deltas) >= max(20, resamples // 2):
+        deltas.sort()
+        alpha = (1.0 - level) / 2.0
+        lo_i = int(alpha * len(deltas))
+        hi_i = min(len(deltas) - 1, int((1.0 - alpha) * len(deltas)))
+        result["ci_low"] = deltas[lo_i]
+        result["ci_high"] = deltas[hi_i]
+    return result
+
+
+def gate_decision(champ_metrics: dict, chal_metrics: dict, boot: dict,
+                  margin: float = 0.005, brier_tolerance: float = 0.01) -> tuple[str, str]:
+    """Adoption verdict for the hardened gate: "ADOPT", "KEEP" or "HOLD".
+
+    HOLD = too close to call: the bootstrap interval on the gate difference
+    covers zero (or the footing is too thin to judge). The champion stays in
+    place, but the challenger is not rejected on the merits — the correct
+    response is more outcome data, not a coin flip.
+    """
+    n = boot.get("n", 0)
+    n_seasons = len(boot.get("seasons") or [])
+    if n < GATE_MIN_ROWS or n_seasons < GATE_MIN_SEASONS:
+        return "HOLD", (f"footing too thin to judge: {n} rows over {n_seasons} seasons "
+                        f"(need >= {GATE_MIN_ROWS} rows over >= {GATE_MIN_SEASONS} seasons)")
+    if chal_metrics["brier"] > champ_metrics["brier"] + brier_tolerance:
+        return "KEEP", (f"Brier {chal_metrics['brier']:.3f} worse than champion "
+                        f"{champ_metrics['brier']:.3f} + tol {brier_tolerance}")
+    delta, lo, hi = boot["delta"], boot["ci_low"], boot["ci_high"]
+    if lo is None or hi is None:
+        return "HOLD", "bootstrap interval unavailable — treated as too close to call"
+    pct = f"{int(round(boot.get('level', 0.95) * 100))}%"
+    if delta >= margin and lo > 0:
+        return "ADOPT", (f"gate {delta:+.3f} over champion, {pct} CI [{lo:+.3f}, {hi:+.3f}] "
+                         f"excludes 0")
+    if hi < 0:
+        return "KEEP", (f"gate {delta:+.3f} vs champion, {pct} CI [{lo:+.3f}, {hi:+.3f}] "
+                        f"excludes 0")
+    return "HOLD", (f"too close to call: gate {delta:+.3f} vs champion, "
+                    f"{pct} CI [{lo:+.3f}, {hi:+.3f}] covers 0")
+
+
 # --------------------------------------------------------------------------- CLI
 
 def _fmt(x, pct=False):
