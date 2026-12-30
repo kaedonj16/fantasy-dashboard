@@ -6275,7 +6275,7 @@ function showLoginGate(target, opts) {
       : `<a class="login-gate-btn" href="/">Get Started</a>`;
     el.innerHTML = `
       <div class="login-gate">
-        <div class="login-gate-icon">🔐</div>
+        <div class="login-gate-icon"><i class="fa-solid fa-lock"></i></div>
         <div class="login-gate-title">${opts.title || 'Sign in to continue'}</div>
         <div class="login-gate-desc">${opts.description || 'Enter your Sleeper username to see personalized data for your team.'}</div>
         ${signinBtn}
@@ -6286,7 +6286,7 @@ function showLoginGate(target, opts) {
       : '/pricing';
     el.innerHTML = `
       <div class="login-gate">
-        <div class="login-gate-icon">⭐</div>
+        <div class="login-gate-icon"><i class="fa-solid fa-star"></i></div>
         <div class="login-gate-title">${opts.title || 'Premium Feature'}</div>
         <div class="login-gate-desc">${opts.description || 'Subscribe to unlock this feature and get the full BR Fantasy experience.'}</div>
         <a class="login-gate-btn" href="${pricingUrl}">Subscribe</a>
@@ -7717,20 +7717,12 @@ function showLoginGate(target, opts) {
         }));
       }
       if (typeof window.populateHomeTicker === 'function') {
-        window.__homeTickerHtml = '';
-        var track = document.getElementById('homeTickerTrack');
-        if (track) track.innerHTML = '';
-        try { window.populateHomeTicker(); } catch (e) {}
-        jobs.push(new Promise(function (resolve) {
-          var started = Date.now();
-          var iv = setInterval(function () {
-            var t = document.getElementById('homeTickerTrack');
-            if ((t && t.childElementCount) || Date.now() - started > 3000) {
-              clearInterval(iv);
-              resolve();
-            }
-          }, 120);
-        }));
+        // In-place: the ticker stays painted while the forced refetch runs;
+        // populateHomeTicker swaps the new marquee in one step on success
+        // and keeps the last-good ticker on failure.
+        jobs.push(Promise.resolve().then(function () {
+          return window.populateHomeTicker({ force: true });
+        }).catch(function () {}));
       }
       return Promise.all(jobs);
     };
@@ -8075,12 +8067,9 @@ function showLoginGate(target, opts) {
         window.refreshHomeLeagues({ force: true });
       }
       if (typeof window.populateHomeTicker === 'function') {
-        // populateHomeTicker is fill-once per page life (it caches the
-        // built marquee); clear the cache + track so it refetches.
-        window.__homeTickerHtml = '';
-        var track = document.getElementById('homeTickerTrack');
-        if (track) track.innerHTML = '';
-        window.populateHomeTicker();
+        // Forced refetch, in place: the painted marquee stays up until the
+        // new HTML is ready, and survives a failed refetch.
+        window.populateHomeTicker({ force: true });
       }
     } catch (e) {}
   }
@@ -18268,7 +18257,7 @@ window.initTradePage = function initTradePage(root = document) {
             // it; model-generated ones show no line rather than a guess.
             const _cs = pkg.trade_context_sample || null;
             const _ctxColor = _cls => _cls === 'contender' ? '#16a34a' : _cls === 'rebuilder' ? '#b45309' : '#6b7280';
-            const _ctxTag = (rec, cls, verb) => `<span style="font-size:9px;font-weight:800;padding:2px 6px;border-radius:999px;white-space:nowrap;background:${_ctxColor(cls)}18;color:${_ctxColor(cls)};">${esc(rec)} ${cls} ${verb}</span>`;
+            const _ctxTag = (rec, cls, verb) => `<span style="font-size:9px;font-weight:800;padding:2px 6px;border-radius:var(--radius-pill);white-space:nowrap;background:${_ctxColor(cls)}18;color:${_ctxColor(cls)};">${esc(rec)} ${cls} ${verb}</span>`;
             const _ctxHtml = _cs ? `<div style="display:flex;align-items:center;gap:6px;padding:8px 14px 0;border-top:1px dashed var(--border);font-size:10px;color:var(--text-muted);">
               ${_ctxTag(_cs.buyer_record, _cs.buyer_class, 'bought')}
               <span>from</span>
@@ -22038,13 +22027,14 @@ if (!platformBtns.length) return;
   // navigation into Home re-mounts a server-rendered clone of it (see
   // syncHomeTicker), so it must be re-populated there too or it sits blank.
   // The built marquee HTML is cached so re-entry doesn't refetch.
-  window.populateHomeTicker = function populateHomeTicker() {
+  window.populateHomeTicker = function populateHomeTicker(opts) {
+    const force = !!(opts && opts.force);
     const band = document.getElementById("homeTicker");
     const track = document.getElementById("homeTickerTrack");
-    if (!band || !track) return;
+    if (!band || !track) return Promise.resolve();
     const collapse = () => { band.hidden = true; band.setAttribute("aria-hidden", "true"); };
     // Already filled (e.g. this exact node was populated on a prior visit).
-    if (track.childElementCount) { band.hidden = false; band.removeAttribute("aria-hidden"); return; }
+    if (!force && track.childElementCount) { band.hidden = false; band.removeAttribute("aria-hidden"); return Promise.resolve(); }
     const reveal = (base) => {
       if (!base) return;
       // Reveal first so the band has layout to measure against.
@@ -22065,16 +22055,20 @@ if (!platformBtns.length) return;
         guard++;
       }
     };
-    if (window.__homeTickerHtml) { reveal(window.__homeTickerHtml); return; }
+    if (!force && window.__homeTickerHtml) { reveal(window.__homeTickerHtml); return Promise.resolve(); }
     const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
-    fetch("/api/top-movers").then((r) => r.json()).then((data) => {
+    // In-place refresh: the painted marquee stays up while the refetch is in
+    // flight; the new HTML swaps in one step on success, and a failed or
+    // empty refresh keeps the last-good ticker instead of blanking it.
+    const keepPainted = () => { if (!(force && track.childElementCount)) collapse(); };
+    return fetch("/api/top-movers").then((r) => r.json()).then((data) => {
       const items = (data && data.items) || [];
-      if (!items.length) { collapse(); return; }
+      if (!items.length) { keepPainted(); return; }
       window.__homeTickerHtml = items.map((it) =>
         `<span class="mv">${esc(it.name)} <span class="${it.up ? "up" : "dn"}">${it.up ? "▲" : "▼"} ${it.pct}%</span></span>`
       ).join("");
       reveal(window.__homeTickerHtml);
-    }).catch(() => { collapse(); });
+    }).catch(() => { keepPainted(); });
   };
   window.populateHomeTicker();
 
@@ -33937,7 +33931,7 @@ const _SS_TAB_CSS =
   + '.ss-tab-intro{font-size:12px;color:var(--muted);margin:0 0 12px;line-height:1.45;}'
   + '.ss-verdict{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;border-radius:10px;background:color-mix(in srgb,var(--win,#16a34a) 10%,transparent);margin-bottom:12px;}'
   + '.ss-verdict.toss{background:rgba(148,163,184,.12);}'
-  + '.ss-verdict-pill{font-size:11px;font-weight:800;letter-spacing:.04em;padding:2px 9px;border-radius:999px;background:var(--win,#16a34a);color:#fff;}'
+  + '.ss-verdict-pill{font-size:11px;font-weight:800;letter-spacing:.04em;padding:2px 9px;border-radius:var(--radius-pill);background:var(--win,#16a34a);color:#fff;}'
   + '.ss-verdict.toss .ss-verdict-pill{background:var(--muted,#64748b);}'
   + '.ss-verdict-name{font-size:14px;font-weight:800;color:var(--text);}'
   + '.ss-verdict-why{font-size:12px;color:var(--muted);}'
@@ -33970,7 +33964,7 @@ const _SS_TAB_CSS =
   + '.ss-env-wind{background:rgba(148,163,184,.20);color:#475569;}'
   + '.ss-env-precip,.ss-env-weather{background:rgba(59,130,246,.14);color:#1d4ed8;}'
   + '.ss-th-demote{margin-top:6px;}'
-  + '.ss-demote{font-size:10px;font-weight:700;padding:2px 8px;border-radius:999px;display:inline-block;background:rgba(220,38,38,.12);color:var(--loss,#dc2626);}'
+  + '.ss-demote{font-size:10px;font-weight:700;padding:2px 8px;border-radius:var(--radius-pill);display:inline-block;background:rgba(220,38,38,.12);color:var(--loss,#dc2626);}'
   + '.ss-why{font-size:11px;font-weight:600;color:var(--muted);}'
   + '</style>';
 
@@ -39837,7 +39831,7 @@ function setupFunAwardsGrid() {
   var CONFIG = [
     {
       selector: '.activity-feed-list',
-      icon: '📋',
+      icon: '<i class="fa-solid fa-clipboard-list"></i>',
       msg: 'No recent activity. Transactions and news will appear here.',
       check: function(el) { return el.children.length === 0; }
     },
