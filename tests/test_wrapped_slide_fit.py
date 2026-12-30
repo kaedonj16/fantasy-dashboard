@@ -31,7 +31,9 @@ def test_stage_sizes_from_dynamic_viewport():
     toolbar); vh fallbacks stay first for older engines."""
     assert "height: min(80dvh, 760px);" in CSS
     assert "--wrap-h: min(84dvh, 780px);" in CSS
-    assert "height: min(88dvh, 840px);" in CSS
+    # The season deck's old 88dvh/840px oversize override is gone: it
+    # now sizes from the shared --wrap-h like every other deck.
+    assert "height: min(88dvh, 840px);" not in CSS
 
 
 def test_short_stage_container_tiers_exist():

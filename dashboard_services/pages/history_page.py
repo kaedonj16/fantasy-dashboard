@@ -8361,20 +8361,44 @@ def _wrapped_public_bootstrap_js(ns: str = "wrapped") -> str:
     if (loading) return;
     loading = true;
     launch.classList.add('wrapped-launch-loading');
+    // Show a loading overlay immediately, before the fetch starts: the
+    // deck build can take seconds and the dashboard launcher is a text
+    // link whose (hidden) icon is the only thing the loading class
+    // spins, so without this the click appears to do nothing. Closing
+    // it cancels: a late fetch result must not open the deck.
+    var cancelled = false;
+    var loadEl = document.createElement('div');
+    loadEl.className = 'wrapped-overlay wrapped-loading-overlay';
+    loadEl.setAttribute('role', 'status');
+    loadEl.innerHTML = "<div class='wrapped-stage wrapped-loading-stage'>"
+      + "<button type='button' class='wrapped-loading-close' aria-label='Cancel'>&times;</button>"
+      + "<div class='wrapped-loading-spinner' aria-hidden='true'></div>"
+      + "<div class='wrapped-loading-txt'>Building your story \\u2026</div></div>";
+    mount.appendChild(loadEl);
+    function removeLoading() { if (loadEl.parentNode) loadEl.parentNode.removeChild(loadEl); }
+    loadEl.querySelector('.wrapped-loading-close').addEventListener('click', function () {
+      cancelled = true;
+      removeLoading();
+      done();
+    });
     // The overlay endpoint can 502 while a cold worker is still building the
     // league context, so retry with backoff instead of dying silently.
     var attempts = 0;
     function done() { loading = false; launch.classList.remove('wrapped-launch-loading'); }
     function fail() {
+      if (cancelled) return;
       if (attempts < 3) { setTimeout(tryFetch, attempts * 1500); return; }
+      removeLoading();
       done();
       toast('Could not load the story \\u2014 tap to try again');
     }
     function tryFetch() {
+      if (cancelled) return;
       attempts++;
       fetch(url, { headers: { 'X-Requested-With': 'fetch' } })
         .then(function (r) { if (!r.ok) throw new Error('http ' + r.status); return r.json(); })
         .then(function (d) {
+          if (cancelled) return;
           if (d && d.html) {
             mount.innerHTML = d.html;
             // Snapshot the pristine overlay (before open() mutates it) for the
@@ -9298,20 +9322,44 @@ _WRAPPED_BOOTSTRAP_JS = r"""
     if (loading) return;
     loading = true;
     launch.classList.add('wrapped-launch-loading');
+    // Show a loading overlay immediately, before the fetch starts: the
+    // deck build can take seconds and the dashboard launcher is a text
+    // link whose (hidden) icon is the only thing the loading class
+    // spins, so without this the click appears to do nothing. Closing
+    // it cancels: a late fetch result must not open the deck.
+    var cancelled = false;
+    var loadEl = document.createElement('div');
+    loadEl.className = 'wrapped-overlay wrapped-loading-overlay';
+    loadEl.setAttribute('role', 'status');
+    loadEl.innerHTML = "<div class='wrapped-stage wrapped-loading-stage'>"
+      + "<button type='button' class='wrapped-loading-close' aria-label='Cancel'>&times;</button>"
+      + "<div class='wrapped-loading-spinner' aria-hidden='true'></div>"
+      + "<div class='wrapped-loading-txt'>Building your story \u2026</div></div>";
+    mount.appendChild(loadEl);
+    function removeLoading() { if (loadEl.parentNode) loadEl.parentNode.removeChild(loadEl); }
+    loadEl.querySelector('.wrapped-loading-close').addEventListener('click', function () {
+      cancelled = true;
+      removeLoading();
+      done();
+    });
     // The overlay endpoint can 502 while a cold worker is still building the
     // league context, so retry with backoff instead of dying silently.
     var attempts = 0;
     function done() { loading = false; launch.classList.remove('wrapped-launch-loading'); }
     function fail() {
+      if (cancelled) return;
       if (attempts < 3) { setTimeout(tryFetch, attempts * 1500); return; }
+      removeLoading();
       done();
       toast('Could not load the story \u2014 tap to try again');
     }
     function tryFetch() {
+      if (cancelled) return;
       attempts++;
       fetch(url, { headers: { 'X-Requested-With': 'fetch' } })
         .then(function (r) { if (!r.ok) throw new Error('http ' + r.status); return r.json(); })
         .then(function (d) {
+          if (cancelled) return;
           if (d && d.html) {
             mount.innerHTML = d.html;
             // Snapshot the pristine overlay (before open() mutates it) for the
