@@ -55,7 +55,10 @@ def test_model_used_when_present(monkeypatch):
         "positions": {"_global": _block([0.0] * N, 3.0)},  # sigmoid(3)=~0.953 -> clamps to 0.95
     }
     monkeypatch.setattr(mp, "_load_hit_model", lambda: model)
-    p = mp.calculate_hit_probability(10, 10, 10, "QB")
+    # WR, not QB: QB now carries its own recalibration layer on top of the
+    # model path (test_qb_hit_probability_recalibration.py), which would
+    # mask the raw clamp this test is checking.
+    p = mp.calculate_hit_probability(10, 10, 10, "WR")
     assert p == 0.95  # clamped high end, proving the model path ran
 
 

@@ -278,6 +278,37 @@ _HIT_MODEL_FEATURES = ("opportunity_opened_score", "competition_removed_score",
                        "team_environment_score", "player_readiness_score",
                        "role_trajectory_score", "confidence_score")
 
+# QB recalibration (2026-12-30). QB has no fitted block of its own in
+# hit_probability_model.json — it borrows the _global block (plus the
+# position_intercepts delta) — and on the canonical graded pool that output
+# is badly wrong: score seasons 2016-2024 rebuilt per build_historical_scores,
+# n=49 graded QBs, 30 hits (61.2% realized), the shipped probabilities give
+# CITM -0.198, Brier 0.561 (the base-rate forecaster scores 0.237) and AUC
+# 0.240. These constants are a two-parameter Platt recalibration fitted on
+# that pool (logistic regression on logit(shipped prob), L2 C=1; the
+# unpenalized fit, -0.3276 / +0.1802, is nearly identical). Leave-one-season-
+# out validation: CITM +0.009, Brier 0.207 — inside ±0.10 and better than
+# the base-rate forecaster. The fitted slope is NEGATIVE because the global
+# block's QB ranking is inverted on the graded pool; the layer compresses
+# the logit ~3x and partially inverts it rather than let an anti-informative
+# ranking print extreme percentages.
+#
+# The constants are fit to the CURRENT model file's QB outputs. Refit them
+# if hit_probability_model.json changes; the layer applies only while QB
+# borrows the _global block, so it switches itself off if a retrain ever
+# gives QB a fitted block of its own. Revisit when the 2025 QB class grades
+# (the position had zero validated tests in the named-test library).
+_QB_RECAL_SLOPE = -0.3226
+_QB_RECAL_INTERCEPT = 0.1823
+
+
+def _qb_recalibrated(prob: float) -> float:
+    """Platt-recalibrate a shipped-model QB probability (see constants above)."""
+    p = min(max(float(prob), 1e-6), 1.0 - 1e-6)
+    z = _QB_RECAL_SLOPE * math.log(p / (1.0 - p)) + _QB_RECAL_INTERCEPT
+    return 1.0 / (1.0 + math.exp(-max(-60.0, min(60.0, z))))
+
+
 # Human labels for the component bars, in feature order — used by the contribution
 # view so the UI and the model speak the same language.
 _HIT_FEATURE_LABELS = {
@@ -420,6 +451,12 @@ def calculate_hit_probability(
             opportunity_score, competition_removed_score, team_environment_score,
             readiness_score, role_trajectory_score, confidence_score))
         if _p is not None:
+            # QB borrows the _global block and its raw output is miscalibrated
+            # by ~20-47 points (see _QB_RECAL_* above); recalibrate it here,
+            # at the application layer, so the model file is untouched. Only
+            # while QB has no fitted block of its own.
+            if pos == "QB" and "QB" not in (_model.get("positions") or {}):
+                _p = _qb_recalibrated(_p)
             return round(min(max(_p, 0.01), 0.95), 3)
 
     # ── Fallback: empirical curve + modifiers ─────────────────────────────────
