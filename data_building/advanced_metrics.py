@@ -12,6 +12,7 @@ These metrics inform the breakout detection algorithm and can be displayed in th
 from __future__ import annotations
 
 import logging
+import math
 import re
 import json as _json
 import os
@@ -498,6 +499,14 @@ def _add_rookie_eval_columns(conn) -> None:
         ALTER TABLE player_advanced_metrics
             ADD COLUMN IF NOT EXISTS rec_broken_tackles_per_reception NUMERIC,
             ADD COLUMN IF NOT EXISTS td_share                         NUMERIC;
+    """)
+
+    # Explosive receiving rate (share of targets gaining 16+ yards, from
+    # nflverse play-by-play via build_pbp_metrics_for_season): the explosive
+    # leg of the Receiving Efficiency composite scores.
+    conn.execute("""
+        ALTER TABLE player_advanced_metrics
+            ADD COLUMN IF NOT EXISTS explosive_rec_rate NUMERIC;
     """)
 
 
@@ -2816,6 +2825,7 @@ def get_player_metrics_by_season(player_id: str, season: int) -> Optional[Dict[s
             _sep_score = None
         if _sep_score is not None:
             merged["ngs_avg_sep_score"] = _sep_score
+        _composite_attach(merged, int(season), str(player_id))
         return merged
 
 
@@ -2848,6 +2858,18 @@ def get_players_metrics_by_season(player_ids, season: int) -> Dict[str, Dict[str
             for key, value in r.items():
                 if merged.get(key) is None and value is not None:
                     merged[key] = value
+    # Composite efficiency scores are computed from the season pool, not
+    # stored: attach each requested player's score like the sep score is
+    # attached in the single-player path.
+    try:
+        _comp = _composite_scores_for_season(int(season))
+    except Exception:
+        _comp = {}
+    for _pid, _merged in out.items():
+        for _metric, _scores in _comp.items():
+            _s = _scores.get(_pid)
+            if _s is not None:
+                _merged[_metric] = _s
     return out
 
 
@@ -2998,6 +3020,7 @@ def get_player_career_metrics(
                     _sep_score = None
                 if _sep_score is not None:
                     merged["ngs_avg_sep_score"] = _sep_score
+                _composite_attach(merged, int(s), str(player_id))
                 season_snapshots.append(merged)
         else:
             season_snapshots = [latest]
@@ -3185,6 +3208,7 @@ LEADERBOARD_METRICS: Dict[str, Dict[str, Any]] = {
     "int_rate":             {"basic": True, "label": "INT Rate",            "category": "Passing", "positions": ["QB"], "efficiency": True, "pct": True, "lower_better": True, "min_vol": _V_PASS_ATT, "desc": "Percent of pass attempts intercepted. Lower is better."},
     "sack_rate":            {"label": "Sack Rate",           "category": "Passing", "positions": ["QB"], "efficiency": True, "pct": True, "lower_better": True, "min_vol": _V_PASS_ATT, "desc": "Percent of dropbacks ending in a sack. Lower is better (nflverse)."},
     "scramble_rate":        {"label": "Scramble Rate",       "category": "Passing", "positions": ["QB"], "pct": True, "min_vol": _V_PASS_ATT, "desc": "Percent of dropbacks where the QB scrambled (nflverse)."},
+    "passing_efficiency_score": {"label": "Passing Efficiency", "category": "Passing", "positions": ["QB"], "efficiency": True, "integer": True, "min_vol": _V_PASS_ATT, "desc": "0-100 composite of passing efficiency among qualified QBs (100 is average): completion percentage over expected, bad-throw rate (Pro Football Reference, lower is better), explosive pass rate, sack rate (lower is better) and third-down conversion rate. Requires 200 attempts. Small samples are pulled toward 100. Season only: too noisy to sort by week."},
     # Touchdown group: rate, season total, and per-game kept adjacent.
     "td_rate":              {"label": "Pass TD Rate",        "category": "Passing", "subcategory": "Passing",   "positions": ["QB"], "efficiency": True, "pct": True, "min_vol": _V_PASS_ATT, "desc": "Percent of pass attempts that result in a touchdown."},
     "pass_tds_per_game":    {"basic": True, "label": "Pass TDs/G",          "category": "Passing", "subcategory": "Passing",   "positions": ["QB"], "min_vol": _V_GAMES, "desc": "Passing touchdowns per game.", "computed_sql": "m.total_pass_tds::float / NULLIF(m.games, 0)", "computed_null": "m.total_pass_tds IS NOT NULL AND m.games IS NOT NULL AND m.games > 0"},
@@ -3219,6 +3243,9 @@ LEADERBOARD_METRICS: Dict[str, Dict[str, Any]] = {
     "stuffed_rate":         {"label": "Stuffed %",           "category": "Rushing", "positions": ["RB", "QB"], "efficiency": True, "pct": True, "lower_better": True, "min_vol": _V_CARRIES, "desc": "Percent of carries stopped at or behind the line of scrimmage (yards gained <= 0) (nflverse play-by-play). Lower is better."},
     "rush_tds_per_game":    {"basic": True, "label": "Rush TDs/G",          "category": "Rushing", "subcategory": "Rushing",   "positions": ["RB", "QB"], "min_vol": _V_GAMES, "desc": "Rushing touchdowns per game.", "computed_sql": "m.total_rush_tds::float / NULLIF(m.games, 0)", "computed_null": "m.total_rush_tds IS NOT NULL AND m.games IS NOT NULL AND m.games > 0"},
     "rushing_epa":          {"label": "Rushing EPA",         "category": "Rushing", "positions": ["RB", "QB"], "min_vol": _V_CARRIES, "desc": "Total Expected Points Added on rushing attempts over the season (nflverse)."},
+    "rushing_efficiency_score": {"label": "Rushing Efficiency", "category": "Rushing", "positions": ["RB"], "efficiency": True, "integer": True, "min_vol": _V_CARRIES, "desc": "0-100 composite of rushing efficiency among qualified RBs (100 is average): rushing success rate, explosive run rate (10+ yard runs), rushing EPA per attempt, first-down rate and stuffed rate (lower is better), all from nflverse play-by-play. Requires 100 carries. Small samples are pulled toward 100."},
+    "rb_creation_score":    {"label": "RB Creation",         "category": "Rushing", "positions": ["RB"], "efficiency": True, "integer": True, "min_vol": _V_CARRIES, "desc": "0-100 composite of what a runner creates himself among qualified RBs (100 is average): rushing yards over expected per attempt (NFL Next Gen Stats), yards after contact per carry and broken tackles per carry (Pro Football Reference), and breakaway rate (share of rushing yards on 15+ yard runs). Requires 100 carries. Small samples are pulled toward 100. Season only: too noisy to sort by week."},
+    "rb_blocking_context":  {"label": "RB Blocking Context", "category": "Rushing", "positions": ["RB"], "efficiency": True, "integer": True, "min_vol": _V_CARRIES, "desc": "0-100 score for the rushing context a back was given, not his own skill (100 is average): yards before contact per carry (Pro Football Reference), stacked-box rate and time to the line of scrimmage (NFL Next Gen Stats, lower is better for both), and his team's rushing EPA per attempt. A high score means the blocking and situation helped him; it is not a grade of the runner. Requires 100 carries."},
     # ── Receiving (volume → opportunity → efficiency → touchdowns → alignment) ─
     "targets_per_game":     {"basic": True, "label": "Targets/G",           "category": "Receiving", "positions": ["WR", "RB", "TE"], "min_vol": _V_GAMES, "desc": "Targets per game.", "computed_sql": "m.total_targets::float / NULLIF(m.games, 0)", "computed_null": "m.total_targets IS NOT NULL AND m.games IS NOT NULL AND m.games > 0"},
     "receptions_per_game":  {"label": "Receptions/G",        "category": "Receiving", "positions": ["WR", "RB", "TE"], "min_vol": _V_GAMES, "desc": "Receptions per game.", "computed_sql": "m.total_receptions::float / NULLIF(m.games, 0)", "computed_null": "m.total_receptions IS NOT NULL AND m.games IS NOT NULL AND m.games > 0"},
@@ -3254,8 +3281,10 @@ LEADERBOARD_METRICS: Dict[str, Dict[str, Any]] = {
     "ngs_avg_separation":   {"label": "Separation",          "category": "Receiving", "positions": ["WR", "TE"], "efficiency": True, "min_vol": _V_TARGETS, "desc": "Average yards of separation from the nearest defender at the catch point (NFL Next Gen Stats)."},
     "ngs_avg_cushion":      {"label": "Cushion",             "category": "Receiving", "positions": ["WR", "TE"], "efficiency": True, "min_vol": _V_TARGETS, "desc": "Average yards of cushion the defender gives at the snap (NFL Next Gen Stats)."},
     "ngs_avg_sep_score":    {"label": "Avg Sep Score",       "category": "Receiving", "positions": ["WR", "TE"], "efficiency": True, "min_vol": _V_TARGETS, "integer": True, "desc": "0-100 score: the percentile of a player's average separation among qualified players at the same position (50 is the middle of the pack), from NFL Next Gen Stats. Separation is charted only on targeted plays, so the score cannot see routes where a receiver was open but not thrown to."},
+    "receiving_efficiency_score": {"label": "Receiving Efficiency", "category": "Receiving", "positions": ["WR", "TE"], "efficiency": True, "integer": True, "min_vol": _V_TARGETS, "desc": "0-100 composite of receiving efficiency among qualified players at the same position (100 is average): EPA per target, YAC above expectation and average separation (NFL Next Gen Stats), broken tackles per reception and yards after catch per reception (Pro Football Reference), receiving success rate and explosive reception rate (targets gaining 16+ yards). Requires 50 targets for WRs and 65 for TEs. Small samples are pulled toward 100."},
     "receiving_success_rate": {"label": "Rec Success %",     "category": "Receiving", "positions": ["WR", "TE", "RB"], "efficiency": True, "pct": True, "min_vol": _V_TARGETS, "desc": "Percent of targets with positive EPA (nflverse)."},
     "receiving_epa_per_target": {"label": "Rec EPA / Tgt",   "category": "Receiving", "positions": ["WR", "TE", "RB"], "efficiency": True, "min_vol": _V_TARGETS, "desc": "Expected Points Added per target (nflverse). Rate companion to total receiving EPA."},
+    "explosive_rec_rate":   {"label": "Explosive Rec %",     "category": "Receiving", "positions": ["WR", "TE", "RB"], "efficiency": True, "pct": True, "min_vol": _V_TARGETS, "desc": "Percent of targets that gained 16+ yards (nflverse play-by-play)."},
     "contested_catch_rate": {"label": "Contested Catch %",   "category": "Receiving", "positions": ["WR", "TE"], "efficiency": True, "pct": True, "min_vol": _V_TARGETS, "desc": "Percent of contested (tightly covered) targets the player came down with."},
     "qb_rating_when_targeted": {"label": "QB Rating vs Tgt", "category": "Receiving", "positions": ["WR", "RB", "TE"], "efficiency": True, "min_vol": _V_TARGETS, "desc": "Standard NFL passer rating (0 to 158.3) on throws targeting this player: attempts are his targets, with completions, receiving yards, receiving TDs, and interceptions on those throws, totals first (nflverse play-by-play). One decimal, not a percentage."},
     "end_zone_target_rate": {"label": "End Zone Tgt %", "category": "Receiving", "positions": ["WR", "RB", "TE"], "efficiency": True, "pct": True, "min_vol": _V_TARGETS, "desc": "Percent of targets thrown into the end zone: the throw traveled at least as far in the air as the distance to the goal line (nflverse play-by-play)."},
@@ -3534,6 +3563,7 @@ WEEKLY_ADV_METRIC_COLS: List[str] = [
     "first_read_tgt_pct", "designed_tgt_pct",
     "first_read_pct", "first_read_share",
     "rec_broken_tackles_per_reception",
+    "explosive_rec_rate",
     # Expected Fantasy Points (xFP): that week's expected total + over-expected
     # total, per reception format. Totals (like passing_epa) so a week range
     # sums them. See data_building/external_data/expected_points.py.
@@ -3898,6 +3928,7 @@ _ADV_WEEKLY_WEIGHTED_METRICS = {
     "ngs_avg_completed_air_yards": "w_pass_att",
     "ngs_avg_air_yards_to_sticks": "w_pass_att",
     "ngs_rush_yards_over_expected_per_att": "w_carries", "ngs_rush_efficiency": "w_carries",
+    "ngs_avg_time_to_los": "w_carries",
     "breakaway_percentage": "w_carries",
     "rushing_success_rate": "w_carries", "rushing_epa_per_att": "w_carries",
     "stuffed_rate": "w_carries",
@@ -3922,6 +3953,7 @@ _ADV_WEEKLY_WEIGHTED_METRICS = {
     # range percentile before any SQL aggregation could reference it.
     "ngs_avg_sep_score": "w_targets",
     "receiving_success_rate": "w_targets", "receiving_epa_per_target": "w_targets",
+    "explosive_rec_rate": "w_targets",
     "yards_after_catch_per_reception": "w_receptions", "ngs_avg_yac": "w_receptions",
     "rec_broken_tackles_per_reception": "w_receptions",
     "ngs_avg_expected_yac": "w_receptions", "ngs_avg_yac_above_expectation": "w_receptions",
@@ -5628,6 +5660,481 @@ def _sep_range_rows(pool, scores, position, min_vol, limit, season):
     return out[: int(limit)] if limit else out
 
 
+# ---------------------------------------------------------------------------
+# Composite efficiency scores: BR Rushing Efficiency, RB Creation, RB
+# Blocking Context, BR Passing Efficiency, BR Receiving Efficiency.
+#
+# Each score z-scores its legs within the qualified same-position pool
+# (population SD, z clipped to +/-2.5), averages the leg z-scores, and maps
+# to 100 + 12 * mean(z), then shrinks toward 100 by volume:
+# score = 100 + (raw - 100) * vol / (vol + K), K = 50 for full seasons
+# (K = 100 for Passing Efficiency, whose per-attempt legs are noisier).
+# Volume is a gate plus shrinkage, never points. A player missing any leg
+# is excluded from the pool, never zero-filled. Legs are read from the
+# coalesced season rows (latest non-null value per column across the
+# season's snapshot rows), because the daily snapshots carry the volume and
+# PFR legs while the nflverse-sync snapshot carries the EPA and NGS legs.
+#
+# Creation and Passing Efficiency are season-only: their week-range signal
+# is noise (adjacent-range correlation near zero in backtests), so they are
+# absent from COMPOSITE_RANGE_METRICS and report weeklyCapable=false. The
+# other three aggregate their legs over the selected week range with gates
+# scaled per 4 weeks (RB 40 carries, WR/TE 20 targets) and stronger
+# shrinkage (K = 100). Single-week views of the range-capable scores are
+# not blocked server-side (the range machinery has no minimum-span rule),
+# the same limitation every weekly-capable metric has.
+# ---------------------------------------------------------------------------
+
+_COMPOSITE_SHRINK_K = 50.0
+_COMPOSITE_RANGE_SHRINK_K = 100.0
+
+COMPOSITE_SPECS: Dict[str, Dict[str, Any]] = {
+    "rushing_efficiency_score": {
+        "positions": ("RB",), "gate": 100, "vol_col": "total_carries",
+        "range_capable": True, "range_gate_per_4wk": 40,
+        "legs": (
+            ("rushing_success_rate", False),
+            ("explosive_run_rate", False),
+            ("rushing_epa_per_att", False),
+            ("rush_first_down_rate", False),
+            ("stuffed_rate", True),
+        ),
+        "range_weights": {
+            "rushing_success_rate": "w_carries",
+            "rushing_epa_per_att": "w_carries",
+            "rush_first_down_rate": "w_carries",
+            "stuffed_rate": "w_carries",
+        },
+    },
+    "rb_creation_score": {
+        "positions": ("RB",), "gate": 100, "vol_col": "total_carries",
+        "range_capable": False, "range_gate_per_4wk": 40,
+        "legs": (
+            ("ngs_rush_yards_over_expected_per_att", False),
+            ("yac_per_carry", False),
+            ("avoided_tackles_per_carry", False),
+            ("breakaway_percentage", False),
+        ),
+        "range_weights": {},
+    },
+    "rb_blocking_context": {
+        "positions": ("RB",), "gate": 100, "vol_col": "total_carries",
+        "range_capable": True, "range_gate_per_4wk": 40,
+        "legs": (
+            ("ybc_per_carry", False),
+            ("ngs_percent_attempts_gte_eight_defenders", True),
+            ("ngs_avg_time_to_los", True),
+            ("team_rush_epa_per_att", False),
+        ),
+        "range_weights": {
+            "ybc_per_carry": "w_carries",
+            "ngs_percent_attempts_gte_eight_defenders": "w_carries",
+            "ngs_avg_time_to_los": "w_carries",
+        },
+    },
+    "passing_efficiency_score": {
+        "positions": ("QB",), "gate": 200, "vol_col": "total_pass_att",
+        "shrink_k": 100.0,
+        "range_capable": False, "range_gate_per_4wk": 0,
+        "legs": (
+            ("cpoe", False),
+            ("bad_throw_rate", True),
+            ("explosive_pass_rate", False),
+            ("sack_rate", True),
+            ("third_down_conv_rate", False),
+        ),
+        "range_weights": {},
+    },
+    "receiving_efficiency_score": {
+        "positions": ("WR", "TE"), "gate": {"WR": 50, "TE": 65},
+        "vol_col": "total_targets",
+        "range_capable": True, "range_gate_per_4wk": 20,
+        "legs": (
+            ("receiving_epa_per_target", False),
+            ("ngs_avg_yac_above_expectation", False),
+            ("rec_broken_tackles_per_reception", False),
+            ("receiving_success_rate", False),
+            ("explosive_rec_rate", False),
+            ("yards_after_catch_per_reception", False),
+            ("ngs_avg_sep_score", False),
+        ),
+        "range_weights": {
+            "receiving_epa_per_target": "w_targets",
+            "ngs_avg_yac_above_expectation": "w_receptions",
+            "rec_broken_tackles_per_reception": "w_receptions",
+            "receiving_success_rate": "w_targets",
+            "explosive_rec_rate": "w_targets",
+            "yards_after_catch_per_reception": "w_receptions",
+        },
+    },
+}
+
+COMPOSITE_METRICS = frozenset(COMPOSITE_SPECS)
+COMPOSITE_RANGE_METRICS = frozenset(
+    k for k, s in COMPOSITE_SPECS.items() if s["range_capable"])
+
+
+def _composite_zscores(rows: List[Dict[str, Any]],
+                       legs) -> List[Optional[float]]:
+    """Mean clipped z-score per row across the legs present in the row."""
+    stats: Dict[str, Any] = {}
+    for key, _inv in legs:
+        vals = [float(r[key]) for r in rows if r.get(key) is not None]
+        if len(vals) >= 2:
+            mean = sum(vals) / len(vals)
+            var = sum((v - mean) ** 2 for v in vals) / len(vals)
+            stats[key] = (mean, math.sqrt(var))
+        else:
+            stats[key] = (0.0, 0.0)
+    out: List[Optional[float]] = []
+    for r in rows:
+        zs = []
+        for key, inv in legs:
+            v = r.get(key)
+            if v is None:
+                continue
+            mean, sd = stats[key]
+            z = 0.0 if sd <= 0 else (float(v) - mean) / sd
+            z = max(-2.5, min(2.5, z))
+            zs.append(-z if inv else z)
+        out.append(sum(zs) / len(zs) if zs else None)
+    return out
+
+
+def _composite_score(mean_z: Optional[float], vol: float,
+                     shrink_k: float = _COMPOSITE_SHRINK_K) -> Optional[float]:
+    if mean_z is None:
+        return None
+    raw = 100.0 + 12.0 * mean_z
+    w = float(vol) / (float(vol) + shrink_k) if vol else 0.0
+    return round(100.0 + (raw - 100.0) * w, 1)
+
+
+def _composite_score_pool(rows: List[Dict[str, Any]], spec: Dict[str, Any],
+                          gate: float, shrink_k: float) -> Dict[str, float]:
+    """{player_id: score} for rows passing the volume gate with every leg."""
+    vol_col = spec["vol_col"]
+    legs = spec["legs"]
+    pool = []
+    for r in rows:
+        vol = r.get(vol_col)
+        if vol is None or float(vol) < gate:
+            continue
+        if any(r.get(k) is None for k, _inv in legs):
+            continue
+        pool.append(r)
+    if not pool:
+        return {}
+    mean_zs = _composite_zscores(pool, legs)
+    out: Dict[str, float] = {}
+    for r, mz in zip(pool, mean_zs):
+        s = _composite_score(mz, float(r[vol_col]), shrink_k)
+        if s is not None:
+            out[r["player_id"]] = s
+    return out
+
+
+def _composite_gate(spec: Dict[str, Any], position: str) -> float:
+    gate = spec["gate"]
+    if isinstance(gate, dict):
+        return float(gate.get(position, 0))
+    return float(gate)
+
+
+def _composite_season_rows(season: int) -> List[Dict[str, Any]]:
+    """Every player_advanced_metrics row for the season coalesced per
+    player (latest non-null value per column wins), the same merge the
+    leaderboard snapshot and the metric-rank supplement apply."""
+    with get_conn() as conn:
+        rows = [dict(r) for r in conn.execute(
+            "SELECT * FROM player_advanced_metrics WHERE season = %s "
+            "ORDER BY player_id, as_of_date DESC NULLS LAST",
+            (int(season),)).fetchall()]
+    merged: Dict[str, Dict[str, Any]] = {}
+    order: List[str] = []
+    for r in rows:
+        pid = r.get("player_id")
+        if not pid:
+            continue
+        if pid not in merged:
+            merged[pid] = {}
+            order.append(pid)
+        m = merged[pid]
+        for k, v in r.items():
+            if v is not None and m.get(k) is None:
+                m[k] = v
+    return [merged[pid] for pid in order]
+
+
+def _attach_composite_derived_legs(rows: List[Dict[str, Any]],
+                                   season: int) -> None:
+    """Materialize the composite legs that are not stored columns:
+    explosive run rate and broken tackles per carry (from stored totals),
+    bad-throw rate (the pipeline stores its complement, catchable pass %),
+    team rushing EPA per attempt (carries-weighted mean of every rusher on
+    the team, the stored-data equivalent of the play-by-play team rate),
+    and the Avg Sep Score percentile (the site's own sep-score pool)."""
+    team_num: Dict[str, float] = {}
+    team_den: Dict[str, float] = {}
+    for r in rows:
+        car = r.get("total_carries")
+        exp = r.get("explosive_runs_10_plus")
+        if car and exp is not None:
+            r["explosive_run_rate"] = float(exp) / float(car) * 100.0
+        atk = r.get("avoided_tackles")
+        if car and atk is not None:
+            r["avoided_tackles_per_carry"] = float(atk) / float(car)
+        if r.get("catchable_pass_pct") is not None:
+            r["bad_throw_rate"] = 100.0 - float(r["catchable_pass_pct"])
+        epa = r.get("rushing_epa_per_att")
+        team = r.get("nfl_team") or r.get("team")
+        if team and car and epa is not None:
+            team_num[team] = team_num.get(team, 0.0) + float(epa) * float(car)
+            team_den[team] = team_den.get(team, 0.0) + float(car)
+    team_epa = {t: team_num[t] / team_den[t]
+                for t in team_num if team_den.get(t)}
+    for r in rows:
+        team = r.get("nfl_team") or r.get("team")
+        if team in team_epa:
+            r["team_rush_epa_per_att"] = team_epa[team]
+    try:
+        sep = _avg_sep_scores_for_season(int(season))
+    except Exception:
+        sep = {}
+    for r in rows:
+        s = sep.get(r.get("player_id"))
+        if s is not None:
+            r["ngs_avg_sep_score"] = s
+
+
+def _composite_players_index() -> Dict[str, Dict[str, Any]]:
+    try:
+        from utils.utils import load_players_index
+        return load_players_index() or {}
+    except Exception:
+        return {}
+
+
+def _composite_scores_for_season(season: int) -> Dict[str, Dict[str, float]]:
+    """{metric: {player_id: score}} for every composite, one season."""
+    rows = _composite_season_rows(int(season))
+    _attach_composite_derived_legs(rows, int(season))
+    out: Dict[str, Dict[str, float]] = {}
+    for metric, spec in COMPOSITE_SPECS.items():
+        scores: Dict[str, float] = {}
+        for pos in spec["positions"]:
+            pool = [r for r in rows if r.get("position") == pos]
+            scores.update(_composite_score_pool(
+                pool, spec, _composite_gate(spec, pos),
+                spec.get("shrink_k", _COMPOSITE_SHRINK_K)))
+        out[metric] = scores
+    return out
+
+
+def _composite_attach(merged: Dict[str, Any], season: int,
+                      player_id: str) -> None:
+    try:
+        comp = _composite_scores_for_season(int(season))
+    except Exception:
+        return
+    for metric, scores in comp.items():
+        s = scores.get(player_id)
+        if s is not None:
+            merged[metric] = s
+
+
+def get_composite_leaderboard(
+    metric: str,
+    season: int,
+    position: Optional[str] = None,
+    limit: int = 100,
+    min_vol: Optional[int] = None,
+) -> List[Dict[str, Any]]:
+    spec = COMPOSITE_SPECS[metric]
+    rows = _composite_season_rows(int(season))
+    _attach_composite_derived_legs(rows, int(season))
+    idx = _composite_players_index()
+    row_by_pid = {r["player_id"]: r for r in rows}
+    vol_col = spec["vol_col"]
+    out: List[Dict[str, Any]] = []
+    for pos in spec["positions"]:
+        if position and pos != position:
+            continue
+        pool = [r for r in rows if r.get("position") == pos]
+        scores = _composite_score_pool(
+            pool, spec, _composite_gate(spec, pos),
+            spec.get("shrink_k", _COMPOSITE_SHRINK_K))
+        for pid, score in scores.items():
+            r = row_by_pid[pid]
+            meta = idx.get(pid) or {}
+            vol = int(float(r[vol_col]))
+            if min_vol and vol < int(min_vol):
+                continue
+            games = r.get("games")
+            out.append({
+                "player_id": pid,
+                "name": meta.get("name") or "Unknown",
+                "team": meta.get("team") or "",
+                "position": pos,
+                "value": score,
+                "games": int(games) if games is not None else None,
+                "vol": vol,
+                "weeks": None,
+                "rec": int(float(r["total_receptions"]))
+                       if vol_col == "total_targets"
+                       and r.get("total_receptions") is not None else None,
+                "tgt": vol if vol_col == "total_targets" else None,
+                "car": vol if vol_col == "total_carries" else None,
+                "att": vol if vol_col == "total_pass_att" else None,
+                "db": None,
+                "season": int(season),
+            })
+    out.sort(key=lambda r: r["value"], reverse=True)
+    return out[: int(limit)] if limit else out
+
+
+def _composite_range_rows(season: int, week_from: int,
+                          week_to: int) -> List[Dict[str, Any]]:
+    """Per-player leg aggregates over a week range from the weekly
+    advanced-metrics store: rate legs are weighted means over their
+    registered weight column, volume legs are sums, and the derived legs
+    (explosive run rate, team rushing EPA, Avg Sep Score) are rebuilt from
+    the range itself."""
+    cols = set()
+    for spec in COMPOSITE_SPECS.values():
+        for k, _inv in spec["legs"]:
+            cols.add(k)
+        cols.update(spec["range_weights"].values())
+    cols.update(("explosive_runs_10_plus", "w_carries", "w_targets",
+                 "w_receptions", "w_rush_yards", "breakaway_percentage",
+                 "rushing_epa_per_att"))
+    cols = sorted(c for c in cols if c in WEEKLY_ADV_METRIC_COLS
+                  or c.startswith("w_"))
+    with get_conn() as conn:
+        raw = [dict(r) for r in conn.execute(
+            f"SELECT player_id, week, {', '.join(cols)} "
+            "FROM player_weekly_advanced_metrics "
+            "WHERE season = %s AND week BETWEEN %s AND %s",
+            (int(season), int(week_from), int(week_to))).fetchall()]
+    idx = _composite_players_index()
+    by_pid: Dict[str, List[Dict[str, Any]]] = {}
+    for r in raw:
+        by_pid.setdefault(r["player_id"], []).append(r)
+    out: List[Dict[str, Any]] = []
+    team_num: Dict[str, float] = {}
+    team_den: Dict[str, float] = {}
+    for pid, wrows in by_pid.items():
+        meta = idx.get(pid) or {}
+        agg: Dict[str, Any] = {
+            "player_id": pid,
+            "position": meta.get("position"),
+            "team": meta.get("team") or "",
+            "weeks": len(wrows),
+        }
+        for total_col, wcol in _ADV_WEEKLY_TOTAL_METRICS.items():
+            agg[total_col] = sum(float(r[wcol]) for r in wrows
+                                 if r.get(wcol) is not None)
+        for spec in COMPOSITE_SPECS.values():
+            for leg, wcol in spec["range_weights"].items():
+                pairs = [(float(r[leg]), float(r[wcol])) for r in wrows
+                         if r.get(leg) is not None and r.get(wcol)]
+                if pairs:
+                    agg[leg] = (sum(v * w for v, w in pairs)
+                                / sum(w for _v, w in pairs))
+        exp = sum(float(r["explosive_runs_10_plus"]) for r in wrows
+                  if r.get("explosive_runs_10_plus") is not None)
+        car = agg.get("total_carries") or 0.0
+        if car > 0 and any(r.get("explosive_runs_10_plus") is not None
+                           for r in wrows):
+            agg["explosive_run_rate"] = exp / car * 100.0
+        bw = [(float(r["breakaway_percentage"]), float(r["w_rush_yards"]))
+              for r in wrows
+              if r.get("breakaway_percentage") is not None
+              and r.get("w_rush_yards")]
+        if bw:
+            agg["breakaway_percentage"] = (sum(v * w for v, w in bw)
+                                            / sum(w for _v, w in bw))
+        epa_pairs = [(float(r["rushing_epa_per_att"]), float(r["w_carries"]))
+                     for r in wrows
+                     if r.get("rushing_epa_per_att") is not None
+                     and r.get("w_carries")]
+        if epa_pairs:
+            agg["rushing_epa_per_att"] = (sum(v * w for v, w in epa_pairs)
+                                           / sum(w for _v, w in epa_pairs))
+        team = agg["team"]
+        if team and car > 0 and agg.get("rushing_epa_per_att") is not None:
+            team_num[team] = (team_num.get(team, 0.0)
+                              + agg["rushing_epa_per_att"] * car)
+            team_den[team] = team_den.get(team, 0.0) + car
+        out.append(agg)
+    team_epa = {t: team_num[t] / team_den[t]
+                for t in team_num if team_den.get(t)}
+    for agg in out:
+        if agg.get("team") in team_epa:
+            agg["team_rush_epa_per_att"] = team_epa[agg["team"]]
+    try:
+        sep = _avg_sep_scores_for_range(int(season), int(week_from),
+                                        int(week_to))
+    except Exception:
+        sep = {}
+    for agg in out:
+        s = sep.get(agg["player_id"])
+        if s is not None:
+            agg["ngs_avg_sep_score"] = s
+    return out
+
+
+def get_composite_range_leaderboard(
+    metric: str,
+    season: int,
+    week_from: int,
+    week_to: int,
+    position: Optional[str] = None,
+    limit: int = 100,
+    min_vol: Optional[int] = None,
+) -> List[Dict[str, Any]]:
+    spec = COMPOSITE_SPECS[metric]
+    rows = _composite_range_rows(int(season), int(week_from), int(week_to))
+    idx = _composite_players_index()
+    n_weeks = max(1, int(week_to) - int(week_from) + 1)
+    gate = spec["range_gate_per_4wk"] * n_weeks / 4.0
+    vol_col = spec["vol_col"]
+    out: List[Dict[str, Any]] = []
+    for pos in spec["positions"]:
+        if position and pos != position:
+            continue
+        pool = [r for r in rows if r.get("position") == pos]
+        scores = _composite_score_pool(pool, spec, gate,
+                                       _COMPOSITE_RANGE_SHRINK_K)
+        row_by_pid = {r["player_id"]: r for r in pool}
+        for pid, score in scores.items():
+            r = row_by_pid[pid]
+            meta = idx.get(pid) or {}
+            vol = int(float(r[vol_col]))
+            if min_vol and vol < int(min_vol):
+                continue
+            out.append({
+                "player_id": pid,
+                "name": meta.get("name") or "Unknown",
+                "team": meta.get("team") or "",
+                "position": pos,
+                "value": score,
+                "games": int(r["weeks"]),
+                "vol": vol,
+                "weeks": int(r["weeks"]),
+                "rec": int(float(r["total_receptions"]))
+                       if vol_col == "total_targets"
+                       and r.get("total_receptions") is not None else None,
+                "tgt": vol if vol_col == "total_targets" else None,
+                "car": vol if vol_col == "total_carries" else None,
+                "att": vol if vol_col == "total_pass_att" else None,
+                "db": None,
+                "season": int(season),
+            })
+    out.sort(key=lambda r: r["value"], reverse=True)
+    return out[: int(limit)] if limit else out
+
+
 def get_metric_leaderboard(
     metric: str,
     position: Optional[str] = None,
@@ -5686,6 +6193,15 @@ def get_metric_leaderboard(
         return _drop_unresolved_rows(_stamp_season(
             get_sep_score_leaderboard(
                 position=position, season=season, min_vol=min_vol, limit=limit),
+            season,
+        ))
+    # Composite efficiency scores are Python z-score composites over the
+    # coalesced season pool, not DB columns.
+    if metric in COMPOSITE_SPECS:
+        return _drop_unresolved_rows(_stamp_season(
+            get_composite_leaderboard(
+                metric, season, position=position, min_vol=min_vol,
+                limit=limit),
             season,
         ))
     if metric in _ADV_WEEKLY_DERIVED_METRICS:
@@ -6497,6 +7013,11 @@ def get_player_metric_ranks(player_id: str, season: Optional[int] = None) -> Dic
                 "rushing_epa_per_att": ("total_carries", 20),
                 "epa_vs_stacked_box": ("total_carries", 20),
                 "ngs_avg_sep_score": ("total_targets", 15),
+                "rushing_efficiency_score": ("total_carries", 100),
+                "rb_creation_score": ("total_carries", 100),
+                "rb_blocking_context": ("total_carries", 100),
+                "passing_efficiency_score": ("total_pass_att", 200),
+                "receiving_efficiency_score": ("total_targets", 50),
                 "receiving_success_rate": ("total_targets", 15),
                 "receiving_epa_per_target": ("total_targets", 15),
                 "explosive_run_rate": ("total_carries", 20),
@@ -6633,6 +7154,19 @@ def get_player_metric_ranks(player_id: str, season: Optional[int] = None) -> Dic
                 _sc = _sep_scores.get(str(_row["player_id"]))
                 if _sc is not None:
                     _row["ngs_avg_sep_score"] = _sc
+            # Composite efficiency scores: materialize this position's
+            # scores onto the coalesced rows so they rank like stored
+            # metrics. The pool computation applies its own gates, so the
+            # _SUPP_GATES entries below are only volume floors.
+            try:
+                _comp = _composite_scores_for_season(int(season))
+            except Exception:
+                _comp = {}
+            for _metric, _scores in _comp.items():
+                for _row in srows:
+                    _s = _scores.get(str(_row["player_id"]))
+                    if _s is not None:
+                        _row[_metric] = _s
             for metric, (gate_col, gate_min) in _SUPP_GATES.items():
                 gate_min = _policy.minimum(gate_col, gate_min)
                 if not srows or not any(r.get(metric) is not None for r in srows):

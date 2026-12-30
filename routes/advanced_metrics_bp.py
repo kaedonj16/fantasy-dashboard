@@ -135,6 +135,8 @@ def _compute_leaderboard_payload(q, premium_check, enrich_ctx):
         LEADERBOARD_METRICS, _WEEKLY_METRICS,
         PREMIUM_METRICS, premium_metrics_exposed, PRO_METRICS,
         parse_season_list,
+        COMPOSITE_METRICS, COMPOSITE_RANGE_METRICS,
+        get_composite_range_leaderboard,
     )
 
     metric = (q.get("metric") or "opportunity_share").strip()
@@ -189,7 +191,7 @@ def _compute_leaderboard_payload(q, premium_check, enrich_ctx):
     # (play-by-play) range computation. Week ranges are season-specific, so
     # they are ignored when more than one year is selected.
     adv_weekly       = adv_weekly_metric_supported(metric)
-    weekly_capable   = (metric in _WEEKLY_METRICS) or adv_weekly or (metric in SITUATIONAL_METRICS)
+    weekly_capable   = (metric in _WEEKLY_METRICS) or adv_weekly or (metric in SITUATIONAL_METRICS) or (metric in COMPOSITE_RANGE_METRICS)
     is_multi_season  = isinstance(season, list)
     is_calendar_filtered = (week_start is not None and week_end is not None
                             and weekly_capable and not is_multi_season)
@@ -249,7 +251,12 @@ def _compute_leaderboard_payload(q, premium_check, enrich_ctx):
         return 200, _cached
 
     try:
-        if metric in VALUE_METRICS and not is_multi_season:
+        if metric in COMPOSITE_RANGE_METRICS and is_calendar_filtered:
+            players = get_composite_range_leaderboard(
+                metric, season, week_start, week_end,
+                position=position, limit=500, min_vol=min_vol,
+            )
+        elif metric in VALUE_METRICS and not is_multi_season:
             players = get_value_leaderboard(
                 metric, position=position, season=season, num_teams=_num_teams,
             )
@@ -640,8 +647,10 @@ def api_advanced_metrics_config():
     """
     from data_building.advanced_metrics import LEADERBOARD_METRICS, ADV_WEEKLY_METRIC_KEYS
     from data_building.advanced_metrics import _WEEKLY_METRICS  # noqa: F401 -- weekly_capable check
+    from data_building.advanced_metrics import COMPOSITE_RANGE_METRICS
     from data_building.advanced_metrics import PRO_METRICS
-    weekly_keys = {*_WEEKLY_METRICS.keys(), *ADV_WEEKLY_METRIC_KEYS}
+    weekly_keys = {*_WEEKLY_METRICS.keys(), *ADV_WEEKLY_METRIC_KEYS,
+                   *COMPOSITE_RANGE_METRICS}
     out = {}
     for key, spec in LEADERBOARD_METRICS.items():
         if spec.get("hidden"):

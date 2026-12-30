@@ -1399,6 +1399,11 @@ def build_pbp_metrics_for_season(season: int) -> Dict[str, Dict[str, float]]:
         epa_tgt = _f(g["epa"].mean())
         if epa_tgt is not None:
             cols["receiving_epa_per_target"] = round(epa_tgt, 3)
+        if "yards_gained" in g.columns:
+            exp_rec = _rate_pct(
+                float((g["yards_gained"].fillna(0) >= 16).sum()), float(len(g)))
+            if exp_rec is not None:
+                cols["explosive_rec_rate"] = exp_rec
         air = float(g["air_yards"].fillna(0).sum()) if "air_yards" in g.columns else 0.0
         rec_yds = 0.0
         if "yards_gained" in g.columns:
@@ -1940,6 +1945,11 @@ def build_nflverse_weekly_metrics_for_season(
             epa_tgt = _f(g["epa"].mean())
             if epa_tgt is not None:
                 cols["receiving_epa_per_target"] = round(epa_tgt, 3)
+            if "yards_gained" in g.columns:
+                exp_rec = _rate_pct(
+                    float((g["yards_gained"].fillna(0) >= 16).sum()), float(len(g)))
+                if exp_rec is not None:
+                    cols["explosive_rec_rate"] = exp_rec
             air = float(g["air_yards"].fillna(0).sum()) if "air_yards" in g.columns else 0.0
             cols["w_rec_air_yards"] = air
             rec_yds = 0.0

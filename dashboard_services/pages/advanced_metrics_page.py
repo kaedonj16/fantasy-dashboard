@@ -176,7 +176,7 @@ def build_advanced_metrics_body(
         get_available_seasons, get_available_weeks_by_season, _WEEKLY_METRICS,
         ADV_WEEKLY_METRIC_KEYS, adv_weekly_vol_spec,
         PREMIUM_METRICS, premium_metrics_exposed, PRO_METRICS,
-        LEADERBOARD_METRICS, SITUATIONAL_METRICS,
+        LEADERBOARD_METRICS, SITUATIONAL_METRICS, COMPOSITE_RANGE_METRICS,
     )
     _hide_premium = not premium_metrics_exposed()
     # Decision presets whose primary metric is PRO-gated (the four advanced
@@ -229,7 +229,7 @@ def build_advanced_metrics_body(
     # and the situational RB shares computed from play-by-play ranges.
     weekly_metric_keys: list = sorted(
         set(_WEEKLY_METRICS.keys()) | set(ADV_WEEKLY_METRIC_KEYS)
-        | set(SITUATIONAL_METRICS))
+        | set(SITUATIONAL_METRICS) | set(COMPOSITE_RANGE_METRICS))
     # weeklyVol: per-metric min filter spec for when week-range mode is active
     _weekly_vol_map: dict = {
         k: {"label": v["min_label"], "opts": v["min_opts"]}
