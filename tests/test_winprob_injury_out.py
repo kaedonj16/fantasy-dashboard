@@ -5,7 +5,9 @@ remaining projection must go to zero the moment the designation lands:
 the analytic model (compute_win_prob), the Lineup Lab sim
 (simulate_matchup_line) and the shared live totals (team_live_totals)
 all bank his points and carry no remaining slice. Questionable /
-Doubtful change nothing; pregame and final handling is unchanged.
+Doubtful change nothing, and final handling is unchanged. A pregame
+Out starter is zeroed too when his proj_map entry still carries a
+real projection (the feed does not always price him at ~0).
 
 Injury maps here use the REAL Sleeper players-feed shape
 ({pid: "Out" / "Questionable" / ...}, title-case values straight off
@@ -77,13 +79,52 @@ def test_questionable_and_doubtful_do_not_zero():
     assert _prob(injury={"L0": "IR"}) == pytest.approx(base)
 
 
-def test_pregame_out_handling_unchanged():
-    # Not-yet-started players take the pending branch, where the
-    # designation is not applied (a pregame Out starter's feed
-    # projection already prices him at ~0; nothing to double-count).
+def test_pregame_out_with_real_projection_is_zeroed():
+    # A pregame Out starter whose proj_map entry still carries his
+    # full projection (20.0 here) must be zeroed by the designation:
+    # the old code left not-yet-started players in the pending branch
+    # on the assumption the feed projection already priced an Out
+    # starter at ~0, and with a non-zero projection that assumption
+    # priced him at the full 20.0 (base prob came back unchanged).
     statuses = {pid: "not_started" for pid in STATUSES}
-    assert _prob(statuses=statuses) == pytest.approx(
-        _prob(injury={"L0": "Out"}, statuses=statuses))
+    base = _prob(statuses=statuses)
+    out = _prob(injury={"L0": "Out"}, statuses=statuses)
+    assert base == pytest.approx(0.5, abs=0.02)
+    assert out < base - 0.05
+    # Questionable pregame still changes nothing.
+    assert _prob(injury={"L0": "Questionable"}, statuses=statuses) == (
+        pytest.approx(base))
+
+
+def test_pregame_out_sim_zeroes_like_analytic(monkeypatch):
+    _stub_profiles(monkeypatch)
+    m = _m()
+    statuses = {pid: "not_started" for pid in STATUSES}
+    base = m.simulate_matchup_line(
+        _team("L", pts=0.0), _team("R", pts=0.0), statuses, PROJ,
+        season=2026, week=3)
+    out = m.simulate_matchup_line(
+        _team("L", pts=0.0), _team("R", pts=0.0), statuses, PROJ,
+        season=2026, week=3, injury_by_pid={"L0": "Out"})
+    assert base is not None and out is not None
+    assert out["win_prob"] < base["win_prob"] - 0.03
+    assert out["total"] < base["total"]
+
+
+def test_team_live_totals_zeroes_pregame_out_starter():
+    m = _m()
+    team = _team("L", pts=0.0)
+    statuses = {pid: "not_started" for pid in STATUSES}
+    _, base = m.team_live_totals(team, statuses, PROJ)
+    _, out_total = m.team_live_totals(
+        team, statuses, PROJ, injury_by_pid={"L0": "Out"})
+    # L0's full 20.0 projection is gone; the other starters are
+    # untouched, so the header total agrees with the win-prob paths.
+    assert base == pytest.approx(80.0)
+    assert out_total == pytest.approx(60.0)
+    _, q_total = m.team_live_totals(
+        team, statuses, PROJ, injury_by_pid={"L0": "Questionable"})
+    assert q_total == pytest.approx(base)
 
 
 def test_final_out_handling_unchanged():

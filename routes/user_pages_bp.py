@@ -5256,7 +5256,8 @@ def _mid_round_leg_for_week(ctx, platform, league_id, season, week) -> bool:
 
 def _site_win_prob_left(left, right, status_by_pid, proj_map, *,
                         frac_lookup=None, margin_lookup=None,
-                        season=None, week=None, league_id=None):
+                        season=None, week=None, league_id=None,
+                        injury_by_pid=None):
     """LEFT team's win probability (0.0-1.0) in the site's standard order.
 
     The matchup slides, the League Scores list builder and the dashboard
@@ -5270,16 +5271,29 @@ def _site_win_prob_left(left, right, status_by_pid, proj_map, *,
     the sim's seeded cache key is order-sensitive, so swapping sides
     would price a different Monte Carlo draw instead of hitting the
     slide's cached line. Returns None when neither model can price it.
+
+    ``injury_by_pid`` ({pid: injury_status}) is forwarded to both
+    models so a starter ruled out for the game carries no remaining
+    projection here either, exactly as on the slides and in
+    build_league_scores_list; when omitted it is resolved from the
+    live Sleeper feed the same way build_league_scores_list resolves
+    it, fail-soft to no change. This helper used to forward no injury
+    map at all, so the portfolio/dashboard fallback priced a mid-game
+    ruled-out starter's remaining projection that the slide price for
+    the same game excluded.
     """
     from dashboard_services.matchups import (
-        compute_win_prob, simulate_matchup_line,
+        _live_injury_map, compute_win_prob, simulate_matchup_line,
     )
+    if injury_by_pid is None:
+        injury_by_pid = _live_injury_map()
     if season is not None and week is not None:
         try:
             _line = simulate_matchup_line(
                 left, right, status_by_pid, proj_map,
                 season=season, week=week, league_id=league_id,
                 frac_lookup=frac_lookup, margin_lookup=margin_lookup,
+                injury_by_pid=injury_by_pid,
             )
         except Exception:
             logger.debug("[win-prob] sim failed, analytic fallback",
@@ -5291,6 +5305,7 @@ def _site_win_prob_left(left, right, status_by_pid, proj_map, *,
         return float(compute_win_prob(
             left, right, status_by_pid, proj_map,
             frac_lookup=frac_lookup, margin_lookup=margin_lookup,
+            injury_by_pid=injury_by_pid,
         ))
     except Exception:
         logger.debug("[win-prob] site win prob failed", exc_info=True)
@@ -5486,7 +5501,7 @@ def _price_live_matchups(key, platform, resolved_league_id, season, week, ctx,
     import hashlib
 
     from dashboard_services.matchups import (
-        _line_pending_slices, _proj_value_for_pid,
+        _line_pending_slices, _live_injury_map, _proj_value_for_pid,
         make_frac_lookup, make_margin_lookup,
     )
 
@@ -5515,6 +5530,13 @@ def _price_live_matchups(key, platform, resolved_league_id, season, week, ctx,
         _team_game_lookup = {}
     frac_lookup = make_frac_lookup(_team_game_lookup)
     margin_lookup = make_margin_lookup(_team_game_lookup)
+    # Live injury designations, resolved once for the whole slate the
+    # same way build_league_scores_list resolves them: the pending
+    # slices below (and so each pair's state hash) must reflect a
+    # starter ruled out for the game, or a newly-observed Out would
+    # leave the hash unchanged and the pre-injury price would be
+    # reused. Fail-soft {} (no change).
+    injury_by_pid = _live_injury_map()
 
     # Raw-file projection backfill on a copy (the bundle's proj_map is
     # shared with every bundle reader and is never mutated).
@@ -5586,10 +5608,10 @@ def _price_live_matchups(key, platform, resolved_league_id, season, week, ctx,
         try:
             l_lock, l_pending = _line_pending_slices(
                 _left, status_by_pid, pricing_proj,
-                frac_lookup, margin_lookup)
+                frac_lookup, margin_lookup, injury_by_pid)
             r_lock, r_pending = _line_pending_slices(
                 _right, status_by_pid, pricing_proj,
-                frac_lookup, margin_lookup)
+                frac_lookup, margin_lookup, injury_by_pid)
 
             def _spec(pending):
                 return tuple(
@@ -5614,6 +5636,7 @@ def _price_live_matchups(key, platform, resolved_league_id, season, week, ctx,
             _left, _right, status_by_pid, pricing_proj,
             frac_lookup=frac_lookup, margin_lookup=margin_lookup,
             season=season, week=week, league_id=resolved_league_id,
+            injury_by_pid=injury_by_pid,
         )
         priced[pair_key] = (state_hash, prob)
         _record_pregame(_left, _right, prob)
