@@ -60,7 +60,37 @@ from utils.core import clamp as _clamp
 
 # Bump when the scoring math changes so persisted rows are self-identifying and a
 # stale row can be told apart from a current-version one.
-SCORING_VERSION = "weekly-v7"
+SCORING_VERSION = "weekly-v8"
+# weekly-v8 (named-test library integration, brief Steps 3 + 4):
+# - The routes leg is REMOVED. Its inputs (routes, team dropbacks) came
+#   from the PFF feed the site dropped on 2026-10-05; player_weekly_metrics
+#   has never carried them since, so route_participation (the largest
+#   current-role weight for WR .40 / TE .45 and a tied-largest .35 of the
+#   role-change budget) and routes_pg sat on a permanently missing input:
+#   the signals read as unavailable, contributed exactly 0 points, and -
+#   on the standard path - their weight was never redistributed, silently
+#   compressing every WR/TE score and docking confidence coverage. The
+#   fast-track path renormalized around the hole, so the two paths did
+#   not even treat the same player the same way. No proxy is substituted:
+#   the site has no routes data, and a renamed snap/target number would
+#   be a fabricated routes leg. The dead weight is redistributed over
+#   the surviving signals (rescaled to sum to 1.0): the isolated v8
+#   backtest showed redistribution beating zeroing on precision(useful)
+#   - see the CURRENT_ROLE_WEIGHTS note for the numbers.
+# - Step 3: profile match. Season-to-date adjusted legs on played games
+#   only (the played_weeks_share_map aggregation) are tested against the
+#   library's incumbent tests (WR 22/25, RB 60/10; TE 15/15 is a
+#   watchlist flag only, Step 6). Per the brief's Addendum 2 narrowing,
+#   a match tiers growth calls on NOT-YET-PRODUCING players only
+#   (baseline-window PPG < 15 WR / < 14 RB, the rolling backtest's
+#   pre-production slice): matched pre-production calls stay full calls;
+#   unmatched pre-production growth calls are demoted to the monitor
+#   tier. A match on an established producer is incumbency and earns
+#   nothing; profile match is a tiering gate, never a growth signal.
+# - Step 4: first-down quality legs in _production_quality - FD/target
+#   (WR/TE) and rush FD rate (RB) from the rec_fd / rush_fd fields
+#   Sleeper carries on every weekly row (player_weekly_metrics stores
+#   them since the v8 migration).
 # weekly-v7 (shipped 2026-11-24, fix-design.md in the breakout audit):
 # v7.2 composition = the v7 fast track (dual jump window, FAST_TRACK_CAP,
 # divergence component, production-quality confidence bonus zeroed for
@@ -110,20 +140,64 @@ INITIAL_PERSISTENT_CAP_MAX = 60.0   # evidence-scaled ceiling for multi-game ini
 INITIAL_ROLE_DISCOVERY_MIN = 35.0
 MIN_SUPPORTING_SIGNALS = 2
 ROLE_QUALITY_FLOORS = {
-    "WR": {"route_participation": 60.0, "target_share": 15.0, "targets_pg": 5.0},
-    "TE": {"route_participation": 60.0, "target_share": 15.0, "targets_pg": 5.0},
+    "WR": {"target_share": 15.0, "targets_pg": 5.0},
+    "TE": {"target_share": 15.0, "targets_pg": 5.0},
     "RB": {"carry_opportunity_pg": 10.0, "targets_pg": 3.0},
     "QB": {"dropback_share": 75.0, "pass_att_pg": 24.0, "rush_pg": 4.0},
 }
 
 # Absolute-role anchors. The weighted averages are naturally bounded 0..100;
 # unavailable inputs are omitted and reduce confidence rather than becoming 0.
+# weekly-v8: the routes entries are gone (see the version note) and the
+# surviving weights are rescaled to sum to 1.0 - the isolated v8 routes
+# backtest (2022-2025 cache replays) showed redistribution beating zeroing
+# on precision(useful), the harness's product-value read (+.050 overall,
+# +.047 in the pre-production slice, up at every position), at a small
+# precision(usage) cost (-.010); zeroing changed no breakout score at all,
+# because the dead leg was already contributing 0 points.
 CURRENT_ROLE_WEIGHTS = {
-    "WR": {"route_participation": .40, "target_share": .35, "targets_pg": .25},
-    "TE": {"route_participation": .45, "target_share": .35, "targets_pg": .20},
-    "RB": {"carry_opportunity_pg": .60, "targets_pg": .25, "routes_pg": .15},
+    "WR": {"target_share": .58, "targets_pg": .42},
+    "TE": {"target_share": .64, "targets_pg": .36},
+    "RB": {"carry_opportunity_pg": .71, "targets_pg": .29},
     "QB": {"dropback_share": .45, "pass_att_pg": .40, "rush_pg": .15},
 }
+
+# Role-change (growth) budget per position, consumed by _position_signals.
+# weekly-v8: route_participation (.35 WR/TE) and routes_pg (.08 RB) are
+# removed with the routes leg; surviving weights are rescaled to sum to
+# 1.0 per the isolated-backtest decision recorded above.
+ROLE_CHANGE_WEIGHTS = {
+    "WR": {"target_share": .54, "targets_pg": .34,
+           "high_value_opportunities_pg": .12},
+    "TE": {"target_share": .54, "targets_pg": .34,
+           "high_value_opportunities_pg": .12},
+    "RB": {"carry_opportunity_pg": .65, "targets_pg": .24,
+           "high_value_opportunities_pg": .11},
+    "QB": {"dropback_share": .35, "pass_att_pg": .45, "rush_pg": .20},
+}
+
+# Brief Step 3 (named-test library): season-to-date profile tests for
+# weekly growth calls. Legs are adjusted shares aggregated over PLAYED
+# games only - the played_weeks_share_map convention: summed player stat
+# over games played divided by the team's summed stat over the same
+# games. Team totals are reconstructed from the player's own stored
+# weekly shares (team = player / share), the only team totals the
+# weekly rows carry. WR 22/25 and RB 60/10 are the library's validated
+# incumbent tests; TE 15/15 validated at watchlist grade only (exactly
+# one validation-era hit), so it can flag a watchlist note and can never
+# hold or earn a tier. QB has no validated test and gets no legs.
+PROFILE_TESTS = {
+    "WR": (("adj_target_share", 22.0), ("adj_air_share", 25.0)),
+    "RB": (("snap_share", 60.0), ("adj_target_share", 10.0)),
+}
+PROFILE_WATCHLIST_TESTS = {
+    "TE": (("adj_target_share", 15.0), ("adj_air_share", 15.0)),
+}
+# The rolling backtest's pre-production slice (Addendum 2): a call is
+# pre-production when the baseline-window PPG sits below these lines.
+# Only pre-production calls are tiered by profile match - on already-
+# producing players a match is incumbency and earns nothing.
+PRE_PRODUCTION_PPG = {"WR": 15.0, "RB": 14.0}
 
 # A single game's fantasy output this many times the baseline, with no matching
 # usage growth, is flagged as efficiency/TD-driven rather than a role change.
@@ -364,9 +438,11 @@ def _count_growth(baseline: Optional[float], recent: Optional[float], full: floa
 def _weighted_score(signals: Dict[str, Dict[str, Any]], weights: Dict[str, float]) -> float:
     """Fixed, explicit 0-100 contribution budget.
 
-    Weights sum to one for each position. Missing optional evidence contributes
-    nothing rather than re-scaling the remaining signals to a larger maximum.
-    Thus routes/red-zone detail can support a result but can never create a 100.
+    Missing optional evidence contributes nothing rather than re-scaling the
+    remaining signals to a larger maximum (the renormalize path in
+    _position_signals is the one explicit exception, used by the jump
+    window). Thus red-zone detail can support a result but can never
+    create a 100.
     """
     return sum(weights[key] * float((signals.get(key) or {}).get("points") or 0.0)
                for key in weights)
@@ -404,8 +480,8 @@ def _absolute_role_score(position: str, signals: Dict[str, Dict[str, Any]]) -> f
 def _signal_diagnostics(position: str, signals: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
     """Independent support/conflict accounting, not a count of every raw field."""
     groups = {
-        "WR": (("route_participation",), ("target_share",), ("targets_pg",)),
-        "TE": (("route_participation",), ("target_share",), ("targets_pg",)),
+        "WR": (("target_share",), ("targets_pg",)),
+        "TE": (("target_share",), ("targets_pg",)),
         "RB": (("carry_opportunity_pg",), ("targets_pg",), ("high_value_opportunities_pg",)),
         "QB": (("dropback_share",), ("pass_att_pg",), ("rush_pg",)),
     }.get(position, ())
@@ -419,13 +495,10 @@ def _signal_diagnostics(position: str, signals: Dict[str, Dict[str, Any]]) -> Di
                     and float(signals[key].get("points") or 0) >= 10.0]
         if positive:
             supporting.append(positive[0])
-    snap_delta = (signals.get("snap_share") or {}).get("delta")
-    route_delta = (signals.get("routes_pg") or {}).get("delta")
-    target_delta = (signals.get("targets_pg") or {}).get("delta")
-    if snap_delta is not None and snap_delta > 0 and route_delta is not None and route_delta < 0:
-        conflicts.append("snaps_up_routes_down")
-    if target_delta is not None and target_delta > 0 and route_delta is not None and route_delta <= 0:
-        conflicts.append("targets_up_without_route_growth")
+    # weekly-v8: the two route-based conflicts (snaps_up_routes_down,
+    # targets_up_without_route_growth) are removed with the routes leg -
+    # their delta input has not existed in production since 2026-10-05,
+    # so they could never fire; no snap/target proxy replaces them.
     available_groups = sum(1 for group in groups if any((signals.get(k) or {}).get("available") for k in group))
     agreement = 100.0 * len(supporting) / max(1, available_groups)
     agreement -= 20.0 * len(conflicts)
@@ -515,14 +588,8 @@ def _position_signals(
     car_b = _count_pg(baseline, "carries")
     pass_r = _count_pg(recent, "pass_att")
     pass_b = _count_pg(baseline, "pass_att")
-    route_r = _count_pg(recent, "routes")
-    route_b = _count_pg(baseline, "routes")
     dropbacks_r = _count_pg(recent, "team_dropbacks")
     dropbacks_b = _count_pg(baseline, "team_dropbacks")
-    route_part_r = (route_r / dropbacks_r * 100.0
-                    if route_r is not None and dropbacks_r else None)
-    route_part_b = (route_b / dropbacks_b * 100.0
-                    if route_b is not None and dropbacks_b else None)
     player_dropbacks_r = _count_pg(recent, "dropbacks")
     player_dropbacks_b = _count_pg(baseline, "dropbacks")
     dropback_share_r = (player_dropbacks_r / dropbacks_r * 100.0
@@ -543,16 +610,9 @@ def _position_signals(
                                allow_initial=initial_role)
         signals["target_share"] = tshare
         signals["targets_pg"] = tcount
-        routes = _count_growth(route_b, route_r, 30.0, allow_initial=initial_role)
-        signals["routes_pg"] = routes
-        signals["route_participation"] = _share_growth(
-            route_part_b, route_part_r, allow_initial=initial_role)
         high_value = _count_growth(rz_b, rz_r, 3.0, allow_initial=initial_role)
         signals["high_value_opportunities_pg"] = high_value
-        _role_weights = {
-            "route_participation": .35, "target_share": .35, "targets_pg": .22,
-            "high_value_opportunities_pg": .08,
-        }
+        _role_weights = ROLE_CHANGE_WEIGHTS[position]
         role_score = _weighted_score(signals, _role_weights)
 
     elif position == "RB":
@@ -566,14 +626,9 @@ def _position_signals(
         tcount = _count_growth(tgt_b, tgt_r, 4.0, allow_initial=initial_role)
         signals["carry_opportunity_pg"] = opp
         signals["targets_pg"] = tcount
-        routes = _count_growth(route_b, route_r, 22.0, allow_initial=initial_role)
-        signals["routes_pg"] = routes
         high_value = _count_growth(rz_b, rz_r, 3.0, allow_initial=initial_role)
         signals["high_value_opportunities_pg"] = high_value
-        _role_weights = {
-            "carry_opportunity_pg": .60, "targets_pg": .22,
-            "routes_pg": .08, "high_value_opportunities_pg": .10,
-        }
+        _role_weights = ROLE_CHANGE_WEIGHTS[position]
         role_score = _weighted_score(signals, _role_weights)
 
     elif position == "QB":
@@ -583,9 +638,7 @@ def _position_signals(
         rush_g = _count_growth(car_b, car_r, _FULL_RUSH_PG["QB"], allow_initial=initial_role)
         signals["pass_att_pg"] = pass_g
         signals["rush_pg"] = rush_g
-        _role_weights = {
-            "dropback_share": .35, "pass_att_pg": .45, "rush_pg": .20,
-        }
+        _role_weights = ROLE_CHANGE_WEIGHTS[position]
         role_score = _weighted_score(signals, _role_weights)
 
     else:
@@ -593,7 +646,7 @@ def _position_signals(
 
     if renormalize and _role_weights:
         # weekly-v7.1 (Fix 1): a signal missing for DATA reasons (e.g. no
-        # routes feed) is unknown, not a zero. Renormalize the fixed weights
+        # RZ feed) is unknown, not a zero. Renormalize the fixed weights
         # over the signals that are actually available - the same convention
         # _blend and _absolute_role_score already use for missing components.
         avail_w = sum(w for k, w in _role_weights.items()
@@ -632,9 +685,71 @@ def _persistence_factor(recent: List[Dict], baseline: List[Dict], key: str) -> O
     return above / len(r_vals)
 
 
+_FD_MIN_BASE = 8  # window attempts before a first-down rate is evidence
+
+
+def _fd_rate(rows: Sequence[Dict[str, Any]], num_key: str, den_key: str):
+    """Summed first-down rate over a window, plus the attempt base.
+    Returns (None, base) when the FD feed is unobserved in the window -
+    a missing feed is unknown, never a zero rate."""
+    num = 0.0
+    den = 0.0
+    seen = False
+    for row in rows:
+        n = row.get(num_key)
+        d = row.get(den_key)
+        if n is None or d is None:
+            continue
+        seen = True
+        num += float(n)
+        den += float(d)
+    if not seen or den <= 0:
+        return None, den
+    return num / den, den
+
+
+def _first_down_quality(
+    recent: List[Dict],
+    baseline: List[Dict],
+    position: Optional[str],
+) -> Dict[str, Any]:
+    """Brief Step 4: first-down legs for the production-quality read.
+
+    WR/TE: first downs per target (the library's FD/target efficiency
+    buckets - >= 0.30 strong, <= 0.20 a drag). RB: rushing first-down
+    rate (the 60/10 test's companion leg). Sleeper carries rec_fd /
+    rush_fd on every weekly row, so these legs run on data the feed
+    actually has - unlike the routes leg removed in v8. The leg is a
+    recent-vs-baseline delta bounded to +/-5 of the +/-10 quality
+    budget, so first downs shade the over-expectation read instead of
+    replacing it; a window needs >= _FD_MIN_BASE attempts before its
+    rate counts as evidence.
+    """
+    empty = {"available": False, "adjustment": 0.0, "baseline_rate": None,
+             "recent_rate": None, "basis": None}
+    if position in ("WR", "TE"):
+        num_key, den_key = "rec_first_downs", "targets"
+        scale, basis = 50.0, "fd_per_target"
+    elif position == "RB":
+        num_key, den_key = "rush_first_downs", "carries"
+        scale, basis = 100.0, "rush_fd_rate"
+    else:
+        return empty
+    base_rate, base_den = _fd_rate(baseline, num_key, den_key)
+    recent_rate, recent_den = _fd_rate(recent, num_key, den_key)
+    if (base_rate is None or recent_rate is None
+            or base_den < _FD_MIN_BASE or recent_den < _FD_MIN_BASE):
+        return empty
+    adjustment = _clamp((recent_rate - base_rate) * scale, -5.0, 5.0)
+    return {"available": True, "adjustment": round(adjustment, 2),
+            "baseline_rate": round(base_rate, 3),
+            "recent_rate": round(recent_rate, 3), "basis": basis}
+
+
 def _production_quality(
     recent: List[Dict],
     baseline: List[Dict],
+    position: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Recent-window production vs expectation, as a confidence modifier.
 
@@ -647,17 +762,142 @@ def _production_quality(
     No production data in the recent window -> ``available`` False and an
     adjustment of exactly 0.0: unknown production is neutral, never a
     penalty. Weeks missing the value are skipped, never read as 0.
+
+    weekly-v8 adds the Step 4 first-down legs (see _first_down_quality):
+    when the over-expectation feed is missing but FD data is present,
+    the FD read alone makes the quality available; otherwise the two
+    combine inside the same +/-QUALITY_MAX_ADJUSTMENT budget.
     """
     recent_q, _ = _mean_present(recent, "ppr_over_expected")
     baseline_q, _ = _mean_present(baseline, "ppr_over_expected")
+    first_downs = _first_down_quality(recent, baseline, position)
     if recent_q is None:
+        if first_downs["available"]:
+            return {"baseline": _round(baseline_q), "recent": None,
+                    "first_downs": first_downs,
+                    "adjustment": first_downs["adjustment"],
+                    "available": True}
         return {"baseline": _round(baseline_q), "recent": None,
+                "first_downs": first_downs,
                 "adjustment": 0.0, "available": False}
     adjustment = round(_clamp(
-        recent_q * QUALITY_POINTS_PER_OVER_EXPECTED,
+        recent_q * QUALITY_POINTS_PER_OVER_EXPECTED
+        + first_downs["adjustment"],
         -QUALITY_MAX_ADJUSTMENT, QUALITY_MAX_ADJUSTMENT), 1)
     return {"baseline": _round(baseline_q), "recent": _round(recent_q),
+            "first_downs": first_downs,
             "adjustment": adjustment, "available": True}
+
+
+def _profile_legs(active_rows: Sequence[Dict[str, Any]]) -> Dict[str, Optional[float]]:
+    """Season-to-date adjusted legs over played games only.
+
+    adj_target_share / adj_air_share: summed player stat divided by the
+    summed team stat over the same games, the team total reconstructed
+    per week from the player's stored share (player / share). A week
+    where the player produced (stat != 0) but the share is missing or
+    zero makes the leg unavailable - the denominator cannot be known.
+    A zero-stat / zero-share week contributes nothing to either sum.
+    snap_share: summed snaps / summed team snaps from the stored
+    columns. Any leg whose inputs are incomplete stays None: legs are
+    never fabricated from a partial feed.
+    """
+    legs: Dict[str, Optional[float]] = {
+        "adj_target_share": None, "adj_air_share": None, "snap_share": None}
+    if not active_rows:
+        return legs
+    tgt = team_tgt = 0.0
+    tgt_ok = True
+    air = team_air = 0.0
+    air_ok = True
+    snaps = team_snaps = 0.0
+    snaps_ok = True
+    for row in active_rows:
+        t = row.get("targets")
+        ts = row.get("target_share")
+        if t is None:
+            tgt_ok = False
+        else:
+            t = float(t)
+            if ts is not None and float(ts) > 0:
+                tgt += t
+                team_tgt += t / (float(ts) / 100.0)
+            elif t != 0:
+                tgt_ok = False
+        a = row.get("rec_air_yards")
+        ays = row.get("air_yards_share")
+        if a is None:
+            air_ok = False
+        else:
+            a = float(a)
+            if ays is not None and float(ays) != 0:
+                air += a
+                team_air += a / (float(ays) / 100.0)
+            elif a != 0:
+                air_ok = False
+        s = row.get("snaps")
+        tsm = row.get("team_snaps")
+        if s is None or tsm is None or float(tsm) <= 0:
+            snaps_ok = False
+        else:
+            snaps += float(s)
+            team_snaps += float(tsm)
+    if tgt_ok and team_tgt > 0:
+        legs["adj_target_share"] = tgt / team_tgt * 100.0
+    if air_ok and team_air > 0:
+        legs["adj_air_share"] = air / team_air * 100.0
+    if snaps_ok and team_snaps > 0:
+        legs["snap_share"] = snaps / team_snaps * 100.0
+    return legs
+
+
+def _profile_assessment(
+    position: str,
+    active_rows: Sequence[Dict[str, Any]],
+    baseline_ppg: Optional[float],
+) -> Dict[str, Any]:
+    """Profile-match verdict for one scored player (brief Step 3).
+
+    profile_match is True only when every leg of the position's test is
+    observed and at/above its bar. profile_distance is the worst leg's
+    deficit in percentage points (0.0 on a match, None when a leg is
+    unobserved). pre_production is None for positions with no validated
+    pre-production line (TE, QB) - those calls are never tiered.
+    """
+    legs = _profile_legs(active_rows)
+
+    def evaluate(spec):
+        if not spec:
+            return False, None, {}
+        detail: Dict[str, Dict[str, Any]] = {}
+        worst = 0.0
+        for key, bar in spec:
+            value = legs.get(key)
+            detail[key] = {
+                "value": (round(value, 2) if value is not None else None),
+                "threshold": bar,
+            }
+            if value is None:
+                return False, None, detail
+            worst = max(worst, bar - value)
+        return worst <= 0.0, round(max(worst, 0.0), 2), detail
+
+    match, distance, detail = evaluate(PROFILE_TESTS.get(position))
+    watch, _wd, watch_detail = evaluate(PROFILE_WATCHLIST_TESTS.get(position))
+    threshold = PRE_PRODUCTION_PPG.get(position)
+    if threshold is None:
+        pre_production = None
+    elif baseline_ppg is None:
+        pre_production = True  # no baseline window: nothing produced yet
+    else:
+        pre_production = baseline_ppg < threshold
+    return {
+        "profile_match": match,
+        "profile_watchlist": watch,
+        "profile_distance": distance,
+        "profile_legs": detail or watch_detail,
+        "pre_production": pre_production,
+    }
 
 
 def _compute_confidence(
@@ -731,6 +971,9 @@ _SIGNAL_LABELS = {
     "carry_opportunity_pg": ("Carries+targets/game", ""),
     "pass_att_pg": ("Pass attempts/game", ""),
     "rush_pg": ("Rush attempts/game", ""),
+    # Display labels only: the engine no longer produces routes signals
+    # (weekly-v8), but pre-v8 stored weekly rows carry them and the
+    # board still renders those historical snapshots through this map.
     "routes_pg": ("Routes/game", ""),
     "route_participation": ("Route participation", "%"),
     "dropback_share": ("Dropback share", "%"),
@@ -793,13 +1036,13 @@ def _meaningful_role_for(position: str, signals: Dict[str, Dict[str, Any]]) -> b
     hits = [k for k, f in floors.items()
             if (signals.get(k) or {}).get("recent") is not None
             and float(signals[k]["recent"]) >= f]
-    route_avail = bool((signals.get("route_participation") or {}).get("available"))
     if position in ("WR", "TE"):
+        # weekly-v8: with the routes leg removed, the target-based floor
+        # that production has effectively used since the routes feed died
+        # (2026-10-05) is the rule, not the fallback.
         targets = float((signals.get("targets_pg") or {}).get("recent") or 0)
         tshare = float((signals.get("target_share") or {}).get("recent") or 0)
-        return (("route_participation" in hits and
-                 ("target_share" in hits or "targets_pg" in hits))
-                if route_avail else (targets >= 5 and tshare >= 15))
+        return targets >= 5 and tshare >= 15
     if position == "QB":
         return ("dropback_share" in hits and
                 ("pass_att_pg" in hits or "rush_pg" in hits))
@@ -814,10 +1057,9 @@ def _meaningful_role_for(position: str, signals: Dict[str, Dict[str, Any]]) -> b
 
 def _adequate_coverage_for(position: str, signals: Dict[str, Dict[str, Any]],
                            coverage: float) -> bool:
-    route_avail = bool((signals.get("route_participation") or {}).get("available"))
     if position in ("WR", "TE"):
         return bool((signals.get("target_share") or {}).get("available") and
-                    (route_avail or (signals.get("targets_pg") or {}).get("available")))
+                    (signals.get("targets_pg") or {}).get("available"))
     return coverage >= .5
 
 
@@ -1152,7 +1394,7 @@ def score_player(
     # Production quality (v6): producing above expectation with the new role
     # corroborates it; producing well below warns the role may not hold. This
     # moves confidence only - the breakout score above stays role-based.
-    production_quality = _production_quality(recent, baseline_rows)
+    production_quality = _production_quality(recent, baseline_rows, position)
     conf_detail["production_quality"] = production_quality
     if fast_track_gate:
         # weekly-v7: producing already is not evidence a *prediction* is
@@ -1167,7 +1409,7 @@ def score_player(
         + production_quality["adjustment"], 0.0, 100.0), 1)
 
     # Explainable component view. These are evidence summaries, not calibrated
-    # probabilities. Missing optional route/RZ data remains unavailable rather
+    # probabilities. Missing optional RZ data remains unavailable rather
     # than being represented as a zero observation.
     available_points = [float(v.get("points") or 0) for v in signals.values() if v.get("available")]
     opportunity_jump = max(available_points, default=0.0)
@@ -1277,16 +1519,13 @@ def score_player(
     quality_hits = [key for key, floor in floors.items()
                     if (signals.get(key) or {}).get("recent") is not None
                     and float(signals[key]["recent"]) >= floor]
-    route_available = bool((signals.get("route_participation") or {}).get("available"))
     targets = float((signals.get("targets_pg") or {}).get("recent") or 0)
     target_share = float((signals.get("target_share") or {}).get("recent") or 0)
     if position in ("WR", "TE"):
-        # Routes are required when collected.  Missing routes invoke a deliberately
-        # conservative target fallback; snaps are never substituted for routes.
-        receiving_floor = (("route_participation" in quality_hits and
-                            ("target_share" in quality_hits or "targets_pg" in quality_hits))
-                           if route_available else (targets >= 5 and target_share >= 15))
-        meaningful_role = receiving_floor
+        # weekly-v8: the routes leg is removed (its feed died 2026-10-05),
+        # so the target-based receiving floor - the fallback production has
+        # actually run on since then - is the rule.
+        meaningful_role = (targets >= 5 and target_share >= 15)
     elif position == "QB":
         meaningful_role = ("dropback_share" in quality_hits and
                            ("pass_att_pg" in quality_hits or "rush_pg" in quality_hits))
@@ -1301,7 +1540,7 @@ def score_player(
 
     non_snap_support = diagnostics["supporting_signal_count"]
     adequate_coverage = ((signals.get("target_share") or {}).get("available") and
-                         (route_available or (signals.get("targets_pg") or {}).get("available"))) \
+                         (signals.get("targets_pg") or {}).get("available")) \
         if position in ("WR", "TE") else conf_detail["coverage"] >= .5
     exceptional_one_game = bool(
         len(active) == 1 and meaningful_role and non_snap_support >= 2 and
@@ -1345,6 +1584,33 @@ def score_player(
     if stale_expired and classification in (
             "emerging_breakout", "early_watch", "temporary_opportunity"):
         classification = "watchlist"
+
+    # weekly-v8 Step 3: profile-match tiering, applied LAST so it sees
+    # the final classification. Per the brief's Addendum 2 narrowing it
+    # tiers ONLY pre-production growth calls (the rolling backtest's
+    # validated slice: profile-matched pre-production calls stepped up
+    # at 30% WR / 35% RB vs 18% / 22% unmatched): a matched call stays
+    # a full call; an unmatched one is demoted to the monitor tier
+    # (watchlist, off the main board) instead of being presented as a
+    # full call. Calls on already-producing players are untouched
+    # either way - for them a match is incumbency, not evidence.
+    profile = _profile_assessment(position, active, baseline_ppg)
+    call_tier = "full"
+    profile_demotion = False
+    # Tiering scopes to emerging_breakout only: a temporary_opportunity
+    # call is a vacancy call, not a growth call, and the library never
+    # validated profile tiers on vacancy windows - its value is the
+    # short window itself, profile or not. (The cache backtest cannot
+    # measure this either way: it supplies no injury context, so no
+    # temporary calls arise on that footing.)
+    if (classification == "emerging_breakout"
+            and profile["pre_production"] is True
+            and not profile["profile_match"]):
+        classification = "watchlist"
+        call_tier = "monitor"
+        profile_demotion = True
+        main_board_eligible = False
+        rejection_reasons.append("profile_match_monitor_tier")
 
     # weekly-v7 Recap Risk Index. The starter-tier-before-window flag is
     # supplied by the caller via player["_starter_tier_before_recent_window"]
@@ -1407,6 +1673,28 @@ def score_player(
     if injury_vacated and classification == "temporary_opportunity":
         src = (injury_context or {}).get("source") or "a teammate's absence"
         reasons.insert(0, f"Opening created by {src}.")
+    if profile_demotion:
+        _test_name = "/".join(
+            str(int(bar)) for _key, bar in PROFILE_TESTS.get(position, ()))
+        if profile["profile_distance"] is None:
+            reasons.append(
+                f"Profile legs incomplete for the {_test_name} test - "
+                "pre-production call held at the monitor tier.")
+        else:
+            reasons.append(
+                f"Profile legs fall {profile['profile_distance']} pts short "
+                f"of the {_test_name} test - pre-production call held at "
+                "the monitor tier.")
+    elif (profile["pre_production"] is True and profile["profile_match"]
+            and classification == "emerging_breakout"):
+        _leg_bits = ", ".join(
+            f"{key.replace('_', ' ')} {detail['value']}% vs {detail['threshold']}%"
+            for key, detail in profile["profile_legs"].items())
+        reasons.append(f"Profile match holds this pre-production call at "
+                       f"the full tier ({_leg_bits}).")
+    if profile["profile_watchlist"]:
+        reasons.append("TE profile legs clear the 15/15 watchlist test "
+                       "(watchlist-grade evidence only; no tier effect).")
 
     return {
         "player_id": str(player.get("player_id") or ""),
@@ -1444,6 +1732,12 @@ def score_player(
         "opportunity_source_confidence": source_confidence,
         "opportunity_source_reason": source_reason,
         "early_watch": classification == "early_watch",
+        "profile_match": profile["profile_match"],
+        "profile_watchlist": profile["profile_watchlist"],
+        "profile_legs": profile["profile_legs"],
+        "profile_distance": profile["profile_distance"],
+        "pre_production": profile["pre_production"],
+        "call_tier": call_tier,
         "main_board_eligible": main_board_eligible,
         "main_board_rejection_reasons": rejection_reasons,
         "call_path": call_path,

@@ -230,11 +230,20 @@ def run_backtest(
                "ros_picks": 0, "ros_hits": 0, "lead_times": []} for m in methods}
     coverage_num = {m: 0 for m in methods}
     coverage_den = 0
+    # weekly-v8 Step 3 validation splits: model picks bucketed by the
+    # engine's own pre-production flag and profile-match verdict, so the
+    # tiering slice the brief validated (pre-production, matched vs
+    # unmatched) is reported on the same footing as the headline reads.
+    split_names = ("pre_production", "pre_production_matched",
+                   "pre_production_unmatched", "producing")
+    split_agg = {s: {"picks": 0, "hits": 0, "useful_picks": 0,
+                     "useful_hits": 0} for s in split_names}
 
     for W in eval_weeks:
         # Universe: players with at least one active game through W.
         universe: List[str] = []
         model_scored: List[Tuple[str, float]] = []
+        model_info: Dict[str, Dict[str, Any]] = {}
         recent_scored: List[Tuple[str, float]] = []
         usage_scored: List[Tuple[str, float]] = []
         sustain_by_pid: Dict[str, Optional[bool]] = {}
@@ -262,6 +271,7 @@ def run_backtest(
                 # weak signal into a candidate because classification happens
                 # first on the unadjusted final score and role-quality gates.
                 model_scored.append((pid, res.get("ranking_score", res["breakout_score"])))
+                model_info[pid] = res
             recent_scored.append((pid, _recent_ppg(rows, W)))
             usage_scored.append((pid, _usage_delta(rows, pos, W)))
 
@@ -295,6 +305,26 @@ def run_backtest(
                     agg[m]["ros_picks"] += 1
                     if ros:
                         agg[m]["ros_hits"] += 1
+                if m == "model":
+                    info = model_info.get(pid) or {}
+                    pre = info.get("pre_production")
+                    buckets = []
+                    if pre is True:
+                        buckets.append("pre_production")
+                        buckets.append("pre_production_matched"
+                                       if info.get("profile_match")
+                                       else "pre_production_unmatched")
+                    elif pre is False:
+                        buckets.append("producing")
+                    for b in buckets:
+                        if s is not None:
+                            split_agg[b]["picks"] += 1
+                            if s:
+                                split_agg[b]["hits"] += 1
+                        if u is not None:
+                            split_agg[b]["useful_picks"] += 1
+                            if u:
+                                split_agg[b]["useful_hits"] += 1
             coverage_num[m] += len(set(plist) & true_risers)
 
     report = {"eval_weeks": eval_weeks, "top_n": top_n, "horizon": horizon, "methods": {}}
@@ -318,6 +348,15 @@ def run_backtest(
             "avg_lead_time_games": round(sum(lts) / len(lts), 2) if lts else None,
             "median_lead_time_games": ordered_lts[len(ordered_lts) // 2] if ordered_lts else None,
         }
+    report["profile_splits"] = {
+        name: {
+            "picks": a["picks"],
+            "precision": round(a["hits"] / a["picks"], 3) if a["picks"] else None,
+            "useful_picks": a["useful_picks"],
+            "precision_useful": (round(a["useful_hits"] / a["useful_picks"], 3)
+                                 if a["useful_picks"] else None),
+        } for name, a in split_agg.items()
+    }
     return report
 
 
@@ -400,7 +439,8 @@ def load_season_series(season: int) -> Tuple[Dict[str, List[Dict]], Dict[str, Di
         rows = conn.execute(
             """
             SELECT player_id, season, week, position, snap_pct, snaps, team_snaps,
-                   targets, receptions, carries, touches, target_share, ppr_pts, pass_att
+                   targets, receptions, carries, touches, target_share, ppr_pts, pass_att,
+                   rec_air_yards, air_yards_share, rec_first_downs, rush_first_downs
             FROM player_weekly_metrics WHERE season = %s ORDER BY player_id, week
             """,
             (int(season),),
@@ -419,7 +459,11 @@ def load_cached_season_series(season: int) -> Tuple[Dict[str, List[Dict]], Dict[
     """Reproduce the supported weekly subset from committed Sleeper caches.
 
     This makes measurement runnable in CI/development without production DB
-    credentials. It intentionally reports routes/red-zone usage as unavailable.
+    credentials. It intentionally reports routes/red-zone usage as
+    unavailable (the site has no routes data - see the weekly-v8 note in
+    weekly_breakout.py); receiving air yards and first downs ARE carried,
+    from the rec_air_yd / rec_fd / rush_fd fields Sleeper puts on every
+    weekly row, mirroring the player_weekly_metrics v8 columns.
     """
     from utils.data_cache import glob_json_files, read_json
     from utils.utils import load_players_index
@@ -430,11 +474,13 @@ def load_cached_season_series(season: int) -> Tuple[Dict[str, List[Dict]], Dict[
         week = int(path.rsplit("_w", 1)[1].split(".")[0])
         stats = read_json(path) or {}
         team_targets = {}
+        team_air_yards = {}
         for pid, st in stats.items():
             pm = players.get(str(pid)) or {}
             team = pm.get("team")
             if team:
                 team_targets[team] = team_targets.get(team, 0.0) + float(st.get("rec_tgt") or 0)
+                team_air_yards[team] = team_air_yards.get(team, 0.0) + float(st.get("rec_air_yd") or 0)
         for pid, st in stats.items():
             pm = players.get(str(pid)) or {}
             pos = str(pm.get("pos") or "").upper()
@@ -447,6 +493,7 @@ def load_cached_season_series(season: int) -> Tuple[Dict[str, List[Dict]], Dict[
             if not any((snaps, targets, carries, pass_att)):
                 continue
             team = pm.get("team")
+            air_yards = float(st.get("rec_air_yd") or 0)
             row = {"season": int(season), "week": week, "position": pos,
                    "snaps": snaps, "team_snaps": team_snaps,
                    "snap_pct": round(100 * snaps / team_snaps, 1) if team_snaps else None,
@@ -454,6 +501,11 @@ def load_cached_season_series(season: int) -> Tuple[Dict[str, List[Dict]], Dict[
                    "touches": carries + float(st.get("rec") or 0),
                    "target_share": round(100 * targets / team_targets[team], 1)
                    if team and team_targets.get(team) else None,
+                   "rec_air_yards": air_yards,
+                   "air_yards_share": round(100 * air_yards / team_air_yards[team], 1)
+                   if team and team_air_yards.get(team) else None,
+                   "rec_first_downs": float(st.get("rec_fd") or 0),
+                   "rush_first_downs": float(st.get("rush_fd") or 0),
                    "ppr_pts": float(st.get("pts_ppr") or 0)}
             series.setdefault(str(pid), []).append(row)
             meta.setdefault(str(pid), {"position": pos, "team": team,

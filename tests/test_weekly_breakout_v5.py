@@ -38,11 +38,18 @@ def test_blocking_te_and_snap_only_wr_do_not_qualify():
     assert te["breakout_score"] < 20                    # no score weight
 
 
-def test_route_and_target_growth_can_qualify_receiver():
-    result = score_player(player("WR", years_exp=1),
-                          [row(1, 30, 7, 2, routes=10, team_dropbacks=35),
-                           row(2, 72, 22, 8, routes=28, team_dropbacks=38),
-                           row(3, 75, 24, 9, routes=30, team_dropbacks=39)], cutoff_week=3)
+def test_target_growth_with_profile_match_can_qualify_receiver():
+    # weekly-v8: the routes half of this v5-era test is gone with the
+    # routes leg. Target growth qualifies a pre-production receiver
+    # when his season-to-date profile legs clear the 22/25 test
+    # (adj target share ~23%, adj air share ~29% on the rows below).
+    rows = [row(1, 30, 18, 5, routes=10, team_dropbacks=35),
+            row(2, 72, 24, 8, routes=28, team_dropbacks=38),
+            row(3, 75, 26, 9, routes=30, team_dropbacks=39)]
+    for r, air, air_share in zip(rows, (45, 55, 62), (27, 29, 30)):
+        r.update(rec_air_yards=air, air_yards_share=air_share)
+    result = score_player(player("WR", years_exp=1), rows, cutoff_week=3)
+    assert result["profile_match"]
     assert result["main_board_eligible"]
     assert result["classification"] == "emerging_breakout"
     assert result["supporting_signal_count"] >= 2

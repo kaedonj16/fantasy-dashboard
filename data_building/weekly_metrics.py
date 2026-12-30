@@ -100,6 +100,10 @@ def init_weekly_metrics_db() -> None:
                 ppr_pts      NUMERIC,
                 pass_att     INTEGER,
                 pass_tds     INTEGER,
+                rec_air_yards   NUMERIC,
+                air_yards_share NUMERIC,
+                rec_first_downs  INTEGER,
+                rush_first_downs INTEGER,
                 PRIMARY KEY (player_id, season, week)
             )
             """
@@ -117,6 +121,23 @@ def init_weekly_metrics_db() -> None:
         conn.execute(
             "ALTER TABLE player_weekly_metrics ADD COLUMN IF NOT EXISTS carry_share NUMERIC"
         )
+        # Migration for the air-yards / first-down columns (weekly breakout
+        # v8 profile-match and production-quality legs). Sleeper weekly stats
+        # carry rec_air_yd / rec_fd / rush_fd on every player row; before this
+        # migration the builder dropped them, so the adjusted air-yards share
+        # behind the library's 22/25 test was not computable from this table
+        # at all. Existing rows stay NULL (unknown) until their week rebuilds;
+        # the weeks-is-None selection treats NULL rec_air_yards as a rebuild
+        # trigger so stored weeks backfill on the next build.
+        for column, ddl in (
+            ("rec_air_yards", "NUMERIC"),
+            ("air_yards_share", "NUMERIC"),
+            ("rec_first_downs", "INTEGER"),
+            ("rush_first_downs", "INTEGER"),
+        ):
+            conn.execute(
+                f"ALTER TABLE player_weekly_metrics ADD COLUMN IF NOT EXISTS {column} {ddl}"
+            )
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_pwm_season_week "
             "ON player_weekly_metrics (season, week)"
@@ -161,7 +182,7 @@ def build_weekly_metrics(season: int, weeks: Optional[List[int]] = None,
             rows = conn.execute(
                 "SELECT week, COUNT(*) AS n_rows, "
                 "BOOL_OR(rz_targets IS NULL OR rz_carries IS NULL "
-                "OR carry_share IS NULL) AS needs_rz "
+                "OR carry_share IS NULL OR rec_air_yards IS NULL) AS needs_rz "
                 "FROM player_weekly_metrics WHERE season = %s GROUP BY week",
                 (int(season),),
             ).fetchall()
@@ -215,6 +236,7 @@ def build_weekly_metrics(season: int, weeks: Optional[List[int]] = None,
         # Falls back to the current index team when no historical team is known.
         team_targets: Dict[str, float] = {}
         team_carries: Dict[str, float] = {}
+        team_air_yards: Dict[str, float] = {}
         player_rows: List[tuple] = []
         for pid, st in stats.items():
             if not isinstance(st, dict):
@@ -231,6 +253,12 @@ def build_weekly_metrics(season: int, weeks: Optional[List[int]] = None,
                 team_targets[team] = team_targets.get(team, 0.0) + tgt
             if team and car:
                 team_carries[team] = team_carries.get(team, 0.0) + car
+            if team:
+                # Air yards are signed (a screen behind the line is negative)
+                # and every targeted player carries the field, so accumulate
+                # unconditionally - zeros do not move the team total.
+                team_air_yards[team] = team_air_yards.get(team, 0.0) \
+                    + _f(st.get("rec_air_yd"))
             player_rows.append((str(pid), pos, team, st))
 
         count = 0
@@ -254,14 +282,20 @@ def build_weekly_metrics(season: int, weeks: Optional[List[int]] = None,
                     round(carries / team_carries[team] * 100, 1)
                     if team and team_carries.get(team) else None
                 )
+                rec_air_yards = _f(st.get("rec_air_yd"))
+                air_share = (
+                    round(rec_air_yards / team_air_yards[team] * 100, 1)
+                    if team and team_air_yards.get(team) else None
+                )
                 conn.execute(
                     """
                     INSERT INTO player_weekly_metrics
                         (player_id, season, week, position, snap_pct, snaps, team_snaps,
                          targets, receptions, rec_yards, rec_tds,
                          carries, rush_yards, rush_tds, touches, rz_targets, rz_carries,
-                         target_share, carry_share, ppr_pts, pass_att, pass_tds)
-                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                         target_share, carry_share, ppr_pts, pass_att, pass_tds,
+                         rec_air_yards, air_yards_share, rec_first_downs, rush_first_downs)
+                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
                     ON CONFLICT (player_id, season, week) DO UPDATE SET
                         position = EXCLUDED.position,
                         snap_pct = EXCLUDED.snap_pct,
@@ -281,7 +315,11 @@ def build_weekly_metrics(season: int, weeks: Optional[List[int]] = None,
                         carry_share = EXCLUDED.carry_share,
                         ppr_pts = EXCLUDED.ppr_pts,
                         pass_att = EXCLUDED.pass_att,
-                        pass_tds = EXCLUDED.pass_tds
+                        pass_tds = EXCLUDED.pass_tds,
+                        rec_air_yards = EXCLUDED.rec_air_yards,
+                        air_yards_share = EXCLUDED.air_yards_share,
+                        rec_first_downs = EXCLUDED.rec_first_downs,
+                        rush_first_downs = EXCLUDED.rush_first_downs
                     """,
                     (
                         pid, int(season), int(week), pos, snap_pct, int(snaps),
@@ -291,6 +329,8 @@ def build_weekly_metrics(season: int, weeks: Optional[List[int]] = None,
                         int(touches), int(_f(st.get("rec_rz_tgt"))),
                         int(_f(st.get("rush_rz_att"))), tgt_share, carry_share,
                         _f(st.get("pts_ppr")), int(pass_att), int(_f(st.get("pass_td"))),
+                        rec_air_yards, air_share,
+                        int(_f(st.get("rec_fd"))), int(_f(st.get("rush_fd"))),
                     ),
                 )
                 count += 1
@@ -428,7 +468,8 @@ def get_player_weekly_series(player_id: str, season: int) -> List[Dict[str, Any]
             """
             SELECT week, snap_pct, snaps, team_snaps, targets, receptions, carries,
                    touches, target_share, carry_share, ppr_pts, rec_yards, rush_yards, pass_att,
-                   rec_tds, rush_tds, pass_tds, rz_targets, rz_carries
+                   rec_tds, rush_tds, pass_tds, rz_targets, rz_carries,
+                   rec_air_yards, air_yards_share, rec_first_downs, rush_first_downs
             FROM player_weekly_metrics
             WHERE player_id = %s AND season = %s
             ORDER BY week
@@ -464,7 +505,8 @@ def get_weekly_series_by_player(season: int, through_week: int, player_ids=None)
             SELECT player_id, week, position, snap_pct, snaps, team_snaps,
                    targets, receptions, carries, touches, target_share, ppr_pts,
                    rec_yards, rush_yards, pass_att, rec_tds, rush_tds, pass_tds,
-                   rz_targets, rz_carries
+                   rz_targets, rz_carries,
+                   rec_air_yards, air_yards_share, rec_first_downs, rush_first_downs
             FROM player_weekly_metrics
             WHERE season=%s AND week <= %s""" + scope_clause + """
             ORDER BY player_id, week
