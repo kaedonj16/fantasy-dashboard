@@ -105,6 +105,29 @@ def test_hub_header_fits_one_row_with_wrapped():
     assert ".weekly-hub .week-selector .csd-trigger {" in css
 
 
+def test_hub_header_one_row_icon_buttons_on_mobile():
+    css = _css()
+    src = _hub_source()
+    # One row, never wraps (Kaedon, 2026-12-30: the wrapped two-row
+    # header is too tall). The title slot is the only shrinkable one.
+    assert ".weekly-hub .card-header-row {\n        min-height: 0;\n        gap: 5px;\n        flex-wrap: nowrap;" in css
+    assert ".weekly-hub .card-header-row > div:first-child {" in css
+    assert ".weekly-hub .page-head-title {" in css
+    assert "text-overflow: ellipsis;" in css
+    # ScoreZone goes icon-only: 36px square, fa-bullseye glyph (the
+    # site's ScoreZone icon, PNG icon system) in the anchor markup,
+    # hidden at every other width so the desktop button keeps its
+    # text-only face; label text collapsed but still in the DOM,
+    # anchor named for assistive tech.
+    assert 'class="fa-solid fa-bullseye rz-btn-ico"' in src
+    assert ".weekly-rz-btn .rz-btn-ico {\n    display: none;\n}" in css
+    assert ".weekly-hub .weekly-rz-btn .rz-btn-ico {" in css
+    assert 'aria-label="ScoreZone"' in src
+    # Weekly Wrapped goes icon-only too: 36px square, star stays.
+    assert ".weekly-hub .week-selector .wrapped-launch {\n        width: 36px;\n        height: 36px;\n        font-size: 0;" in css
+    assert ".weekly-hub .week-selector .wrapped-launch i { font-size: 15px; }" in css
+
+
 def test_gap_between_header_and_tabs_is_six_px():
     css = _css()
     assert ".weekly-hub .page-main { gap: 0; }" in css
@@ -345,11 +368,13 @@ def test_board_rows_shrunk_on_mobile_only():
     # Kaedon's shrink (2026-11-02), past the mock's 14.5px / 19px:
     # 13.5px names, 18px projection scores, ~6px cell padding,
     # 10.5px sub / game / stat / projection lines. Real points grow
-    # past the projection size (2026-12-20): live 22px, final 24px.
+    # past the projection size (2026-12-20): live 22px. Final calmed
+    # from 24px to 21px (Kaedon, 2026-12-30: finished numbers too
+    # big), so a final never renders larger than a live score.
     assert ".weekly-hub .mb-info > .pname { font-size: 13.5px; }" in css
     assert ".weekly-hub .mb-a { font-size: 18px; }" in css
     assert ".weekly-hub .mb-a.mb-live-pts { font-size: 22px; }" in css
-    assert ".weekly-hub .mb-a.mb-final { font-size: 24px; }" in css
+    assert ".weekly-hub .mb-a.mb-final { font-size: 21px; }" in css
     assert ".weekly-hub .m-combo .mb-cell {" in css
     assert "padding-top: 6px;" in css
     assert ".weekly-hub .mb-team { font-size: 10.5px; }" in css
@@ -368,18 +393,21 @@ def test_moments_card_smaller_on_mobile():
 
 # --- leaders card ---------------------------------------------------------------
 
-def test_leaders_title_carries_the_week():
+def test_leaders_band_removed_from_the_hub():
+    # Kaedon, 2026-12-30: the Week Leaders highlights band is gone
+    # from the Weekly Hub (the League Scores rail carries the week).
     src = _hub_source()
-    assert "Week {default_week} Leaders" in src
-    assert "window.wkSetLeadersTitle" in src
+    assert "Week {default_week} Leaders" not in src
+    assert "window.wkSetLeadersTitle" not in src
+    assert "week-leaders-band" not in src
+    assert "week-side-panels" not in src
 
 
-def test_leaders_band_moves_under_the_board_on_mobile():
+def test_leaders_band_no_longer_moves_with_the_reflow():
     src = _hub_source()
-    # Reflow: into the Matchups panel on mobile, back above the
-    # two-column row on desktop.
-    assert "mPanel.appendChild(band)" in src
-    assert "main.insertBefore(band, two)" in src
+    # The reflow must not reference the removed band on either layout.
+    assert "mPanel.appendChild(band)" not in src
+    assert "main.insertBefore(band, three)" not in src
     css = _css()
     # Compact card rows: the four segments stack as plain blocks split by
     # hairlines (2026-11-03 segment redesign replaced the old 92px

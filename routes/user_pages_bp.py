@@ -7620,8 +7620,6 @@ def api_matchup_win_graph():
             return _unavailable(), 403
 
     nfl_state = get_nfl_state() or {}
-    if str(nfl_state.get("season_type") or "").lower() not in ("reg", "regular", "post"):
-        return _unavailable()
     try:
         from datetime import datetime
         default_season = int(nfl_state.get("season") or datetime.now().year)
@@ -7631,6 +7629,31 @@ def api_matchup_win_graph():
     except (TypeError, ValueError):
         return _unavailable()
     if week < 1:
+        return _unavailable()
+
+    # Forever freeze (Kaedon, 2026-12-29): a finished matchup's graph is
+    # frozen on its first successful final build. A NON-current week is
+    # served straight from the freeze when one exists -- no gate, no
+    # league ctx, no play rebuild -- so the graph survives the Tuesday
+    # state-week rollover, the play store's 7-day prune, and even the
+    # offseason. The current week always rebuilds (and overwrites the
+    # freeze on a final build) so corrections land while plays exist.
+    from dashboard_services import win_graph_freeze as _freeze
+
+    def _frozen_body():
+        try:
+            return _freeze.get_freeze(
+                platform, league_id, season, week, left_rid, right_rid)
+        except Exception:
+            logger.debug("[win-graph] freeze read failed", exc_info=True)
+            return None
+
+    if season != default_season or week != cur_week:
+        _frozen = _frozen_body()
+        if _frozen:
+            return jsonify(_frozen)
+
+    if str(nfl_state.get("season_type") or "").lower() not in ("reg", "regular", "post"):
         return _unavailable()
 
     from datetime import datetime as _dt
@@ -7647,8 +7670,14 @@ def api_matchup_win_graph():
             ctx = get_league_ctx_from_cache(platform, league_id, season, allow_build=False)
     except Exception:
         logger.debug("[win-graph] ctx load failed", exc_info=True)
+        _frozen = _frozen_body()
+        if _frozen:
+            return jsonify(_frozen)
         return _unavailable(pending=True)
     if not ctx:
+        _frozen = _frozen_body()
+        if _frozen:
+            return jsonify(_frozen)
         return _unavailable(pending=True)
     if ctx.get("offseason_mode"):
         return _unavailable()
@@ -7761,6 +7790,12 @@ def api_matchup_win_graph():
         logger.debug("[win-graph] series build failed", exc_info=True)
         return _unavailable()
     if not series:
+        # No series from the live play store: the plays may have been
+        # pruned (7-day retention). A frozen final series, when one
+        # exists, is the graph now -- serve it instead of unavailable.
+        _frozen = _frozen_body()
+        if _frozen:
+            return jsonify(_frozen)
         body = {"available": False, "points": []}
         _WIN_GRAPH_CACHE[cache_key] = (_time.time(), body, _WIN_GRAPH_TTL_S)
         return jsonify(body)
@@ -7825,6 +7860,22 @@ def api_matchup_win_graph():
     _WIN_GRAPH_CACHE[cache_key] = (
         _time.time(), body,
         _WIN_GRAPH_FINAL_TTL_S if _is_final else _WIN_GRAPH_TTL_S)
+    if _is_final:
+        # Freeze the forever copy (see the fast path above). While the
+        # plays still exist every rebuild overwrites it, so corrections
+        # land; once they prune, this payload is what serves. Keyed by
+        # the resolved league id, plus the id as requested when the two
+        # differ, so a later request finds it under either spelling.
+        try:
+            _freeze.put_freeze(
+                platform, str(resolved_league_id), season, week,
+                left_rid, right_rid, body)
+            if str(resolved_league_id) != league_id:
+                _freeze.put_freeze(
+                    platform, league_id, season, week,
+                    left_rid, right_rid, body)
+        except Exception:
+            logger.debug("[win-graph] freeze write failed", exc_info=True)
     return jsonify(body)
 
 

@@ -752,8 +752,196 @@ def _build_lineup_this_week(ctx):
             f"<span class='lw-stpts'>{actual:.1f}</span></div>")
         body = f"<div class='lw-wrap'><div class='lw-stlist'>{list_rows}</div></div>"
 
+    # Rail data stash for the Weekly Hub's slim right rail (2026-12-30):
+    # the hub's Lineup tab renders this compact shape (summary line,
+    # starters in slot order, bench collapsed) instead of the wide
+    # Current-vs-Optimal table, which cannot fit a 302px rail. Stamped
+    # on the ctx like lineup_swap_count; readers must clear it before a
+    # build (build_optimal_body's caller pattern) so a failed build
+    # never serves a previous request's lineup.
+    try:
+        _rail_starters = []
+        for _i, _slot in enumerate(slots):
+            _pid = actual_asg[_i]
+            _pinfo = (info.get(_pid) or {}) if _pid else {}
+            _rail_starters.append({
+                "slot": str(_slot).replace("_", "/"),
+                "pid": _pid or "",
+                "name": (_pinfo.get("name") or _pid or "Empty"),
+                "pos": _pinfo.get("pos", ""),
+                "team": _pinfo.get("team", ""),
+                "pts": (proj.get(_pid, 0.0) if _pid else None),
+                "optimal_pid": optimal_asg[_i] or "",
+                "optimal_name": (
+                    ((info.get(optimal_asg[_i]) or {}).get("name")
+                     or optimal_asg[_i]) if optimal_asg[_i] else ""),
+            })
+        _rail_bench = []
+        for _pid in roster_pids:
+            if _pid in starter_set:
+                continue
+            _pinfo = info.get(_pid) or {}
+            _rail_bench.append({
+                "pid": _pid,
+                "name": _pinfo.get("name") or _pid,
+                "pos": _pinfo.get("pos", ""),
+                "team": _pinfo.get("team", ""),
+                "pts": proj.get(_pid, 0.0),
+            })
+        _rail_bench.sort(key=lambda b: -(b["pts"] or 0.0))
+        ctx["_lw_rail_data"] = {
+            "week": week,
+            "opp_name": opp_name,
+            "actual": actual,
+            "optimal": optimal,
+            "missed": missed,
+            "starters": _rail_starters,
+            "bench": _rail_bench,
+            "swaps": [
+                {
+                    "slot": str(s["slot"]).replace("_", "/"),
+                    "in_name": (info.get(s["in"]) or {}).get("name") or s["in"],
+                    "out_name": (
+                        (info.get(s["out"]) or {}).get("name") or s["out"]
+                        or "Empty slot"),
+                    "delta": s["delta"],
+                }
+                for s in swaps
+            ],
+        }
+    except Exception:
+        logger.debug("lineup rail data stash failed", exc_info=True)
+
     html_out = f"<div class='lw-thisweek'>{sub}{metrics}{swaps_html}{body}</div>"
     return html_out, len(swaps)
+
+
+def render_lineup_rail_html(ctx) -> str:
+    """Compact Lineup rendering for the Weekly Hub's 302px right rail.
+
+    Same compact row geometry as the rail Top Scorers rows (slot chip,
+    name + team meta, points right-aligned; geometry lives in
+    dashboard.css under .wk-hub-three). Reads the data
+    _build_lineup_this_week stashed on the ctx; returns "" when no
+    This Week lineup could be built, so callers fall back to the full
+    tab body instead of rendering an empty rail.
+    """
+    data = (ctx or {}).get("_lw_rail_data")
+    if not data:
+        return ""
+    starters = data.get("starters") or []
+    if not starters:
+        return ""
+
+    # Chip label + .pos-badge class follow the SLOT, the way the
+    # matchup slides badge starters (a FLEX starter wears the teal
+    # FLEX chip, not his position's colour), with the site's own
+    # normalisations: Sleeper's PK is the K chip, DST is DEF, and the
+    # long flex slot names use the short chip forms the badge set
+    # already defines (SF / FLEX). Unknown slots fall back to the
+    # player's (normalised) position.
+    _chip_map = {
+        "SUPER/FLEX": ("SF", "SF"),
+        "WRRB/FLEX": ("FLEX", "FLEX"),
+        "REC/FLEX": ("FLEX", "FLEX"),
+        "PK": ("K", "K"),
+        "DST": ("DEF", "DEF"),
+        "D/ST": ("DEF", "DEF"),
+    }
+    _slot_codes = {"QB", "RB", "WR", "TE", "FLEX", "K", "DEF", "IDP"}
+
+    def _chip(entry):
+        slot_raw = (entry.get("slot") or "").upper()
+        pos_raw = (entry.get("pos") or "").upper()
+        if slot_raw in _chip_map:
+            return _chip_map[slot_raw]
+        if slot_raw in _slot_codes:
+            return slot_raw, slot_raw
+        if pos_raw in _chip_map:
+            return _chip_map[pos_raw]
+        return pos_raw, pos_raw
+
+    def _row(entry, muted=False):
+        _chip_label, _chip_cls = _chip(entry)
+        slot = _esc(_chip_label)
+        pos_cls = _esc(_chip_cls)
+        name = _esc(entry.get("name") or "")
+        team = _esc(entry.get("team") or "")
+        pts = entry.get("pts")
+        pts_txt = f"{pts:.1f}" if isinstance(pts, (int, float)) else "—"
+        meta = team
+        if entry.get("optimal_pid") and entry.get("optimal_pid") != entry.get("pid"):
+            meta = (f"{team} · " if team else "") + \
+                f"optimal: {_esc(entry.get('optimal_name') or '')}"
+        cls = "lw-rrow is-muted" if muted else "lw-rrow"
+        return (
+            f"<div class='{cls}'>"
+            f"<span class='pos-badge {pos_cls} lw-rslot'>{slot}</span>"
+            f"<span class='lw-rmain'><span class='lw-rname'>{name}</span>"
+            f"<span class='lw-rmeta'>{meta}</span></span>"
+            f"<span class='lw-rpts'>{pts_txt}</span></div>"
+        )
+
+    rows = "".join(_row(e) for e in starters)
+    bench = data.get("bench") or []
+    bench_html = ""
+    if bench:
+        bench_rows = "".join(
+            _row({"slot": b.get("pos") or "", "pos": b.get("pos") or "",
+                  "name": b.get("name") or "", "team": b.get("team") or "",
+                  "pid": b.get("pid") or "", "pts": b.get("pts")}, muted=True)
+            for b in bench)
+        bench_html = (
+            f"<details class='lw-rbench'><summary>Bench ({len(bench)})</summary>"
+            f"{bench_rows}</details>"
+        )
+    swap_html = ""
+    swaps = data.get("swaps") or []
+    if swaps:
+        top = swaps[0]
+        swap_html = (
+            f"<div class='lw-rswap'>Best move: <b>{_esc(top.get('in_name') or '')}</b>"
+            f" over {_esc(top.get('out_name') or '')}"
+            f" <span class='lw-rswap-delta'>+{top.get('delta', 0.0):.1f}</span></div>"
+        )
+    return (
+        "<div class='lw-rail'>"
+        "<div class='lw-rstats'>"
+        f"<div class='lw-rstat'><b>{data.get('actual', 0.0):.1f}</b><span>Current</span></div>"
+        f"<div class='lw-rstat'><b>{data.get('optimal', 0.0):.1f}</b><span>Optimal</span></div>"
+        f"<div class='lw-rstat'><b>{data.get('missed', 0.0):.1f}</b><span>Left on bench</span></div>"
+        "</div>"
+        f"{swap_html}"
+        f"<div class='lw-rrows'>{rows}</div>"
+        f"{bench_html}"
+        f"<div class='lw-rsub'>Week {data.get('week')} vs "
+        f"{_esc(str(data.get('opp_name') or ''))} · projections</div>"
+        "</div>"
+    )
+
+
+def lineup_full_toggle_html() -> str:
+    """Shared 'view the full body' affordance for the hub rail: the
+    compact rail shapes (starters, or the no-lineup note) keep the
+    full Lineup body one tap away instead of squeezing its wide
+    tables into 302px. The hub's modal script swaps the full body
+    into the panel host when this is clicked."""
+    return (
+        "<div class='lw-full-toggle'><button type='button' class='lw-full-btn' "
+        "data-lw-full-toggle>View full lineup history</button></div>"
+    )
+
+
+def render_lineup_rail_fallback_html(ctx) -> str:
+    """Compact no-lineup state for the Weekly Hub rail: the viewer has
+    no gradeable lineup for the current week (no game, or no usable
+    projections), so the rail shows this note plus the full-body
+    toggle instead of the wide Lineup Lab body."""
+    return (
+        "<div class='lw-rail'><div class='lw-rempty'>"
+        "No lineup to grade for the current week.</div></div>"
+        + lineup_full_toggle_html()
+    )
 
 
 def build_optimal_body(ctx):
@@ -762,6 +950,9 @@ def build_optimal_body(ctx):
     This Week defaults on, except when the request carries explicit history
     params (view/period), which is how Lineup Lab links and fragment loads
     arrive. When This Week cannot be built, History renders alone."""
+    # Clear any rail stash a previous request left on the shared ctx;
+    # _build_lineup_this_week re-stamps it only on a successful build.
+    ctx.pop("_lw_rail_data", None)
     try:
         tw_html, swap_count = _build_lineup_this_week(ctx)
     except Exception:

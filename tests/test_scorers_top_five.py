@@ -1,12 +1,13 @@
-"""Weekly Hub Scorers depth: the hub renders the top 5 per position,
-while the shared scorers chain keeps its top-3 default depth.
+"""Weekly Hub Scorers depth: the hub renders exactly the top 3 per
+position (Kaedon, 2026-12-29), the same as the shared chain's default.
 
 The chain is render_weekly_top_scorers_for_week (app.py) ->
 matchup_cards_last_week (finalized weeks) / inline pool slice
 (projection weeks) -> render_top_three. Depth is a parameter
-(top_n, default 3); only the hub's two call sites (the page render in
-weekly_hub_page.py and its /api/weekly-week week-change fragment) ask
-for 5.
+(top_n, default 3); the hub's two call sites (the page render in
+weekly_hub_page.py and its /api/weekly-week week-change fragment) pass
+3 explicitly, and the chain still honours a larger explicit depth for
+any other caller that asks.
 """
 from __future__ import annotations
 
@@ -92,16 +93,62 @@ def test_render_weekly_top_scorers_for_week_depth():
     assert render(top_n=5).count("class='wk-srow'") == 5
 
 
-# ── The hub's two call sites are the ones that ask for 5 ─────────────────
+# ── Case 2 sort label: the panel must name the metric it ranks by ──────
 
-def test_hub_call_sites_pass_top_n_five():
+def test_projection_week_labels_its_sort_metric(monkeypatch):
+    """With a start-score pool the rows rank by start score while the
+    printed points stay projections, so the panel must say "Ranked by
+    start score" (2026-12-30: Allen 25.1 over Burrow 26.5 with no label
+    read as a mis-ordered list). Without a pool it ranks and labels by
+    projection."""
+    import pandas as pd
+
+    import app as appmod
+
+    players_map = {
+        "q1": {"name": "Proj Leader", "position": "QB", "team": "BUF"},
+        "q2": {"name": "Score Leader", "position": "QB", "team": "CIN"},
+    }
+    # Projection order: q1 (30) over q2 (29). Start-score order inverts.
+    projections = {8: {"sleeper": {"q1": 30.0, "q2": 29.0}}}
+    rosters = [{"roster_id": 1, "players": list(players_map)}]
+    roster_map = {"1": "Team One"}
+
+    def render():
+        return appmod.render_weekly_top_scorers_for_week(
+            "L1", pd.DataFrame(), roster_map, players_map, projections,
+            rosters, 8, [], "sleeper", "2026", roster_positions=["QB"],
+            scoring_settings={})
+
+    monkeypatch.setattr(
+        appmod, "start_score_pool_scores",
+        lambda *a, **k: {"kind": "score", "by_pos": {},
+                         "by_pid": {"q1": 50.0, "q2": 99.0}})
+    html = render()
+    assert "Ranked by start score" in html
+    assert "Ranked by projection" not in html
+    assert html.index("Score Leader") < html.index("Proj Leader")
+
+    monkeypatch.setattr(
+        appmod, "start_score_pool_scores",
+        lambda *a, **k: {"kind": None, "by_pos": {}, "by_pid": {}})
+    html = render()
+    assert "Ranked by projection" in html
+    assert html.index("Proj Leader") < html.index("Score Leader")
+
+
+# ── The hub's two call sites ask for exactly 3 ───────────────────────────
+
+def test_hub_call_sites_pass_top_n_three():
     with open(os.path.join(_ROOT, "dashboard_services", "pages",
                            "weekly_hub_page.py"), encoding="utf-8") as fh:
         hub_src = fh.read()
-    assert "top_n=5" in hub_src
+    assert "top_n=3" in hub_src
+    assert "top_n=5" not in hub_src
 
     with open(os.path.join(_ROOT, "app.py"), encoding="utf-8") as fh:
         app_src = fh.read()
     start = app_src.index("def api_weekly_week")
     end = app_src.index("\ndef ", start + 1)
-    assert "top_n=5" in app_src[start:end]
+    assert "top_n=3" in app_src[start:end]
+    assert "top_n=5" not in app_src[start:end]
