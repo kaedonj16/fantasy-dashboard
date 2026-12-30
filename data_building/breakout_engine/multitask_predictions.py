@@ -97,10 +97,24 @@ _SNAP_PPR_SCALE: dict[str, float] = {
 # shrinkage/TD regression. WR 1.22 / TE 1.15 are the fitted corrections on
 # targets 2023+2024, confirmed on 2025 (pooled board bias WR -0.29 / TE +0.38 on
 # 2023+2024, WR -0.41 / TE -0.54 on 2023-2025, RB unchanged inside +/-0.75).
+# WR refit (2026-12-30): the PR7 fit was measured on the surfaced-board
+# reconstruction population (DB rows, usage re-derived by backtest_multitask,
+# >=8-game outcomes). On the canonical graded candidate pools (builder rows,
+# >=10-game outcomes, the model_health / season_grading footing) the 1.22
+# multiplier overshoots: WR PPG bias +1.52 on score seasons 2022-2024 and
+# +0.52 pooled 2018-2024, positive in every score/experience/share slice,
+# while projected volume itself is NOT over-projected (projected targets/game
+# runs -0.36 BELOW actual) and the growth cap binds on ~1% of rows. At 1.00
+# the same pools grade WR bias +0.65 (2022-2024) / -0.37 (2018-2024) with MAE
+# improved on both (2.92->2.67 / 2.76->2.67); RB/TE/QB are untouched. The
+# live board path is unaffected either way: core.py passes projected_season_ppr
+# from project_player_stats, so this estimator only prices builder/backtest
+# rows and live fallbacks. TE keeps the PR7 1.15 (its graded-pool bias sits
+# inside +/-0.75: +0.66 recent / -0.12 pooled).
 _SEASON_PPR_UPLIFT: dict[str, float] = {
     "QB": 1.08,
     "RB": 1.00,
-    "WR": 1.22,
+    "WR": 1.00,
     "TE": 1.15,
 }
 

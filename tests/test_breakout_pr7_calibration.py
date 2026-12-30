@@ -10,9 +10,13 @@ from data_building.breakout_engine import multitask_predictions as mp
 
 
 def test_pr7_uplift_values():
-    # Fitted on targets 2023+2024 board bias, confirmed on 2025. RB was
-    # already calibrated (-0.10) and is deliberately left at 1.00.
-    assert mp._SEASON_PPR_UPLIFT["WR"] == 1.22
+    # PR7 fitted WR 1.22 / TE 1.15 on targets 2023+2024 board bias, confirmed
+    # on 2025. RB was already calibrated (-0.10) and is deliberately left at
+    # 1.00. WR was refit to 1.00 on 2026-12-30: on the canonical graded
+    # candidate pools the 1.22 multiplier overshot (bias +1.52 recent /
+    # +0.52 pooled); at 1.00 both pools land inside +/-0.75 with MAE
+    # improved. See the _SEASON_PPR_UPLIFT comment in multitask_predictions.
+    assert mp._SEASON_PPR_UPLIFT["WR"] == 1.00
     assert mp._SEASON_PPR_UPLIFT["TE"] == 1.15
     assert mp._SEASON_PPR_UPLIFT["RB"] == 1.00
     assert mp._SEASON_PPR_UPLIFT["QB"] == 1.08
@@ -44,11 +48,13 @@ def test_coherence_guard_caps_hit_on_decline(monkeypatch):
 
 
 def test_coherence_guard_caps_hit_on_flat(monkeypatch):
-    # Same volume as prior: projection lands at ~prior x1.04 — flat, well
+    # Volume tuned so the projection lands at ~prior x1.02 — flat, well
     # under the x1.15 hit bar, so an elite hit% is the same contradiction
     # as an outright decline (Kaedon 2026-12-14: flat projections carrying
-    # top hit% on the surfaced board).
-    out = _pred(monkeypatch, proj_targets=100)
+    # top hit% on the surfaced board). 122 targets (vs 100 at the PR7
+    # calibration) because the 2026-12-30 WR uplift refit (1.22 -> 1.00)
+    # repriced the same volume lower; the guard semantics are unchanged.
+    out = _pred(monkeypatch, proj_targets=122)
     ppg = out["season1_ppr"] / 17.0
     assert 12.0 <= ppg < 12.0 * 1.05
     assert out["hit_probability"] == 0.50
