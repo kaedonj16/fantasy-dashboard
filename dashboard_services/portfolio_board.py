@@ -607,6 +607,24 @@ def playoff_race_reached(fmt, weeks_remaining) -> bool:
         return False
 
 
+def _bracket_final_unidentified(winners, losers) -> bool:
+    """True when neither bracket positively identifies its final
+    (the lone last-round match, or a last-round p == 1 match) -- the
+    diagnostic behind postseason_unknown_reason "no_final"."""
+    try:
+        from utils.standings import bracket_final_match
+        for bracket in (winners, losers):
+            matches = [b for b in (bracket or []) if isinstance(b, dict)]
+            matches = [b for b in matches
+                       if (b.get("p") is None or b.get("p") == 1)
+                       and not b.get("placement_family")]
+            if matches and bracket_final_match(matches) is not None:
+                return False
+    except Exception:
+        pass
+    return True
+
+
 def playoff_state_for_ctx(ctx: dict, platform: str, roster_id,
                           account_id=None) -> Dict[str, object]:
     """{playoffs_started, alive, title_pct, race, championship_week}
@@ -648,6 +666,15 @@ def playoff_state_for_ctx(ctx: dict, platform: str, roster_id,
         # as a final answer -- see postseason_unknown handling in
         # build_league_summary and _cached_summary_fresh.
         "postseason_unknown": False,
+        # Why the postseason state is unknown, when it is: "cold_sim"
+        # (sim cold, brackets unread), "no_bracket" (playoffs started
+        # per the sim but no bracket could be read), "no_final"
+        # (brackets read but their final is not positively
+        # identified), "future_only" (the team's only appearance is a
+        # future / feeder-resolved match with no confirmed state).
+        # Stored on the summary so a missing banner is diagnosable
+        # per league instead of silent (2026-12-30).
+        "postseason_unknown_reason": None,
     }
     if not ctx or roster_id in (None, ""):
         return out
@@ -657,14 +684,21 @@ def playoff_state_for_ctx(ctx: dict, platform: str, roster_id,
         )
         rows = _playoff_sim_cached(ctx, str(platform or "sleeper"),
                                    block=False) or []
-        if not rows:
-            # Cold sim (the read above backgrounds the build): every
-            # field is still unknown. Returning the defaults here used
-            # to lock a field-less summary into the SWR cache as ready,
-            # so the postseason card treatments never appeared even
-            # after the sim warmed.
+        _sim_cold = not rows
+        if _sim_cold:
+            # Cold sim (the read above backgrounds the build). The
+            # postseason KIND / ROUND / PLACEMENT do not need the sim
+            # at all -- they come from the brackets, which are read
+            # below either way (2026-12-30, bracket-first): the sim
+            # only prices title %. The old early return here made a
+            # cold sim suppress the banner even with warm brackets,
+            # and a summary built in that window stored "no
+            # postseason" as its answer. Now the bracket read runs;
+            # only if the brackets cannot confirm a state either does
+            # this stay unknown (reason "cold_sim"), and the fields
+            # the sim alone owns (title %, race) stay unset.
             out["postseason_unknown"] = True
-            return out
+            out["postseason_unknown_reason"] = "cold_sim"
         settings = ctx.get("league_settings") or {}
         pws = 0
         for src in ((ctx.get("_league_rules") or {}), settings):
@@ -682,13 +716,20 @@ def playoff_state_for_ctx(ctx: dict, platform: str, roster_id,
             _fmt = bracket_format(ctx, str(platform or "sleeper"))
         except Exception:
             _fmt = None
-        if not _playoffs_started(
-                rows, current_week=_cw,
-                playoff_week_start=pws or None):
+        _started = bool(rows) and _playoffs_started(
+            rows, current_week=_cw, playoff_week_start=pws or None)
+        if not _started and _sim_cold:
+            # No sim rows to say the playoffs started -- but the
+            # bracket window itself can: a current week at/after the
+            # playoff start with brackets that confirm a state for
+            # this team (checked in the bracket block below) IS a
+            # started postseason. Anything else stays unknown.
+            _started = bool(pws and _cw and _cw >= pws)
+        if not _started:
             # Playoff race (stage 2 signal): verified format and the
             # regular-season weeks remaining from the sim's own rows,
             # the same count the Title % gate uses.
-            if _fmt and pws:
+            if _fmt and pws and rows:
                 try:
                     from data_building.simulate_playoff_odds import (
                         remaining_regular_season_weeks,
@@ -712,6 +753,9 @@ def playoff_state_for_ctx(ctx: dict, platform: str, roster_id,
                     out["title_pct"] = None
                 break
         _brackets_seen = False
+        _info = None
+        wb = []
+        lb = []
         try:
             from dashboard_services.platform_api import get_bracket
             from utils.standings import bracket_alive_rids
@@ -766,8 +810,27 @@ def playoff_state_for_ctx(ctx: dict, platform: str, roster_id,
                     if _ri is not None:
                         _cur_round = _ri["round"]
                     else:
-                        _off = max(0, int(ctx.get("current_week") or 0) - int(pws))
-                        _cur_round = _rounds[min(_off, len(_rounds) - 1)]
+                        # Fail-closed, no clamp (2026-12-30): a week
+                        # past the last round span reads the LAST
+                        # round (its decided final is where placements
+                        # live); a week before the spans leaves the
+                        # round unset. The old week-offset clamp
+                        # re-read the final round as the CURRENT
+                        # round for every later week.
+                        try:
+                            from dashboard_services.service import (
+                                playoff_round_week_spans as _spans_for,
+                            )
+                            _spans = _spans_for(pws, _rounds, settings)
+                            _last_end = max(
+                                (span[1] for span in _spans.values()),
+                                default=None)
+                        except Exception:
+                            _last_end = None
+                        if (_last_end is not None
+                                and int(ctx.get("current_week") or 0)
+                                > _last_end):
+                            _cur_round = _rounds[-1]
                 _info = postseason_card_info(wb, lb, rid, _cur_round)
                 if _info:
                     out["postseason_kind"] = _info.get("kind")
@@ -813,6 +876,45 @@ def playoff_state_for_ctx(ctx: dict, platform: str, roster_id,
                 pass
         except Exception:
             pass
+        if _info:
+            # Bracket-first (2026-12-30): a confirmed bracket state
+            # is a first-class answer even when the sim is cold --
+            # the sim only owned title %, which stays None until it
+            # warms. The persisted summary therefore carries the
+            # banner fields from first paint instead of locking in
+            # "no postseason" behind a cold sim.
+            out["postseason_unknown"] = False
+            out["postseason_unknown_reason"] = None
+        elif _sim_cold:
+            # Nothing confirmed the postseason at all: started stays
+            # unclaimed (the strip gate needs a kind anyway) and the
+            # state stays unknown with its reason.
+            out["playoffs_started"] = False
+            out["postseason_unknown"] = True
+            if not _brackets_seen:
+                out["postseason_unknown_reason"] = "cold_sim"
+            elif out["postseason_unknown_reason"] in (None, "cold_sim"):
+                out["postseason_unknown_reason"] = (
+                    "no_final" if _bracket_final_unidentified(wb, lb)
+                    else "future_only")
+        elif _brackets_seen and out["postseason_kind"] is None:
+            # Warm sim, brackets read, but no confirmed state for
+            # this team: record WHY when the team appears in the
+            # brackets at all (a team absent from loaded brackets is
+            # a known state and keeps reason None).
+            _appears = False
+            for _b in list(wb or []) + list(lb or []):
+                if not isinstance(_b, dict):
+                    continue
+                for _side in ("t1", "t2"):
+                    if _b.get(_side) is not None \
+                            and str(_b.get(_side)) == rid:
+                        _appears = True
+            if _appears:
+                out["postseason_unknown"] = True
+                out["postseason_unknown_reason"] = (
+                    "no_final" if _bracket_final_unidentified(wb, lb)
+                    else "future_only")
         if out["postseason_kind"] is None and not _brackets_seen:
             # The playoffs have started (the sim rows say so) but no
             # bracket could be read at all, so the card fields are
@@ -821,6 +923,8 @@ def playoff_state_for_ctx(ctx: dict, platform: str, roster_id,
             # absent from brackets that DID load is a known state:
             # kind stays None and this does not fire.)
             out["postseason_unknown"] = True
+            if not _sim_cold:
+                out["postseason_unknown_reason"] = "no_bracket"
         if out["alive"] is None:
             # Deterministic elimination, ahead of the title fallback:
             # once the regular season is complete, the viewer's own
@@ -835,7 +939,7 @@ def playoff_state_for_ctx(ctx: dict, platform: str, roster_id,
                 None,
             )
             season_complete = bool(
-                (rows[0] or {}).get("is_complete")
+                (rows and (rows[0] or {}).get("is_complete"))
                 or (pws and int(ctx.get("current_week") or 0) >= pws)
             )
             if mine is not None and season_complete:

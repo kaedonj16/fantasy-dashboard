@@ -201,13 +201,13 @@ def test_my_leagues_cards_show_resolved_team_and_standings_rank():
 def test_my_leagues_cards_are_compact():
     """League cards should stay dense so several fit on a phone screen."""
     fn = _portfolio_fn()
-    assert "padding:10px 12px" in fn
-    assert "gap:7px" in fn
+    assert "padding:8px 9px" in fn
+    assert "gap:5px" in fn
     # Tier-1 record in the tinted band; no crest box.
-    assert ".pf-lg-rec{font-size:50px" in fn
+    assert ".pf-lg-rec{font-size:36px" in fn
     assert "pf-lg-crest" not in fn
     assert ".pf-lg-mid{display:flex;align-items:center;flex-wrap:wrap;" in fn
-    assert "padding:9px 10px;gap:6px;" in fn
+    assert "padding:8px 9px;gap:5px;" in fn
     assert "overflow:hidden;box-sizing:border-box;" in fn
 
 

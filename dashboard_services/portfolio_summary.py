@@ -465,6 +465,8 @@ def build_league_summary(account_id, membership, context_loader):
             # whole TTL. The card's strip falls back to the matchup
             # payload's fresh bracket state in the meantime.
             postseason_unknown=bool(_pstate.get("postseason_unknown")),
+            postseason_unknown_reason=_pstate.get(
+                "postseason_unknown_reason"),
             title_odds_pct=_pstate.get("title_pct"),
             playoff_race=bool(_pstate.get("race")),
             championship_week=bool(_pstate.get("championship_week")),

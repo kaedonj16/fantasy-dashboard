@@ -6420,19 +6420,39 @@ _BRACKET_LOCKS_GUARD = threading.Lock()
 _BRACKET_REBUILDING: set = set()
 
 
-def _fetch_brackets_live(platform, resolved_league_id, season):
+def _fetch_brackets_live(platform, resolved_league_id, season,
+                         account_id=None):
     """The one live bracket read, moved off the request thread: the
     provider's winners + losers brackets for one league/season, exactly
-    as _portfolio_postseason used to fetch them inline."""
+    as _portfolio_postseason used to fetch them inline.
+
+    For ESPN the owner's account scope is bound around the read,
+    exactly as the summary path does (portfolio_board.playoff_state_
+    for_ctx): this rebuild runs on a background thread with no
+    session, so without the scope a private ESPN league's bracket
+    read fails anonymous-only, the rebuild stored an EMPTY bracket,
+    and the negative cache then served "no bracket" -- the confirmed
+    exit behind ESPN championship cards showing no banner at all
+    (2026-12-30)."""
+    from contextlib import nullcontext
+
     from dashboard_services.platform_api import get_bracket
-    winners = get_bracket(platform, resolved_league_id, "winners",
-                          int(season)) or []
-    losers = get_bracket(platform, resolved_league_id, "losers",
-                         int(season)) or []
+    _scope = nullcontext()
+    if str(platform or "").lower() == "espn" and account_id:
+        from dashboard_services.providers.espn_api import (
+            espn_account_scope,
+        )
+        _scope = espn_account_scope(account_id)
+    with _scope:
+        winners = get_bracket(platform, resolved_league_id, "winners",
+                              int(season)) or []
+        losers = get_bracket(platform, resolved_league_id, "losers",
+                             int(season)) or []
     return winners, losers
 
 
-def _kick_bracket_rebuild(key, platform, resolved_league_id, season):
+def _kick_bracket_rebuild(key, platform, resolved_league_id, season,
+                          account_id=None):
     """Single-flight background bracket rebuild for one league.
 
     Aggregate-heavy-gated like every other background mechanism: an
@@ -6457,7 +6477,8 @@ def _kick_bracket_rebuild(key, platform, resolved_league_id, season):
             prev = _heavy_job_start(agg_token)
             try:
                 winners, losers = _fetch_brackets_live(
-                    platform, resolved_league_id, season)
+                    platform, resolved_league_id, season,
+                    account_id=account_id)
                 _BRACKET_CACHE[key] = (time.time(), winners, losers)
                 if len(_BRACKET_CACHE) > 256:
                     cutoff = time.time() - (
@@ -6483,7 +6504,8 @@ def _kick_bracket_rebuild(key, platform, resolved_league_id, season):
                      exc_info=True)
 
 
-def _brackets_cached(platform, resolved_league_id, season):
+def _brackets_cached(platform, resolved_league_id, season,
+                     account_id=None):
     """(winners, losers) for one league/season from the bracket cache,
     or None when nothing usable is cached yet.
 
@@ -6497,6 +6519,15 @@ def _brackets_cached(platform, resolved_league_id, season):
         key = (str(platform), str(resolved_league_id), int(season))
     except (TypeError, ValueError):
         return None
+
+    def _kick():
+        try:
+            _kick_bracket_rebuild(key, platform, resolved_league_id,
+                                  season, account_id=account_id)
+        except TypeError:
+            _kick_bracket_rebuild(key, platform, resolved_league_id,
+                                  season)
+
     ent = _BRACKET_CACHE.get(key)
     if ent is not None:
         ts, winners, losers = ent
@@ -6504,18 +6535,19 @@ def _brackets_cached(platform, resolved_league_id, season):
         if not winners and not losers:
             if age < _BRACKET_NEGATIVE_TTL:
                 return [], []
-            _kick_bracket_rebuild(key, platform, resolved_league_id, season)
+            _kick()
             return None
         if age < _BRACKET_TTL:
             return winners, losers
         if age <= _BRACKET_TTL + _BRACKET_STALE_GRACE:
-            _kick_bracket_rebuild(key, platform, resolved_league_id, season)
+            _kick()
             return winners, losers
-    _kick_bracket_rebuild(key, platform, resolved_league_id, season)
+    _kick()
     return None
 
 
-def _portfolio_postseason(ctx, platform, league_id, season, viewer_rid, week):
+def _portfolio_postseason(ctx, platform, league_id, season, viewer_rid, week,
+                          account_id=None):
     """Postseason payload for one portfolio card (Priority 2).
 
     Returns {} outside the playoffs or when the brackets do not
@@ -6542,9 +6574,15 @@ def _portfolio_postseason(ctx, platform, league_id, season, viewer_rid, week):
     # this request (fail-closed) instead of paying a live ESPN schedule
     # derivation or Fleaflicker scoreboard fan-out on the request
     # thread; the kicked rebuild warms the entry for the next poll.
+    if account_id is None:
+        try:
+            account_id = session.get("account_id")
+        except Exception:
+            account_id = None
     try:
         resolved = ctx.get("resolved_league_id") or league_id
-        _cached = _brackets_cached(platform, resolved, int(season))
+        _cached = _brackets_cached(platform, resolved, int(season),
+                                   account_id=account_id)
     except Exception:
         logger.debug("[portfolio-matchup] bracket load failed", exc_info=True)
         return {}
@@ -6559,7 +6597,22 @@ def _portfolio_postseason(ctx, platform, league_id, season, viewer_rid, week):
     })
     if not rounds:
         return {}
-    cur_round = rounds[min(max(0, int(week) - pws), len(rounds) - 1)]
+    # Week -> round via the shared span resolver (two-week rounds
+    # resolve to their own round in both legs). Fail-closed past the
+    # last span (2026-12-30): the old clamp re-read the final round
+    # for every later week, so a decided final kept producing a
+    # current-round state -- and a fresh matchup preview -- in weeks
+    # the bracket never scheduled. Past the end there is NO current
+    # postseason state from this payload; the summary's persisted
+    # placement (bracket-first, portfolio_board) carries the strip.
+    try:
+        from dashboard_services.service import playoff_round_for_week
+        _ri = playoff_round_for_week(pws, rounds, settings, int(week))
+    except Exception:
+        _ri = None
+    if _ri is None:
+        return {}
+    cur_round = _ri["round"]
     try:
         from utils.standings import postseason_card_info
         info = postseason_card_info(winners, losers, viewer_rid, cur_round)
@@ -6608,6 +6661,42 @@ def _portfolio_postseason(ctx, platform, league_id, season, viewer_rid, week):
         # confirmed matchup instead of a manufactured feeding game.
         out["bye_opponent_rid"] = str(info.get("next_opponent_rid"))
     return out
+
+
+def _bracket_final_placement(ctx, platform, league_id, season,
+                             viewer_rid, account_id=None):
+    """The viewer's CONFIRMED final placement ("champion" /
+    "runner_up" / "toilet_champion") from the cached brackets, or
+    None. Cache-only like every other card read: a cold cache kicks
+    the scoped rebuild and answers None for this request, so the
+    season-over gate below simply does not fire until the bracket
+    is warm -- it never manufactures a placement."""
+    try:
+        resolved = ctx.get("resolved_league_id") or league_id
+        _cached = _brackets_cached(platform, resolved, int(season),
+                                   account_id=account_id)
+    except Exception:
+        return None
+    if not _cached:
+        return None
+    winners, losers = _cached
+    if not winners and not losers:
+        return None
+    rounds = sorted({
+        int(b.get("r")) for b in list(winners) + list(losers)
+        if isinstance(b, dict) and str(b.get("r") or "").isdigit()
+    })
+    if not rounds:
+        return None
+    try:
+        from utils.standings import postseason_card_info
+        info = postseason_card_info(winners, losers, viewer_rid,
+                                    rounds[-1])
+    except Exception:
+        return None
+    if not info:
+        return None
+    return info.get("placement")
 
 
 @user_pages_bp.route("/api/portfolio/matchup")
@@ -6719,6 +6808,21 @@ def api_portfolio_matchup():
     # fires, the current week's slice is attached as `receipts` at the end.
     requested_week = week
     if finalized_week == week - 1 and today.weekday() == 1:
+        week = finalized_week
+    # Season-over gate (2026-12-30): the bracket CONFIRMS a final
+    # placement for the viewer and the provider has a finalized week
+    # behind the current one -- the season is over for this team, on
+    # every weekday, not just the Tuesday rollover above. Serve that
+    # finalized final-week matchup (status final) instead of pricing
+    # the current global week, whose preview builder used to clamp
+    # back onto the final's pairing with fresh projections (KC
+    # fantasy-yearly's decided Week 16 final reappearing as a Week
+    # 17 matchup). No confirmed placement, no gate: the regular
+    # current-week path is untouched.
+    if (finalized_week is not None and week > finalized_week
+            and _bracket_final_placement(
+                ctx, platform, league_id, season, viewer_rid,
+                account_id=account_id)):
         week = finalized_week
 
     # Show the matchup preview all week, not just from ~90 min before kickoff:

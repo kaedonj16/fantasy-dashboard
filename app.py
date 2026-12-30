@@ -55436,7 +55436,7 @@ def build_portfolio_body(
         # of move cards directly under the Overview card.
         ".pf-layout{display:grid;grid-template-columns:minmax(0,1fr) 296px;grid-template-areas:'main rail';gap:14px;align-items:start;margin-bottom:14px;}"
         ".pf-layout-main{grid-area:main;min-width:0;}"
-        ".pf-layout-rail{grid-area:rail;min-width:0;position:sticky;top:12px;}"
+        ".pf-layout-rail{grid-area:rail;min-width:0;position:sticky;top:116px;}"
         ".pf-rail-card{margin-bottom:0;}"
         ".pf-rail-count{display:block;color:var(--text-muted);font-size:12.5px;margin-top:2px;}"
         ".pf-rail-body{padding-top:6px;}"
@@ -55638,8 +55638,8 @@ def build_portfolio_body(
         # plus breathing room, or a tab tap scrolls the card header
         # underneath both bars.
         "#pfSecHeat,#pfSecRooting,#pfSecBye,#pfSecHoldings{scroll-margin-top:108px !important;}"
-        ".pf-lg-rooms{display:flex;justify-content:space-between;gap:10px;"
-        "font-size:12px;color:var(--text-muted);min-width:0;}"
+        ".pf-lg-rooms{display:flex;justify-content:space-between;gap:8px;"
+        "font-size:11px;color:var(--text-muted);min-width:0;}"
         ".pf-lg-room{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}"
         ".pf-lg-room.best{text-align:right;}"
         ".pf-lg-room strong{color:var(--q-ink,var(--text));}"
@@ -56285,14 +56285,22 @@ def build_portfolio_body(
                 try:
                     from dashboard_services.autopilot_schedule import (
                         next_run_label as _ap_next_label,
+                        next_run_label_short as _ap_next_short_label,
                     )
                     _ap_next_text = _ap_next_label() if _apm != "off" else ""
+                    _ap_next_short = (
+                        _ap_next_short_label() if _apm != "off" else "")
                 except Exception:
                     _ap_next_text = ""
+                    _ap_next_short = ""
                 _ap_line_text = f"Autopilot &middot; {_apm.title()}"
-                if _ap_next_text:
+                if _ap_next_short:
+                    # Concise card line (Kaedon, 2026-12-30):
+                    # "Autopilot · Auto · Thu 7:00 PM" -- no "Next
+                    # run", no Today/Tomorrow, no ET. The bar under
+                    # the grid keeps the full label via "next" below.
                     _ap_line_text += (
-                        f" &middot; Next run {html.escape(_ap_next_text)}")
+                        f" &middot; {html.escape(_ap_next_short)}")
                 _ap_line = (
                     f"<button type='button' class='pf-ap-line' data-ap-line "
                     f"data-platform='{html.escape(str(plat), quote=True)}' "
@@ -56305,6 +56313,7 @@ def build_portfolio_body(
                     "platform": str(plat), "season": card_season,
                     "league_id": str(lid), "mode": _apm,
                     "next": _ap_next_text,
+                    "next_short": _ap_next_short,
                     "href": f"/{plat}/{card_season}/{lid}/autopilot",
                 }
         except Exception:
@@ -56564,10 +56573,10 @@ def build_portfolio_body(
 
     league_card = (
         "<style>"
-        ".pf-lg-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:10px;}"
-        "@media(max-width:760px){.pf-lg-grid{grid-template-columns:minmax(0,1fr);}}"
+        ".pf-lg-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin-top:10px;}"
+        "@media(max-width:1180px){.pf-lg-grid{grid-template-columns:repeat(2,minmax(0,1fr));}}"
         ".pf-lg-card{background:var(--card);border:1px solid var(--border);border-radius:12px;"
-        "padding:10px 12px;display:flex;flex-direction:column;gap:7px;min-width:0;max-width:100%;"
+        "padding:8px 9px;display:flex;flex-direction:column;gap:5px;min-width:0;max-width:100%;"
         "overflow:hidden;box-sizing:border-box;box-shadow:0 1px 3px rgba(18,45,75,.07);}"
         # Dark: step the card off the near-identical page navy with shadow.
         ":root[data-theme='dark'] .pf-lg-card{box-shadow:0 2px 10px rgba(0,0,0,.35);}"
@@ -56579,8 +56588,8 @@ def build_portfolio_body(
         # champion full gold wash, runner-up bright silver sheen (full-
         # strength text, clearly above the eliminated dim), toilet
         # champion drab brown-gray.
-        ".pf-lg-po-strip{display:flex;align-items:center;gap:7px;margin:-10px -12px 2px;"
-        "padding:7px 12px;background:#122d4b;color:#fff;font-size:11px;font-weight:800;"
+        ".pf-lg-po-strip{display:flex;align-items:center;gap:6px;margin:-8px -9px 1px;"
+        "padding:5px 9px;background:#122d4b;color:#fff;font-size:10px;font-weight:800;"
         "letter-spacing:.07em;text-transform:uppercase;}"
         ".pf-lg-po-strip .pf-lg-po-dot{width:7px;height:7px;border-radius:50%;background:#38bdf8;flex:0 0 auto;}"
         ".pf-lg-po-strip .pf-lg-po-wk{margin-left:auto;font-weight:800;letter-spacing:.07em;}"
@@ -56601,8 +56610,8 @@ def build_portfolio_body(
         ".pf-lg-card.pf-lg-po-toilet-champ{background:linear-gradient(160deg,#a89a8c,#7d6f61);color:#fffaf2;}"
         ".pf-lg-standing.pf-lg-seed-gold{color:#b8860b;}"
         ".pf-lg-standing.pf-lg-place-gold{color:#b8860b;}"
-        ".pf-lg-po-place{font-size:22px;}"
-        ".pf-lg-po-trophy{width:18px;height:18px;vertical-align:-3px;margin-right:5px;}"
+        ".pf-lg-po-place{font-size:17px;}"
+        ".pf-lg-po-trophy{width:14px;height:14px;vertical-align:-3px;margin-right:4px;}"
 
         # Autopilot (Option B): cards carry only a slim status line
         # (a plain text-style button in the card's secondary-line size);
@@ -56616,7 +56625,7 @@ def build_portfolio_body(
         # Autopilot (max-height/opacity transition, no layout jump
         # beyond its own height).
         ".pf-ap-line{display:block;width:100%;text-align:left;background:none;border:0;padding:0;margin:0;"
-        "font:inherit;font-size:11.5px;font-weight:600;color:var(--text-muted);cursor:pointer;"
+        "font:inherit;font-size:10.5px;font-weight:600;color:var(--text-muted);cursor:pointer;"
         "white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}"
         ".pf-ap-line:hover{color:var(--accent);}"
         ".pf-ap{border-top:1px solid var(--grid);padding-top:8px;display:flex;flex-direction:column;gap:7px;}"
@@ -56652,14 +56661,15 @@ def build_portfolio_body(
         ".pf-ap-bar{transition:none;}}"
         ".pf-lg-top{display:flex;align-items:flex-start;gap:8px;min-width:0;}"
         ".pf-lg-title{flex:1;min-width:0;display:flex;align-items:baseline;gap:5px;}"
-        ".pf-lg-name{font-weight:900;font-size:19px;line-height:1.15;text-decoration:none;color:var(--text);"
+        ".pf-lg-name{font-weight:900;font-size:15px;line-height:1.15;text-decoration:none;color:var(--text);"
         "white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;min-width:0;flex:1 1 auto;}"
         "a.pf-lg-name:hover{color:var(--accent);}"
         ".pf-lg-off{font-size:11px;color:var(--text-subtle);flex:0 0 auto;white-space:nowrap;}"
         # Meta line: full-card-width block under the top row (league,
         # platform, posture), free to wrap underneath the star / kebab.
-        ".pf-lg-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0;max-width:100%;"
-        "font-size:12px;color:var(--text-muted);line-height:1.3;margin-top:-3px;}"
+        ".pf-lg-meta{display:flex;align-items:center;gap:6px;flex-wrap:nowrap;min-width:0;max-width:100%;"
+        "font-size:11px;color:var(--text-muted);line-height:1.3;margin-top:-2px;}"
+        ".pf-lg-meta>*{flex:0 0 auto;}"
         ".pf-lg-sep{color:var(--text-subtle);}"
         # Tools: star + kebab on the top row; remove lives in the menu.
         ".pf-lg-tools{display:flex;align-items:center;gap:4px;flex:0 0 auto;}"
@@ -56690,8 +56700,8 @@ def build_portfolio_body(
         # number with the plain-text streak under it on the left; the
         # standing sits bigger on the right (green top 3, red bottom
         # third, muted middle).
-        ".pf-lg-stats{display:flex;align-items:center;justify-content:space-between;gap:14px;min-width:0;"
-        "margin:1px -12px 0;padding:10px 12px;background:#e8f0f7;}"
+        ".pf-lg-stats{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0;"
+        "margin:1px -9px 0;padding:7px 9px;background:#e8f0f7;}"
         ":root[data-theme='dark'] .pf-lg-stats{background:#0b1d31;}"
         # Postseason finals: the record band goes translucent over the
         # champion / runner-up / toilet-champion card washes. AFTER the
@@ -56704,20 +56714,20 @@ def build_portfolio_body(
         ":root[data-theme='dark'] .pf-lg-card.pf-lg-po-champion .pf-lg-stats,"
         ":root[data-theme='dark'] .pf-lg-card.pf-lg-po-runnerup .pf-lg-stats,"
         ":root[data-theme='dark'] .pf-lg-card.pf-lg-po-toilet-champ .pf-lg-stats{background:rgba(255,255,255,.28);}"
-        ".pf-lg-rec{font-size:50px;font-weight:900;line-height:1;letter-spacing:-.02em;"
+        ".pf-lg-rec{font-size:36px;font-weight:900;line-height:1;letter-spacing:-.02em;"
         "font-variant-numeric:tabular-nums;color:var(--text);white-space:nowrap;}"
         ".pf-lg-band-main{display:flex;flex-direction:column;gap:3px;min-width:0;}"
         ".pf-lg-band-side{display:flex;flex-direction:column;gap:3px;min-width:0;text-align:right;}"
-        ".pf-lg-standing{font-size:26px;font-weight:800;line-height:1.1;color:var(--text-muted);white-space:nowrap;}"
+        ".pf-lg-standing{font-size:19px;font-weight:800;line-height:1.1;color:var(--text-muted);white-space:nowrap;}"
         ".pf-lg-standing small{font-size:.72em;font-weight:700;color:var(--text-subtle);}"
         ".pf-lg-v--top{color:var(--win);}"
         ".pf-lg-v--weak{color:var(--loss);}"
-        ".pf-lg-streak{font-size:13px;font-weight:700;letter-spacing:.08em;color:var(--text-muted);}"
+        ".pf-lg-streak{font-size:11px;font-weight:700;letter-spacing:.08em;color:var(--text-muted);}"
         ".pf-lg-retry{align-self:flex-start;font:inherit;font-size:12px;font-weight:700;"
         "color:var(--accent);background:none;border:none;cursor:pointer;padding:0;}"
         ".pf-lg-retry[hidden]{display:none;}"
         # Position-strength strip: a full-bleed band inside the card.
-        ".pf-lg-strength{margin:0 -12px;padding:8px 12px 9px;display:flex;flex-direction:column;"
+        ".pf-lg-strength{margin:0 -9px;padding:6px 9px 7px;display:flex;flex-direction:column;"
         "gap:5px;border-top:1px solid var(--grid);"
         "background:color-mix(in srgb,var(--text-subtle) 7%,transparent);}"
         ".pf-lg-strength-head{display:flex;align-items:center;justify-content:space-between;}"
@@ -56789,9 +56799,9 @@ def build_portfolio_body(
         ".pf-live-side.opp{align-items:flex-end;text-align:right;}"
         # Strip head line (mock): "Wk n · vs <opponent>" on the left,
         # your win chance on the right; a green dot leads it while live.
-        ".pf-live-head{display:flex;align-items:center;gap:6px;font-size:12px;"
+        ".pf-live-head{display:flex;align-items:center;gap:6px;font-size:11px;"
         "font-weight:700;color:var(--text-muted);}"
-        ".pf-live-head-txt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}"
+        ".pf-live-head-txt{white-space:nowrap;overflow:visible;text-overflow:clip;flex:0 0 auto;}"
         ".pf-live-head-wp{margin-left:auto;flex:0 0 auto;color:var(--win);font-weight:800;"
         "font-variant-numeric:tabular-nums;}"
         ".pf-live-head-wp.is-low{color:var(--loss);}"
@@ -56806,7 +56816,7 @@ def build_portfolio_body(
         # the opponent's is smaller and muted.
         ".pf-live-score{font-size:16px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums;"
         "color:var(--text-muted);}"
-        ".pf-live-side:not(.opp) .pf-live-score{font-size:24px;font-weight:900;color:var(--text);}"
+        ".pf-live-side:not(.opp) .pf-live-score{font-size:19px;font-weight:900;color:var(--text);}"
         ".pf-live-side.win .pf-live-score{color:var(--text);}"
         ".pf-live-proj{font-size:11px;color:var(--text-subtle);font-variant-numeric:tabular-nums;}"
         # Win-probability bar (mock): your chance filled from the left in
@@ -56822,7 +56832,7 @@ def build_portfolio_body(
         # top edges, FINAL + week on the left, the margin verdict in 15px
         # white on the right -- the result reads from color alone when
         # scanning the league grid. Tie gets a neutral slate strip.
-        ".pf-live-banner{margin:-8px -12px 0;padding:8px 12px;display:flex;align-items:center;"
+        ".pf-live-banner{margin:-6px -9px 0;padding:6px 9px;display:flex;align-items:center;"
         "justify-content:space-between;gap:8px;color:#fff;}"
         ".pf-live-banner.is-win{background:#15803d;}"
         ".pf-live-banner.is-loss{background:#b91c1c;}"
@@ -56834,8 +56844,8 @@ def build_portfolio_body(
         "white-space:nowrap;font-variant-numeric:tabular-nums;}"
         # Final score treatment: winner full-strength and larger, loser
         # stays at the base muted size; a tie lifts both equally.
-        ".pf-live-grid.is-final .pf-live-side.win .pf-live-score{font-size:26px;}"
-        ".pf-live-grid.is-final.is-tie .pf-live-side.win .pf-live-score{font-size:24px;}"
+        ".pf-live-grid.is-final .pf-live-side.win .pf-live-score{font-size:21px;}"
+        ".pf-live-grid.is-final.is-tie .pf-live-side.win .pf-live-score{font-size:19px;}"
         ".pf-live-unavailable{font-size:11px;color:var(--text-muted);}"
         ".pf-live-unavailable button{font:inherit;font-size:11px;font-weight:700;cursor:pointer;"
         "background:none;border:none;color:var(--accent);padding:0;}"
@@ -56843,16 +56853,16 @@ def build_portfolio_body(
         # Phone: the league grid becomes a horizontal snap-scroll row so 11
         # cards no longer stack into one long column.
         ".pf-lg-grid{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;gap:7px;padding-bottom:8px;}"
-        ".pf-lg-card{flex:0 0 85%;scroll-snap-align:start;padding:9px 10px;gap:6px;}"
+        ".pf-lg-card{flex:0 0 85%;scroll-snap-align:start;padding:8px 9px;gap:5px;}"
         ".pf-lg-top{gap:7px;}"
         ".pf-lg-mid{gap:4px 12px;}"
-        ".pf-lg-name{font-size:17px;}"
+        ".pf-lg-name{font-size:15px;}"
         # Record band bleeds to the phone card's narrower padding; the
         # Tier-1 record steps down to 42px.
-        ".pf-lg-stats{margin:1px -10px 0;padding:9px 10px;}"
-        ".pf-lg-rec{font-size:42px;}"
-        ".pf-lg-strength{margin:0 -10px;padding:7px 10px 8px;}"
-        ".pf-live-banner{margin:-8px -10px 0;padding:8px 10px;}"
+        ".pf-lg-stats{margin:1px -9px 0;padding:7px 9px;}"
+        ".pf-lg-rec{font-size:36px;}"
+        ".pf-lg-strength{margin:0 -9px;padding:6px 9px 7px;}"
+        ".pf-live-banner{margin:-6px -9px 0;padding:6px 9px;}"
         "}"
         # Playoff mode: an eliminated team's card rests (2026-12-16).
         # Same template, slots and heights as a live card; only the
@@ -56878,11 +56888,11 @@ def build_portfolio_body(
         # the standing position), so the card ends where its neighbours do.
         ".pf-lg-final{border-top:1px solid var(--grid);padding-top:8px;margin-top:2px;"
         "display:flex;flex-direction:column;gap:6px;}"
-        ".pf-lg-final-head{display:flex;align-items:center;justify-content:space-between;gap:10px;"
-        "font-size:12px;font-weight:700;color:var(--text-subtle);}"
+        ".pf-lg-final-head{display:flex;align-items:center;justify-content:space-between;gap:8px;"
+        "font-size:11px;font-weight:700;color:var(--text-subtle);}"
         ".pf-lg-final-main{display:flex;align-items:baseline;justify-content:space-between;gap:10px;}"
-        ".pf-lg-final-lab{font-size:12px;font-weight:700;color:var(--text-subtle);}"
-        ".pf-lg-final-val{font-size:22px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums;"
+        ".pf-lg-final-lab{font-size:11px;font-weight:700;color:var(--text-subtle);}"
+        ".pf-lg-final-val{font-size:17px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums;"
         "color:color-mix(in srgb,var(--text) 55%,var(--card));}"
         ".pf-lg-final-val small{font-size:.72em;font-weight:700;color:var(--text-subtle);}"
         ".pf-lg-final-track{position:relative;height:6px;border-radius:99px;overflow:hidden;"
@@ -57014,7 +57024,8 @@ def build_portfolio_body(
         "var cur=null;"
         "function cap(m){return m.charAt(0).toUpperCase()+m.slice(1);}"
         "function lineText(en){var t='Autopilot · '+cap(en.mode);"
-        "if(en.mode!=='off'&&en.next)t+=' · Next run '+en.next;return t;}"
+        "var nx=en.next_short||en.next;"
+        "if(en.mode!=='off'&&nx)t+=' · '+nx;return t;}"
         "function show(en){cur=en;"
         "bar.setAttribute('data-platform',en.platform);"
         "bar.setAttribute('data-season',en.season);"

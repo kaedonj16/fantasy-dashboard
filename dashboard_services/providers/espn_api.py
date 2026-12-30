@@ -1665,28 +1665,120 @@ def espn_get_bracket_like(
             pm["r"] = _pmap.get(_period_by_match.get(pm["m"]), pm["r"])
 
     def _finish_placement(base_matches, base_max_m):
-        """Wire placement games' loser links against the winners
-        matches they will render beside (their m ids must reference
-        THAT set), renumber their own m above it, and stamp p=3 on
-        the game the two semifinal losers play."""
+        """Wire placement games against the matches they render
+        beside (their m ids must reference THAT set), renumber their
+        own m above it, and stamp the overall placement on every
+        DECISIVE consolation game.
+
+        Every consolation-ladder game is marked ``placement_family``
+        so bracket consumers (postseason_card_info, bracket_next_step,
+        the matchup preview) never count one as a main-path round --
+        the unstamped 5th Place game used to count as one, which made
+        a multi-game last round unidentifiable as a final and left
+        its teams reading "Round 3". Decisive games (no later
+        placement game is fed by them) also get ``p``: the overall
+        place their winner takes, derived from the ladder structure
+        alone -- where the game's teams entered the ladder (the
+        winners round whose losers feed it, or the placement round
+        whose winners / losers feed it), never a league or team name.
+        Non-decisive games (their winner / loser plays on in the
+        ladder) stamp no place: they decide nothing yet.
+        """
         if not placement:
             return []
+        for _i, pm in enumerate(placement):
+            pm["m"] = base_max_m + 1 + _i
+            pm["placement_family"] = True
+        all_matches = list(base_matches) + list(placement)
+        by_m = {m["m"]: m for m in all_matches}
+        base_ids = {m["m"] for m in base_matches}
+        # Wire each side to the previous-round match (winners OR
+        # placement) that recorded this team as its winner / loser.
         for pm in placement:
-            pm["m"] = base_max_m + 1 + placement.index(pm)
             for side in ("t1", "t2"):
                 rid = pm.get(side)
                 if rid is None:
                     continue
-                for wm in base_matches:
-                    if wm["r"] == pm["r"] - 1 and wm.get("l") is not None \
-                            and _safe_int(wm.get("l")) == rid:
-                        pm[f"{side}_from"] = {"l": wm["m"]}
+                for cand in all_matches:
+                    if cand["r"] != pm["r"] - 1:
+                        continue
+                    if cand.get("w") is not None \
+                            and _safe_int(cand.get("w")) == rid:
+                        pm[f"{side}_from"] = {"w": cand["m"]}
                         break
-        _last_round = max(m["r"] for m in base_matches)
+                    if cand.get("l") is not None \
+                            and _safe_int(cand.get("l")) == rid:
+                        pm[f"{side}_from"] = {"l": cand["m"]}
+                        break
+        # A placement game another placement game feeds off is not
+        # decisive: its teams play on in the ladder.
+        referenced = set()
         for pm in placement:
-            if pm["r"] == _last_round and pm["r"] > 1 \
-                    and pm.get("t1_from") and pm.get("t2_from"):
-                pm["p"] = 3
+            for side in ("t1", "t2"):
+                spec = pm.get(f"{side}_from")
+                if isinstance(spec, dict):
+                    for _k in ("w", "l"):
+                        if spec.get(_k) is not None:
+                            referenced.add(spec[_k])
+        total_win_rounds = max(m["r"] for m in base_matches)
+        entry_cache: dict = {}
+
+        def _entry_place(pm):
+            """Best overall place this game's teams can still take,
+            from the ladder structure, or None when underivable."""
+            mid = pm["m"]
+            if mid in entry_cache:
+                return entry_cache[mid]
+            entry_cache[mid] = None  # cycle guard
+            specs = []
+            for side in ("t1", "t2"):
+                spec = pm.get(f"{side}_from")
+                if not (isinstance(spec, dict) and spec):
+                    return None
+                key = "w" if spec.get("w") is not None else "l"
+                src = by_m.get(spec.get(key))
+                if src is None:
+                    return None
+                specs.append((key, src))
+            if len(specs) != 2:
+                return None
+            (k1, s1), (k2, s2) = specs
+            if k1 != k2:
+                return None
+            val = None
+            if s1["m"] in base_ids and s2["m"] in base_ids:
+                if k1 != "l":
+                    return None
+                # Fed by the losers of winners round Rw: those teams
+                # fill the places from 2 ** (total - Rw) + 1 down --
+                # semifinal losers (Rw = total - 1) play for 3rd,
+                # quarterfinal losers in an 8-team field for 5th.
+                if s1["r"] != s2["r"]:
+                    return None
+                val = 2 ** (total_win_rounds - int(s1["r"])) + 1
+            elif k1 == "w":
+                # Winners of earlier placement games keep the best
+                # place they entered that round playing for.
+                e1, e2 = _entry_place(s1), _entry_place(s2)
+                val = e1 if e1 is not None and e1 == e2 else None
+            else:
+                # Losers of earlier placement games: every winner of
+                # that placement round finishes ahead of them.
+                e1, e2 = _entry_place(s1), _entry_place(s2)
+                if e1 is not None and e1 == e2:
+                    ahead = sum(1 for m in placement
+                                if m["r"] == s1["r"]
+                                and _entry_place(m) == e1)
+                    val = e1 + ahead
+            entry_cache[mid] = val
+            return val
+
+        for pm in placement:
+            if pm["m"] in referenced:
+                continue
+            place = _entry_place(pm)
+            if place and place > 1:
+                pm["p"] = place
         return placement
 
     if _field:

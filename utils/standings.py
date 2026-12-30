@@ -1422,7 +1422,8 @@ def bracket_next_step(bracket, roster_id) -> Optional[Dict[str, Any]]:
             return None
 
     matches = [b for b in matches
-               if _placement(b) is None or _placement(b) == 1]
+               if (_placement(b) is None or _placement(b) == 1)
+               and not b.get("placement_family")]
     if not matches or roster_id is None:
         return None
     rid = str(roster_id)
@@ -1595,7 +1596,8 @@ def postseason_card_info(winners, losers, roster_id, current_round_no=None):
         # round, a current match, or a final appearance. The p == 1
         # match IS the bracket's final and stays.
         matches = [b for b in matches
-                   if b.get("p") is None or b.get("p") == 1]
+                   if (b.get("p") is None or b.get("p") == 1)
+                   and not b.get("placement_family")]
         if not matches:
             return None
         rounds = sorted({r for r in (_round(b) for b in matches) if r is not None})
@@ -1680,6 +1682,36 @@ def postseason_card_info(winners, losers, roster_id, current_round_no=None):
                 info["round"] = rounds[-1]
                 info["round_label"] = bracket_round_name(rounds[-1], total)
                 return info
+        # Scaffold-final confirmation, early (2026-12-30): when
+        # EVERY match in the derived current round is already
+        # decided, that round is over -- a caller whose round lags
+        # (ESPN settings carry no playoff_week_start) would
+        # otherwise keep the finalist on the finished round. If the
+        # final's feeder spec resolves to this team through one of
+        # those decided matches, the championship appearance is
+        # positively confirmed. A mid-round leg (any current-round
+        # match undecided) never fires this: its recorded leaders
+        # are not finalists yet.
+        _cur_matches = [b for b in matches if _round(b) == cur]
+        if _cur_matches and all(b.get("w") is not None
+                                for b in _cur_matches):
+            _fin_m2 = bracket_final_match(matches)
+            if _fin_m2 is not None and _round(_fin_m2) == rounds[-1] \
+                    and _round(_fin_m2) != cur:
+                for _side in ("t1", "t2"):
+                    if _fin_m2.get(_side) is not None:
+                        continue
+                    _spec = _fin_m2.get(f"{_side}_from")
+                    if not (isinstance(_spec, dict)
+                            and _spec.get("w") is not None):
+                        continue
+                    _feed = by_mid.get(str(_spec.get("w")))
+                    if (_feed is not None
+                            and _feed.get("w") is not None
+                            and str(_feed.get("w")) == rid):
+                        info["round"] = rounds[-1]
+                        info["round_label"] = _label(rounds[-1])
+                        return info
         this_round = [b for b in mine if _round(b) == cur]
         if this_round:
             return info
@@ -1704,6 +1736,32 @@ def postseason_card_info(winners, losers, roster_id, current_round_no=None):
                         "loser" if isinstance(spec, dict) and spec.get("l") is not None
                         else "winner")
             return info
+        # Confirmed finalist through the scaffold final (ESPN's
+        # complete_bracket_with_games shape): the final's slot is a
+        # feeder spec whose match is DECIDED and names this team as
+        # its winner. That is positive confirmation of a championship
+        # appearance even when the derived current round lags a round
+        # behind (ESPN settings carry no playoff_week_start, so the
+        # caller's round can be rounds[0]). A direct slot in a future
+        # final, or a feeder whose match is undecided, is NOT this:
+        # both stay unknown below.
+        _fin_m = bracket_final_match(matches)
+        if _fin_m is not None and _round(_fin_m) == rounds[-1]:
+            for _side in ("t1", "t2"):
+                if _fin_m.get(_side) is not None:
+                    continue
+                _spec = _fin_m.get(f"{_side}_from")
+                if not (isinstance(_spec, dict)
+                        and _spec.get("w") is not None):
+                    continue
+                _feed = by_mid.get(str(_spec.get("w")))
+                if (_feed is not None
+                        and _feed.get("w") is not None
+                        and str(_feed.get("w")) == rid
+                        and (_round(_feed) or 0) < rounds[-1]):
+                    info["round"] = rounds[-1]
+                    info["round_label"] = _label(rounds[-1])
+                    return info
         # No confirmed current match and no confirmed bye. An
         # appearance in a later match (direct or via a feeder spec)
         # is a future game, not a current state: unknown, never a
@@ -1772,7 +1830,8 @@ def postseason_finish(winners, roster_id):
     rid = str(roster_id)
     matches = [b for b in (winners or []) if isinstance(b, dict)]
     matches = [b for b in matches
-               if b.get("p") is None or b.get("p") == 1]
+               if (b.get("p") is None or b.get("p") == 1)
+               and not b.get("placement_family")]
     if not matches:
         return None
 
