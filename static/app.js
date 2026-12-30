@@ -48205,7 +48205,9 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
       // header / week selector. Pregame cards carry no status text.
       var statusLabel = m.status === 'in' ? 'Live' : (m.status === 'final' ? 'Final' : '');
       var wp = m.win_prob != null ? Math.max(0, Math.min(100, Math.round(Number(m.win_prob)))) : null;
-      html += '<div class="ls-card' + (m.is_you ? ' is-you' : '') + '">';
+      html += '<div class="ls-card' + (m.is_you ? ' is-you' : '') + '"'
+        + ' data-ls-lrid="' + escapeHtml(String(left.roster_id || '')) + '"'
+        + ' data-ls-rrid="' + escapeHtml(String((right || {}).roster_id || '')) + '">';
       // One shared pill row for every card: bracket/context tag first
       // (Playoffs Rd 1, Toilet Bowl Rd 1, placement games), then GOTW
       // and Div game, then the viewer's badge. Tags render only when
@@ -48222,19 +48224,25 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
       // that has not started). Live/final keep the same template with
       // the real score big and the projection small beside it.
       var pre = m.status !== 'in' && m.status !== 'final';
-      function teamRow(t) {
+      // Finals: the winner's name renders bold (and only the winner's).
+      var winSide = null;
+      if (m.status === 'final' && right) {
+        var _lsL = Number(left.score || 0), _lsR = Number(right.score || 0);
+        if (_lsL !== _lsR) winSide = _lsL > _lsR ? 'left' : 'right';
+      }
+      function teamRow(t, isWinner) {
         var meta = '';
         if (t.seed) meta = t.seed + ' seed';
         if (t.record) meta = meta ? meta + ' · ' + escapeHtml(t.record) : escapeHtml(t.record);
         var big = pre ? Number(t.proj || 0) : Number(t.score || 0);
         var small = pre ? 'proj' : 'proj ' + Number(t.proj || 0).toFixed(1);
-        return '<div class="ls-team"><span class="ls-team-name">' + escapeHtml(t.name || 'TBD') + '</span>'
+        return '<div class="ls-team' + (isWinner ? ' is-winner' : '') + '"><span class="ls-team-name">' + escapeHtml(t.name || 'TBD') + '</span>'
           + (meta ? '<span class="ls-team-meta">' + meta + '</span>' : '')
           + '<span class="ls-team-score">' + big.toFixed(1) + '</span><span class="ls-team-proj">' + small + '</span></div>';
       }
-      html += teamRow(left);
+      html += teamRow(left, winSide === 'left');
       if (right) {
-        html += teamRow(right);
+        html += teamRow(right, winSide === 'right');
       } else {
         html += '<div class="ls-team"><span class="ls-team-name">Bye</span></div>';
       }
@@ -48268,7 +48276,10 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
     view.dataset.lsLoaded = 'true';
   }
   function _lsShellOf(node) {
-    return node ? node.closest('.matchups-shell') : null;
+    // The League Scores view lives inside .matchups-shell on mobile but
+    // moves into the desktop left rail (.hub-rail-left, outside the
+    // shell), so resolve lookups against the whole hub layout first.
+    return node ? (node.closest('.page-layout') || node.closest('.matchups-shell')) : null;
   }
   function _lsViews(tabs) {
     var shell = _lsShellOf(tabs);
@@ -48416,9 +48427,45 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
           view.innerHTML = LS_SKELETON;
         }
         if (tabsEl) { delete tabsEl._lsLoading; delete tabsEl._lsPendingSince; _lsLoad(tabsEl); }
+        return;
+      }
+      // Desktop left rail: clicking a League Scores card swaps that
+      // matchup into the center carousel (matched by roster-id pair, in
+      // either orientation, so the rail's viewer-first sort and the
+      // carousel's slide order never have to agree).
+      var railCard = e.target && e.target.closest ? e.target.closest('.hub-rail-left .ls-card') : null;
+      if (railCard) {
+        var lrid = railCard.getAttribute('data-ls-lrid') || '';
+        var rrid = railCard.getAttribute('data-ls-rrid') || '';
+        var mc = document.getElementById('weeklyMatchupsContainer');
+        var slides = mc ? mc.querySelectorAll('.m-slide') : [];
+        for (var si = 0; si < slides.length; si++) {
+          var sl = slides[si].getAttribute('data-mb-left-rid') || '';
+          var sr = slides[si].getAttribute('data-mb-right-rid') || '';
+          if ((sl === lrid && sr === rrid) || (sl === rrid && sr === lrid)) {
+            var card = slides[si].closest('.matchup-carousel');
+            if (card && typeof window.scrollToIndex === 'function') {
+              window.scrollToIndex(card, si);
+            }
+            var allCards = railCard.parentElement ? railCard.parentElement.querySelectorAll('.ls-card') : [];
+            allCards.forEach(function (c) { c.classList.toggle('is-viewing', c === railCard); });
+            break;
+          }
+        }
       }
     });
   }
+  // Desktop rail loader: the hub reflow moves the League Scores view
+  // into the left rail and calls this so the list loads immediately
+  // (there is no League Scores tab to click on desktop anymore). It
+  // no-ops unless the view is actually sitting in the rail, so mobile
+  // keeps its lazy on-tab load.
+  window.brEnsureLeagueScores = function () {
+    var view = document.querySelector('[data-ls-view="league"]');
+    if (!view || !view.closest('.hub-rail-left')) return;
+    var tabs = document.querySelector('[data-ls-tabs]');
+    if (tabs) _lsLoad(tabs);
+  };
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', _lsWire);
   } else {

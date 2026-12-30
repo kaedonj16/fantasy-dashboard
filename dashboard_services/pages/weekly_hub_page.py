@@ -42,6 +42,37 @@ def scorezone_moments_hub_html(platform: str, league_id: str, season, week=None)
     )
 
 
+def _hub_playoff_path_live(playoff_week_start, current_week: int,
+                           last_final_week: int, season_complete: bool,
+                           offseason_mode: bool) -> bool:
+    """Playoff Path availability for the hub's rail launcher.
+
+    Mirrors the gate the Playoff Path tab itself uses today (the
+    standings caller in app.py): the final-weeks window from
+    data_building.playoff_scenarios.SHOW_WITHIN_WEEKS, counted from
+    games actually played vs the regular-season length, plus playoff
+    mode once the regular season is done (when the scenarios payload
+    serves the bracket path instead). Fail closed: no known playoff
+    start, no launcher.
+    """
+    if offseason_mode:
+        return False
+    try:
+        pws = int(playoff_week_start or 0)
+    except (TypeError, ValueError):
+        return False
+    if not pws:
+        return False
+    regular_weeks = pws - 1
+    if season_complete or int(current_week or 0) >= pws:
+        return True
+    try:
+        from data_building.playoff_scenarios import SHOW_WITHIN_WEEKS
+    except Exception:
+        return False
+    return 1 <= (regular_weeks - int(last_final_week or 0)) <= SHOW_WITHIN_WEEKS
+
+
 def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
     """Weekly Hub body.
 
@@ -63,7 +94,6 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
         _games_live_or_imminent,
         _games_scheduled_today,
         _league_is_redraft,
-        _render_weekly_highlights,
         _scoring_format_from_settings,
         build_optimal_body,
         render_weekly_top_scorers_for_week,
@@ -330,8 +360,8 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
         _rz_dot = '<span class="weekly-rz-btn-dot" aria-hidden="true"></span>' if _rz_is_live else ""
         _rz_btn_html = (
             f'<a class="{_rz_cls}" href="./scorezone" '
-            'title="Live scoring and red-zone alerts">'
-            f'{_rz_dot}ScoreZone</a>'
+            'title="Live scoring and red-zone alerts" aria-label="ScoreZone">'
+            f'{_rz_dot}<i class="fa-solid fa-bullseye rz-btn-ico" aria-hidden="true"></i>ScoreZone</a>'
         )
 
     # Weekly Wrapped launcher: only for weeks with completed games (the helper
@@ -356,25 +386,10 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
         platform,
         season,
         roster_positions=ctx.get("roster_positions") or [],
-        top_n=5,
+        top_n=3,
         scoring_settings=ctx.get("raw_scoring_settings")
         or ctx.get("scoring_settings"),
     )
-    proj_by_roster = ctx.get("proj_by_roster") or {}
-    from dashboard_services.api import team_avatar as _team_avatar
-
-    highlights_avatars = {
-        str(r.get("roster_id")): _team_avatar(platform, r, users) or ""
-        for r in rosters
-    }
-    highlights_html = _render_weekly_highlights(
-        df_weekly, default_week,
-        proj_by_roster=proj_by_roster,
-        matchups_by_week=matchups_by_week,
-        avatars_by_roster=highlights_avatars,
-        playoff_week_start=int((ctx.get("league_settings") or {}).get("playoff_week_start") or 0) or None,
-    )
-
     proj_warn_html = ""
     if not proj_by_week.get("_available"):
         proj_warn_html = (
@@ -392,12 +407,6 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
             {top_scorers_html}
           </div>
     """
-    side_panel_html = f"""
-          <div class="week-side-panel active" data-week="{default_week}">
-            {highlights_html}
-          </div>
-    """
-
     platform_js = json.dumps(platform)
     season_js = json.dumps(season)
     league_js = json.dumps(league_id)
@@ -415,6 +424,14 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
         f"Scout report unavailable - sign in with {_scout_sign_in_hint} to see your opponent's breakdown."
         "</div>"
     )
+    # Scout lives in a modal now (2026-12-30): the rail carries a
+    # launcher card with a one-line summary, and the report itself
+    # renders inside the modal body below. The summary is viewer data
+    # build_scout_body stamps on the ctx; direct builds bake it into
+    # the launcher, generic bodies leave the plain line and the
+    # /api/weekly-tab fill stamps the viewer's own summary client-side
+    # (window.__hubSetScoutSummary), exactly like the Lineup swap chip.
+    _scout_summary = None
     if generic:
         # Viewer-only tabs are lazy cache-only sections in the generic body:
         # a pending slot the client fills from /api/weekly-tab on first open
@@ -429,6 +446,7 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
         )
     else:
         scout_tab_html = ""
+        ctx.pop("scout_summary", None)
         try:
             scout_tab_html = build_scout_body(ctx)
         except Exception:
@@ -437,6 +455,7 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
                 platform, season, league_id, exc_info=True,
             )
         scout_panel_content = scout_tab_html if scout_tab_html else _scout_unavail
+        _scout_summary = ctx.get("scout_summary")
 
         optimal_panel_content = ""
         # The tab-bar chip below reads the count build_optimal_body
@@ -450,6 +469,42 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
             logger.warning("weekly: lineup analysis unavailable", exc_info=True)
             optimal_panel_content = ("<div style='padding:20px;text-align:center;color:var(--muted);font-size:0.9em;'>"
                                      "Optimal lineup data unavailable.</div>")
+        # Rail fit (2026-12-30): the Lineup tab lives in the 302px
+        # rail, where the wide Current-vs-Optimal table cannot fit.
+        # When the This Week build stashed its rail data, the panel
+        # renders the compact rail shape (summary line, starters in
+        # slot order, bench collapsed). When it could not (no game
+        # this week, no usable projections), the panel renders the
+        # compact no-lineup note instead of squeezing the wide body
+        # into the rail. Either way the full body stays one tap away:
+        # it is baked into an inert template the rail's toggle button
+        # swaps in (the generic fill keeps the same contract through
+        # /api/weekly-tab's rail_html + window.__hubLineupFullHtml).
+        try:
+            from dashboard_services.pages.optimal_page import (
+                lineup_full_toggle_html,
+                render_lineup_rail_fallback_html,
+                render_lineup_rail_html,
+            )
+            _lineup_rail_html = render_lineup_rail_html(ctx)
+        except Exception:
+            logger.warning("weekly: lineup rail render failed", exc_info=True)
+            _lineup_rail_html = ""
+            lineup_full_toggle_html = None
+            render_lineup_rail_fallback_html = None
+        if _lineup_rail_html:
+            optimal_panel_content = (
+                _lineup_rail_html
+                + lineup_full_toggle_html()
+                + "<template id='hubLineupFullTpl'>"
+                + optimal_panel_content + "</template>"
+            )
+        elif render_lineup_rail_fallback_html is not None:
+            optimal_panel_content = (
+                render_lineup_rail_fallback_html(ctx)
+                + "<template id='hubLineupFullTpl'>"
+                + optimal_panel_content + "</template>"
+            )
 
     # The swap count is the building viewer's own (build_optimal_body
     # stamps it on the ctx as a side effect), so only the direct build
@@ -464,12 +519,98 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
         f'<span class="wk-tab-cnt">{int(_lw_swap_count)} swaps</span>'
         if _lw_swap_count else ""
     )
+
+    # ── Scout / Playoff Path launchers + modals (2026-12-30) ─────────
+    # Scout is a report, not a list: it no longer lives in the rail
+    # tabs. The rail (and the mobile card, under the panels) carries a
+    # launcher card with a one-line summary; the report renders in a
+    # modal in the site's .for-modal grammar. The summary comes from
+    # build_scout_body's own data (opponent + softest spot); when it
+    # can't be derived the line fails closed to a plain description.
+    if _scout_summary and _scout_summary.get("opponent"):
+        _scout_summary_line = (
+            f"vs {_html.escape(str(_scout_summary['opponent']))} · softest vs "
+            f"{_html.escape(str(_scout_summary.get('soft_group') or ''))}"
+        )
+    else:
+        _scout_summary_line = "Opponent breakdown"
+    _scout_launcher_html = (
+        '<button type="button" class="hub-launcher" data-hub-open="scout">'
+        '<span class="hub-launcher-main">'
+        '<span class="hub-launcher-title">Scout</span>'
+        f'<span class="hub-launcher-sub" data-hub-scout-summary>{_scout_summary_line}</span>'
+        '</span>'
+        '<span class="hub-launcher-open">Open</span>'
+        '</button>'
+    )
+    _scout_modal_html = (
+        '<div class="for-modal-overlay hub-modal-overlay" id="hubScoutModal" hidden>'
+        '<div class="for-modal hub-modal hub-modal-wide" role="dialog" aria-modal="true" aria-label="Scout report">'
+        '<div class="for-modal-head"><div class="for-modal-title">Scout</div>'
+        '<button type="button" class="for-modal-close" data-hub-modal-close aria-label="Close">✕</button></div>'
+        f'<div class="for-modal-body" id="hubScoutModalBody">{scout_panel_content}</div>'
+        '</div></div>'
+    )
+    # Playoff Path: same treatment, gated exactly where it is today
+    # (final-weeks window / playoff mode, _hub_playoff_path_live). Its
+    # summary starts as a plain line; the modal loader replaces it
+    # with the bracket_path head line once the scenarios payload
+    # lands, and removes the launchers if the payload's own gate
+    # says no (mirroring the tab's removal behaviour).
+    _path_live = _hub_playoff_path_live(
+        (_league_for_preview.get("settings") or {}).get("playoff_week_start"),
+        current_week, last_final_week, season_complete, offseason_mode,
+    )
+    _path_launcher_html = ""
+    _path_modal_html = ""
+    if _path_live:
+        _path_launcher_html = (
+            '<button type="button" class="hub-launcher" data-hub-open="path"'
+            f' data-league-id="{_html.escape(str(league_id), quote=True)}"'
+            f' data-platform="{_html.escape(str(platform), quote=True)}"'
+            f' data-season="{_html.escape(str(season), quote=True)}">'
+            '<span class="hub-launcher-main">'
+            '<span class="hub-launcher-title">Playoff Path</span>'
+            '<span class="hub-launcher-sub" data-hub-path-summary>Your bracket path and title odds</span>'
+            '</span>'
+            '<span class="hub-launcher-open">Open</span>'
+            '</button>'
+        )
+        _path_modal_html = (
+            '<div class="for-modal-overlay hub-modal-overlay" id="hubPathModal" hidden>'
+            '<div class="for-modal hub-modal hub-modal-wide" role="dialog" aria-modal="true" aria-label="Playoff Path">'
+            '<div class="for-modal-head"><div class="for-modal-title">Playoff Path</div>'
+            '<button type="button" class="for-modal-close" data-hub-modal-close aria-label="Close">✕</button></div>'
+            '<div class="for-modal-body" id="hubPathModalBody">'
+            '<div id="playoffPathPanel">'
+            '<div class="playoff-odds-loading">'
+            '<div class="loading-spinner-sm"></div>'
+            '<span>Running simulation…</span>'
+            '</div></div>'
+            '</div></div></div>'
+        )
+    _hub_launchers_html = (
+        '<div class="hub-launchers">'
+        f'{_scout_launcher_html}{_path_launcher_html}'
+        '</div>'
+    )
+    # Mobile-only Playoff Path launcher inside the Matchups panel (the
+    # mock places it there; the after-panels launcher above covers the
+    # rail and sits under the Scorers panel on mobile).
+    _path_launcher_mobile_html = (
+        _path_launcher_html.replace(
+            'class="hub-launcher"', 'class="hub-launcher hub-launcher-mobile"')
+        if _path_launcher_html else ""
+    )
     _wk_matchups_btn = (
         '<button class="tab-btn active" data-tab="matchups">Matchups</button>'
         if _show_matchup_preview else ""
     )
     # Mobile-only fifth tab (hidden at desktop widths by CSS): routes to
-    # the League Scores view that lives inside the Matchups panel.
+    # the League Scores view that lives inside the Matchups panel. The
+    # five mobile tabs are labelled Matchups / League / Scorers / Scout /
+    # Lineup (Kaedon, 2026-12-30: "League", not "Scores" - Scores next
+    # to Scorers read as a duplicate).
     _wk_league_btn = (
         '<button class="tab-btn wk-league-tab" data-tab="league">League</button>'
         if _show_matchup_preview else ""
@@ -561,6 +702,7 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
                 <div id="weeklyMatchupsContainer">
                   {matchup_html}
                 </div>
+                {_path_launcher_mobile_html}
               </div>
             </div>"""
     _wk_scorers_panel_cls = "tab-panel" if _show_matchup_preview else "tab-panel active"
@@ -584,19 +726,12 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
           </div>
         </div>
 
-        <div class="week-leaders-band wk-leaders-strip">
-          <div class="week-leaders-title">Week {default_week} Leaders</div>
-          <div class="week-side-panels">
-            {side_panel_html}
-          </div>
-        </div>
-
         <div class="card-tabs weekly-hub-tabs" id="weeklyLeftTabs">
           <div class="tab-bar">
             {_wk_matchups_btn}
             {_wk_league_btn}
             <button class="{_wk_scorers_cls}" data-tab="scorers">Scorers</button>
-            <button class="tab-btn" data-tab="scout">Scout</button>
+            <button class="tab-btn wk-scout-tab" data-tab="scout">Scout</button>
             <button class="tab-btn" data-tab="optimal">Lineup{_lw_chip}</button>
           </div>
           <div class="tab-panels">
@@ -606,23 +741,25 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
                 {main_panel_html}
               </div>
             </div>
-            <div class="tab-panel" data-tab="scout">
-              {scout_panel_content}
-            </div>
             <div class="tab-panel" data-tab="optimal">
               <div id="optimalLineupContent" aria-live="polite">{optimal_panel_content}</div>
             </div>
           </div>
+          {_hub_launchers_html}
         </div>
       </main>
     </div>
+    {_scout_modal_html}
+    {_path_modal_html}
 
 <script>
 // Weekly Hub is a single one-section-at-a-time tab switcher: Matchups (default) /
 // Scorers / Scout / Lineup. The matchup cards live in the Matchups panel; the
-// Week Leaders band + top scorers live in the Scorers panel. The week-change JS
-// below finds .week-main-panels, .week-side-panels and #weeklyMatchupsContainer
-// by selector regardless of which panel holds them, so re-renders keep working.
+// top scorers live in the Scorers panel. (The Week Leaders highlights band
+// was removed 2026-12-30: the League Scores rail carries the week now.)
+// The week-change JS below finds .week-main-panels and
+// #weeklyMatchupsContainer by selector regardless of which panel holds
+// them, so re-renders keep working.
 
 (function() {{
   var leagueId  = {league_js};
@@ -636,7 +773,6 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
 
   var matchupsContainer = document.getElementById('weeklyMatchupsContainer');
   var mainContainer = document.querySelector('.week-main-panels');
-  var sideContainer = document.querySelector('.week-side-panels');
 
   function showLoading() {{
     // Invalidate the old week's marker before the replacement request starts.
@@ -739,15 +875,6 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
             '</div>';
         }}
 
-        if (sideContainer && typeof data.highlights_html === 'string') {{
-          sideContainer.innerHTML =
-            '<div class="week-side-panel active" data-week="' + w + '">' +
-              data.highlights_html +
-            '</div>';
-          if (window.brInitMoments) window.brInitMoments(sideContainer);
-        }}
-        if (window.wkSetLeadersTitle) window.wkSetLeadersTitle(w);
-
         if (matchupsContainer && typeof data.matchups_html === 'string') {{
           // Keep the user on the matchup they are viewing across the
           // repaint (a same-week reload, e.g. pull-to-refresh, must not
@@ -790,6 +917,10 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
             lsTabs.setAttribute('data-week', String(w));
             var lsView = document.querySelector('[data-ls-view="league"]');
             if (lsView) delete lsView.dataset.lsLoaded;
+            // Desktop: the view lives in the left rail, always visible,
+            // so reload it for the new week right away (the helper
+            // no-ops when the view is not in the rail, i.e. mobile).
+            if (window.brEnsureLeagueScores) window.brEnsureLeagueScores();
           }}
         }}
 
@@ -962,16 +1093,10 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
     }}).then(function(data) {{
       if (!data || !data.ok || mySeq !== _autoRefreshSeq) return; // stale or error
       var mainContainer = document.querySelector('.week-main-panels');
-      var sideContainer = document.querySelector('.week-side-panels');
       var matchupsContainer = document.getElementById('weeklyMatchupsContainer');
       if (mainContainer && typeof data.top_html === 'string') {{
         mainContainer.innerHTML = '<div class="week-main-panel active" data-week="' + w + '">' + data.top_html + '</div>';
       }}
-      if (sideContainer && typeof data.highlights_html === 'string') {{
-        sideContainer.innerHTML = '<div class="week-side-panel active" data-week="' + w + '">' + data.highlights_html + '</div>';
-        if (window.brInitMoments) window.brInitMoments(sideContainer);
-      }}
-      if (window.wkSetLeadersTitle) window.wkSetLeadersTitle(w);
       if (matchupsContainer && typeof data.matchups_html === 'string') {{
         // The 20 s live repaint must not change the matchup the user
         // is looking at: capture the visible slide before the swap
@@ -1010,6 +1135,22 @@ function wkActivateTab(tab) {{
   // view inside the Matchups panel, driven through the ls-tabs machinery.
   // On desktop the League tab is hidden and the ls-tabs row inside the
   // carousel column does this job, so fall back to the desktop default.
+  if (tab === 'scout') {{
+    // Scout is a modal now (2026-12-30), not a panel: on desktop the
+    // base view stays on the rail default (Scorers). Scout still
+    // carries the selected-tab state (so it survives breakpoint
+    // crossings like any other tab); the modal is its view. The lazy
+    // fill kicks for generic bodies, then the modal opens.
+    if (window.matchMedia('(min-width: 1100px)').matches) {{
+      wkActivateTab('scorers');
+    }}
+    container.querySelectorAll('.tab-btn').forEach(function(b) {{
+      b.classList.toggle('active', b.getAttribute('data-tab') === 'scout');
+    }});
+    if (window.__hubFillTab) window.__hubFillTab('scout');
+    if (window.hubOpenModal) window.hubOpenModal('hubScoutModal');
+    return;
+  }}
   if (tab === 'league') {{
     if (window.matchMedia('(min-width: 1100px)').matches) {{
       tab = 'scorers';
@@ -1053,13 +1194,6 @@ window.wkActivateTabFromUrl = function() {{
   window.wkActivateTabFromUrl();
 }})();
 
-// The leaders card title carries the viewed week ("Week 8 Leaders"); the
-// week-change and auto-refresh handlers call this after a successful load.
-window.wkSetLeadersTitle = function(w) {{
-  var t = document.querySelector('.week-leaders-title');
-  if (t) t.textContent = 'Week ' + w + ' Leaders';
-}};
-
 // Mobile League tab routing. The generic card-tab handler toggles panels
 // by data-tab and there is no league panel, so intercept League clicks in
 // the capture phase (before the button's own handler runs) and drive
@@ -1071,8 +1205,23 @@ if (!window.__wkLeagueTabBound && document.addEventListener) {{
   document.addEventListener('click', function(e) {{
     var btn = e.target && e.target.closest ? e.target.closest('#weeklyLeftTabs .tab-btn') : null;
     if (!btn) return;
-    if (window.matchMedia('(min-width: 1100px)').matches) return;
     var tab = btn.getAttribute('data-tab');
+    if (tab === 'scout') {{
+      // Scout opens its modal at every width (the button itself is
+      // mobile-only; the desktop rail uses the launcher card). Stop
+      // the generic card-tab handler from hunting for a scout panel
+      // that no longer exists.
+      e.preventDefault();
+      e.stopPropagation();
+      wkActivateTab('scout');
+      try {{
+        var su = new URL(location.href);
+        su.searchParams.set('tab', 'scout');
+        history.replaceState(null, '', su.toString());
+      }} catch (err) {{}}
+      return;
+    }}
+    if (window.matchMedia('(min-width: 1100px)').matches) return;
     var leagueView = document.querySelector('[data-ls-view="league"]');
     var leagueShown = !!(leagueView && !leagueView.hidden);
     if (tab === 'league') {{
@@ -1091,12 +1240,17 @@ if (!window.__wkLeagueTabBound && document.addEventListener) {{
   }}, true);
 }}
 
-// Desktop layout (>=1100px): Week Leaders stays a full-width strip on top;
-// below it the matchup carousel takes the LEFT column (sticky, ~54% wide)
-// and the Scorers/Scout/Lineup tabs the RIGHT column (~46%), the two
-// columns stretched to one shared bottom edge. Below 1100px it stays the single 4-tab card (the mobile
-// layout), Matchups first. Nodes are moved, not duplicated, so the
-// week-change / live-refresh JS keeps finding them.
+// Desktop layout (>=1100px): a THREE-column row (Kaedon, 2026-12-29, approved mock
+// weekly-hub-centered-matchup-mock): the League Scores list in a slim
+// LEFT rail (262px, sticky), the matchup carousel as the CENTER hero
+// (1fr), and the Scorers/Lineup tabs in a slim RIGHT rail (302px,
+// sticky). The desktop My Matchup / League Scores toggle is gone: the
+// ls-tabs node stays in the shell for mobile, but on desktop the
+// League Scores view node itself moves into the left rail and loads
+// immediately. Below 1100px it stays the single tab card (the mobile
+// layout, five tabs: Matchups / League / Scorers / Scout / Lineup),
+// Matchups first. Nodes are moved, not duplicated, so the week-change /
+// live-refresh JS keeps finding them.
 (function() {{
   var tabs = document.getElementById('weeklyLeftTabs');
   if (!tabs || tabs.__wkReflow) return;
@@ -1126,26 +1280,47 @@ if (!window.__wkLeagueTabBound && document.addEventListener) {{
     var shell = mcEl ? mcEl.closest('.matchups-shell') : null;
     if (!bar || !shell) return;
     // Leaving mobile: if the League Scores view is showing inside the
-    // shell, restore the carousel (the desktop column shows the matchup,
-    // with the ls-tabs row as its league-scores route). And move the
-    // leaders band out of the Matchups panel back to its full-width
-    // strip position above the two-column row.
+    // shell, restore the carousel first (its tab machinery unhides the
+    // carousel node).
     var leagueView = document.querySelector('[data-ls-view="league"]');
     if (leagueView && !leagueView.hidden) {{
       var mb = document.querySelector('[data-ls-tab="matchup"]');
       if (mb) mb.click();
     }}
-    var band = main.querySelector('.week-leaders-band');
-    var two = document.createElement('div');
-    two.className = 'wk-hub-two wk-desktop-two';
-    var leftCol = document.createElement('div');  leftCol.className = 'wk-hub-col wk-hub-col-match';
-    var rightCol = document.createElement('div'); rightCol.className = 'wk-hub-col wk-hub-col-tabs';
-    main.insertBefore(two, tabs);
-    if (band && band.parentNode !== main) main.insertBefore(band, two);
-    leftCol.appendChild(shell);         // matchup carousel -> left column
-    rightCol.appendChild(tabs);         // tabs card -> right column
-    two.appendChild(leftCol);
-    two.appendChild(rightCol);
+    var three = document.createElement('div');
+    three.className = 'wk-hub-three wk-desktop-three';
+    var leftRail = document.createElement('aside');
+    leftRail.className = 'hub-rail hub-rail-left card';
+    leftRail.setAttribute('aria-label', 'League Scores');
+    var railTitle = document.createElement('div');
+    railTitle.className = 'hub-rail-title';
+    railTitle.textContent = 'League Scores';
+    leftRail.appendChild(railTitle);
+    var centerCol = document.createElement('div'); centerCol.className = 'wk-hub-col wk-hub-col-match';
+    var rightCol = document.createElement('div');  rightCol.className = 'wk-hub-col wk-hub-col-tabs';
+    main.insertBefore(three, tabs);
+    if (leagueView) {{
+      // League Scores -> left rail, always visible on desktop. The
+      // ls-tabs toggle stays behind in the shell (CSS hides it at this
+      // width); the rail loads the list immediately instead of waiting
+      // for a tab click that no longer exists here. The reflow script
+      // can run before the app bundle defines brEnsureLeagueScores, so
+      // retry on DOMContentLoaded and once more shortly after (the
+      // loader itself is idempotent).
+      leftRail.appendChild(leagueView);
+      leagueView.hidden = false;
+      var ensureRail = function() {{
+        if (window.brEnsureLeagueScores) window.brEnsureLeagueScores();
+      }};
+      ensureRail();
+      document.addEventListener('DOMContentLoaded', ensureRail);
+      setTimeout(ensureRail, 1500);
+    }}
+    centerCol.appendChild(shell);       // matchup carousel -> center hero
+    rightCol.appendChild(tabs);         // tabs card -> right rail
+    three.appendChild(leftRail);
+    three.appendChild(centerCol);
+    three.appendChild(rightCol);
     var mBtn = bar.querySelector('.tab-btn[data-tab="matchups"]');
     if (mBtn) mBtn.style.display = 'none';
     wkActivateTab(tab || initialTab || 'scorers');
@@ -1159,15 +1334,18 @@ if (!window.__wkLeagueTabBound && document.addEventListener) {{
     var mPanel = tabs.querySelector('.tab-panel[data-tab="matchups"]');
     var mcEl   = document.getElementById('weeklyMatchupsContainer');
     var shell  = mcEl ? mcEl.closest('.matchups-shell') : null;
+    // League Scores view -> back inside the shell, hidden, where the
+    // mobile Scores tab's ls machinery expects it.
+    var leagueView = document.querySelector('[data-ls-view="league"]');
+    if (leagueView && shell) {{
+      var lsTabs = shell.querySelector('[data-ls-tabs]');
+      if (lsTabs) lsTabs.insertAdjacentElement('afterend', leagueView);
+      else shell.appendChild(leagueView);
+      leagueView.hidden = true;
+    }}
     if (shell && mPanel) mPanel.appendChild(shell);           // matchup -> back in its tab
-    // Mobile: the leaders band leaves the top strip and becomes the
-    // compact card directly under the matchup board, inside the
-    // Matchups panel (its .week-side-panels content node is untouched,
-    // so week changes keep re-rendering it by selector).
-    var band = main.querySelector('.week-leaders-band');
-    if (band && mPanel) mPanel.appendChild(band);
-    var two = main.querySelector('.wk-desktop-two');
-    if (two) {{ main.insertBefore(tabs, two); main.removeChild(two); }}
+    var three = main.querySelector('.wk-desktop-three');
+    if (three) {{ main.insertBefore(tabs, three); main.removeChild(three); }}
     if (bar) {{
       var mBtn = bar.querySelector('.tab-btn[data-tab="matchups"]');
       if (mBtn) mBtn.style.display = '';
@@ -1188,7 +1366,7 @@ if (!window.__wkLeagueTabBound && document.addEventListener) {{
   else if (mq.addListener) mq.addListener(onMqChange);
 }})();
 </script>
-""" + _WK_OPT_SEG_JS + _WK_SCOUT_SHOWALL_JS
+""" + _WK_OPT_SEG_JS + _WK_SCOUT_SHOWALL_JS + _WK_HUB_MODALS_JS
     if generic:
         body += _hub_generic_script(platform, season, league_id)
     return body
@@ -1248,6 +1426,9 @@ def _hub_generic_script(platform, season, league_id) -> str:
     }}
   }}
   var loaded = {{}};
+  // Exposed so the modal openers (rail launcher, mobile Scout tab
+  // routing) can kick the same fill the tab clicks use.
+  window.__hubFillTab = fillTab;
   function fillTab(tab, force) {{
     if (loaded[tab] && !force) return;
     loaded[tab] = true;
@@ -1261,11 +1442,21 @@ def _hub_generic_script(platform, season, league_id) -> str:
           if (d && d.ready) {{
             var host = tab === 'optimal'
               ? document.getElementById('optimalLineupContent') : slot.parentElement;
-            if (host) host.innerHTML = d.html || '';
+            // The hub's Lineup panel renders the compact rail shape
+            // the endpoint built (starters, or the no-lineup note);
+            // the full body is stashed for the rail's "view full
+            // lineup history" toggle instead of being squeezed into
+            // the rail itself.
+            if (tab === 'optimal') window.__hubLineupFullHtml = d.html || '';
+            var fillHtml = (tab === 'optimal' && d.rail_html) ? d.rail_html : d.html;
+            if (host) host.innerHTML = fillHtml || '';
             if (window.initPageRoot) window.initPageRoot(host);
             if (tab === 'optimal' && window.__hubSetSwapChip) {{
               window.__hubSetSwapChip(
                 typeof d.swap_count === 'number' ? d.swap_count : null);
+            }}
+            if (tab === 'scout' && window.__hubSetScoutSummary) {{
+              window.__hubSetScoutSummary(d.scout_summary || null);
             }}
             return;
           }}
@@ -1292,6 +1483,152 @@ def _hub_generic_script(platform, season, league_id) -> str:
   }};
 }})();
 </script>"""
+
+
+_WK_HUB_MODALS_JS = """
+<script>
+// Scout / Playoff Path modals (2026-12-30). Both reports live in
+// .for-modal shells rendered with the hub body; the rail launcher
+// cards (and the mobile Scout tab, routed through wkActivateTab)
+// open them. Bound once at document level: the hub body can be
+// swapped in again by soft navigation.
+window.hubOpenModal = function(id) {
+  var o = document.getElementById(id);
+  if (o) o.hidden = false;
+};
+window.hubCloseModal = function(o) {
+  if (o) o.hidden = true;
+};
+// The Scout launcher's one-line summary is the requesting viewer's
+// own (the generic body is cached per league), so the /api/weekly-tab
+// fill stamps it from the response, mirroring __hubSetSwapChip. A
+// missing summary leaves the plain line alone (fail closed).
+window.__hubSetScoutSummary = function(s) {
+  if (!s || !s.opponent || !s.soft_group) return;
+  document.querySelectorAll('[data-hub-scout-summary]').forEach(function(el) {
+    el.textContent = 'vs ' + s.opponent + ' · softest vs ' + s.soft_group;
+  });
+};
+(function() {
+  if (window.__wkHubModalsBound) return;
+  window.__wkHubModalsBound = true;
+
+  function pathHeadText(bp) {
+    // Mirrors _renderBracketPath's head logic in app.js, as text for
+    // the launcher summary line.
+    if (!bp) return '';
+    if (bp.is_bye) {
+      return bp.feeding
+        ? 'On a bye. Next opponent comes from ' + (bp.feeding.t1 || 'TBD') +
+          ' vs ' + (bp.feeding.t2 || 'TBD') + '.'
+        : 'On a bye this week.';
+    }
+    if (bp.next_opponent) {
+      return 'Win and you face ' + bp.next_opponent +
+        (bp.next_round_name ? ' in the ' + bp.next_round_name : '') + '.';
+    }
+    if (bp.next_winner_of) {
+      return 'Win and you face the winner of ' +
+        (bp.next_winner_of.t1 || 'TBD') + ' vs ' +
+        (bp.next_winner_of.t2 || 'TBD') + '.';
+    }
+    if (bp.current_round_name === 'Final') return 'Win and you win the league.';
+    return '';
+  }
+
+  function loadPlayoffPath(btn) {
+    var panel = document.getElementById('playoffPathPanel');
+    if (!panel) return;
+    var TTL = 5 * 60 * 1000;
+    var loadedAt = parseInt(panel.dataset.loadedAt || '0', 10);
+    if (loadedAt && Date.now() - loadedAt < TTL) return;
+    panel.dataset.loadedAt = String(Date.now());
+    var q = '?platform=' + encodeURIComponent(btn.getAttribute('data-platform') || '') +
+      '&league_id=' + encodeURIComponent(btn.getAttribute('data-league-id') || '') +
+      '&season=' + encodeURIComponent(btn.getAttribute('data-season') || '');
+    var scenQ = (window._viewerRid != null && String(window._viewerRid) !== '')
+      ? q + '&roster_id=' + encodeURIComponent(String(window._viewerRid)) : q;
+    Promise.all([
+      fetch('/api/playoff-odds' + q).then(function(r) { return r.json(); }).catch(function() { return null; }),
+      fetch('/api/playoff-scenarios' + scenQ).then(function(r) { return r.ok ? r.json() : null; }).catch(function() { return null; }),
+    ]).then(function(res) {
+      var oddsData = res[0], scen = res[1];
+      if (oddsData && oddsData.is_complete && scen && scen.bracket_path) {
+        panel.innerHTML = _renderBracketPath(scen.bracket_path);
+        if (window.normalizeClickableAccessibility) normalizeClickableAccessibility(panel);
+        var head = pathHeadText(scen.bracket_path);
+        if (head) {
+          document.querySelectorAll('[data-hub-path-summary]').forEach(function(el) {
+            el.textContent = head;
+          });
+        }
+        return;
+      }
+      if (!oddsData || oddsData.error || !oddsData.odds || !oddsData.odds.length
+          || oddsData.is_complete || !scen || !scen.show) {
+        // The scenarios gate says no Path for this league right now:
+        // remove the launchers outright (never a placeholder),
+        // mirroring the Playoff Path tab's own removal behaviour.
+        document.querySelectorAll('[data-hub-open="path"]').forEach(function(el) {
+          el.remove();
+        });
+        var ov = document.getElementById('hubPathModal');
+        if (ov) ov.hidden = true;
+        return;
+      }
+      panel.innerHTML = _renderPlayoffPath(oddsData, scen);
+      if (window.normalizeClickableAccessibility) normalizeClickableAccessibility(panel);
+    });
+  }
+
+  document.addEventListener('click', function(e) {
+    var t = e.target;
+    if (!t || !t.closest) return;
+    var lwBtn = t.closest('[data-lw-full-toggle]');
+    if (lwBtn) {
+      // Swap the full Lineup body into the panel host: baked into an
+      // inert template on direct builds, stashed by the lazy fill on
+      // generic bodies. No source, no-op (the note stays).
+      var host = document.getElementById('optimalLineupContent');
+      var tpl = document.getElementById('hubLineupFullTpl');
+      var full = tpl ? tpl.innerHTML : (window.__hubLineupFullHtml || '');
+      if (host && full) {
+        host.innerHTML = full;
+        if (window.initPageRoot) window.initPageRoot(host);
+      }
+      return;
+    }
+    var opener = t.closest('[data-hub-open]');
+    if (opener) {
+      var kind = opener.getAttribute('data-hub-open');
+      if (kind === 'scout') {
+        if (window.__hubFillTab) window.__hubFillTab('scout');
+        window.hubOpenModal('hubScoutModal');
+      } else if (kind === 'path') {
+        window.hubOpenModal('hubPathModal');
+        loadPlayoffPath(opener);
+      }
+      return;
+    }
+    var closer = t.closest('[data-hub-modal-close]');
+    if (closer) {
+      var ov1 = closer.closest('.hub-modal-overlay');
+      if (ov1) ov1.hidden = true;
+      return;
+    }
+    if (t.classList && t.classList.contains('hub-modal-overlay')) {
+      t.hidden = true;
+    }
+  });
+  document.addEventListener('keydown', function(e) {
+    if (e.key !== 'Escape') return;
+    document.querySelectorAll('.hub-modal-overlay').forEach(function(o) {
+      o.hidden = true;
+    });
+  });
+})();
+</script>
+"""
 
 
 _WK_SCOUT_SHOWALL_JS = """

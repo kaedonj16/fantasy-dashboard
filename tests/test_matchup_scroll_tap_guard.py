@@ -260,9 +260,11 @@ def test_live_points_grow_beyond_projection_size(monkeypatch):
     assert ".mb-a.mb-live-pts { font-size: 24px; }" in CSS
     # The Weekly Hub density block must not flatten the ladder back
     # to its 18px base (it had final pinned at 18px, which is why
-    # points never grew on the hub).
+    # points never grew on the hub). The hub ladder now runs the
+    # other way from the old one: finished (21px) sits just under
+    # live (22px), calmer than live per Kaedon's ruling.
     assert ".weekly-hub .mb-a.mb-live-pts { font-size: 22px; }" in CSS
-    assert ".weekly-hub .mb-a.mb-final { font-size: 24px; }" in CSS
+    assert ".weekly-hub .mb-a.mb-final { font-size: 21px; }" in CSS
     assert ".weekly-hub .mb-a.mb-final { font-size: 18px; }" not in CSS
 
 

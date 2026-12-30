@@ -1,6 +1,10 @@
 """Win % graph: rebuild a matchup's win-probability line from saved plays.
 
-Kaedon's design (approved 2026-12-15): no per-matchup graph is ever stored.
+Kaedon's design (approved 2026-12-15): the graph is rebuilt, not stored.
+(Amended 2026-12-29: a FINAL graph's built series is frozen on first
+build so finished matchups keep their graph forever; the rebuild remains
+the source while plays exist and overwrites the freeze. See
+``win_graph_freeze``.)
 ScoreZone already saves every play it sees into ``redzone_plays`` (pid
 resolved, league agnostic, one row per involved player per play). When a
 viewer expands the win % bar on a matchup, this module rebuilds that
@@ -35,10 +39,13 @@ did not happen at, and the returned series is guaranteed x-monotonic
 (see build_series) -- a step computed from a late sweep state can
 never send the drawn line backwards.
 
-Availability is Thursday through Tuesday of the matchup week only, which
-fits inside the play store's 7-day retention. Matchups with no captured
-plays get no graph: every public entry point fails soft to "unavailable"
-rather than inventing data.
+Availability is Thursday through Tuesday of the matchup week, and, since
+2026-12-29, every finished week of the current season after that: the
+first successful final rebuild is frozen by the endpoint
+(``win_graph_freeze``) so the graph survives the play store's 7-day
+retention and the Tuesday state-week rollover. Matchups with no captured
+plays and no freeze get no graph: every public entry point fails soft to
+"unavailable" rather than inventing data.
 
 The series math lives in pure helpers (window bucketing, game-clock
 fractions, key-play selection, the sweep itself) so it is testable without
@@ -125,17 +132,31 @@ def _is_saturday_ts(ts: Any) -> bool:
 
 def graph_window_open(now: datetime, cur_season: Any, cur_week: Any,
                       season: Any, week: Any) -> bool:
-    """Thu-Tue availability gate for the CURRENT NFL week only.
+    """Availability gate for the win % graph.
 
-    ``now`` is timezone-aware. The graph exists only while the requested
-    (season, week) is the league's current NFL week and the ET weekday is
-    Thursday through Tuesday (Wednesday is the dead day between slates).
+    ``now`` is timezone-aware. The CURRENT NFL week keeps the original
+    Thu-Tue window (Wednesday is the dead day between slates). A FINISHED
+    week of the current season (requested week earlier than the current
+    NFL week) is always open: Sleeper rolls its state week to the next
+    week on Tuesday while the just-finished week is still the display
+    week, and the old current-week-only gate killed every finished
+    matchup's graph that morning (Kaedon, 2026-12-29). Past weeks are
+    served from the play rebuild while the plays survive, and from the
+    frozen series (win_graph_freeze) once they are pruned. Future weeks
+    and other seasons stay closed.
     """
     try:
-        if int(season) != int(cur_season) or int(week) != int(cur_week):
+        season_i = int(season)
+        week_i = int(week)
+        cur_week_i = int(cur_week)
+        if season_i != int(cur_season):
             return False
     except (TypeError, ValueError):
         return False
+    if week_i < 1 or week_i > cur_week_i:
+        return False
+    if week_i < cur_week_i:
+        return True
     if now.tzinfo is None:
         now = now.replace(tzinfo=_ET)
     return now.astimezone(_ET).weekday() != 2  # not Wednesday

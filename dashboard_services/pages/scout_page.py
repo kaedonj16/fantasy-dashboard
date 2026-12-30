@@ -343,7 +343,8 @@ def build_scout_body(ctx: dict) -> str:
 
     opponent_roster = next((r for r in rosters if str(r.get("roster_id")) == opponent_roster_id), None)
 
-    opp_name = html.escape(roster_map.get(opponent_roster_id, f"Roster {opponent_roster_id}"))
+    _opp_raw_name = roster_map.get(opponent_roster_id, f"Roster {opponent_roster_id}")
+    opp_name = html.escape(_opp_raw_name)
     opp_standing = standings_map.get(opponent_roster_id)
     if not isinstance(opp_standing, dict):
         opp_standing = standings_map.get(str(opponent_roster_id))
@@ -1017,6 +1018,30 @@ def build_scout_body(ctx: dict) -> str:
         f"<div class='card-body'>{threat_stamp}{read_note}{threat_rows}{soft_html}</div>"
         f"</div>"
     )
+
+    # Launcher summary for the Weekly Hub rail card (2026-12-30): the
+    # opponent plus their softest spot, from this build's own data.
+    # Their softest spot is the slot group where the viewer's positional
+    # edge is largest; with no positive edge it falls back to the group
+    # of their lowest-projected skill starter. Stamped on the ctx like
+    # lineup_swap_count; absent (fail closed) whenever neither exists,
+    # so the hub renders a plain "Opponent breakdown" line instead of
+    # inventing a weakness.
+    try:
+        _soft_group = None
+        if edge_data:
+            _best_edge = max(edge_data, key=lambda d: d[3])
+            if _best_edge[3] > 0:
+                _soft_group = _best_edge[0]
+        if _soft_group is None and opp_soft:
+            _soft_group = _group_of.get(id(opp_soft[0]), opp_soft[0]["pos"])
+        if _opp_raw_name and _soft_group:
+            ctx["scout_summary"] = {
+                "opponent": str(_opp_raw_name),
+                "soft_group": str(_soft_group),
+            }
+    except Exception:
+        logger.debug("scout: summary stamp failed", exc_info=True)
 
     # No page-head title: the hub tab already says Scout, and the week /
     # opponent context lives in the Gameplan card's verdict sub line.

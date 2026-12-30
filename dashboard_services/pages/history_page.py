@@ -8272,6 +8272,7 @@ def _wrapped_launcher_html(wrapped_url: str, ns: str = "wrapped",
     _style = " style='display:none'" if hidden else ""
     return (
         f"<button type='button' class='wrapped-launch' id='{ns}Launch'{_style} "
+        f"title=\"{_esc(label, quote=True)}\" aria-label=\"{_esc(label, quote=True)}\" "
         f"data-wrapped-url=\"{_esc(str(wrapped_url), quote=True)}\">"
         f"<i class='fa-solid fa-star'></i> {_esc(label)}</button>"
         f"<div id='{ns}Mount'></div>"

@@ -18188,7 +18188,8 @@ def render_weekly_top_scorers_for_week(
         scoring_settings: dict = None,
 ) -> str:
     # Depth per position: 3 by default; the Weekly Hub Scorers panel (page
-    # render and its week-change fragment) passes 5.
+    # render and its week-change fragment) also passes 3 (Kaedon,
+    # 2026-12-29: the hub shows exactly 3 per position).
     _base_positions = ["QB", "RB", "WR", "TE", "K", "DEF"]
     rp_set = set(roster_positions or [])
     active_positions = [
@@ -18226,7 +18227,11 @@ def render_weekly_top_scorers_for_week(
     # Pre-kickoff order is a ranking, so it follows the start score when
     # the league pool can score the week (the same overlay the advice
     # surfaces use); the printed points stay the projection. Without a
-    # score pool the rows stay projection-ordered and the panel says so.
+    # score pool the rows stay projection-ordered. Either way the panel
+    # labels its sort: start-score order prints non-monotonic
+    # projections, and with no label that read as a mis-ordered list
+    # (Week 17, 2026-12-30: Allen 25.1 ranked over Burrow 26.5 with
+    # nothing on the panel saying the ranks were start scores).
     _scorer_scores: dict = {}
     if scoring_settings is not None:
         try:
@@ -18273,7 +18278,7 @@ def render_weekly_top_scorers_for_week(
 
     return render_top_three(
         top_by_pos, rosters, roster_map, active_positions,
-        note=None if _scorer_scores else "Ranked by projection")
+        note="Ranked by start score" if _scorer_scores else "Ranked by projection")
 
 
 def _render_weekly_highlights(
@@ -24089,18 +24094,39 @@ def api_weekly_tab():
             try:
                 ensure_weekly_bits(ctx)
                 if tab == "scout":
+                    ctx.pop("scout_summary", None)
                     tab_html = build_scout_body(ctx)
-                    resp = jsonify({"ready": True, "html": tab_html or ""})
+                    # The Scout launcher's one-line summary is this
+                    # viewer's own (opponent + softest spot, stamped
+                    # on the ctx by the build above); the generic hub
+                    # body never bakes it, so the client stamps it
+                    # from this response instead.
+                    resp = jsonify({
+                        "ready": True, "html": tab_html or "",
+                        "scout_summary": ctx.get("scout_summary"),
+                    })
                 else:
                     tab_html = build_optimal_body(ctx)
                     # The Lineup tab bar chip ("N swaps") is this
                     # viewer's own count, stamped on the ctx by the
                     # build above; the generic hub body never bakes it
                     # (it is cached per league), so the client stamps
-                    # it from this response instead.
+                    # it from this response instead. The hub's rail
+                    # renders the compact lineup shape (rail_html):
+                    # the starters rail when the build produced one,
+                    # the compact no-lineup note when it could not, so
+                    # the wide body never lands in the 302px rail.
+                    from dashboard_services.pages.optimal_page import (
+                        render_lineup_rail_fallback_html,
+                        render_lineup_rail_html,
+                    )
+                    rail_html = render_lineup_rail_html(ctx)
+                    if not rail_html:
+                        rail_html = render_lineup_rail_fallback_html(ctx)
                     resp = jsonify({
                         "ready": True, "html": tab_html or "",
                         "swap_count": ctx.get("lineup_swap_count"),
+                        "rail_html": rail_html,
                     })
             except Exception as exc:  # noqa: BLE001
                 logger.warning("[weekly-tab] render failed: %s", exc, exc_info=True)
@@ -32249,7 +32275,7 @@ def api_weekly_week():
         platform,
         season,
         roster_positions=ctx.get("roster_positions") or [],
-        top_n=5,
+        top_n=3,
         scoring_settings=ctx.get("raw_scoring_settings")
         or ctx.get("scoring_settings"),
     )

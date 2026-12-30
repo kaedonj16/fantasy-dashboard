@@ -48705,6 +48705,13 @@ a.rz-demo-link:hover {
     transition: background .15s, border-color .15s, color .15s;
 }
 
+/* The bullseye glyph only replaces the label in the Weekly Hub's
+   phone header (icon-only square there); everywhere else the button
+   keeps its text-only face, so the icon stays hidden by default. */
+.weekly-rz-btn .rz-btn-ico {
+    display: none;
+}
+
 .weekly-rz-btn:hover {
     background: var(--surface-hover);
     border-color: var(--border-strong);
@@ -66617,6 +66624,423 @@ html:not([data-theme="dark"]) .home-pro-inner { background: #f2f7fb; }
     scroll-margin-top: calc(var(--rz-nav-h, 99px) + 12px) !important;
 }
 
+/* ── Weekly Hub centered three-column (2026-12-29, approved mock
+   weekly-hub-centered-matchup-mock) ──────────────────────────────────
+   Desktop >=1100px: the hub reflow builds .wk-hub-three with the
+   League Scores rail on the left (262px), the matchup carousel as the
+   center hero (1fr), and the Scorers/Scout/Lineup tabs on the right
+   (302px), gap 16px (the mock's measured geometry). Both rails are
+   sticky under the top nav with their own scroll; the center column
+   is the tall one and scrolls the page. The My Matchup / League
+   Scores toggle (.ls-tabs) has no desktop job anymore and stays
+   hidden in this layout; on mobile it is hidden too (the five-tab bar
+   routes there instead), exactly as before this section. */
+@media (min-width: 1100px) {
+    .wk-hub-three {
+        display: grid;
+        grid-template-columns: 262px minmax(0, 1fr) 302px;
+        gap: 16px;
+        align-items: start;
+    }
+    .wk-hub-three .hub-rail-left {
+        position: sticky;
+        top: calc(var(--rz-nav-h, 99px) + 12px);
+        max-height: calc(100vh - var(--rz-nav-h, 99px) - 24px);
+        overflow-y: auto;
+        padding: 12px;
+    }
+    .hub-rail-title {
+        font-size: 12px;
+        font-weight: 800;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: var(--text-muted);
+        margin-bottom: 10px;
+    }
+    .wk-hub-three .wk-hub-col-tabs {
+        position: sticky;
+        top: calc(var(--rz-nav-h, 99px) + 12px);
+        max-height: calc(100vh - var(--rz-nav-h, 99px) - 24px);
+        overflow-y: auto;
+    }
+    /* The old two-column layout stuck the matchup shell in its own
+       column; in the three-column layout the center IS the page
+       scroller, so the shell sits static and the rails stick. */
+    .wk-hub-three .wk-hub-col-match .matchups-shell {
+        position: static;
+    }
+    .hub-rail-left .ls-card { cursor: pointer; }
+    .hub-rail-left .ls-card.is-viewing {
+        border-color: var(--accent);
+        box-shadow: 0 0 0 1px var(--accent);
+    }
+    .weekly-hub .wk-desktop-three .ls-tabs { display: none; }
+
+    /* Rail density (mock parity): at 262px the full League Scores
+       card starves the team name (record meta + projection + win bar
+       compete for the same line). The rail rows carry placement +
+       status in the card head and name + score per team, exactly the
+       mock's rows; the center slide keeps the full card treatment. */
+    .hub-rail-left .ls-team-meta,
+    .hub-rail-left .ls-team-proj,
+    .hub-rail-left .ls-card .m-win-bar { display: none; }
+    .hub-rail-left .ls-teams { margin-bottom: 0; }
+    /* Full team names, never ellipsized (Kaedon, 2026-12-30): the
+       shared .ls-team-name rule truncates to one line, which cut rail
+       names like "Never (Jamar) Chase a Ho!" mid-word. In the rail the
+       name wraps to two lines instead, mock treatment. */
+    .hub-rail-left .ls-team { align-items: flex-start; }
+    .hub-rail-left .ls-team-name {
+        font-size: 13.5px;
+        white-space: normal;
+        overflow: visible;
+        text-overflow: clip;
+        line-height: 1.25;
+        overflow-wrap: break-word;
+    }
+    .hub-rail-left .ls-team-score { line-height: 1.25; }
+
+    /* Right rail is 302px: the tabs card's desktop two-column scorer
+       grid (built for the old wide column) squeezes position blocks
+       into ~130px and overlaps their headers. Stack positions in one
+       column and let the panel scroll inside the rail. */
+    .wk-hub-three #weeklyLeftTabs.wk-desktop .wk-scorers-grid {
+        grid-template-columns: minmax(0, 1fr);
+        grid-auto-rows: auto;
+    }
+    .wk-hub-three #weeklyLeftTabs.wk-desktop .wk-scorers-panel {
+        overflow-y: auto;
+    }
+
+    /* Rail scorer rows: the shared row grid (16/50/1fr/64) leaves the
+       name ~74px at rail width and ellipsizes every starter. Slim the
+       panel padding, avatar column and gaps inside the rail only so
+       full names fit; the wide-column page keeps the shared grid. */
+    .wk-hub-three .wk-scorers-panel { padding: 4px 10px 10px; }
+    .wk-hub-three .wk-srow {
+        grid-template-columns: 16px 40px minmax(0, 1fr) 64px;
+        column-gap: 6px;
+    }
+    .wk-hub-three .wk-srow[data-top] .wk-nm { font-size: 14.5px; }
+
+    /* Top Scorers compactness ported from the approved mock
+       (Kaedon, 2026-12-30). The wide-column desktop rules stretch
+       every row to share the panel height evenly (flex: 1 rows on a
+       1fr grid), which at rail height left each mock-compact row
+       floating in ~90px of space. In the rail the rows take the
+       mock's natural compact geometry and pack at the top: panel
+       padding 6px 12px 8px, section padding 4px 0 6px, head 36px /
+       14px, rows 50px (58px for #1) on a 14/38/1fr/56 grid with 6px
+       gaps, bust 36px (42px for #1), name 13.5px (15px #1), meta
+       11.5px, points 15.5px (18px #1), bar 56px. Rail scope only;
+       the wide-column Scorers page keeps the shared geometry. */
+    .wk-hub-three #weeklyLeftTabs.wk-desktop .wk-scorers-panel {
+        flex: none;
+        padding: 6px 12px 8px;
+    }
+    .wk-hub-three #weeklyLeftTabs.wk-desktop .wk-scorers-grid {
+        flex: none;
+        grid-auto-rows: auto;
+    }
+    .wk-hub-three #weeklyLeftTabs.wk-desktop .wk-pos-rows { flex: none; }
+    .wk-hub-three #weeklyLeftTabs.wk-desktop .wk-srow { flex: none; }
+    .wk-hub-three .wk-pos-section { padding: 4px 0 6px; }
+    .wk-hub-three .wk-pos-head { height: 36px; }
+    .wk-hub-three .wk-pos-head h3 { font-size: 14px; }
+    .wk-hub-three .wk-srow {
+        grid-template-columns: 14px 38px minmax(0, 1fr) 56px;
+        column-gap: 6px;
+        height: 50px;
+        padding: 0 2px;
+    }
+    .wk-hub-three .wk-srow[data-top] { height: 58px; }
+    .wk-hub-three .wk-id { width: 36px; height: 46px; }
+    .wk-hub-three .wk-srow[data-top] .wk-id { width: 42px; height: 54px; }
+    .wk-hub-three .wk-face { width: 36px; height: 46px; }
+    .wk-hub-three .wk-srow[data-top] .wk-face { width: 42px; height: 54px; }
+    .wk-hub-three .wk-id .team-badge.wk-badge {
+        width: 36px;
+        height: 30px;
+        font-size: 11px;
+    }
+    .wk-hub-three .wk-srow[data-top] .wk-id .team-badge.wk-badge {
+        width: 42px;
+        height: 36px;
+    }
+    .wk-hub-three .wk-nm { font-size: 13.5px; }
+    .wk-hub-three .wk-srow[data-top] .wk-nm { font-size: 15px; }
+    .wk-hub-three .wk-tm { font-size: 11.5px; }
+    .wk-hub-three .wk-pt { font-size: 15.5px; }
+    .wk-hub-three .wk-srow[data-top] .wk-pt { font-size: 18px; }
+    .wk-hub-three .wk-sbar { width: 56px; }
+    /* Rail scorer names wrap, never ellipsize (the same rule the
+       League Scores rail names got): the row grows from its base
+       height instead of clipping a long name. */
+    .wk-hub-three .wk-srow { height: auto; min-height: 50px; }
+    .wk-hub-three .wk-srow[data-top] { height: auto; min-height: 58px; }
+    .wk-hub-three .wk-nm {
+        white-space: normal;
+        overflow: visible;
+        text-overflow: clip;
+        line-height: 1.25;
+        overflow-wrap: break-word;
+    }
+}
+
+/* Finals in League Scores: winner's name bold (client stamps
+   .is-winner on the winning team row only). */
+.ls-team.is-winner .ls-team-name { font-weight: 800; }
+
+/* League Scores team names wrap, never ellipsize, in the hub's
+   League Scores view at any width (the desktop left rail above and
+   the mobile Scores panel share this node; Kaedon, 2026-12-30). */
+.weekly-hub [data-ls-view="league"] .ls-team { align-items: flex-start; }
+.weekly-hub [data-ls-view="league"] .ls-team-name {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    line-height: 1.25;
+    overflow-wrap: break-word;
+}
+.weekly-hub [data-ls-view="league"] .ls-team-score { line-height: 1.25; }
+
+/* One live pulse dot per live game, in its LIVE label only -- never
+   per score, never in bracket lines (Kaedon, 2026-12-29). */
+.ls-status.is-live::before {
+    content: "";
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    margin-right: 5px;
+    border-radius: 50%;
+    background: var(--accent);
+    vertical-align: 1px;
+    animation: rz-pulse 1.6s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+    .ls-status.is-live::before { animation: none; }
+}
+
+/* Mobile: the hub's five-tab bar (Matchups / League / Scorers / Scout /
+   Lineup) sticks under the app nav while a panel scrolls. */
+@media (max-width: 1100px) {
+    #weeklyLeftTabs .tab-bar {
+        position: sticky;
+        top: var(--rz-nav-h, 56px);
+        z-index: 40;
+        background: var(--card);
+    }
+}
+
+/* ── Scout / Playoff Path modals + rail Lineup (2026-12-30) ────────
+   Scout and Playoff Path are reports, not lists: they left the rail
+   tabs (the rail tabs are Scorers / Lineup only) and open in
+   .for-modal shells from full-width launcher cards. The Scout tab
+   button remains in the bar for mobile only, where tapping it opens
+   the same modal; it is hidden at desktop widths and in the reflow's
+   desktop rail, exactly like .wk-league-tab. The Lineup tab renders
+   the compact rail shape (.lw-rail) at every width: summary stats,
+   starters in slot order on the rail scorer row geometry, bench
+   collapsed underneath. */
+@media (min-width: 1100px) {
+    #weeklyLeftTabs .wk-scout-tab { display: none; }
+}
+#weeklyLeftTabs.wk-desktop .wk-scout-tab { display: none; }
+
+.hub-launchers {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 12px 12px;
+    border-top: 1px solid var(--border);
+}
+.hub-launcher {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    text-align: left;
+    font: inherit;
+    cursor: pointer;
+    background: var(--card-soft, var(--card));
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 10px 12px;
+    color: var(--text);
+}
+.hub-launcher-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+}
+.hub-launcher-title { font-size: 14px; font-weight: 800; }
+.hub-launcher-sub {
+    font-size: 11.5px;
+    color: var(--text-muted);
+    line-height: 1.3;
+}
+.hub-launcher-open {
+    font-size: 12.5px;
+    font-weight: 800;
+    color: var(--accent);
+    white-space: nowrap;
+}
+/* The in-panel Playoff Path launcher is the mobile copy; the rail
+   launcher covers desktop. */
+@media (min-width: 1100px) {
+    .hub-launcher-mobile { display: none; }
+}
+.matchups-shell .hub-launcher-mobile { margin-top: 10px; }
+
+.hub-modal-overlay[hidden] { display: none; }
+.hub-modal-wide { max-width: 880px; }
+/* Modal polish: the loading bodies are pre-sized so a hub modal
+   opens settled and the filled content swaps in once, instead of
+   flashing a short empty shell that then jumps to full height. */
+.hub-modal [data-hub-lazy-tab] {
+    min-height: 340px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+#playoffPathPanel { min-height: 340px; }
+@media (max-width: 768px) {
+    /* The player modal's mobile sheet treatment: near-fullscreen,
+       fixed height so the sheet stays one size whether the report
+       is loading or loaded; the body scrolls inside it. */
+    .hub-modal-overlay { padding: 16px 4px; }
+    .hub-modal {
+        height: 88dvh;
+        max-height: 88dvh;
+        max-width: calc(100% - 8px);
+        margin: auto;
+    }
+}
+
+/* Rail Lineup rows: the rail Top Scorers geometry (50px rows, name
+   13.5px, meta 11.5px, points 15.5px right-aligned) with the shared
+   .pos-badge chip in the avatar column's place. */
+.lw-rail { padding: 6px 12px 10px; }
+.lw-rstats {
+    display: flex;
+    gap: 8px;
+    padding: 4px 0 8px;
+}
+.lw-rstat {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0;
+}
+.lw-rstat b { font-size: 16px; font-weight: 800; }
+.lw-rstat span {
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+}
+.lw-rswap {
+    font-size: 12.5px;
+    padding: 6px 8px;
+    margin-bottom: 6px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+.lw-rswap-delta { font-weight: 800; color: var(--win); }
+.lw-rrow {
+    display: grid;
+    grid-template-columns: 38px minmax(0, 1fr) 56px;
+    column-gap: 6px;
+    align-items: center;
+    height: 50px;
+    padding: 0 2px;
+    border-bottom: 1px solid var(--border);
+}
+.lw-rrow:last-child { border-bottom: none; }
+.lw-rslot {
+    justify-self: center;
+    /* The shared .pos-badge is 36px at 13px, which clips 4-letter
+       slot labels (FLEX); the rail's chips run one step smaller so
+       every slot label fits its chip. */
+    font-size: 11px;
+    padding: 1px 3px;
+}
+.lw-rmain {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+}
+.lw-rname {
+    font-size: 13.5px;
+    font-weight: 700;
+    white-space: normal;
+    line-height: 1.25;
+    overflow-wrap: break-word;
+}
+.lw-rmeta {
+    font-size: 11.5px;
+    color: var(--text-muted);
+    line-height: 1.3;
+    overflow-wrap: break-word;
+}
+.lw-rpts {
+    font-size: 15.5px;
+    font-weight: 800;
+    text-align: right;
+}
+.lw-rrow.is-muted .lw-rname,
+.lw-rrow.is-muted .lw-rpts { color: var(--text-muted); }
+.lw-rbench { margin-top: 6px; }
+.lw-rbench summary {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--text-muted);
+    cursor: pointer;
+    padding: 6px 2px;
+}
+.lw-rsub {
+    font-size: 11.5px;
+    color: var(--text-muted);
+    padding-top: 8px;
+}
+/* No-lineup rail note + the shared full-body toggle under the
+   compact rail shapes. */
+.lw-rempty {
+    padding: 8px 0 2px;
+    font-size: 13px;
+    line-height: 1.45;
+    color: var(--text-muted);
+}
+.lw-full-toggle { padding: 10px 12px 12px; }
+.lw-full-btn {
+    width: 100%;
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+    color: var(--accent);
+    background: none;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 8px 10px;
+}
+/* Mobile Scorers panel: player names wrap like the rails' do
+   instead of ellipsizing at phone widths. */
+#weeklyLeftTabs.wk-mobile .wk-srow { height: auto; min-height: 54px; }
+#weeklyLeftTabs.wk-mobile .wk-nm {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    line-height: 1.25;
+    overflow-wrap: break-word;
+}
+
 .wk-hub-col-tabs > #weeklyLeftTabs {
     flex: 1;
     min-height: 0;
@@ -67601,15 +68025,21 @@ body.otc-sticky-on { padding-bottom: 72px; }
         padding: 6px;
         margin-bottom: 0;
     }
-    /* One row, never wrapping: title left, controls right. With the
-       Weekly Wrapped pill present the row only fits if every control
-       runs compact (10.5px) and the LIVE badge stacks under the title
-       instead of widening it. */
+    /* Title left, controls right, ALWAYS one row (Kaedon, 2026-12-30).
+       The earlier wrap fix stopped the week select clipping off the
+       card, but the two-row header it produced reads too tall. The two
+       launcher buttons therefore go icon-only at phone widths (36px
+       squares, in their rules below): title + ScoreZone icon + Wrapped
+       icon + the week select measure ~268px against ~331px of card
+       inner width at 390px, so the row never wraps and never
+       overflows. The title slot is the only one allowed to shrink,
+       and it ellipsizes before anything else can move. */
     .weekly-hub .card-header-row {
         min-height: 0;
         gap: 5px;
         flex-wrap: nowrap;
     }
+    .weekly-hub .week-selector { margin-left: auto; }
     .weekly-hub .card-header-row h2 { font-size: 14px; }
     .weekly-hub .card-header-row h2 {
         display: flex;
@@ -67618,6 +68048,15 @@ body.otc-sticky-on { padding-bottom: 72px; }
         gap: 1px;
     }
     .weekly-hub .card-header-row > div { flex: none; }
+    .weekly-hub .card-header-row > div:first-child {
+        flex: 0 1 auto;
+        min-width: 0;
+    }
+    .weekly-hub .page-head-title {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
     .weekly-hub .weekly-live-badge {
         font-size: 9.5px;
         margin-left: 8px;
@@ -67628,29 +68067,45 @@ body.otc-sticky-on { padding-bottom: 72px; }
         min-width: 0;
     }
     .weekly-hub .week-selector > * { flex: none; }
-    /* ScoreZone button matches the approved mock at phone widths: a
-       white outline pill with navy text, even in its live state (the
-       red live fill stays on desktop). The red live dot is dropped
-       here too: the header already carries the LIVE badge. */
+    /* ScoreZone button at phone widths: a 36px icon-only square in
+       the approved mock's white outline treatment, even in its live
+       state (the red live fill stays on desktop). The glyph is the
+       site's ScoreZone icon (fa-bullseye, as in the search registry),
+       rendered by the PNG icon system from the anchor's <i>; the text
+       stays in the DOM at font-size: 0 and the anchor carries title +
+       aria-label, so the button keeps its name. The red live dot is
+       dropped here too: the header already carries the LIVE badge. */
     .weekly-hub .weekly-rz-btn,
     .weekly-hub .weekly-rz-btn-live {
-        padding: 4px 6px;
-        font-size: 10.5px;
+        width: 36px;
+        height: 36px;
+        padding: 0;
+        justify-content: center;
+        gap: 0;
+        font-size: 0;
         background: #fff;
         border: 1.5px solid #d5dce4;
         color: #3d5a7a;
     }
+    .weekly-hub .weekly-rz-btn .rz-btn-ico {
+        display: inline-block;
+        font-size: 17px;
+    }
     /* Weekly Wrapped at phone widths: same star + gradient identity,
-       compact enough to share the header row with ScoreZone and the
-       week selector without wrapping. */
+       as a 36px icon-only square sharing the single header row. The
+       label stays in the DOM at font-size: 0 and the button carries
+       title + aria-label. */
     .weekly-hub .week-selector .wrapped-launch {
-        font-size: 10.5px;
-        padding: 4px 6px;
-        gap: 4px;
+        width: 36px;
+        height: 36px;
+        font-size: 0;
+        padding: 0;
+        gap: 0;
+        justify-content: center;
         white-space: nowrap;
         box-shadow: 0 3px 10px rgba(124, 58, 237, .28);
     }
-    .weekly-hub .week-selector .wrapped-launch i { font-size: 10px; }
+    .weekly-hub .week-selector .wrapped-launch i { font-size: 15px; }
     .weekly-hub .week-selector .csd-trigger {
         font-size: 10.5px;
         padding: 4px 6px 4px;
@@ -67823,10 +68278,14 @@ body.otc-sticky-on { padding-bottom: 72px; }
     .weekly-hub .mb-a { font-size: 18px; }
     /* Real points grow on the hub too: this density block had
        flattened final back to the base 18px, so points never grew
-       here (Kaedon, 2026-12-20). Live a step up, final the full
-       step, matching the ladder outside the hub. */
+       here (Kaedon, 2026-12-20). Live a step up; final used to take
+       the full step to 24px, but Kaedon (2026-12-30) called the
+       finished numbers too big, so final calms to 21px: a step down
+       from live's 22px, never larger than the in-progress treatment.
+       Scoped to .mb-final only: live and projection sizes are
+       untouched, and so is the standalone Matchups page. */
     .weekly-hub .mb-a.mb-live-pts { font-size: 22px; }
-    .weekly-hub .mb-a.mb-final { font-size: 24px; }
+    .weekly-hub .mb-a.mb-final { font-size: 21px; }
     .weekly-hub .mb-a.mb-bye { font-size: 13px; }
     .weekly-hub .mb-pj { font-size: 10.5px; }
     .weekly-hub .mb-game {

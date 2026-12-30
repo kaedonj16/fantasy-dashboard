@@ -1,8 +1,9 @@
-"""Weekly Hub revamp structure: leaders strip placement + scorers grid.
+"""Weekly Hub revamp structure: highlights band removed + scorers grid.
 
-The leaders band must render as a full-width strip above the tab card (not
-inside the Scorers panel) in both layouts, and render_top_three must emit
-the position-card grid markup the hub CSS stretches to fill the panel.
+The Week Leaders highlights band was removed from the hub page entirely
+(Kaedon, 2026-12-30; the League Scores rail carries the week now), and
+render_top_three must emit the position-card grid markup the hub CSS
+stretches to fill the panel.
 """
 from __future__ import annotations
 
@@ -21,15 +22,17 @@ def _hub_source():
         return fh.read()
 
 
-def test_leaders_band_is_a_strip_above_the_tabs_card():
+def test_highlights_band_removed_from_the_hub_page():
+    # Kaedon, 2026-12-30: not a fan of the highlights bar at the top;
+    # the approved mock dropped it (the left rail carries the league
+    # scores now). The band markup, its server render and its
+    # week-change re-render hooks are all gone from the hub page.
     src = _hub_source()
-    band = src.index("week-leaders-band wk-leaders-strip")
-    tabs = src.index('id="weeklyLeftTabs"')
-    assert band < tabs
-    # The week-change JS re-renders .week-side-panels: it stays inside the
-    # strip, singular.
-    assert src.count('class="week-side-panels"') == 1
-    assert src.count("week-leaders-band") >= 1
+    assert "week-leaders-band" not in src
+    assert "wk-leaders-strip" not in src
+    assert "week-side-panels" not in src
+    assert "_render_weekly_highlights" not in src
+    assert "wkSetLeadersTitle" not in src
 
 
 def test_scorers_panel_no_longer_holds_the_leaders_band():
@@ -43,12 +46,15 @@ def test_scorers_panel_no_longer_holds_the_leaders_band():
 
 def test_desktop_reflow_builds_carousel_left_columns():
     src = _hub_source()
-    assert "wk-hub-two wk-desktop-two" in src
+    # Centered-matchup rework (2026-12-29): three columns, with the
+    # League Scores rail as a left aside.
+    assert "wk-hub-three wk-desktop-three" in src
     assert "wk-hub-col wk-hub-col-match" in src
     assert "wk-hub-col wk-hub-col-tabs" in src
-    # The leaders band is never moved by the reflow anymore, and no aside
-    # is created.
-    assert "wk-desktop-aside" not in src
+    assert "hub-rail hub-rail-left card" in src
+    # The highlights band is gone entirely (2026-12-30), so the reflow
+    # never moves it into or above the columns.
+    assert "main.insertBefore(band, three)" not in src
     # The Lineup This Week / History seg toggle ships with the hub page.
     assert "data-opt-seg" in src
     assert "__wkOptSegBound" in src

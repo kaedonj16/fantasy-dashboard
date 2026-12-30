@@ -126,11 +126,23 @@ def test_graph_window_open_thu_through_tue_only():
     assert not wpg.graph_window_open(wed, 2026, 4, 2026, 4)
 
 
-def test_graph_window_open_requires_current_week():
+def test_graph_window_open_finished_week_survives_rollover():
+    # Kaedon, 2026-12-29: Sleeper rolls its state week to 17 on Tuesday
+    # while display_week is still 16, and the old current-week-only gate
+    # killed every finished Week 16 graph that morning. A finished week
+    # of the current season is now always open (rebuild while the plays
+    # survive, frozen series after they prune), any day of the week.
+    wed = datetime.datetime(2026, 9, 30, 12, 0, tzinfo=_ET)
+    assert wpg.graph_window_open(wed, 2026, 5, 2026, 4)
+    assert wpg.graph_window_open(wed, 2026, 17, 2026, 16)
+
+
+def test_graph_window_open_still_closed_for_future_and_other_seasons():
     mon = datetime.datetime(2026, 9, 28, 12, 0, tzinfo=_ET)
-    assert not wpg.graph_window_open(mon, 2026, 4, 2026, 3)
-    assert not wpg.graph_window_open(mon, 2026, 4, 2025, 4)
+    assert not wpg.graph_window_open(mon, 2026, 4, 2026, 5)   # future week
+    assert not wpg.graph_window_open(mon, 2026, 4, 2025, 4)   # other season
     assert not wpg.graph_window_open(mon, 2026, 4, "x", 4)
+    assert not wpg.graph_window_open(mon, 2026, 4, 2026, 0)
 
 
 # ── rebuild math ────────────────────────────────────────────────────────────
