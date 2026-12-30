@@ -53297,6 +53297,59 @@ table.rz-bs-table tr[data-pid]:not([data-pid=""]) td.rz-bs-pname { cursor: point
     }
 }
 
+/* First-open loading overlay: inserted into the launcher mount the moment
+   a Wrapped launcher is clicked, before the lazy fetch starts, so the
+   click always shows feedback (the dashboard launcher is a text link
+   whose button icon -- the only spinner the loading class drives -- is
+   hidden). Same fixed full-screen shell and stage geometry as the deck
+   itself; the real deck's markup replaces it when the fetch lands. */
+.wrapped-loading-stage {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 18px;
+    background: linear-gradient(160deg, #16112e 0%, #0d0a1c 100%);
+    border-radius: var(--radius);
+    box-shadow: 0 40px 120px rgba(0, 0, 0, .55), 0 0 0 1px rgba(255, 255, 255, .08) inset;
+}
+
+.wrapped-loading-spinner {
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    border: 3px solid rgba(255, 255, 255, .25);
+    border-top-color: #fff;
+    animation: wrapLaunchSpin .8s linear infinite;
+}
+
+.wrapped-loading-txt {
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: .01em;
+    color: #fff;
+}
+
+.wrapped-loading-close {
+    position: absolute;
+    top: 14px;
+    right: 14px;
+    z-index: 6;
+    width: 38px;
+    height: 38px;
+    border-radius: 50%;
+    cursor: pointer;
+    border: 0;
+    background: rgba(255, 255, 255, .12);
+    color: #fff;
+    font-size: 22px;
+    line-height: 1;
+}
+
+.wrapped-loading-close:hover {
+    background: rgba(255, 255, 255, .22);
+}
+
 .wrapped-overlay {
     position: fixed;
     inset: 0;
@@ -56060,9 +56113,11 @@ table.rz-bs-table tr[data-pid]:not([data-pid=""]) td.rz-bs-pname { cursor: point
 
 @media (min-width: 768px) {
     .wrapped-overlay-season .wrapped-stage {
-        width: min(680px, 92vw);
-        height: min(88vh, 840px);
-        height: min(88dvh, 840px);
+        /* Same portrait geometry as every other deck: the progress bar
+           and chrome are positioned from --wrap-w/--wrap-h, so a wider
+           season stage left them inset and overlapping the header. */
+        width: var(--wrap-w);
+        height: var(--wrap-h);
         border: 1px solid rgba(27, 64, 102, .7);
         border-radius: 18px;
         overflow: hidden;
@@ -71456,8 +71511,8 @@ html.br-scroll-locked {
     .tw-body-recap .tw-tg span { margin-top: .7cqw; }
     .tw-body-recap .tw-tg span.tw-tg-n { line-height: 1.22; }
     .tw-body-recap .tw-final-grid .tw-tg b { line-height: 1; }
-    /* Season stage is wide (680px) as well as short on desktop, so
-       cqw-keyed sizes inflate there; cap the big pieces by cqh too. */
+    /* Season type: cap the big cqw-keyed pieces by cqh too, so they
+       stay in proportion on shorter stages. */
     .wrapped-overlay-season .tw-num { font-size: min(21cqw, 23cqh); }
     .wrapped-overlay-season .tw-huge-sm { font-size: min(10.5cqw, 15cqh); }
     .wrapped-overlay-season .tw-huge-word { font-size: min(13.5cqw, 19cqh); }
@@ -71589,6 +71644,15 @@ html.br-scroll-locked {
 @media (min-width: 769px) {
     .wrapped-overlay .wrapped-stage .wrapped-slide.wrapped-timo {
         padding-top: calc(env(safe-area-inset-top) + 64px);
+    }
+
+    /* Season slides keep the fuller top pad on desktop: at 64px the
+       mono head row sits inside the control band (44-82px) and its
+       left/right spans run under the share/link/pause and close
+       buttons. 92px drops the head below the band, like the phone
+       tier's 96px season pad does. */
+    .wrapped-overlay-season .wrapped-stage .wrapped-slide.wrapped-timo {
+        padding-top: calc(env(safe-area-inset-top) + 92px);
     }
 }
 
