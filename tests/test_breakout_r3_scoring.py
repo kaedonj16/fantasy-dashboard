@@ -18,10 +18,15 @@ def test_curve_slope_softened():
 
 
 def test_mid_profile_no_longer_crushed():
-    # A Golden-like component profile (2025 build): raw weighted average
-    # ~40.9. At slope 2.3 this scored 22.5; at 1.45 it must land at ~34.5 -
-    # still below the board floor on components alone (the growth blend
-    # term is what can lift such a profile), but no longer in the 20s.
+    # A Golden-like component profile (2025 build). At slope 2.3 under the
+    # original weights this scored 22.5; the 1.45 slope lifted it to ~34.5.
+    # The 2026-12-30 ablation audit then zeroed competition_removed's
+    # offseason weight (the component is anti-predictive on 786 graded
+    # candidates), and this profile leans on competition_removed = 69 --
+    # exactly the shape the ablation discredits -- so it now lands at
+    # ~29.9: still below the board floor on components alone (the growth
+    # blend term is what can lift such a profile), and still far above
+    # the ~15 the 2.3 slope would give the same profile today.
     comps = {
         "opportunity_opened": 25.0,
         "competition_removed": 69.0,
@@ -32,8 +37,8 @@ def test_mid_profile_no_longer_crushed():
         "confidence": 55.0,
     }
     score = phases.PhaseDetector.calculate_aggregate_score(comps, "offseason")
-    assert score == pytest.approx(34.5, abs=0.6)
-    assert score > 30.0
+    assert score == pytest.approx(29.9, abs=0.6)
+    assert score > 25.0
 
 
 def test_growth_score_scaling_and_clamps():
