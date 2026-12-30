@@ -13,11 +13,13 @@ PhaseDetector = phases_mod.PhaseDetector
 
 def test_offseason_weights_sum_and_values():
     w = PHASE_WEIGHTS["offseason"]
-    assert w == {"opportunity_opened": 0.20, "competition_removed": 0.10,
+    assert w == {"opportunity_opened": 0.20, "competition_removed": 0.00,
                  "competition_added_penalty": 0.10, "team_environment": 0.00,
                  "player_readiness": 0.20, "role_trajectory": 0.25,
                  "confidence": 0.15}
-    assert sum(w.values()) == pytest.approx(1.0)
+    # competition_removed zeroed by the 2026-12-30 ablation audit; the
+    # aggregate renormalizes by active weight, so the dict sums to 0.90.
+    assert sum(w.values()) == pytest.approx(0.90)
 
 
 def _traj(trend_factor, team=None):
@@ -57,3 +59,17 @@ def test_change_signal_can_exceed_70():
              "confidence": 100.0}
     agg = PhaseDetector.calculate_aggregate_score(comps, "offseason")
     assert agg > 70.0
+
+
+def test_competition_removed_value_does_not_move_offseason_aggregate():
+    # Ablation audit 2026-12-30: competition_removed's offseason weight is
+    # 0.00, so for a player who qualifies via opportunity_opened either way,
+    # the aggregate must be identical whatever competition_removed says.
+    base = {"opportunity_opened": 90.0, "competition_added_penalty": 0.0,
+            "team_environment": 90.0, "player_readiness": 95.0,
+            "role_trajectory": 95.0, "confidence": 100.0}
+    low = PhaseDetector.calculate_aggregate_score(
+        {**base, "competition_removed": 0.0}, "offseason")
+    high = PhaseDetector.calculate_aggregate_score(
+        {**base, "competition_removed": 100.0}, "offseason")
+    assert high == pytest.approx(low)

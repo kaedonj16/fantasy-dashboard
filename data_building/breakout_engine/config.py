@@ -30,11 +30,24 @@ PHASE_WEIGHTS: Dict[str, Dict[str, float]] = {
         # the driver, so a big opening alone can't promote a low-trajectory
         # player over an ascending one (e.g. keeps Egbuka ahead of McMillan).
         # PR6 rebalance: the aggregate must reward CHANGE (opportunity opened,
-        # competition removed/added) over incumbency. Confidence (data
+        # competition added) over incumbency. Confidence (data
         # availability) drops 0.33 -> 0.15 and stops absorbing freed weight;
         # team_environment stays 0.00 per its measured negative correlation.
+        # Ablation audit 2026-12-30 (786 graded candidates, score seasons
+        # 2018-2024, canonical labels): competition_removed's PR6 weight does
+        # NOT earn itself. The weight sweep is monotone in both eras -- every
+        # step down improves score AUC (combined 0.679 -> 0.693, recent
+        # 0.751 -> 0.763 at weight 0) and both surfaced bands (>=60:
+        # 57 calls @ .404 -> 71 @ .437). Players at/above the comp gate
+        # (comp_removed >= 40) hit at 19.2% vs 31.9% below it. Zeroed, like
+        # team_environment before it. The component is still computed and
+        # still feeds the gates / absent-signal detection; only its weight
+        # in the aggregate is removed. opportunity_opened was audited in the
+        # same pass and KEEPS its 0.20: its sweep is monotone the other way
+        # (zeroing costs -0.022/-0.025 AUC and dilutes both bands), and
+        # opp >= 35 hits 36.4% vs 20.1% below the gate.
         'opportunity_opened': 0.20,
-        'competition_removed': 0.10,
+        'competition_removed': 0.00,   # Ablation 2026-12-30: anti-predictive at weight — zeroed
         'competition_added_penalty': 0.10,
         'team_environment': 0.00,      # Negative empirical r — zeroed out
         'player_readiness': 0.20,
