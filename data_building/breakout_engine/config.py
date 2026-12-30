@@ -431,12 +431,20 @@ PROFILE_GATE_EXP1_ENABLED = False  # Step 2b: exp-1 rookie-profile CANDIDATE
                                    # the completed 2026 season) validates it.
                                    # The path's logic is unit-tested with the
                                    # flag monkeypatched on.
+PROFILE_GATE_RB_557_ENABLED = True  # RB 55/7: second exp-2 RB gate path
+                                   # (backlog item 4, 2026-12-30). Default set
+                                   # by the expanded-pool backtest in the PR
+                                   # that added it; flip to False to hold it.
 
 # Step 2 incumbent tests (profile season = Year 2).
 PROFILE_WR_ADJ_TARGET_MIN = 0.22   # "22/25"
 PROFILE_WR_ADJ_AIR_MIN = 0.25
 PROFILE_RB_SNAP_MIN = 0.60         # "60/10"
 PROFILE_RB_ADJ_TARGET_MIN = 0.10
+PROFILE_RB_557_SNAP_MIN = 0.55     # "55/7": split-backfield shape the 60%
+PROFILE_RB_YPR_MIN = 7.0           # snap bar misses; yards per reception.
+PROFILE_RB_557_MIN_GAMES = 10      # Library population floor for RB (the
+                                   # 55/7 passers were mined on gp >= 10).
 PROFILE_TE_ADJ_TARGET_MIN = 0.15   # "15/15" (watchlist weight)
 PROFILE_TE_ADJ_AIR_MIN = 0.15
 

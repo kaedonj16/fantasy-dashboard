@@ -43,6 +43,59 @@ def test_rb_60_10_passes():
     assert r["passed"] and r["test"] == "RB 60/10"
 
 
+def test_rb_55_7_passes_when_60_10_fails():
+    # Split-backfield shape: snap between 55% and 60%, thin target share,
+    # efficient receiving — the Gibbs profile 60/10 structurally misses.
+    r = evaluate_library_profile(
+        "RB", 2, {"snap_share": 0.57, "adj_target_share": 0.06, "games": 16,
+                  "receptions": 52, "receiving_yards": 416})
+    assert r["passed"] and r["test"] == "RB 55/7" and r["path"] == "exp2"
+
+
+def test_rb_60_10_takes_precedence_when_both_pass():
+    r = evaluate_library_profile(
+        "RB", 2, {"snap_share": 0.63, "adj_target_share": 0.11, "games": 16,
+                  "receptions": 60, "receiving_yards": 480})
+    assert r["passed"] and r["test"] == "RB 60/10"
+
+
+def test_rb_55_7_fails_under_ypr_leg():
+    r = evaluate_library_profile(
+        "RB", 2, {"snap_share": 0.57, "adj_target_share": 0.06, "games": 16,
+                  "receptions": 50, "receiving_yards": 300})
+    assert not r["passed"]
+
+
+def test_rb_55_7_requires_library_games_floor():
+    # Same rates over 8 games: the library mined 55/7 on gp >= 10 seasons,
+    # so the ypr leg stays dark and the gate cannot open.
+    from data_building.breakout_engine.profile_gates import (
+        _yards_per_reception)
+    usage = {"snap_share": 0.57, "adj_target_share": 0.06, "games": 8,
+             "receptions": 30, "receiving_yards": 240}
+    assert _yards_per_reception(usage) is None
+    r = evaluate_library_profile("RB", 2, usage)
+    assert not r["passed"]
+
+
+def test_rb_55_7_missing_receptions_cannot_pass():
+    from data_building.breakout_engine.profile_gates import (
+        _yards_per_reception)
+    usage = {"snap_share": 0.57, "adj_target_share": 0.06, "games": 16}
+    assert _yards_per_reception(usage) is None
+    r = evaluate_library_profile("RB", 2, usage)
+    assert not r["passed"]
+
+
+def test_rb_55_7_flag_off_restores_60_10_only(monkeypatch):
+    import data_building.breakout_engine.profile_gates as pg
+    monkeypatch.setattr(pg, "PROFILE_GATE_RB_557_ENABLED", False)
+    r = evaluate_library_profile(
+        "RB", 2, {"snap_share": 0.57, "adj_target_share": 0.06, "games": 16,
+                  "receptions": 52, "receiving_yards": 416})
+    assert not r["passed"] and r["test"] == "RB 60/10"
+
+
 def test_te_15_15_is_watchlist_only():
     r = evaluate_library_profile(
         "TE", 2, {"adj_target_share": 0.17, "adj_air_share": 0.16, "games": 16})
