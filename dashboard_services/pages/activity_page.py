@@ -1184,7 +1184,7 @@ def build_activity_body(ctx: dict, activity_df=None, activity_range: str = "seas
       @media (prefers-reduced-motion: reduce) {{ .act-mtab:active {{ transform: none; }} }}
       /* Left news rail -- sticky, own scroll, like the dashboard's snapshot rail. */
       @media (min-width: 1101px) {{
-        .act-news-col {{ position: sticky; top: 90px; }}
+        .act-news-col {{ position: sticky; top: 63px; }}
       }}
       .act-news-col .card-body {{ max-height: calc(100vh - 190px); overflow-y: auto; overscroll-behavior: contain; }}
 
