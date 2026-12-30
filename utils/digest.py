@@ -1838,7 +1838,7 @@ def format_chip_html(label: str) -> str:
     if not text:
         return ""
     return (
-        f'<span class="em-chip" style="display:inline-block;margin-top:8px;padding:5px 12px;border-radius:999px;'
+        f'<span class="em-chip" style="display:inline-block;margin-top:8px;padding:5px 12px;border-radius:99px;'
         f'background:#122d4b;color:#38bdf8;font-size:11px;font-weight:700;letter-spacing:.02em;">'
         f"{escape(text, quote=False)}</span>"
     )

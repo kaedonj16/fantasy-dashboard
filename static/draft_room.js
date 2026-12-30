@@ -880,7 +880,7 @@ if (typeof window !== 'undefined') {
     // Random draws a slot when the draft starts, so a mock plays out from a
     // different seat each time without the user having to pick one.
     var rnd = document.createElement('option');
-    rnd.value = 'random'; rnd.textContent = '🎲 Random';
+    rnd.value = 'random'; rnd.textContent = 'Random';
     sel.appendChild(rnd);
     for (var i = 1; i <= teams; i++){
       var o = document.createElement('option');

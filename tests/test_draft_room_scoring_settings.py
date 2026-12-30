@@ -593,7 +593,7 @@ def test_random_pick_slot_option_and_resolution():
 
     # fillSlotOptions prepends a Random option and never silently switches a
     # numbered pick to Random on a team-count change.
-    assert "rnd.value = 'random'; rnd.textContent = '\U0001f3b2 Random';" in source
+    assert "rnd.value = 'random'; rnd.textContent = 'Random';" in source
     assert "sel.value = (prev === 'random' || (pn >= 1 && pn <= teams)) ? prev : '1';" in source
 
     # readSetup resolves Random to a concrete 1..teams slot and flags it.

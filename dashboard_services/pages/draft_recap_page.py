@@ -122,13 +122,13 @@ _CSS = """
 .drc-psub{font-size:11.5px;color:var(--text-muted)}
 .drc-av{position:relative;border-radius:50%;background:color-mix(in srgb,var(--pc) 16%,transparent);display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;overflow:hidden}
 .drc-av img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:50%}
-.drc-pos{font-size:10.5px;font-weight:800;color:var(--pc);background:color-mix(in srgb,var(--pc) 13%,transparent);border:1px solid color-mix(in srgb,var(--pc) 35%,transparent);padding:1px 6px;border-radius:999px}
+.drc-pos{font-size:10.5px;font-weight:800;color:var(--pc);background:color-mix(in srgb,var(--pc) 13%,transparent);border:1px solid color-mix(in srgb,var(--pc) 35%,transparent);padding:1px 6px;border-radius:var(--radius-pill)}
 .drc-num{font-variant-numeric:tabular-nums}
 .drc-up{color:#16a34a;font-weight:800}
 .drc-dn{color:#dc2626;font-weight:800}
 .drc-flat{color:var(--text-muted);font-weight:700}
 .drc-na{color:var(--text-muted)}
-.drc-verdict{font-size:11px;font-weight:800;color:var(--vc);background:color-mix(in srgb,var(--vc) 12%,transparent);border:1px solid color-mix(in srgb,var(--vc) 35%,transparent);padding:2px 8px;border-radius:999px;white-space:nowrap}
+.drc-verdict{font-size:11px;font-weight:800;color:var(--vc);background:color-mix(in srgb,var(--vc) 12%,transparent);border:1px solid color-mix(in srgb,var(--vc) 35%,transparent);padding:2px 8px;border-radius:var(--radius-pill);white-space:nowrap}
 .drc-teamname{font-weight:700}
 .drc-row1{background:color-mix(in srgb,#f59e0b 6%,transparent)}
 .drc-rank1{font-weight:800;color:#b45309}
@@ -153,11 +153,11 @@ _CSS = """
 .drc-roundcard{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:14px;box-shadow:var(--shadow-sm,0 2px 8px rgba(15,23,42,.05))}
 .drc-roundcard .drc-sup-v{font-size:26px;margin-top:8px}
 .drc-boardwrap{text-align:center;margin-top:22px}
-.drc-boardbtn{font:inherit;font-size:13.5px;font-weight:800;color:var(--text);background:var(--card);border:1px solid var(--border);border-radius:999px;padding:10px 22px;cursor:pointer;box-shadow:var(--shadow-sm,0 2px 8px rgba(15,23,42,.05))}
+.drc-boardbtn{font:inherit;font-size:13.5px;font-weight:800;color:var(--text);background:var(--card);border:1px solid var(--border);border-radius:var(--radius-pill);padding:10px 22px;cursor:pointer;box-shadow:var(--shadow-sm,0 2px 8px rgba(15,23,42,.05))}
 .drc-boardbtn:hover{border-color:#38bdf8;color:#0284c7}
 .drc-board{margin-top:14px;text-align:left}
-.drc-seg{display:inline-flex;background:var(--card);border:1px solid var(--border);border-radius:999px;padding:3px;gap:2px}
-.drc-seg button{border:0;background:transparent;padding:7px 14px;border-radius:999px;font:inherit;font-size:13px;font-weight:700;color:var(--text-muted);cursor:pointer}
+.drc-seg{display:inline-flex;background:var(--card);border:1px solid var(--border);border-radius:var(--radius-pill);padding:3px;gap:2px}
+.drc-seg button{border:0;background:transparent;padding:7px 14px;border-radius:var(--radius-pill);font:inherit;font-size:13px;font-weight:700;color:var(--text-muted);cursor:pointer}
 .drc-bseg{margin-bottom:12px}
 .drc-bseg button.on{background:var(--text);color:var(--card)}
 .drc-gridwrap{overflow-x:auto;padding-bottom:4px}

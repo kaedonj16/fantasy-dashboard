@@ -906,7 +906,7 @@ def build_advanced_metrics_body(
       .am-decisions { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:10px 0 2px; }
       .am-decisions-label { font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.05em; color:var(--text-muted); }
       .am-pill {
-        padding:7px 14px; border:1px solid var(--border); border-radius:999px;
+        padding:7px 14px; border:1px solid var(--border); border-radius:var(--radius-pill);
         background:var(--card); color:var(--text); font-size:13px; font-weight:600;
         cursor:pointer; white-space:nowrap; transition:background .14s, border-color .14s;
       }

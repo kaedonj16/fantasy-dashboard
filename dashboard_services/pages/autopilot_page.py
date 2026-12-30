@@ -35,7 +35,7 @@ box-shadow:0 1px 3px rgba(18,45,75,.07);padding:12px;margin-bottom:12px}
 .ap-hero-title{font-size:19px;font-weight:900;color:var(--text);margin:0}
 .ap-hero-sub{font-size:13px;color:var(--text-muted);margin:4px 0 0;max-width:520px}
 .ap-pill{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;font-weight:700;
-color:var(--accent);background:var(--accent-soft);border-radius:999px;padding:4px 10px;white-space:nowrap}
+color:var(--accent);background:var(--accent-soft);border-radius:var(--radius-pill);padding:4px 10px;white-space:nowrap}
 .ap-dot{width:7px;height:7px;border-radius:50%;background:var(--accent);flex:0 0 auto}
 .ap-banner{font-size:13px;font-weight:700;color:var(--text);background:var(--accent-soft);
 border-radius:10px;padding:10px 12px;margin-top:12px}
@@ -148,12 +148,12 @@ border:1px solid var(--border);border-radius:8px;background:var(--card);color:va
 .ap-lab small{display:block;font-size:12px;font-weight:400;color:var(--text-muted);margin-top:1px}
 .ap-chips{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
 .ap-chip{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;color:var(--text);
-background:var(--row);border:1px solid var(--grid);border-radius:999px;padding:5px 8px 5px 11px}
+background:var(--row);border:1px solid var(--grid);border-radius:var(--radius-pill);padding:5px 8px 5px 11px}
 .ap-chip button{border:0;background:transparent;color:var(--text-subtle);font-size:14px;cursor:pointer;
 padding:0 2px;line-height:1}
 .ap-roster{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
 .ap-roster button{font:inherit;font-size:12.5px;font-weight:600;color:var(--text-muted);
-background:var(--card);border:1px solid var(--border);border-radius:999px;padding:5px 11px;cursor:pointer}
+background:var(--card);border:1px solid var(--border);border-radius:var(--radius-pill);padding:5px 11px;cursor:pointer}
 .ap-roster button:hover{color:var(--accent);border-color:var(--accent)}
 .ap-note{font-size:12.5px;color:var(--text-muted);border-top:1px solid var(--grid);
 margin:14px 0 0;padding-top:10px}
