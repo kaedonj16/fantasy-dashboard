@@ -172,6 +172,82 @@ def api_history_summary(platform: str, season: int, league_id: str):
         return _api_err("Request failed", e)
 
 
+def _live_personal_wrapped_gate(platform, season, league_id, ctx, team,
+                                viewer):
+    """Eligibility + confirmed finish for the LIVE (current-season)
+    Personal Wrapped path. Returns (eligible, confirmed_finish).
+
+    Fail-closed (Kaedon, 2026-12-30): the live deck is served only
+    when the brackets positively confirm the team is done -- a named
+    placement (postseason_card_info), a confirmed elimination, or a
+    bracket-decided place (confirmed_placement_finish). The finish
+    handed to the deck is the placement string's place when one is
+    named (champion 1, runner_up 2, toilet_champion last), else the
+    confirmed_placement_finish read, else None (deck omits every
+    placement claim). Any failure resolves to (False, None).
+    """
+    try:
+        from dashboard_services.pages.history_page import (
+            _build_summary,
+            _wrapped_all_games,
+            _wrapped_resolve_team,
+            _wrapped_your_season,
+        )
+
+        rid, team_name = _wrapped_resolve_team(ctx, team)
+        if team_name is None and viewer:
+            summary = ctx.get("summary") or _build_summary(ctx)
+            probe = _wrapped_your_season(
+                ctx, summary,
+                _wrapped_all_games(ctx.get("df_weekly", pd.DataFrame())),
+                viewer)
+            if probe:
+                rid, team_name = _wrapped_resolve_team(
+                    ctx, probe.get("team"))
+        if rid is None or team_name is None:
+            return False, None
+
+        from dashboard_services.platform_api import get_bracket
+        from utils.standings import (
+            confirmed_placement_finish,
+            postseason_card_info,
+        )
+
+        winners = get_bracket(platform, str(league_id), "winners",
+                              int(season)) or []
+        losers = get_bracket(platform, str(league_id), "losers",
+                             int(season)) or []
+        n_teams = len(ctx.get("roster_map") or {}) or None
+        finish = confirmed_placement_finish(winners, losers, rid, n_teams)
+        # Read the card state as of the bracket's LAST round: the
+        # helper's default (first round) would call a semifinal loser
+        # "playing this round" forever, while at the last round a
+        # decided loss with no later appearance reads eliminated, a
+        # decided final reads placed, and a team still holding a
+        # last-round match reads neither.
+        _rounds = sorted({
+            int(b.get("r")) for b in list(winners) + list(losers)
+            if isinstance(b, dict) and str(b.get("r") or "").isdigit()
+        })
+        info = postseason_card_info(
+            winners, losers, rid,
+            _rounds[-1] if _rounds else None) or {}
+        placement = info.get("placement")
+        if placement == "champion":
+            finish = 1
+        elif placement == "runner_up":
+            finish = 2
+        elif placement == "toilet_champion":
+            finish = n_teams
+        eligible = bool(placement) or bool(info.get("eliminated")) \
+            or finish is not None
+        return eligible, finish
+    except Exception:
+        logger.debug("[api_history_wrapped] live personal gate failed",
+                     exc_info=True)
+        return False, None
+
+
 @history_bp.route("/api/history/<platform>/<int:season>/<league_id>/wrapped")
 def api_history_wrapped(platform: str, season: int, league_id: str):
     """Build the full Season Wrapped overlay (including the boxscore-backed MVP /
@@ -186,10 +262,23 @@ def api_history_wrapped(platform: str, season: int, league_id: str):
         )
 
         history_season = api_int("history_season", season)
+        scope = str(request.args.get("scope") or "league")
+        team = str(request.args.get("team") or "")
 
-        available_seasons = get_available_history_seasons(platform, league_id, season)
-        if not available_seasons or history_season not in available_seasons:
-            return jsonify({"html": ""})
+        # Live path (Kaedon, 2026-12-30): the CURRENT season is never
+        # in the archived history seasons, so a personal request for
+        # it used to dead-end at the gate below. A current-season
+        # PERSONAL request instead builds the deck from the live
+        # season, gated fail-closed on the team's confirmed postseason
+        # exit (see _live_personal_wrapped_gate). League scope and
+        # every other season keep the archived path untouched.
+        live = (history_season == season
+                and str(scope).lower() == "personal")
+
+        if not live:
+            available_seasons = get_available_history_seasons(platform, league_id, season)
+            if not available_seasons or history_season not in available_seasons:
+                return jsonify({"html": ""})
 
         resolved_history_league_id = resolve_league_id_for_season(
             platform=platform,
@@ -212,20 +301,37 @@ def api_history_wrapped(platform: str, season: int, league_id: str):
             "username": _session.get("viewer_username"),
             "roster_id": _session.get("viewer_roster_id"),
         }
-        scope = str(request.args.get("scope") or "league")
-        team = str(request.args.get("team") or "")
         # Result cache (see the note at _WRAPPED_TTL_DONE): a completed
         # season's deck is immutable, so a repeat open serves the stored
-        # overlay instead of paying the full-season sweeps again.
+        # overlay instead of paying the full-season sweeps again. The
+        # live deck is NOT immutable (games still landing), so it gets
+        # the short current TTL under a distinct key prefix that can
+        # never collide with the archived key for the same season.
         from app import get_page_html_from_cache, store_page_html
-        cache_key = (f"wrapped-season:{history_season}:s={scope}:t={team}:"
-                     f"cta={1 if show_pro_cta else 0}:"
-                     f"v={_wrapped_viewer_digest(viewer)}")
+        if live:
+            cache_key = (f"wrapped-season-live:{history_season}:"
+                         f"s={scope}:t={team}:"
+                         f"cta={1 if show_pro_cta else 0}:"
+                         f"v={_wrapped_viewer_digest(viewer)}")
+            cache_ttl = _WRAPPED_TTL_CURRENT
+        else:
+            cache_key = (f"wrapped-season:{history_season}:s={scope}:t={team}:"
+                         f"cta={1 if show_pro_cta else 0}:"
+                         f"v={_wrapped_viewer_digest(viewer)}")
+            cache_ttl = _WRAPPED_TTL_SEASON
         cached = get_page_html_from_cache(
             platform, history_season, resolved_history_league_id,
-            cache_key, ttl=_WRAPPED_TTL_SEASON)
+            cache_key, ttl=cache_ttl)
         if cached is not None:
             return jsonify({"html": cached})
+
+        live_finish = None
+        if live:
+            eligible, live_finish = _live_personal_wrapped_gate(
+                platform, season, resolved_history_league_id,
+                history_ctx, team, viewer)
+            if not eligible:
+                return jsonify({"html": ""})
 
         # Summary is cheap and the overlay builder needs it; cache it on the ctx.
         history_ctx.setdefault("summary", _build_summary(history_ctx))
@@ -286,7 +392,9 @@ def api_history_wrapped(platform: str, season: int, league_id: str):
             show_pro_cta=show_pro_cta,
             viewer=viewer,
             scope=scope,
-            team=team)
+            team=team,
+            live=live,
+            confirmed_finish=live_finish)
         if html and not _priors_pending:
             store_page_html(platform, history_season,
                             resolved_history_league_id, cache_key, html)

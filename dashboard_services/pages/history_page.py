@@ -3472,7 +3472,8 @@ def _wrapped_personal_archetype(history_ctx: dict, team: str, rid,
 
 def _build_season_personal_slides(history_ctx: dict, summary: dict,
                                   league_name: str, season, team: str,
-                                  rid) -> list:
+                                  rid, live: bool = False,
+                                  confirmed_finish: int | None = None) -> list:
     """The Personal Season Wrapped deck for ONE specified team (13 slides
     when the data supports them): Cover, Archetype, Position Mix, Scoring
     Heatmap, Team MVP, Best Week, Drought, Hardware (or the empty shelf),
@@ -3480,7 +3481,16 @@ def _build_season_personal_slides(history_ctx: dict, summary: dict,
     league-wide), Draft Revisited, the all-time Head-to-Head Spectrum
     (multi-season leagues only), Final Standing, and the Share Card
     finale appended by the render function. Slides gate on their own
-    data exactly like the league deck's do."""
+    data exactly like the league deck's do.
+
+    ``live`` builds the deck from the CURRENT, still-running season
+    (the dashboard's at-elimination Your Recap). Placement is then
+    fail-closed: the finish is ``confirmed_finish`` (a bracket-decided
+    place from utils.standings.confirmed_placement_finish) or None --
+    never the archived path's standings-order finish, which would
+    manufacture a playoff finish out of the regular-season table. A
+    None finish drops the Cover's Finish box, the archetype fallback's
+    place claim, and the Final Standing slide entirely."""
     def _slide(kind, eyebrow, **kw):
         s = {"kind": kind, "eyebrow": eyebrow, "num": False, "big": "",
              "dp": 0, "suffix": "", "label": "", "sub": ""}
@@ -3508,22 +3518,33 @@ def _build_season_personal_slides(history_ctx: dict, summary: dict,
     n_teams = int(len(stats))
     champ = str(summary.get("champion") or "")
     runner_up = str(summary.get("runner_up") or "")
-    _placement = [t for t in (champ, runner_up) if t and t != "-"]
-    _placement += [str(o) for o in stats["owner"] if str(o) not in _placement]
-    finish = _placement.index(team) + 1 if team in _placement else pf_rank
+    if live:
+        # Fail-closed: only a bracket-confirmed place, or no place at
+        # all. The standings-order finish below is an archived-season
+        # read (the bracket is complete, so the summary's champion /
+        # runner-up head the list); on a live season it would print a
+        # regular-season rank as a playoff finish.
+        finish = confirmed_finish
+    else:
+        _placement = [t for t in (champ, runner_up) if t and t != "-"]
+        _placement += [str(o) for o in stats["owner"] if str(o) not in _placement]
+        finish = _placement.index(team) + 1 if team in _placement else pf_rank
 
     df = _filtered_season_df(history_ctx.get("df_weekly", pd.DataFrame()))
     tdf = df[df["owner"] == team].sort_values("week") if not df.empty else df
     slides = []
 
-    # 1. Cover (cover boxes are count-up numerics, like the league cover)
+    # 1. Cover (cover boxes are count-up numerics, like the league cover;
+    # the Finish box rides only on a known finish -- see live note above)
+    _cover_boxes = [{"num": str(_safe_int(srow.get("Wins"), 0)), "dp": 0,
+                     "label": "Wins"},
+                    {"num": f"{pf:.0f}", "dp": 0, "label": "Points for"}]
+    if finish is not None:
+        _cover_boxes.append({"num": str(finish), "dp": 0, "label": "Finish"})
     slides.append(_slide(
         "cover", f"{season} SEASON · {league_name}",
         big=team, word1="YOUR", word2="SEASON",
-        boxes=[{"num": str(_safe_int(srow.get("Wins"), 0)), "dp": 0,
-                "label": "Wins"},
-               {"num": f"{pf:.0f}", "dp": 0, "label": "Points for"},
-               {"num": str(finish), "dp": 0, "label": "Finish"}]))
+        boxes=_cover_boxes))
 
     # 2. Archetype + badges
     _arch, _badges = _wrapped_personal_archetype(
@@ -3532,9 +3553,13 @@ def _build_season_personal_slides(history_ctx: dict, summary: dict,
         slides.append(_slide("archetype", "YOUR ARCHETYPE", title=_arch,
                              blocks=_badges, bgword="STYLE"))
     else:
+        # Fallback block: record + points only when no finish is known;
+        # a "#finish of n" claim needs the confirmed place.
+        _season_line = (f"{record} · #{finish} of {n_teams}"
+                        if finish is not None else record)
         slides.append(_slide("archetype", "YOUR ARCHETYPE", title=_arch,
                              blocks=[{"k": "THE SEASON",
-                                      "n": f"{record} · #{finish} of {n_teams}",
+                                      "n": _season_line,
                                       "note": f"{pf:.1f} points for"}],
                              bgword="STYLE"))
 
@@ -3905,11 +3930,14 @@ def _build_season_personal_slides(history_ctx: dict, summary: dict,
                     "label": "Games played"}],
             bgword="VERSUS"))
 
-    # 13. Final standing
-    slides.append(_slide(
-        "pstanding", "FINAL STANDING", big=f"#{finish}", label=team,
-        sub=f"{record} · {pf:.1f} points for · No. {pf_rank} in scoring",
-        bgword="FINAL"))
+    # 13. Final standing (only on a known finish: archived seasons
+    # always have one; a live deck appends this slide only when the
+    # bracket has confirmed the team's place)
+    if finish is not None:
+        slides.append(_slide(
+            "pstanding", "FINAL STANDING", big=f"#{finish}", label=team,
+            sub=f"{record} · {pf:.1f} points for · No. {pf_rank} in scoring",
+            bgword="FINAL"))
     return slides
 
 
@@ -6027,7 +6055,9 @@ def render_history_wrapped_overlay(history_ctx: dict, selected_history_season,
                                   show_pro_cta: bool = False,
                                   viewer: dict | None = None,
                                   scope: str = "league",
-                                  team: str = "") -> str:
+                                  team: str = "",
+                                  live: bool = False,
+                                  confirmed_finish: int | None = None) -> str:
     """Build the full Season Wrapped overlay markup (including the boxscore-backed
     MVP / position slides). Called by the lazy /wrapped endpoint on first open.
     ``show_pro_cta`` appends the free-user "Unlock the full story with PRO"
@@ -6038,7 +6068,11 @@ def render_history_wrapped_overlay(history_ctx: dict, selected_history_season,
     ``scope='personal'`` with a ``team`` name/roster id builds the Personal
     deck for that SPECIFIED team instead of the league deck; an
     unresolvable team falls back to the league deck. The scope switcher's
-    team list rides every overlay so the player can switch in place."""
+    team list rides every overlay so the player can switch in place.
+
+    ``live`` + ``confirmed_finish`` thread through to the Personal deck
+    only (the current-season at-elimination build): placement claims in
+    that deck come solely from the bracket-confirmed finish."""
     league = history_ctx.get("league") or {}
     league_name = league.get("name") or "League History"
     summary = history_ctx.get("summary") or _build_summary(history_ctx)
@@ -6060,7 +6094,7 @@ def render_history_wrapped_overlay(history_ctx: dict, selected_history_season,
     if _personal and _team_name:
         slides = _build_season_personal_slides(
             history_ctx, summary, league_name, selected_history_season,
-            _team_name, _rid)
+            _team_name, _rid, live=live, confirmed_finish=confirmed_finish)
         share_data = _wrapped_personal_share_data(
             _team_name, slides, league_name, selected_history_season)
         _scope, _team_out = "personal", _team_name

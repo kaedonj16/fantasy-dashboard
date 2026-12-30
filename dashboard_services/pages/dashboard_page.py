@@ -986,6 +986,52 @@ def _dashboard_matchup_state(ctx: dict, *, last_final_week: int) -> dict:
                             _nomatch_link_attrs = (
                                 'data-recap-toggle="1" '
                                 'aria-expanded="false"')
+                        # Personal Wrapped, live (Kaedon, 2026-12-30):
+                        # "Your Recap" is the viewer's PERSONAL Season
+                        # Wrapped deck, generated from the live season
+                        # at elimination -- not the Season in Review
+                        # stat card. When the cheap probe passes (the
+                        # viewer's team name resolves from the roster
+                        # map and the season has weekly data), the
+                        # ready row's one action is the shared Wrapped
+                        # launcher pointed at the endpoint's live
+                        # personal path, and the head link is dropped
+                        # so the card has exactly one action. The
+                        # endpoint re-gates fail-closed on the team's
+                        # confirmed exit, so a stale card can never
+                        # serve a deck early. Probe failure keeps the
+                        # in-place stat panel above, untouched.
+                        try:
+                            from urllib.parse import quote as _quote_nm
+                            from dashboard_services.pages.history_page import (  # noqa: E501
+                                _wrapped_launcher_html as _launcher_nm,
+                            )
+                            _df_nm = ctx.get("df_weekly")
+                            if (_nm_name(viewer_roster_id)
+                                    and _df_nm is not None
+                                    and not getattr(_df_nm, "empty", True)):
+                                _wrapped_url_nm = (
+                                    f"/api/history/{platform}/{season}/"
+                                    f"{league_id}/wrapped"
+                                    f"?history_season={season}"
+                                    "&scope=personal"
+                                    f"&team={_quote_nm(str(viewer_roster_id), safe='')}")
+                                _nomatch_extra = (
+                                    '<div class="os-matchup-next">'
+                                    "Your Recap is ready. "
+                                    + _launcher_nm(
+                                        _wrapped_url_nm,
+                                        label="View Your Recap")
+                                    + "</div>"
+                                    + _locked_nm
+                                )
+                                _nomatch_recap_panel = ""
+                                _nomatch_link_attrs = ""
+                                _nomatch_href = ""
+                        except Exception:
+                            logger.debug(
+                                "dashboard recap launcher failed",
+                                exc_info=True)
                     elif _state_nm == "season_over":
                         _nomatch_title = "Season Recap"
                         _nomatch_subtitle = (

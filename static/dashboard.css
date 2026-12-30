@@ -12099,6 +12099,36 @@ select:focus {
     padding-right: 0;
 }
 
+/* The eliminated card's Wrapped launcher is a text action in the
+   "Your Recap is ready." row, not the gradient pill it is on the
+   history page: strip the button chrome inside .os-matchup-next so
+   it matches .os-section-link, and hide the star icon (the row is a
+   sentence, not a feature banner). The mount div stays empty until
+   the deck is fetched; the overlay itself is position:fixed. */
+.os-matchup-next .wrapped-launch {
+    display: inline;
+    background: none;
+    border: 0;
+    box-shadow: none;
+    padding: 0;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: normal;
+    color: var(--accent);
+    vertical-align: baseline;
+}
+
+.os-matchup-next .wrapped-launch:hover {
+    transform: none;
+    box-shadow: none;
+    text-decoration: underline;
+    opacity: .85;
+}
+
+.os-matchup-next .wrapped-launch i {
+    display: none;
+}
+
 /* One spacing rhythm for every hub panel stack (in-season + offseason):
    the layout/column flex gap is the ONLY space between panels. Each
    panel family used to add its own bottom margin on top of the gap
