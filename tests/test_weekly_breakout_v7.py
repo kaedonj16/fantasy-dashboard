@@ -8,6 +8,16 @@ the 6-week re-surfacing cooldown with its new-evidence release in the
 canonical surfaced walk. The strengthened Recap Risk Index from the
 v7.1 draft is deliberately NOT part of v7; the index in the scorer is
 v7's original (see the version note in weekly_breakout.py).
+
+weekly-v8 addendum: the routes leg is gone, so the renormalization gap
+Fix 1 worked around (a 35% weight sitting on a permanently missing
+input) no longer exists - the standard path now confirms most jump
+shapes itself, and a fast-track takeover needs a held window genuinely
+weaker than the jump window (FAST_JUMP_ROWS: a one-game dud dilutes
+the held window while the jump window stays clean). JUMP_ROWS keeps
+pinning the gate-blocking and renormalization mechanics; the rush-first
+floor test now also pins the v8 profile tier outcome for a back whose
+receiving leg fails the RB 60/10 test.
 """
 import pytest
 
@@ -32,13 +42,24 @@ WR = {"player_id": "ft", "position": "WR", "season": 2026, "years_exp": 1}
 JUMP_ROWS = [wk(1, 28, 6, 2, 3.0), wk(2, 30, 7, 2, 4.0),
              wk(3, 62, 19, 6, 8.0), wk(4, 65, 20, 6, 9.0)]
 
+# weekly-v8 fast-track takeover shape: an already-producing baseline
+# (baseline-window PPG >= 15, so the Step 3 profile tiering does not
+# apply), a one-game dud (week 5) diluting the held standard window,
+# then a clean two-game jump whose production lags the usage
+# (divergence stays high). The standard path scores the diluted window
+# under the emerging line; the jump blend takes the call over.
+FAST_JUMP_ROWS = [wk(1, 45, 13, 5, 16.0), wk(2, 46, 14, 5, 17.0),
+                  wk(3, 44, 13, 5, 16.0), wk(4, 47, 14, 6, 17.0),
+                  wk(5, 12, 3, 1, 1.0), wk(6, 70, 24, 10, 12.0),
+                  wk(7, 73, 26, 11, 13.0)]
 
-def test_scoring_version_is_weekly_v7():
-    assert wb.SCORING_VERSION == "weekly-v7"
+
+def test_scoring_version_is_weekly_v8():
+    assert wb.SCORING_VERSION == "weekly-v8"
 
 
 def test_fast_track_gate_fires_and_promotes_the_jump():
-    res = wb.score_player(WR, JUMP_ROWS, cutoff_week=4)
+    res = wb.score_player(WR, FAST_JUMP_ROWS, cutoff_week=7)
     assert res["fast_track_eligible"] is True
     assert res["call_path"] == "fast_track"
     assert res["breakout_score"] >= wb.EMERGING_MIN_SCORE
@@ -47,9 +68,11 @@ def test_fast_track_gate_fires_and_promotes_the_jump():
 
 
 def test_fast_track_renormalization_counts_missing_signal_as_unknown():
-    # On the jump window, the fixed-weight score reads the missing
-    # route_participation weight as a zero; the renormalized score (the
-    # one the fast track blends) rescales over the available signals.
+    # On the jump window, the fixed-weight score reads a missing
+    # signal's weight as a zero (here high_value_opportunities_pg - no
+    # red-zone data on these rows; in v7 this was the dead
+    # route_participation weight); the renormalized score (the one the
+    # fast track blends) rescales over the available signals.
     recent, baseline = JUMP_ROWS[-2:], JUMP_ROWS[:-2]
     _sig_f, fixed = wb._position_signals("WR", recent, baseline)
     _sig_r, renorm = wb._position_signals("WR", recent, baseline,
@@ -91,7 +114,16 @@ def test_rush_first_rb_floor_accepts_a_rush_heavy_back():
     res = wb.score_player(RB, _rb_rows(70), cutoff_week=5)
     assert "position_specific_role_floor_not_met" not in \
         res["main_board_rejection_reasons"]
-    assert res["main_board_eligible"] is True
+    # weekly-v8 Step 3: the floor is met, but this back is
+    # pre-production (baseline PPG 3.5 < 14) and his profile legs fail
+    # the RB 60/10 test (near-zero receiving share; snap leg
+    # unobservable without team_snaps), so the growth call tiers to
+    # monitor instead of the main board.
+    assert res["pre_production"] is True
+    assert res["profile_match"] is False
+    assert res["call_tier"] == "monitor"
+    assert "profile_match_monitor_tier" in res["main_board_rejection_reasons"]
+    assert res["main_board_eligible"] is False
 
 
 def test_rush_first_rb_floor_still_needs_starter_snaps():
@@ -108,7 +140,7 @@ def test_tier_decoupled_from_call_path_cooper_case():
     # call that had already posted a starter-tier week must land in
     # Confirming - fast-track status never exempts a call from the
     # tier rule.
-    res = wb.score_player(WR, JUMP_ROWS, cutoff_week=4)
+    res = wb.score_player(WR, FAST_JUMP_ROWS, cutoff_week=7)
     assert res["call_path"] == "fast_track"
     assert wb.assign_tier(True, res["recap_risk_score"]) == wb.TIER_CONFIRMING
     # The same call with no prior starter-tier week and a low index is
@@ -222,7 +254,13 @@ def test_board_payload_splits_two_tiers(monkeypatch):
 
     def _row(pid, tier):
         res = wb.score_player(WR, JUMP_ROWS, cutoff_week=4)
+        # This test pins the API's tier split, not the scorer's v8
+        # profile tiering, so the candidate classification is set
+        # explicitly (JUMP_ROWS is a monitor-tier call under v8).
         res = {**res, "player_id": pid, "tier": tier,
+               "classification": "emerging_breakout",
+               "main_board_eligible": True,
+               "main_board_rejection_reasons": [],
                "starter_tier_before_call": tier == "confirming"}
         return {**res, "season": 2026, "as_of_week": 4, "evidence": res}
 

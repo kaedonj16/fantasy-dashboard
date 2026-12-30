@@ -178,6 +178,9 @@ def _result_row(result: Dict[str, Any], season: int, as_of_week: int, as_of_date
         "lifecycle": result.get("lifecycle"),
         "call_path": result.get("call_path"),
         "fast_track_eligible": result.get("fast_track_eligible"),
+        "profile": {key: result.get(key) for key in (
+            "profile_match", "profile_watchlist", "profile_legs",
+            "profile_distance", "pre_production", "call_tier")},
         "change_score_jump": result.get("change_score_jump"),
         "divergence_score": result.get("divergence_score"),
         "recap_risk_score": result.get("recap_risk_score"),

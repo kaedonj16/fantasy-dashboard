@@ -104,8 +104,11 @@ def test_td_spike_without_role_growth_is_not_a_breakout():
     assert res["classification"] == "monitored"
 
 
-def test_routes_and_high_value_usage_are_explainable_when_available():
+def test_high_value_usage_explainable_and_routes_leg_removed():
     # 5 weeks: season baseline is low, past few weeks show the role jump.
+    # weekly-v8: the routes leg is removed - rows may still carry routes
+    # data (older snapshots do), but the engine never reads it and emits
+    # no routes signals. Red-zone usage stays explainable.
     rows = [wk(1, 25, 8, 2), wk(2, 28, 9, 2), wk(3, 70, 24, 8),
             wk(4, 72, 25, 8), wk(5, 68, 23, 7)]
     rows[0].update(routes=10, red_zone_opportunities=0)
@@ -114,7 +117,8 @@ def test_routes_and_high_value_usage_are_explainable_when_available():
     rows[3].update(routes=33, red_zone_opportunities=3)
     rows[4].update(routes=30, red_zone_opportunities=2)
     res = wb.score_player(WR, rows, cutoff_week=5)
-    assert res["signals"]["routes_pg"]["delta"] > 15
+    assert "routes_pg" not in res["signals"]
+    assert "route_participation" not in res["signals"]
     assert res["components"]["high_value_touches"] > 0
     assert res["components"]["unexpected_usage"] > 0
 
@@ -277,13 +281,25 @@ def test_temporary_opportunity_from_injury_context():
     assert any("return" in r.lower() for r in res["risks"])
 
 
-def test_emerging_breakout_requires_sustained_multi_game_growth():
+def test_sustained_growth_without_profile_match_tiers_to_monitor():
+    # weekly-v8 Step 3: this is a pre-production WR (baseline PPG 0)
+    # whose season-to-date profile legs do NOT clear the 22/25 test
+    # (adj target share ~17%, no air-yards data at all). The growth
+    # still scores at breakout level, but the call tiers to monitor
+    # instead of presenting as a full emerging call. The matched case
+    # stays emerging - see tests/test_weekly_breakout_v8.py.
     rows = [wk(1, 25, 8, 2), wk(2, 28, 9, 3), wk(3, 55, 18, 6),
             wk(4, 64, 22, 8), wk(5, 68, 24, 8)]
     res = wb.score_player(WR, rows, cutoff_week=5)
-    assert res["classification"] == "emerging_breakout"
+    assert res["breakout_score"] >= wb.EMERGING_MIN_SCORE
     assert res["provisional"] is False
     assert res["sample"]["baseline_games"] >= wb.EMERGING_MIN_BASELINE_GAMES
+    assert res["pre_production"] is True
+    assert res["profile_match"] is False
+    assert res["classification"] == "watchlist"
+    assert res["call_tier"] == "monitor"
+    assert res["main_board_eligible"] is False
+    assert "profile_match_monitor_tier" in res["main_board_rejection_reasons"]
 
 
 def test_confidence_is_separate_from_score():
@@ -397,6 +413,11 @@ def test_two_persistent_rookie_games_can_be_provisional_emerging():
     rookie = {**WR, "years_exp": 0, "season": 2026, "draft_year": 2026,
               "draft_round": 5}
     rows = [wk(1, 72, 23, 8), wk(2, 75, 25, 9)]
+    # weekly-v8: the profile legs must clear 22/25 for the call to hold
+    # its full tier - adj target share here is 24.0% and the air rows
+    # below put adj air share at ~28.5%.
+    rows[0].update(rec_air_yards=60, air_yards_share=28)
+    rows[1].update(rec_air_yards=65, air_yards_share=29)
     res = wb.score_player(rookie, rows, cutoff_week=2)
     assert res["classification"] == "emerging_breakout"
     assert res["main_board_eligible"] is True
@@ -441,20 +462,22 @@ def test_missing_cache_veteran_is_not_assumed_rookie():
     assert res["breakout_score"] < wb.WATCHLIST_MIN_SCORE + 2
 
 
-def test_target_spike_without_route_growth_is_conflicting():
+def test_target_spike_without_route_growth_is_not_conflicting():
+    # weekly-v8: the targets_up_without_route_growth conflict died with
+    # the routes leg - its input has not existed in production since
+    # 2026-10-05, so the conflict could never legitimately fire. Even
+    # with routes data supplied on the rows, no route conflict appears.
     rows = [wk(1, 50, 12, 4), wk(2, 52, 13, 4), wk(3, 60, 25, 10)]
     rows[0]["routes"], rows[1]["routes"], rows[2]["routes"] = 28, 29, 24
     res = wb.score_player(WR, rows, cutoff_week=3)
-    assert "targets_up_without_route_growth" in res["conflicting_signals"]
+    assert "targets_up_without_route_growth" not in res["conflicting_signals"]
+    assert "snaps_up_routes_down" not in res["conflicting_signals"]
 
 
 def test_te_blocking_snap_increase_does_not_clear_emerging_quality():
     te = {"player_id": "te", "position": "TE", "years_exp": 2}
     rows = [wk(1, 35, 8, 2), wk(2, 38, 8, 2), wk(3, 75, 8, 2)]
-    for row, routes in zip(rows, (18, 19, 12)):
-        row["routes"] = routes
     res = wb.score_player(te, rows, cutoff_week=3)
-    assert "snaps_up_routes_down" in res["conflicting_signals"]
     assert res["classification"] == "monitored"
 
 
@@ -738,8 +761,12 @@ def _bwk(w, snap=None, ts=None, tgt=None, ppr=0.0):
 
 def test_backtest_rewards_sustained_riser_not_td_chaser():
     # A genuine usage riser that stays elevated vs a flat player with one big TD
-    # week. The model should flag the riser; box-score chasing flags the chaser
-    # and misses (it does not sustain).
+    # week. Box-score chasing flags the chaser and misses (it does not sustain).
+    # weekly-v8: the riser is a pre-production WR whose profile legs do
+    # not clear 22/25 (season-to-date adj target share ~17% at week 5,
+    # no air data), so the model surfaces him at the MONITOR tier rather
+    # than as a full call - he is still the only player the engine flags
+    # at any tier, and the chaser is not flagged at all.
     riser = [_bwk(1, 25, 8, 2, 3), _bwk(2, 28, 9, 3, 4), _bwk(3, 55, 18, 6, 6),
              _bwk(4, 64, 22, 8, 8), _bwk(5, 68, 24, 8, 10), _bwk(6, 70, 25, 9, 13),
              _bwk(7, 69, 24, 8, 12), _bwk(8, 71, 26, 9, 14)]
@@ -749,8 +776,19 @@ def test_backtest_rewards_sustained_riser_not_td_chaser():
     series = {"r": riser, "c": chaser}
     meta = {"r": {"position": "WR"}, "c": {"position": "WR"}}
     rep = bt.run_backtest(series, meta, eval_weeks=[5], top_n=1, horizon=3)
-    assert rep["methods"]["model"]["precision"] == 1.0
     assert rep["methods"]["recent_points"]["precision"] == 0.0
+    # The riser sustains (the ground truth the tiering trades against):
+    assert bt._did_sustain(riser, "WR", 5, 3) is True
+    assert bt._did_sustain(chaser, "WR", 5, 3) is False
+    r_res = wb.score_player({"player_id": "r", "position": "WR"}, riser,
+                            cutoff_week=5)
+    assert r_res["call_tier"] == "monitor"
+    assert r_res["classification"] == "watchlist"
+    c_res = wb.score_player({"player_id": "c", "position": "WR"}, chaser,
+                            cutoff_week=5)
+    assert c_res["classification"] not in ("emerging_breakout",
+                                           "temporary_opportunity")
+    assert c_res["call_tier"] == "full"
 
 
 def test_backtest_flat_player_is_not_a_true_riser():

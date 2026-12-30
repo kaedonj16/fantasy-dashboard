@@ -206,7 +206,11 @@ def test_suggested_conversion_names_constants_and_sample():
     assert plan["investigations"] == []
     line = plan["conversions"][0]
     assert line.startswith("Convert: EMERGING_MIN_SCORE 42 -> 55")
-    assert f"SCORING_VERSION {CURRENT_VERSION} -> weekly-v8" in line
+    # The suggested bump is always current -> next (weekly-v8 -> weekly-v9
+    # today); derive it from the report module's own helper rather than
+    # pinning a literal that goes stale at every version bump.
+    from data_building.breakout_engine.weekly_report import _next_version
+    assert f"SCORING_VERSION {CURRENT_VERSION} -> {_next_version(CURRENT_VERSION)}" in line
     assert f"based on 250 graded {CURRENT_VERSION} calls" in line
     assert line in body
 

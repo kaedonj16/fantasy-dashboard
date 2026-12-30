@@ -102,7 +102,15 @@ def test_missing_production_data_leaves_confidence_identical():
         player(), _series({1: 0.0, 2: 0.0, 3: 0.0, 4: 0.0, 5: 0.0}),
         cutoff_week=5, prior_baseline=ESTABLISHED_PRIOR)
     assert absent["confidence"] == explicit_none["confidence"]
+    # weekly-v8: the quality block carries the Step 4 first-downs
+    # sub-read; with no FD data on these rows it is present but
+    # unavailable, and the v6/v7 semantics are unchanged.
     assert _quality(absent) == {"baseline": None, "recent": None,
+                                "first_downs": {"available": False,
+                                                "adjustment": 0.0,
+                                                "baseline_rate": None,
+                                                "recent_rate": None,
+                                                "basis": None},
                                 "adjustment": 0.0, "available": False}
     assert _quality(explicit_none) == _quality(absent)
     # Production exactly at expectation is real data with a zero adjustment.
