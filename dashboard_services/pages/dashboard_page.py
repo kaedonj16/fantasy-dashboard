@@ -2422,14 +2422,17 @@ def build_dashboard_body(ctx: dict, defer_injury: bool = False,
     if generic:
         awards_html = _DASH_AWARDS_PENDING_HTML
     else:
+        _awards_settings = dict(ctx.get("league_settings") or {})
+        _awards_settings.update((ctx.get("league") or {}).get("settings") or {})
         _awards_alltime = compute_awards_alltime(
             platform, league_id, season, players_map, users, rosters, finalized_df,
+            league_settings=_awards_settings,
         )
         if _awards_alltime:
             awards = _awards_alltime
             _awards_is_alltime = True
         else:
-            awards = compute_awards_season(finalized_df, players_map, league_id, platform, season, users, rosters)
+            awards = compute_awards_season(finalized_df, players_map, league_id, platform, season, users, rosters, league_settings=_awards_settings)
             _awards_is_alltime = False
         awards_html = render_awards_section(
             awards, alltime=_awards_is_alltime,

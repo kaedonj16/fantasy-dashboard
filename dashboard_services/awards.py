@@ -196,12 +196,56 @@ def highest_single_game_points(league_id: str,
     return best
 
 
-def _awards_core(df_weekly: pd.DataFrame) -> dict:
+def _mid_round_leg_week_keys(platform, league_id, season, settings,
+                             weeks) -> set:
+    """{(season, week)} keys for weeks that are a non-final leg of a
+    multi-week playoff round in this league (#3982 PR2).
+
+    Computed from the provider bracket + league settings via the shared
+    service.week_is_mid_round_leg, exactly as the week-results push
+    does. Fail-closed: no playoff start, no bracket, or one-week spans
+    all resolve to an empty set, so one-week leagues keep their exact
+    previous behaviour.
+    """
+    try:
+        settings = settings or {}
+        pws = int(settings.get("playoff_week_start") or 0)
+        if not pws:
+            return set()
+        from .platform_api import get_bracket
+        rounds = set()
+        for _kind in ("winners", "losers"):
+            try:
+                for _b in (get_bracket(platform, str(league_id), _kind,
+                                       season) or []):
+                    if isinstance(_b, dict) and _b.get("r") is not None:
+                        rounds.add(int(_b["r"]))
+            except Exception:
+                continue
+        if not rounds:
+            return set()
+        from .service import week_is_mid_round_leg
+        return {(int(season), int(w)) for w in (weeks or [])
+                if week_is_mid_round_leg(pws, sorted(rounds), settings,
+                                         int(w))}
+    except Exception:
+        return set()
+
+
+def _awards_core(df_weekly: pd.DataFrame, mid_round_leg_weeks=None) -> dict:
     """Shared df-driven awards (no player-week scan).
 
     Requires columns: owner, week, points, points_against. When a ``season``
     column is present, week extremes carry it as a 4th tuple element so the
     renderer can label the season.
+
+    ``mid_round_leg_weeks`` is a set of (season, week) keys (or bare
+    weeks when the frame carries no season column) for non-final legs
+    of multi-week playoff rounds: those weeks are a cumulative lead,
+    never a result, so they do not enter the W/L streak sequences at
+    all -- the same skip the no-game (NaN points_against) rows get.
+    Single-week score extremes still count them: the points were
+    really scored.
     """
     d = {}
 
@@ -245,6 +289,18 @@ def _awards_core(df_weekly: pd.DataFrame) -> dict:
 
     # Build W/L array per team based on points
     sort_keys = ["season", "week"] if has_season else ["week"]
+    _unsettled = mid_round_leg_weeks or set()
+
+    def _is_unsettled(r) -> bool:
+        if not _unsettled:
+            return False
+        wk = int(r["week"])
+        if wk in _unsettled:
+            return True
+        if has_season:
+            return (int(r["season"]), wk) in _unsettled
+        return False
+
     wl_map = {}
     for t, g in df_weekly.groupby("owner"):
         g = g.sort_values(sort_keys)
@@ -255,6 +311,11 @@ def _awards_core(df_weekly: pd.DataFrame) -> dict:
             # not enter the sequence at all -- the comparisons below
             # would read the NaN as a tie and break a real streak.
             if pd.isna(r["points_against"]):
+                continue
+            # A non-final leg of a multi-week playoff round is only a
+            # cumulative lead, never a win/loss: it must not enter the
+            # sequence either (PR1's settlement gate, applied here).
+            if _is_unsettled(r):
                 continue
             if r["points"] > r["points_against"]:
                 seq.append("+")  # win
@@ -291,7 +352,7 @@ def _awards_core(df_weekly: pd.DataFrame) -> dict:
 
 
 def compute_awards_season(df_weekly: pd.DataFrame, players_map: dict, league_id: str, platform: str, season: str, users,
-                          rosters) -> dict:
+                          rosters, league_settings: dict | None = None) -> dict:
     """
     Single-season awards. Returns a dict with keys mapping to tuples of
     display-friendly values.
@@ -302,8 +363,23 @@ def compute_awards_season(df_weekly: pd.DataFrame, players_map: dict, league_id:
       most_consistent:     (team, std_dev, games_played)
       highest_player:      (week, points, name, pos, team, owner, pid)
     Requires columns: owner, week, points, points_against
+
+    ``league_settings`` (optional) enables the two-week-round gate:
+    non-final leg weeks are excluded from the W/L streak sequences via
+    _mid_round_leg_week_keys. Without settings the gate cannot be
+    established and the frame is scored exactly as before.
     """
-    d = _awards_core(df_weekly)
+    _unsettled = None
+    if league_settings:
+        try:
+            _weeks = (sorted({int(w) for w in df_weekly["week"].tolist()})
+                      if df_weekly is not None and not df_weekly.empty
+                      and "week" in df_weekly.columns else [])
+            _unsettled = _mid_round_leg_week_keys(
+                platform, league_id, season, league_settings, _weeks)
+        except Exception:
+            _unsettled = None
+    d = _awards_core(df_weekly, mid_round_leg_weeks=_unsettled)
     if not d:
         return d
     best_started = highest_single_game_points(league_id, players_map, platform, season, users, rosters, 18)
@@ -358,7 +434,8 @@ def _fetch_season_week_rows(platform: str, league_id: str, season: int, roster_m
 
 
 def _compute_awards_alltime(platform: str, league_id: str, season: int,
-                            players_map: dict, users, rosters, finalized_df) -> dict:
+                            players_map: dict, users, rosters, finalized_df,
+                            league_settings: dict | None = None) -> dict:
     """Uncached all-time awards. Raises on unexpected failure; caller catches."""
     from .api import build_league_history_map  # deferred: api is heavyweight
 
@@ -411,7 +488,23 @@ def _compute_awards_alltime(platform: str, league_id: str, season: int,
     if not frames:
         return {}
     all_df = pd.concat(frames, ignore_index=True)
-    d = _awards_core(all_df)
+    # Two-week-round gate for the CURRENT season only (the one whose
+    # rounds may still be mid-flight, and the only season this call
+    # carries settings for): its non-final leg weeks do not enter the
+    # streak sequences. Keys carry the season, so historical frames in
+    # the same concat are untouched.
+    _unsettled = None
+    if league_settings:
+        try:
+            _cur_weeks = (sorted({int(w) for w in cur["week"].tolist()})
+                          if cur is not None
+                          and not getattr(cur, "empty", True)
+                          and "week" in cur.columns else [])
+            _unsettled = _mid_round_leg_week_keys(
+                platform, league_id, season, league_settings, _cur_weeks)
+        except Exception:
+            _unsettled = None
+    d = _awards_core(all_df, mid_round_leg_weeks=_unsettled)
     if not d:
         return {}
 
@@ -455,7 +548,8 @@ def awards_alltime_cache_peek(platform: str, league_id: str):
 
 
 def compute_awards_alltime(platform: str, league_id: str, season, players_map: dict,
-                           users, rosters, finalized_df) -> dict:
+                           users, rosters, finalized_df,
+                           league_settings: dict | None = None) -> dict:
     """All-time league awards across seasons (newest-first, capped).
 
     Historical seasons are immutable, so results are cached for an hour.
@@ -469,7 +563,8 @@ def compute_awards_alltime(platform: str, league_id: str, season, players_map: d
         if hit and now - hit[0] < _ALLTIME_AWARDS_TTL:
             return hit[1]
         result = _compute_awards_alltime(platform, league_id, int(season),
-                                         players_map, users, rosters, finalized_df)
+                                         players_map, users, rosters, finalized_df,
+                                         league_settings=league_settings)
         _ALLTIME_AWARDS_CACHE[key] = (now, result)
         return result
     except Exception:

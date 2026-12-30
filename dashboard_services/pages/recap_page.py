@@ -1117,8 +1117,28 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
                 _round_name = None
         _hero_eyebrow = (f"Playoffs · {_round_name}" if _round_name
                          else "Playoffs")
+    # Mid-round leg gate (two-week playoff rounds, #3982 PR2): when the
+    # selected week is a non-final leg of the current round, the round
+    # is not decided -- no champion/advance headline, no recorded loser
+    # counted as out, no W/L result stat, and no winner/loser pairs in
+    # the share payload. The leg's scores still render; the hero copy
+    # names the round as continuing, in PR1's push language. Spans come
+    # from the bracket helper (playoff_round_week_spans), so one-week
+    # rounds are never mid-round and behave exactly as before.
+    _mid_round_leg = False
+
+    def _round_settled(_r):
+        _sp = _bracket_spans.get(_r)
+        if _sp is None and _r is not None:
+            _sp = _bracket_spans.get(str(_r))
+        if not _sp:
+            return True
+        return selected_week >= int(_sp[1])
+
+    if _is_playoff_week and _cur_round is not None:
+        _mid_round_leg = not _round_settled(_cur_round)
     _decided = []
-    if _cur_round is not None:
+    if _cur_round is not None and not _mid_round_leg:
         _decided = [m for m in _bracket_matches
                     if isinstance(m, dict) and m.get("r") == _cur_round
                     and m.get("w") is not None
@@ -1192,6 +1212,17 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
                 f"Closest: {team_name(closest['winner'], closest['w_rid'])} "
                 f"by {closest['margin']:.1f}")
         _hero_copy = " · ".join(_copy_bits)
+    if _mid_round_leg:
+        # The fallback headline above is leg content (who scored most,
+        # leg margins); label it as a leg, never a result, and drop the
+        # share payload's winner/loser game pairs for this week.
+        _cont = ("This playoff round continues next week; "
+                 "no result is final yet.")
+        _hero_copy = f"{_hero_copy} {_cont}" if _hero_copy else _cont
+        if _recap_share.get("games"):
+            _recap_share["games"] = []
+            _recap_share_json = json.dumps(_recap_share).replace(
+                "</", "<\\/")
     _hero_stats.append(("League avg", f"{league_avg:.1f}", False))
     _hero_stats.append(("Total points", f"{league_total:.1f}", False))
     if _is_playoff_week:
@@ -1204,12 +1235,13 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
         if _playoff_field:
             _lost_rids = {str(m.get("l")) for m in _bracket_matches
                           if isinstance(m, dict) and m.get("l") is not None
-                          and not isinstance(m.get("l"), dict)}
+                          and not isinstance(m.get("l"), dict)
+                          and _round_settled(m.get("r"))}
             _alive = len([r for r in _playoff_field if r not in _lost_rids])
             _hero_stats.append(("Still alive", str(_alive), False))
     elif matchups:
         _hero_stats.append(("Games", str(len(matchups)), False))
-    if not generic and _viewer_rid:
+    if not generic and _viewer_rid and not _mid_round_leg:
         for _m in matchups:
             if _m["w_rid"] == _viewer_rid:
                 _hero_stats.append(
@@ -1875,7 +1907,8 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
         _lost_rids = ({str(m.get("l")) for m in _bracket_matches
                        if isinstance(m, dict)
                        and m.get("l") is not None
-                       and not isinstance(m.get("l"), dict)}
+                       and not isinstance(m.get("l"), dict)
+                       and _round_settled(m.get("r"))}
                       if selected_week >= playoff_start else set())
         _round1_rids = {str(m.get(s)) for m in _bracket_matches
                         if isinstance(m, dict) and m.get("r") == 1
@@ -2948,6 +2981,7 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
             _mt_cost_win = bool(
                 _mt_missed is not None and _mt_m is not None
                 and not _mt_won and not _mt_m.get("tied")
+                and not _mid_round_leg
                 and float(_mt_missed["gap"]) > float(_mt_m["margin"]))
 
             _mt_parts: list = []
@@ -3280,9 +3314,14 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
                         for p in _mt_carriers[1:])
                     _mt_story_copy += f' {_mt_support} backed it up.'
                 if _mt_m is not None and not _mt_m.get("tied"):
-                    _mt_story_copy += (
-                        f' You {"won" if _mt_won else "lost"} by '
-                        f'{abs(float(_mt_m["margin"])):.1f}.')
+                    if _mid_round_leg:
+                        _mt_story_copy += (
+                            f' You {"lead" if _mt_won else "trail"} by '
+                            f'{abs(float(_mt_m["margin"])):.1f} so far.')
+                    else:
+                        _mt_story_copy += (
+                            f' You {"won" if _mt_won else "lost"} by '
+                            f'{abs(float(_mt_m["margin"])):.1f}.')
                 if _mt_missed is not None:
                     _bp = _mt_missed.get("bench_player") or {}
                     _sp = _mt_missed.get("starter") or {}
@@ -3328,7 +3367,7 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
                     'You are on a bye this round. Your playoff run starts '
                     f'next week. <a href="{_mt_weekly_url}">View next '
                     'week</a>.</div>')
-            elif _is_playoff_week and _mt_won:
+            elif _is_playoff_week and _mt_won and not _mid_round_leg:
                 _mt_upnext = (
                     '<div class="card" style="padding:12px 14px;">'
                     'You advanced. '
@@ -3574,7 +3613,21 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
                 _opp_rid = _mt_m["l_rid"] if _mt_won else _mt_m["w_rid"]
                 _opp = team_by_rid.get(_opp_rid, "")
                 _w, _l = _mt_m["w_pts"], _mt_m["l_pts"]
-                if _mt_m.get("tied"):
+                if _mid_round_leg:
+                    if _mt_m.get("tied"):
+                        _mt_headline = f"Level with {_opp}"
+                        _mt_copy = f"Level {_w:.1f} to {_l:.1f} so far."
+                    elif _mt_won:
+                        _mt_headline = f"You lead {_opp}"
+                        _mt_copy = (f"You lead {_opp} {_w:.1f} to "
+                                    f"{_l:.1f} so far.")
+                    else:
+                        _mt_headline = f"You trail {_opp}"
+                        _mt_copy = (f"{_opp} leads {_w:.1f} to "
+                                    f"{_l:.1f} so far.")
+                    _mt_copy += (" This playoff round continues next "
+                                 "week; no result is final yet.")
+                elif _mt_m.get("tied"):
                     _mt_headline = f"You tied {_opp}"
                     _mt_copy = f"Final {_w:.1f} to {_l:.1f}."
                 elif _mt_won and _is_playoff_week:
@@ -3656,6 +3709,11 @@ def build_recap_body(ctx: dict, selected_week: Optional[int] = None,
                     _mt_stats.append((
                         "Your result",
                         f"T {_mt_m['w_pts']:.1f} to {_mt_m['l_pts']:.1f}"))
+                elif _mid_round_leg:
+                    _mt_stats.append((
+                        "Your result",
+                        f"{'Leading' if _mt_won else 'Trailing'} by "
+                        f"{float(_mt_m['margin']):.1f}"))
                 elif _mt_won:
                     _mt_stats.append((
                         "Your result",
