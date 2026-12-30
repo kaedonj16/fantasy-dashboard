@@ -2763,9 +2763,14 @@ function prLoadData() {
     if (hasSsrRows && !recovering) {
       loading.style.display = 'none';
       loading.setAttribute('aria-busy', 'false');
+      loading.classList.remove('br-edge-glow');
     } else {
       loading.style.display = '';
       loading.setAttribute('aria-busy', 'true');
+      // Edge glow only while this state is visible, which the branch
+      // above limits to a cold load or an error recovery; the settle
+      // paths below (success hide, error swap) both remove it.
+      loading.classList.add('br-edge-glow');
       if (window.brLoadingState && recovering) {
         window.brLoadingState(loading, { spinner: true, message: 'Loading players…' });
       }
@@ -2950,6 +2955,7 @@ return Promise.all([
   if (_prLoadEl) {
     _prLoadEl.style.display = 'none';
     _prLoadEl.setAttribute('aria-busy', 'false');
+    _prLoadEl.classList.remove('br-edge-glow');
   }
   prLoaded = true;
   if (prScoringType === 'ros') prSyncRosWindowUI();
@@ -2978,6 +2984,7 @@ return Promise.all([
   var el = document.getElementById('prLoading');
   if (!el) return;
   el.style.display = '';
+  el.classList.remove('br-edge-glow');
   el.removeAttribute('aria-hidden');
   el.setAttribute('aria-busy', 'false');
   if (window.brErrorState) {

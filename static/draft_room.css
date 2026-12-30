@@ -1093,6 +1093,41 @@
     padding: 22px 14px; color: var(--text-muted); font-size: 13px;
   }
   .dr-loading-msg .loading-spinner { width: 14px; height: 14px; margin: 0; flex-shrink: 0; }
+  /* Edge glow, mirrored from dashboard.css .br-edge-glow (the draft room
+     does not load dashboard.css, same as its mirrored empty-state look):
+     the pool panel border travels while the board's player load is
+     pending. The loading note is only painted by showMain() when the
+     board is entered, so in-draft refreshes never glow; the glow stops
+     the moment the list render replaces the note. */
+  @property --br-glow-a {
+    syntax: "<angle>";
+    initial-value: 0deg;
+    inherits: false;
+  }
+  .dr-pool-panel:has(.dr-loading-msg) { position: relative; }
+  .dr-pool-panel:has(.dr-loading-msg)::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 1.5px;
+    background: conic-gradient(from var(--br-glow-a),
+        transparent 0deg, transparent 250deg,
+        rgba(56, 189, 248, .95) 315deg, transparent 360deg);
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask-composite: exclude;
+    animation: drGlowSpin 1.8s linear infinite;
+    pointer-events: none;
+    z-index: 3;
+  }
+  @keyframes drGlowSpin {
+    to { --br-glow-a: 360deg; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .dr-pool-panel:has(.dr-loading-msg)::before { animation: none !important; display: none; }
+  }
   /* In-draft cheat sheet overlay (iframes the chrome-less cheat sheet). */
   .dr-cheat-overlay { position: fixed; inset: 0; z-index: 12000; background: rgba(0,0,0,.55);
     display: flex; align-items: center; justify-content: center; padding: 18px; }

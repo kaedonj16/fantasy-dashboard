@@ -3519,6 +3519,15 @@ window.emptyState = emptyState;
     replayClass(el, 'br-pop');
   };
 
+  // Morph a watchlist star glyph through its state swap (scale + fade,
+  // shared .br-star-morph keyframes in dashboard.css) instead of the old
+  // hard character swap. Reduced motion: no-op, the caller just sets the
+  // final character.
+  window.brStarMorph = function (el) {
+    if (!el || reduce) return;
+    replayClass(el, 'br-star-morph');
+  };
+
   // Flash the numeric values that changed across a re-render. Snapshots the text
   // of every `selector` under `container`, runs `mutate()` (which typically
   // replaces innerHTML), then flashes any element whose number moved -- green up,
@@ -15826,22 +15835,33 @@ window.initTradePage = function initTradePage(root = document) {
       state._lastEffA = aEff;
       state._lastEffB = bEff;
 
-      // Roll the totals up to their new values and flash the direction of
-      // change (green up / red down). brCountUp/brFlash no-op under reduced
-      // motion, falling back to a plain value set.
-      var _prevA = parseFloat(sideATotalEl && sideATotalEl.textContent) || 0;
-      var _prevB = parseFloat(sideBTotalEl && sideBTotalEl.textContent) || 0;
-      var _prevD = parseFloat(tradeDiffEl && tradeDiffEl.textContent) || 0;
+      // Roll the totals to their new values and flash the direction of
+      // change (green up / red down). The odometer rolls digit columns in
+      // place; brFlash no-ops under reduced motion and the odometer falls
+      // back to a plain value set. Mid-roll the element's text is digit
+      // strips, so the previous value is read from data-br-odo-to (the
+      // in-flight roll's target) when present; a newer roll supersedes the
+      // old one by run token and the landed value is always restored as
+      // plain text, so rapid successive edits cannot strand columns.
+      var _odoPrev = function (el) {
+        if (!el) return 0;
+        var t = el.getAttribute ? el.getAttribute('data-br-odo-to') : null;
+        if (t != null) return parseFloat(t) || 0;
+        return parseFloat(el.textContent) || 0;
+      };
+      var _prevA = _odoPrev(sideATotalEl);
+      var _prevB = _odoPrev(sideBTotalEl);
+      var _prevD = _odoPrev(tradeDiffEl);
       if (sideATotalEl) {
-        window.brCountUp(sideATotalEl, { to: aEff, from: _prevA, dp: 1, dur: 600 });
+        window.brOdometer(sideATotalEl, { to: aEff, from: _prevA, dp: 1, dur: 600 });
         if (Math.abs(aEff - _prevA) >= 0.05) window.brFlash(sideATotalEl, aEff >= _prevA ? 'up' : 'down');
       }
       if (sideBTotalEl) {
-        window.brCountUp(sideBTotalEl, { to: bEff, from: _prevB, dp: 1, dur: 600 });
+        window.brOdometer(sideBTotalEl, { to: bEff, from: _prevB, dp: 1, dur: 600 });
         if (Math.abs(bEff - _prevB) >= 0.05) window.brFlash(sideBTotalEl, bEff >= _prevB ? 'up' : 'down');
       }
       if (tradeDiffEl) {
-        window.brCountUp(tradeDiffEl, { to: diff, from: _prevD, dp: 1, dur: 600 });
+        window.brOdometer(tradeDiffEl, { to: diff, from: _prevD, dp: 1, dur: 600 });
         if (Math.abs(diff - _prevD) >= 0.05) window.brFlash(tradeDiffEl, diff >= _prevD ? 'up' : 'down');
       }
 
@@ -16126,9 +16146,11 @@ window.initTradePage = function initTradePage(root = document) {
       return;
     }
 
-    // Loading state
+    // Loading state. The .pi-sim-loading marker drives the section's edge
+    // glow in dashboard.css (:has), so the glow lasts exactly as long as
+    // this markup does; every settle path below replaces it.
     body.innerHTML = `
-      <div class="pi-message">
+      <div class="pi-message pi-sim-loading">
         <div class="loading-spinner" style="width:22px;height:22px;margin:0 auto 8px;"></div>
         <div class="pi-message-sub">Simulating playoff odds…</div>
       </div>`;
@@ -16445,6 +16467,10 @@ window.initTradePage = function initTradePage(root = document) {
   // ------------------------------------------------------------
   // fetchTradeIntel - loads real market data for players in the trade
   // ------------------------------------------------------------
+  // Edge glow on this panel is a first-load treatment only: the panel
+  // refetches on every trade edit, so once its first real render lands the
+  // glow never runs again (no refetch flicker).
+  let _tradeIntelGlowSpent = false;
   async function fetchTradeIntel(gen, signal) {
     const intelPanel = root.querySelector("#tradeIntelPanel");
     const intelBody = root.querySelector("#tradeIntelBody");
@@ -16475,6 +16501,8 @@ window.initTradePage = function initTradePage(root = document) {
     // per-player failures.
     const _cacheKey = p => `${p.id}|${season}|${leagueType}`;
     const _uncached = playerIds.filter(p => !(_cacheKey(p) in _tradeIntelCache));
+    // A real fetch is about to run: glow the panel, first load only.
+    if (_uncached.length && !_tradeIntelGlowSpent) intelPanel.classList.add("br-edge-glow");
     if (_uncached.length) {
       try {
         const _batch = await Promise.race([
@@ -16529,9 +16557,13 @@ window.initTradePage = function initTradePage(root = document) {
 
     const valid = results.filter(r => r && r.trade_count_all > 0);
     if (valid.length === 0) {
+      intelPanel.classList.remove("br-edge-glow");
       intelPanel.style.display = "none";
       return;
     }
+    // First real render landed: the first-load glow is spent and off.
+    _tradeIntelGlowSpent = true;
+    intelPanel.classList.remove("br-edge-glow");
 
     intelBody.innerHTML = valid.map(r => {
       const delta = r.value_delta;
@@ -16900,13 +16932,27 @@ window.initTradePage = function initTradePage(root = document) {
       const id = window.brHubPkgId(pkg);
       return _hubSavedList().some(p => p.id === id);
     };
+    // Button-scale check for the Save button's saved state: drawn in via
+    // the shared .th-save-check animation (dashboard.css) when a package
+    // is saved; unsave morphs the star back (shared star morph).
+    const _hubSaveCheckSVG = '<svg class="th-save-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path pathLength="100" d="M4 12.5l5 5L20 6.5"/></svg>';
     window.brHubToggleSave = function (pkg, btn) {
       const id = window.brHubPkgId(pkg);
       let list = _hubSavedList();
       const ix = list.findIndex(p => p.id === id);
       if (ix >= 0) {
         list.splice(ix, 1);
-        if (btn) { btn.classList.remove("is-saved"); btn.querySelector("span:last-child").textContent = "Save"; }
+        if (btn) {
+          btn.classList.remove("is-saved");
+          btn.querySelector("span:last-child").textContent = "Save";
+          const icon = btn.querySelector(".th-save-icon") || btn.querySelector("span:first-child");
+          if (icon) {
+            icon.textContent = "☆";
+            icon.classList.remove("br-star-morph");
+            void icon.offsetWidth;
+            icon.classList.add("br-star-morph");
+          }
+        }
       } else {
         list.unshift({
           id,
@@ -16916,7 +16962,12 @@ window.initTradePage = function initTradePage(root = document) {
           why_line: pkg.why_line || "",
           label: pkg.label || "",
         });
-        if (btn) { btn.classList.add("is-saved"); btn.querySelector("span:last-child").textContent = "Saved"; }
+        if (btn) {
+          btn.classList.add("is-saved");
+          btn.querySelector("span:last-child").textContent = "Saved";
+          const icon = btn.querySelector(".th-save-icon") || btn.querySelector("span:first-child");
+          if (icon) icon.innerHTML = _hubSaveCheckSVG;
+        }
       }
       _hubSaveList(list);
       renderSavedHub();
@@ -16933,7 +16984,7 @@ window.initTradePage = function initTradePage(root = document) {
         why_line: pkg.why_line || "", label: pkg.label || "",
       }));
       return `<button class="th-save-btn${saved ? " is-saved" : ""}" data-hub-save="${data}">`
-        + `<span>☆</span><span>${saved ? "Saved" : "Save"}</span></button>`;
+        + `<span class="th-save-icon">${saved ? _hubSaveCheckSVG : "☆"}</span><span>${saved ? "Saved" : "Save"}</span></button>`;
     };
 
     function _hubAssetHtml(a) {
@@ -18545,6 +18596,13 @@ window.initTradePage = function initTradePage(root = document) {
 
       window.brLoadingState(container, { rows: 3, compact: true, message: 'Loading targets' });
 
+      // Edge glow for exactly this load: this loader only runs on first
+      // load, a roster change, or an error retry (callers gate on
+      // suggTargetsLoaded), never on trade edits, so there is no refetch
+      // flicker to gate against. The finally below removes it on every
+      // settle path (success, 403, error).
+      const _tgtGlowPanel = container.closest(".otc-sugg-targets-section") || container;
+      _tgtGlowPanel.classList.add("br-edge-glow");
       suggTargetsLoading = true;
       try {
         const _tr = await _fetchTradeTargetsShared(
@@ -18629,6 +18687,7 @@ window.initTradePage = function initTradePage(root = document) {
       } catch (e) {
         window.brErrorState(container, 'Could not load targets.', () => { suggTargetsLoaded = false; loadSuggTargets(); }, { compact: true });
       } finally {
+        _tgtGlowPanel.classList.remove("br-edge-glow");
         suggTargetsLoading = false;
       }
     }
@@ -18955,6 +19014,15 @@ window.initTradePage = function initTradePage(root = document) {
       }, 250);
     })();
 
+    // Edge glow on the strategy deals panel for exactly the sim job's
+    // life: on when a fresh load starts, off on every settle path (cache
+    // hit, slate failure, and _strategySimFinalize, which runs when every
+    // sim group has settled or blocked on error). A retry re-adds it.
+    function _strategyGlow(on) {
+      const deals = root.querySelector("#otcStrategyDeals");
+      if (deals) deals.classList.toggle("br-edge-glow", !!on);
+    }
+
     // ── Strategy view loader ──────────────────────────────────────────────────
     async function loadStrategyView(archetype) {
       if (!strategyImpact || !strategyCards) return;
@@ -19009,6 +19077,7 @@ window.initTradePage = function initTradePage(root = document) {
         ++_strategyReqSeq;
         if (_strategyAbortCtrl) { try { _strategyAbortCtrl.abort(); } catch (_) {} }
         _strategyAbortCtrl = null;
+        _strategyGlow(false);
         if (strategySpinner) strategySpinner.style.display = "none";
         _strategyShownKey = _sCacheKey;
         _renderStrategyResult(_sCached.data, _sCached.playoffPct, archetype);
@@ -19051,6 +19120,7 @@ window.initTradePage = function initTradePage(root = document) {
       // (a refetch after its sim job went stale), keep the paint up and
       // swap when the new slate lands instead of blanking it to skeletons.
       const _keepPaint = _strategyShownKey === _sCacheKey && _strategyData.length > 0;
+      _strategyGlow(true);
       if (strategySpinner) strategySpinner.style.display = "";
       if (!_keepPaint) {
       // Shimmering placeholder rows (shared .sk-shimmer system). The old markup
@@ -19098,9 +19168,10 @@ window.initTradePage = function initTradePage(root = document) {
         // each player's sim numbers with its own request (_strategySimFanout).
         // Default cache mode: server caches the slate, so repeat views are fast.
         const res = await fetch(`/api/trade-intel/archetype-suggestions${qs}&phase=slate`, { signal: _ctrl.signal });
-        if (_isStale()) { _clearInflight(); return; }  // a newer selection superseded this one
+        if (_isStale()) { _clearInflight(); return; }  // a newer selection superseded this one; it owns the glow
         if (strategySpinner) strategySpinner.style.display = "none";
         if (res.status === 403) {
+          _strategyGlow(false);
           _clearInflight();
           window.brEmptyState(strategyImpact, {
             icon: 'lock',
@@ -19114,12 +19185,13 @@ window.initTradePage = function initTradePage(root = document) {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
         const raw  = await res.json();
-        if (_isStale()) { _clearInflight(); return; }  // response came back after the user moved on
+        if (_isStale()) { _clearInflight(); return; }  // response came back after the user moved on; the newer load owns the glow
         _clearInflight();
         const data = raw.suggestions ?? (Array.isArray(raw) ? raw : []);
         if (!data.length) {
           // Nothing matched (and nothing to simulate). Render the empty
           // state and leave the key uncached so the next visit retries.
+          _strategyGlow(false);
           _renderStrategyResult([], null, archetype);
           return;
         }
@@ -19139,9 +19211,10 @@ window.initTradePage = function initTradePage(root = document) {
       } catch (err) {
         _clearInflight();
         // A superseded request was aborted on purpose - ignore it and leave the
-        // newer load to own the view.
+        // newer load to own the view (and the glow).
         if (err && err.name === "AbortError") return;
         if (_isStale()) return;
+        _strategyGlow(false);
         if (strategySpinner) strategySpinner.style.display = "none";
         window.brErrorState(strategyImpact, 'Could not load strategy.', () => loadStrategyView(archetype), { compact: true });
         console.error("[strategy]", err);
@@ -19227,6 +19300,7 @@ window.initTradePage = function initTradePage(root = document) {
       if (!job || job.isStale()) return;
       const g = _strategySimGroups[gk];
       if (!g || g.state !== "error") return;
+      _strategyGlow(true);
       g.state = "retrying";
       _renderImpactTable(_strategyData);
       _renderStrategyCards(_strategyData, _strategyFilter);
@@ -19236,6 +19310,9 @@ window.initTradePage = function initTradePage(root = document) {
     }
 
     function _strategySimFinalize(job) {
+      // The sim job has settled (or blocked on a group error, which a
+      // retry can resume): the glow stops here on every finalize path.
+      _strategyGlow(false);
       const states = Object.values(_strategySimGroups).map(g => g.state);
       if (states.some(s => s === "pending" || s === "retrying")) return;
       if (states.some(s => s === "error")) return;  // partial numbers never cache as final
@@ -28237,12 +28314,22 @@ function _toggleWatchlist(player) {
 function _updateWatchlistBtn(btn, player_id) {
   const watched = _isWatched(player_id);
   // Unicode stars (hollow/filled) render reliably regardless of the bundled
-  // icon set; FontAwesome's regular star isn't always present.
-  btn.innerHTML = '<span class="wl-star-glyph" aria-hidden="true">' + (watched ? '★' : '☆') + '</span>';
+  // icon set; FontAwesome's regular star isn't always present. The glyph
+  // morphs through the swap (shared .br-star-morph treatment) instead of
+  // the old innerHTML hard swap; a fresh button still builds directly.
+  const ch = watched ? '★' : '☆';
+  const glyph = btn.querySelector('.wl-star-glyph');
+  if (glyph) {
+    if (glyph.textContent !== ch) {
+      glyph.textContent = ch;
+      if (window.brStarMorph) window.brStarMorph(glyph);
+    }
+  } else {
+    btn.innerHTML = '<span class="wl-star-glyph" aria-hidden="true">' + ch + '</span>';
+  }
   btn.title = watched ? 'Remove from watchlist' : 'Add to watchlist';
   btn.setAttribute('aria-pressed', watched ? 'true' : 'false');
   btn.classList.toggle('player-modal-watchlist-btn--active', watched);
-  if (watched && window.brPop) window.brPop(btn.querySelector('.wl-star-glyph'));
 }
 
 function _wlEsc(s) { return escapeHtml(s); }
@@ -30585,7 +30672,13 @@ var rcfDraftYear = null;
   function rcfSyncModalWatch(card, pid, name) {
     var on = !!rcfWatch[pid];
     card.querySelectorAll('.rk-star').forEach(function(s) {
+      var was = s.classList.contains('watching');
       s.classList.toggle('watching', on);
+      // Morph the glyph only on an actual state flip, not on every sync.
+      if (was !== on) {
+        var g = s.querySelector('.wl-star-glyph');
+        if (g && window.brStarMorph) window.brStarMorph(g);
+      }
       if (s.classList.contains('player-modal-watchlist-btn')) {
         s.classList.toggle('player-modal-watchlist-btn--active', on);
         s.setAttribute('aria-pressed', on ? 'true' : 'false');

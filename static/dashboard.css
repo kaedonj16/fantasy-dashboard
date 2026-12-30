@@ -51792,7 +51792,8 @@ table.rz-bs-table tr[data-pid]:not([data-pid=""]) td.rz-bs-pname { cursor: point
 .br-edge-glow {
     position: relative;
 }
-.br-edge-glow::before {
+.br-edge-glow::before,
+#playoffImpactSection:has(.pi-sim-loading)::before {
     content: "";
     position: absolute;
     inset: 0;
@@ -51811,6 +51812,55 @@ table.rz-bs-table tr[data-pid]:not([data-pid=""]) td.rz-bs-pname { cursor: point
 }
 @keyframes brGlowSpin {
     to { --br-glow-a: 360deg; }
+}
+/* Playoff Impact sim: the loading markup itself carries the state, so the
+   section glows for exactly the fetch (and its bounded pending polls);
+   every settle path replaces the body markup and the glow stops. */
+#playoffImpactSection:has(.pi-sim-loading) {
+    position: relative;
+}
+/* Rankings: the skeleton block is the surface; give its glow the card
+   radius the ::before inherits. */
+#prLoading.br-edge-glow {
+    border-radius: var(--radius);
+}
+
+/* Watchlist star: one shared glyph treatment. The glyph morphs (scale +
+   fade through the swap) instead of hard-swapping characters; JS adds
+   .br-star-morph via window.brStarMorph (app.js) or the class directly
+   (prospects.js, which does not load the app.js motion layer). */
+.wl-star-glyph {
+    display: inline-block;
+}
+.wl-star-glyph.br-star-morph,
+.th-save-icon.br-star-morph {
+    animation: brStarMorph .3s var(--ease-out);
+}
+@keyframes brStarMorph {
+    0% { transform: scale(.55); opacity: .25; }
+    55% { transform: scale(1.18); opacity: 1; }
+    100% { transform: scale(1); opacity: 1; }
+}
+
+/* Trade Hub Save button: on save the star morphs into a small drawn check
+   at button scale (not the full ring); unsave restores the star with the
+   shared star morph above. */
+.th-save-btn .th-save-icon {
+    display: inline-flex;
+    align-items: center;
+}
+.th-save-btn .th-save-check {
+    width: 13px;
+    height: 13px;
+    display: block;
+}
+.th-save-btn .th-save-check path {
+    stroke-dasharray: 100;
+    stroke-dashoffset: 100;
+    animation: brSaveCheckDraw .32s ease-out .02s forwards;
+}
+@keyframes brSaveCheckDraw {
+    to { stroke-dashoffset: 0; }
 }
 /* Front Office card glows for exactly the states that are really working:
    the league scan (loading markup present) and a deep-dive build (the
@@ -51849,7 +51899,11 @@ table.rz-bs-table tr[data-pid]:not([data-pid=""]) td.rz-bs-pname { cursor: point
     .otc-pill-switch.br-squashing .otc-pill-track::before,
     .br-squashing .np-thumb { animation: none !important; }
     .br-edge-glow::before,
-    .pf-moves-card:has(.pf-moves-loading)::before { animation: none !important; display: none; }
+    .pf-moves-card:has(.pf-moves-loading)::before,
+    #playoffImpactSection:has(.pi-sim-loading)::before { animation: none !important; display: none; }
+    .wl-star-glyph.br-star-morph,
+    .th-save-icon.br-star-morph { animation: none !important; }
+    .th-save-btn .th-save-check path { animation: none !important; stroke-dashoffset: 0; }
 }
 
 /* -- Bars fill in: grow from 0 to the element's own (inline) width.
