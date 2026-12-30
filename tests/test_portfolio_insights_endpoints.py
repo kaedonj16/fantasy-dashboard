@@ -365,11 +365,28 @@ def test_insights_second_call_within_ttl_is_cached(monkeypatch):
     # on (the test_portfolio_heavy_gate scoping principle); a ctx or
     # rosters call for L1/L2 still counts and still fails the asserts
     # below, so the landed-compute and TTL assertions keep their meaning.
+    #
+    # The league-id scoping was not enough: every test in this file
+    # uses the same L1/L2 ids, and _kick_summary_refresh re-kicks
+    # itself on a 3s timer for up to ~30s, so a sibling test's retry
+    # chain still fires inside this test's window and resolves L1/L2
+    # through the counting wrapper (same one-ctx-call signature; it
+    # failed this test on main on 2026-12-30 and on PR #4070 twice).
+    # The TTL assertion is about the REQUEST path: the second request
+    # must not recompute. The test client runs requests on this
+    # thread, while the summary-refresh pool and its timers run on
+    # background threads, so the ctx counter only counts calls made
+    # on the test thread. Rosters stay counted from every thread: the
+    # landed compute runs in background and its exactly-once-per-league
+    # roster reads are what prove the compute ran.
+    import threading as _threading
+
     calls = {"ctx": 0, "rosters": 0}
     orig_ctx = bp_mod.get_league_ctx_from_cache
+    _test_thread = _threading.current_thread()
 
     def _counting_ctx(plat, lid, season, allow_build=False):
-        if str(lid) in ctxs:
+        if str(lid) in ctxs and _threading.current_thread() is _test_thread:
             calls["ctx"] += 1
         return orig_ctx(plat, lid, season, allow_build=allow_build)
 

@@ -32518,6 +32518,7 @@ function renderCompareMetricRows(m1, m2, p1, p2, cfg, ranks1, ranks2, counts1, c
     'adjusted_completion_rate', 'snap_share',
     'ngs_avg_time_to_throw', 'ngs_aggressiveness', 'qb_hit_rate',
     'explosive_pass_rate', 'play_action_rate', 'epa_vs_blitz',
+    'passing_efficiency_score',
   ];
   const rbMetrics = [
     'yards_per_carry', 'yards_per_touch', 'rush_td_rate', 'snap_share',
@@ -32527,6 +32528,7 @@ function renderCompareMetricRows(m1, m2, p1, p2, cfg, ranks1, ranks2, counts1, c
     'rushing_epa', 'ngs_rush_yards_over_expected_per_att', 'receiving_epa', 'epa_per_play',
     'rushing_success_rate', 'rushing_epa_per_att',
     'ngs_percent_attempts_gte_eight_defenders', 'epa_vs_stacked_box',
+    'rushing_efficiency_score', 'rb_creation_score', 'rb_blocking_context',
   ];
   const wrTeMetrics = [
     'yards_per_target', 'catch_rate', 'yards_per_reception', 'target_quality_score',
@@ -32537,6 +32539,7 @@ function renderCompareMetricRows(m1, m2, p1, p2, cfg, ranks1, ranks2, counts1, c
     'ngs_avg_separation', 'ngs_avg_cushion', 'ngs_avg_yac_above_expectation',
     'ngs_avg_sep_score', 'receiving_epa',
     'receiving_success_rate', 'receiving_epa_per_target',
+    'receiving_efficiency_score', 'explosive_rec_rate',
   ];
   const _posFallbackList = pos => pos === 'QB' ? qbMetrics : pos === 'RB' ? rbMetrics
     : (pos === 'WR' || pos === 'TE') ? wrTeMetrics : [];
@@ -32586,6 +32589,11 @@ function renderCompareMetricRows(m1, m2, p1, p2, cfg, ranks1, ranks2, counts1, c
     inline_rate:'Inline Rate',     ngs_avg_separation:'Separation',
     ngs_avg_cushion:'Cushion', ngs_avg_yac_above_expectation:'YAC Over Exp',
     ngs_avg_sep_score:'Avg Sep Score',
+    rushing_efficiency_score:'Rushing Efficiency', rb_creation_score:'RB Creation',
+    rb_blocking_context:'RB Blocking Context',
+    passing_efficiency_score:'Passing Efficiency',
+    receiving_efficiency_score:'Receiving Efficiency',
+    explosive_rec_rate:'Explosive Rec %',
     ngs_avg_time_to_throw:'Time to Throw', ngs_aggressiveness:'Aggressiveness',
     ngs_avg_completed_air_yards:'Completed Air Yds',
     ngs_avg_air_yards_to_sticks:'Air Yds to Sticks',
@@ -32690,6 +32698,9 @@ function renderCompareMetricRows(m1, m2, p1, p2, cfg, ranks1, ranks2, counts1, c
       // NGS tracking metrics (yards)
       'ngs_avg_separation': 5, 'ngs_avg_cushion': 9, 'ngs_avg_yac_above_expectation': 4,
       'ngs_avg_sep_score': 100,
+      'rushing_efficiency_score': 130, 'rb_creation_score': 130,
+      'rb_blocking_context': 130, 'passing_efficiency_score': 130,
+      'receiving_efficiency_score': 130, 'explosive_rec_rate': 40,
       'ngs_avg_time_to_throw': 3.5, 'ngs_aggressiveness': 25,
       'ngs_avg_completed_air_yards': 12,
       'ngs_avg_air_yards_to_sticks': 4,
