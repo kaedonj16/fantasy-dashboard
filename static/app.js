@@ -45430,6 +45430,7 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
       // The sort chip owns its state (window.__pfSortMode, set by the
       // chip's inline script); there is no hidden select anymore.
       if (window.__pfSortMode && window.__pfSortMode() === 'standings' && window.__pfApplySort) window.__pfApplySort();
+      pfFitMeta(card);
       return true;
     }
     if (card.dataset.summaryGood !== 'true') setHtmlIfChanged(stats, '<span class="pf-lg-l">' + escapeHtml(data.message || 'Summary unavailable. Retry.') + '</span>');
@@ -45661,12 +45662,69 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
   // line, and no percentage labels under the win bar. No My Matchup /
   // League Scores tabs and no ScoreZone Moments here -- those live on
   // the matchup page.
+  // One-line fit (Kaedon, 2026-12-30): the matchup head line and
+  // the league meta line NEVER wrap and NEVER ellipsize -- the full
+  // text stays on one line and the row's font steps down in small
+  // increments (with slight letter-spacing tightening) until it
+  // fits the card, floor ~10px. One shared rule for every card.
+  function pfFitOneLine(el, floorPx, availPx) {
+    if (!el) return;
+    var floor = floorPx || 10;
+    var parts = [el].concat(Array.prototype.slice.call(el.children || []));
+    parts.forEach(function (n) {
+      if (!n.dataset || n.dataset.pfBase) return;
+      var fs = parseFloat(window.getComputedStyle(n).fontSize);
+      if (fs) n.dataset.pfBase = String(fs);
+    });
+    var avail = availPx != null ? availPx : el.clientWidth;
+    if (!avail) return;
+    var scale = 1;
+    function apply() {
+      parts.forEach(function (n) {
+        var b = parseFloat((n.dataset && n.dataset.pfBase) || '0');
+        if (b) n.style.fontSize = Math.max(floor, b * scale).toFixed(2) + 'px';
+      });
+      el.style.letterSpacing = scale < 1
+        ? (-(1 - scale) * 0.5).toFixed(3) + 'px' : '';
+    }
+    apply();
+    var guard = 24;
+    while (el.scrollWidth > avail + 1 && scale > 0.55 && guard-- > 0) {
+      scale -= 0.04; apply();
+    }
+  }
+  // The head row: the win-% chunk on the right keeps its size; only
+  // the text chunk shrinks, into the space the siblings leave.
+  function pfFitHead(head) {
+    if (!head) return;
+    var txt = head.querySelector('.pf-live-head-txt');
+    if (!txt) return;
+    var others = 0, kids = head.children;
+    for (var i = 0; i < kids.length; i++) {
+      if (kids[i] !== txt) others += kids[i].offsetWidth || 0;
+    }
+    var gaps = 6 * Math.max(0, kids.length - 1);
+    pfFitOneLine(txt, 10, head.clientWidth - others - gaps - 2);
+  }
+  function pfFitSlotHeads(slot) {
+    if (!slot) return;
+    Array.prototype.forEach.call(
+      slot.querySelectorAll('.pf-live-head'), pfFitHead);
+  }
+  function pfFitMeta(card) {
+    if (!card) return;
+    var meta = card.querySelector('.pf-lg-meta');
+    if (meta) pfFitOneLine(meta, 10);
+  }
   function matchupHtml(data) {
     var you = data.you, opp = data.opp, status = data.status || 'pre';
     var label = status === 'in' ? 'Live · Wk ' + escapeHtml(data.week) : (status === 'final' ? 'Final · Wk ' + escapeHtml(data.week) : 'Wk ' + escapeHtml(data.week));
     // Postseason cards: the week lives only in the banner strip, so
-    // the matchup line carries status + opponent and no week.
-    if (data.postseason) {
+    // the matchup line carries status + opponent and no week. Same
+    // when the strip rendered with a week on a regular card
+    // (data._banner_week, set by renderMatchup): the "Wk 17 · "
+    // prefix is redundant there and drops.
+    if (data.postseason || data._banner_week) {
       label = status === 'in' ? 'Live' : (status === 'final' ? 'Final' : '');
     }
     var chance = null;
@@ -45804,6 +45862,7 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
       var _bo = data.postseason.bye_opponent;
       slot.innerHTML = '<div class="pf-live-head"><span class="pf-live-head-txt">Bye · Next up: vs '
         + escapeHtml(_bo.name || 'TBD') + '</span></div>';
+      pfFitSlotHeads(slot);
       slot.hidden = false; slot.removeAttribute('aria-busy');
       slot.dataset.matchupGood = 'true'; slot._isLive = false;
       return true;
@@ -45818,6 +45877,7 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
       slot.innerHTML = '<div class="pf-live-head"><span class="pf-live-head-txt">Feeding game · '
         + (_fg.advances === 'loser' ? 'Loser advances' : 'Winner advances') + '</span></div>'
         + '<div class="pf-live-grid">' + _fs(_fg.a) + _fs(_fg.b) + '</div>';
+      pfFitSlotHeads(slot);
       slot.hidden = false; slot.removeAttribute('aria-busy');
       slot.dataset.matchupGood = 'true'; slot._isLive = false;
       return true;
@@ -45833,7 +45893,17 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
       else slot.innerHTML = '<div class="pf-live-unavailable">Matchup temporarily unavailable <button type="button" data-matchup-retry>Retry</button></div>';
       return false;
     }
+    // Banner-week dedupe: when this card's postseason strip is
+    // rendered and shows the week, the matchup head drops its own
+    // "Wk 17 prefix (the strip already carries it).
+    var _bwCard = slot.closest ? slot.closest('.pf-lg-card') : null;
+    var _bwWk = _bwCard ? _bwCard.querySelector('[data-po-strip] .pf-lg-po-wk') : null;
+    if (_bwWk && _bwWk.textContent && !_bwWk.hidden
+        && String(_bwWk.textContent).indexOf(String(data.week)) !== -1) {
+      data = Object.assign({}, data, { _banner_week: true });
+    }
     slot.innerHTML = matchupHtml(data); slot.hidden = false; slot.removeAttribute('aria-busy');
+    pfFitSlotHeads(slot);
     slot.dataset.matchupGood = 'true'; slot._isLive = data.status === 'in';
     return true;
   }
@@ -46285,9 +46355,22 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
     if (!root || location.pathname !== '/portfolio') return;
     if (current) destroy(current);
     var owner = createOwner(root); current = owner; bind(owner); startPolling(owner); startCountdown(owner);
-    owner.cards(false).forEach(function (card) { schedule(owner, card); });
+    owner.cards(false).forEach(function (card) { pfFitMeta(card); schedule(owner, card); });
+    if (!window._pfFitResizeBound) {
+      window._pfFitResizeBound = true;
+      var _pfFitT = null;
+      window.addEventListener('resize', function () {
+        if (_pfFitT) clearTimeout(_pfFitT);
+        _pfFitT = setTimeout(function () {
+          Array.prototype.forEach.call(
+            document.querySelectorAll('.pf-lg-card'), pfFitMeta);
+          Array.prototype.forEach.call(
+            document.querySelectorAll('[data-lg-live]'), pfFitSlotHeads);
+        }, 120);
+      });
+    }
   };
-  window.__brPortfolioCardsTest = { renderSummary: renderSummary, renderMatchup: renderMatchup, identity: identity };
+  window.__brPortfolioCardsTest = { renderSummary: renderSummary, renderMatchup: renderMatchup, identity: identity, pfFitOneLine: pfFitOneLine, pfFitHead: pfFitHead, pfFitMeta: pfFitMeta };
 })();
 
 // ── Portfolio Front Office board + insights (v25) ───────────────────────────

@@ -66,6 +66,13 @@ and the tier decides how loudly it ships.
 
 CHANGELOG = [
     {
+        "date": "2026-12-30",
+        "tag": "update",
+        "title": "My Leagues: smaller cards, honest banners",
+        "text": "My Leagues cards are smaller so three fit on a row, and their playoff banners now come straight from the bracket: placement games read as places (5th Place, not Round 3), a decided final shows the final instead of a fake next-week matchup, and championship banners no longer go missing in private ESPN leagues.",
+        "link": "/portfolio"
+    },
+    {
         "date": "2026-12-28",
         "tag": "update",
         "title": "Advanced Metrics: pick any weeks",

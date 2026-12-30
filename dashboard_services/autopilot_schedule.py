@@ -411,6 +411,17 @@ def next_run_label(now: Optional[datetime] = None,
     return f"{day_s}, {nxt.strftime('%b')} {nxt.day} · {time_s} ET"
 
 
+def next_run_label_short(now: Optional[datetime] = None,
+                         rows: Optional[List[dict]] = None) -> str:
+    """The My Leagues card's concise next-run label: day + time only
+    ("Thu 7:00 PM"). The full label's Today/Tomorrow wording, date
+    and ET suffix are dropped -- the card line reads
+    "Autopilot · Auto · Thu 7:00 PM" (Kaedon, 2026-12-30). The
+    Autopilot page keeps the full label; this is card-only."""
+    nxt = next_run_after(now, rows=rows)
+    return f"{nxt.strftime('%a')} {nxt.strftime('%-I:%M %p')}"
+
+
 # ---------------------------------------------------------------------------
 # Per-league overlap lock: a scheduled pass and a manual "Run now" for
 # the same league never run at once. Non-blocking: the second caller

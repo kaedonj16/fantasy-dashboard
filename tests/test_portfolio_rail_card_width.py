@@ -53,16 +53,16 @@ def _render(leagues, **kw):
         return build_portfolio_body("kaedon", leagues, leagues, 2026, **args)
 
 
-def test_rail_is_fixed_slim_and_main_grid_is_two_across():
+def test_rail_is_fixed_slim_and_main_grid_is_three_across():
     html = _render([_league()])
     # Rail: fixed 296px (was a 1fr share, ~342px of the 1040px page).
     assert "grid-template-columns:minmax(0,1fr) 296px" in html
     assert "grid-template-areas:'main rail'" in html
-    # Main column: 2 across at desktop, never the old full-width 3.
-    assert ".pf-lg-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))" in html
-    assert "repeat(3,minmax(0,1fr))" not in html
-    # Narrow step-down: 1 across (the <=640px swipe row still follows).
-    assert "@media(max-width:760px){.pf-lg-grid{grid-template-columns:minmax(0,1fr);}}" in html
+    # Main column: 3 across at desktop (2026-12-30 shrink: same
+    # components, smaller text/padding, three on a row).
+    assert ".pf-lg-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))" in html
+    # Narrow step-down: 2 across (the <=640px swipe row still follows).
+    assert "@media(max-width:1180px){.pf-lg-grid{grid-template-columns:repeat(2,minmax(0,1fr));}}" in html
 
 
 def test_record_and_standing_never_wrap():

@@ -1478,11 +1478,13 @@ def build_matchup_preview(
                 _round_span = _round_info["span"]
                 _round_is_final_leg = bool(_round_info["is_final_leg"])
             else:
-                week_offset = max(0, week - playoff_week_start)
-                idx = min(week_offset, len(rounds_present) - 1)
-                current_round = rounds_present[idx]
-                _round_span = (week, week)
-                _round_is_final_leg = True
+                # Fail-closed past the last round span (2026-12-30):
+                # the week is in NO confirmed round's span, so there
+                # is no playoff matchup to build. The old clamp
+                # re-served the last round under the new week's rows
+                # -- a decided Week 16 final came back as a Week 17
+                # "preview" with fresh projections (KC fantasy-yearly).
+                return []
 
             # Other legs of this round, for cumulative totals: fetch
             # each other span week's rows once (provider reads are
@@ -1572,6 +1574,11 @@ def build_matchup_preview(
                     """
                     p = _to_int(b.get("p"))
                     if p is None:
+                        # An ESPN consolation game that decides no
+                        # place yet (placement_family, no p) stamps
+                        # nothing; matchup_round_name also refuses to
+                        # round-name it, so it can never borrow the
+                        # main path's Semifinal / Round N label.
                         return None
                     if bracket_kind != "losers":
                         return p
@@ -1650,6 +1657,7 @@ def build_matchup_preview(
                         # a confirmed total, never a counted guess.
                         "bracket_total_rounds": bracket_total_rounds,
                         "placement": _placement_for(b),
+                        "placement_family": bool(b.get("placement_family")),
                         "left": left,
                         "right": right,
                     })
@@ -5079,6 +5087,10 @@ def matchup_round_name(matchup) -> Optional[str]:
     placement = matchup.get("placement")
     if isinstance(placement, int) and not isinstance(placement, bool) and placement > 1:
         return f"{_ordinal(placement)} Place"
+    if matchup.get("placement_family"):
+        # A consolation-ladder game that decides no recorded place:
+        # never borrow the main path's round name for it.
+        return None
     rnd = matchup.get("bracket_round")
     if not isinstance(rnd, int) or isinstance(rnd, bool) or rnd < 1:
         return None
@@ -5137,6 +5149,8 @@ def confirmed_bracket_total_rounds(bracket_list) -> Optional[int]:
             continue
         p = b.get("p")
         if isinstance(p, int) and not isinstance(p, bool) and p > 1:
+            continue
+        if b.get("placement_family"):
             continue
         matches.append(b)
     rounds = sorted({r for r in (_bracket_round_of(b) for b in matches)

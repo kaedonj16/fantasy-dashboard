@@ -97,13 +97,13 @@ def test_record_band_and_plain_text_streak():
     assert "pf-lg-rec" in main_col and "pf-lg-streak" in main_col
     side_col = band.split("pf-lg-band-side", 1)[1]
     assert "pf-lg-standing" in side_col and "pf-lg-streak" not in side_col
-    assert ".pf-lg-standing{font-size:26px" in html
+    assert ".pf-lg-standing{font-size:19px" in html
     assert "justify-content:space-between" in html.split(".pf-lg-stats{", 1)[1].split("}", 1)[0]
     # Full-bleed tint band, light + dark tones from the approved mock.
     assert "background:#e8f0f7" in html
     assert ":root[data-theme='dark'] .pf-lg-stats{background:#0b1d31;}" in html
-    assert ".pf-lg-rec{font-size:50px" in html
-    assert ".pf-lg-rec{font-size:42px;}" in html  # phone step-down
+    assert ".pf-lg-rec{font-size:36px" in html
+    assert ".pf-lg-rec{font-size:36px;}" in html  # phone keeps the shrunken size
 
 
 def test_rooms_fix_left_best_right_from_same_ranks():

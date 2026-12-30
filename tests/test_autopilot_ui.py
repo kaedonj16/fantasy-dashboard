@@ -618,16 +618,21 @@ def test_portfolio_option_b_slim_lines_and_bar(offline_client, env, monkeypatch)
         _pf_league("123456789", "sleeper", "Sleeper League"),
         _pf_league("1307110", "yahoo", "Yahoo League"),
     ]
-    from dashboard_services.autopilot_schedule import next_run_label
+    from dashboard_services.autopilot_schedule import (
+        next_run_label, next_run_label_short)
     label = next_run_label()
+    short_label = next_run_label_short()
     body = _pf_body(leagues)
     # Cards carry ONE slim status line each and NO control: the old
     # in-card control markup is gone entirely.
     assert "data-ap-control" not in body
     assert "data-ap-pf" not in body
     assert body.count("class='pf-ap-line' data-ap-line") == 2
-    assert "Autopilot &middot; Auto &middot; Next run" in body
-    assert "Autopilot &middot; Approve &middot; Next run" in body
+    # Card line is concise (Kaedon, 2026-12-30): mode + day + time,
+    # no "Next run", no Today/Tomorrow, no ET.
+    assert f"Autopilot &middot; Auto &middot; {short_label}" in body
+    assert f"Autopilot &middot; Approve &middot; {short_label}" in body
+    assert "Autopilot &middot; Auto &middot; Next run" not in body
     # Exactly one bar, rendered for the first usable league, with one
     # segmented control whose selected state is the stored mode.
     assert body.count("class='pf-ap pf-ap-bar' data-ap-bar") == 1
@@ -646,6 +651,7 @@ def test_portfolio_option_b_slim_lines_and_bar(offline_client, env, monkeypatch)
     assert [e["league_id"] for e in entries] == [LEAGUE, OTHER_LEAGUE]
     assert [e["mode"] for e in entries] == ["auto", "approve"]
     assert all(e["next"] == label for e in entries)
+    assert all(e["next_short"] == short_label for e in entries)
     assert entries[0]["team"] == "Josh Allen's Twitter"
     assert entries[0]["href"] == f"/espn/{SEASON}/{LEAGUE}/autopilot"
 
