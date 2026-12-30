@@ -12064,6 +12064,40 @@ select:focus {
     color: var(--text-muted);
 }
 
+/* In-place recap panel inside the eliminated card: the Season in
+   Review card rendered inside a hidden panel the "View Your Recap"
+   links toggle open, so the recap opens where the user already is
+   instead of anchor-jumping to the rail section at the page bottom.
+   The nested card drops its own chrome; it sits on the host card. */
+.os-recap-panel {
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border);
+}
+
+.os-recap-panel[hidden] {
+    display: none;
+}
+
+.os-recap-panel .sr-card {
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+    padding: 0;
+    margin: 0;
+}
+
+.os-recap-panel .sr-grid {
+    padding-left: 0;
+    padding-right: 0;
+    padding-bottom: 4px;
+}
+
+.os-recap-panel .sr-links {
+    padding-left: 0;
+    padding-right: 0;
+}
+
 /* One spacing rhythm for every hub panel stack (in-season + offseason):
    the layout/column flex gap is the ONLY space between panels. Each
    panel family used to add its own bottom margin on top of the gap

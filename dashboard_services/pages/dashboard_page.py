@@ -127,12 +127,15 @@ def no_matchup_postseason_plan(info, *, winners_complete=False,
 
 
 def render_no_matchup_card(*, title, subtitle, body_html="",
-                           extra_html="", href="", link_text="View all"):
+                           extra_html="", href="", link_text="View all",
+                           link_attrs=""):
     """The dashboard no-matchup card: the SAME shell as the matchup
     preview card (os-card os-matchup-preview + os-section-head), with
     the state as the title instead of a fake "This Week's Matchup".
     One shared renderer for every no-matchup state; states differ
     only in title, subtitle and the body/extra HTML they pass in.
+    ``link_attrs`` is raw attribute text for the head link (the
+    eliminated state marks it as the in-place recap toggle).
     """
     import html as _html
 
@@ -140,7 +143,8 @@ def render_no_matchup_card(*, title, subtitle, body_html="",
     if href:
         link = (
             f'<a class="os-section-link" '
-            f'href="{_html.escape(str(href), quote=True)}">'
+            f'href="{_html.escape(str(href), quote=True)}"'
+            f'{(" " + link_attrs) if link_attrs else ""}>'
             f'{_html.escape(str(link_text))} &rarr;</a>'
         )
     return f"""
@@ -664,6 +668,8 @@ def _dashboard_matchup_state(ctx: dict, *, last_final_week: int) -> dict:
     _nomatch_subtitle = ""
     _nomatch_href = ""
     _nomatch_link_text = "View all"
+    _nomatch_link_attrs = ""
+    _nomatch_recap_panel = ""
     _dash_hide_matchup_card = False
     if viewer_roster_id and _show_matchup_preview and not _viewer_in_dash:
         _dash_hide_matchup_card = True
@@ -948,6 +954,38 @@ def _dashboard_matchup_state(ctx: dict, *, last_final_week: int) -> dict:
                             "View Your Recap &rarr;</a></div>"
                             + _locked_nm
                         )
+                        # Open in place (Kaedon, 2026-12-29): the rail
+                        # Season in Review is the LAST section of the
+                        # left column, so the anchor jump clamps at the
+                        # page bottom and the recap never reaches the
+                        # top of the screen -- the click read as "just
+                        # scrolls to the bottom". Embed the same review
+                        # card in a hidden panel inside THIS card and
+                        # mark both recap links as its toggle; the
+                        # anchor href stays as the no-JS fallback.
+                        try:
+                            _review_nm = dashboard_season_review_html(ctx)
+                        except Exception:
+                            logger.debug(
+                                "dashboard recap panel failed",
+                                exc_info=True)
+                            _review_nm = ""
+                        if _review_nm:
+                            _nomatch_recap_panel = (
+                                '<div class="os-recap-panel" '
+                                'id="dash-recap-panel" hidden>'
+                                + _review_nm + "</div>")
+                            _nomatch_extra = _nomatch_extra.replace(
+                                '<a class="os-section-link" '
+                                'href="#dash-sec-season-review">',
+                                '<a class="os-section-link" '
+                                'data-recap-toggle="1" '
+                                'aria-expanded="false" '
+                                'href="#dash-sec-season-review">',
+                            ) + _nomatch_recap_panel
+                            _nomatch_link_attrs = (
+                                'data-recap-toggle="1" '
+                                'aria-expanded="false"')
                     elif _state_nm == "season_over":
                         _nomatch_title = "Season Recap"
                         _nomatch_subtitle = (
@@ -1006,6 +1044,8 @@ def _dashboard_matchup_state(ctx: dict, *, last_final_week: int) -> dict:
             _nomatch_slide = ""
             _nomatch_pre = ""
             _nomatch_extra = ""
+            _nomatch_link_attrs = ""
+            _nomatch_recap_panel = ""
 
     # ---- Matchup preview card (dashboard redesign) ----
     _matchup_preview_html = ""
@@ -1017,7 +1057,31 @@ def _dashboard_matchup_state(ctx: dict, *, last_final_week: int) -> dict:
             extra_html=_nomatch_extra,
             href=_nomatch_href,
             link_text=_nomatch_link_text,
+            link_attrs=_nomatch_link_attrs,
         )
+        if _nomatch_recap_panel:
+            # Delegated toggle for the in-place recap panel, bound
+            # once per page: section fills and in-place refresh swaps
+            # re-deliver this script with the fragment, so re-runs
+            # must not stack listeners.
+            _matchup_preview_html += """
+<script>
+(function() {
+  if (window.__brRecapToggle) return;
+  window.__brRecapToggle = 1;
+  document.addEventListener('click', function(e) {
+    var a = e.target && e.target.closest
+      ? e.target.closest('[data-recap-toggle]') : null;
+    if (!a) return;
+    var p = document.getElementById('dash-recap-panel');
+    if (!p) return;
+    e.preventDefault();
+    p.hidden = !p.hidden;
+    document.querySelectorAll('[data-recap-toggle]').forEach(
+      function(x) { x.setAttribute('aria-expanded', String(!p.hidden)); });
+  });
+})();
+</script>"""
     elif _dash_preview_slide and not _dash_hide_matchup_card:
         _mp_href = ""
         try:
