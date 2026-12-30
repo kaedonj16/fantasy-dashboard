@@ -18254,11 +18254,10 @@ def render_weekly_top_scorers_for_week(
     # Pre-kickoff order is a ranking, so it follows the start score when
     # the league pool can score the week (the same overlay the advice
     # surfaces use); the printed points stay the projection. Without a
-    # score pool the rows stay projection-ordered. Either way the panel
-    # labels its sort: start-score order prints non-monotonic
-    # projections, and with no label that read as a mis-ordered list
-    # (Week 17, 2026-12-30: Allen 25.1 ranked over Burrow 26.5 with
-    # nothing on the panel saying the ranks were start scores).
+    # score pool the rows stay projection-ordered. The panel prints NO
+    # sort label in either case (Kaedon, 2026-12-30: "Remove the label,
+    # keep start-score order") - a short-lived "Ranked by ..." note
+    # shipped earlier that day and he ruled it back out.
     _scorer_scores: dict = {}
     if scoring_settings is not None:
         try:
@@ -18304,32 +18303,21 @@ def render_weekly_top_scorers_for_week(
         top_by_pos[pos] = f[:top_n]
 
     return render_top_three(
-        top_by_pos, rosters, roster_map, active_positions,
-        note="Ranked by start score" if _scorer_scores else "Ranked by projection")
+        top_by_pos, rosters, roster_map, active_positions)
 
 
-def _render_weekly_highlights(
+def _weekly_highlights_rows(
         df_weekly: pd.DataFrame,
         week: int,
         proj_by_roster: Optional[dict] = None,
         matchups_by_week: Optional[dict] = None,
-        avatars_by_roster: Optional[dict] = None,
         playoff_week_start: Optional[int] = None,
-) -> str:
-    """Render sidebar highlight cards for a given week.
-
-    Score source depends on the week's state:
-      - Finalized week: actual scores from df_weekly.
-      - Week underway (any actual points on the board): the LIVE actual
-        scores, so the strip agrees with the matchup slides and the top
-        scorers on the same page. The projected totals in df_weekly["proj"]
-        must NOT be used here: they are computed without the live-game
-        fraction, so once games kick off they decay into a hybrid that is
-        neither the live score nor the projected final.
-      - Week not started (no points yet): projected totals from
-        df_weekly["proj"], falling back to proj_by_roster +
-        matchups_by_week. Before kickoff that hybrid equals the full
-        projection, and the cards are labelled as projections.
+):
+    """Row building shared by the Week Leaders cards and the Weekly
+    Hub rail Highlights block: one flat list of
+    {owner, roster_id, matchup_id, use_score} rows plus the week
+    mode ("final" / "live" / "proj") those scores carry. Semantics
+    are _render_weekly_highlights' own (see its docstring).
     """
     # ------------------------------------------------------------------
     # Build a flat list of rows: {owner, roster_id, matchup_id, use_score}
@@ -18408,6 +18396,39 @@ def _render_weekly_highlights(
                 _paired_rows.append(_r)
             rows = _paired_rows
 
+    if not rows:
+        return [], mode
+    return rows, mode
+
+
+
+def _render_weekly_highlights(
+        df_weekly: pd.DataFrame,
+        week: int,
+        proj_by_roster: Optional[dict] = None,
+        matchups_by_week: Optional[dict] = None,
+        avatars_by_roster: Optional[dict] = None,
+        playoff_week_start: Optional[int] = None,
+) -> str:
+    """Render sidebar highlight cards for a given week.
+
+    Score source depends on the week's state:
+      - Finalized week: actual scores from df_weekly.
+      - Week underway (any actual points on the board): the LIVE actual
+        scores, so the strip agrees with the matchup slides and the top
+        scorers on the same page. The projected totals in df_weekly["proj"]
+        must NOT be used here: they are computed without the live-game
+        fraction, so once games kick off they decay into a hybrid that is
+        neither the live score nor the projected final.
+      - Week not started (no points yet): projected totals from
+        df_weekly["proj"], falling back to proj_by_roster +
+        matchups_by_week. Before kickoff that hybrid equals the full
+        projection, and the cards are labelled as projections.
+    """
+    rows, mode = _weekly_highlights_rows(
+        df_weekly, week, proj_by_roster=proj_by_roster,
+        matchups_by_week=matchups_by_week,
+        playoff_week_start=playoff_week_start)
     if not rows:
         return ""
 
@@ -18566,6 +18587,66 @@ def _render_weekly_highlights(
         blowout_card = _hl_matchup("blow", "fa-fire", "Biggest Blowout", blowout["winner"], blowout["loser"], blowout["margin"])
 
     return highest_card + lowest_card + closest_card + blowout_card
+
+
+def _weekly_highlights_summary(
+        df_weekly: pd.DataFrame,
+        week: int,
+        proj_by_roster: Optional[dict] = None,
+        matchups_by_week: Optional[dict] = None,
+        playoff_week_start: Optional[int] = None,
+) -> list:
+    """Structured Week Leaders data for the Weekly Hub's left-rail
+    Highlights block (Kaedon, 2026-12-30): the same four items the
+    cards render (Highest Score / Lowest Score / Closest Game /
+    Biggest Blowout), computed from the same rows, as plain dicts the
+    hub payload carries to the client. Fail closed: no rows, no items
+    (the block is omitted, never invented)."""
+    rows, mode = _weekly_highlights_rows(
+        df_weekly, week, proj_by_roster=proj_by_roster,
+        matchups_by_week=matchups_by_week,
+        playoff_week_start=playoff_week_start)
+    if not rows:
+        return []
+    # Fail closed on an empty projection pool: a not-started week
+    # whose projection source has no numbers yet yields all-zero
+    # rows, and "Highest Score 0.0" is invented data, not a highlight.
+    if mode == "proj" and all(
+            float(r.get("use_score") or 0) <= 0 for r in rows):
+        return []
+    by_matchup: dict = {}
+    for r in rows:
+        by_matchup.setdefault(r["matchup_id"], []).append(r)
+    summaries = []
+    for grp in by_matchup.values():
+        if len(grp) != 2:
+            continue
+        win, lose = sorted(grp, key=lambda r: r["use_score"], reverse=True)
+        summaries.append({
+            "winner": win, "loser": lose,
+            "margin": win["use_score"] - lose["use_score"],
+        })
+    rows_desc = sorted(rows, key=lambda r: r["use_score"], reverse=True)
+    top, low = rows_desc[0], rows_desc[-1]
+    items = [
+        {"label": "Highest Score", "name": top["owner"],
+         "value": round(float(top["use_score"]), 1), "mode": mode},
+        {"label": "Lowest Score", "name": low["owner"],
+         "value": round(float(low["use_score"]), 1), "mode": mode},
+    ]
+    if summaries:
+        for label, pick in (("Closest Game", min(summaries, key=lambda s: abs(s["margin"]))),
+                            ("Biggest Blowout", max(summaries, key=lambda s: abs(s["margin"])))):
+            items.append({
+                "label": label,
+                "name": pick["winner"]["owner"],
+                "opp": pick["loser"]["owner"],
+                "wscore": round(float(pick["winner"]["use_score"]), 1),
+                "lscore": round(float(pick["loser"]["use_score"]), 1),
+                "value": round(abs(float(pick["margin"])), 1),
+                "mode": mode,
+            })
+    return items
 
 
 # build_weekly_hub_body lives in dashboard_services/pages/weekly_hub_page.py
@@ -32278,7 +32359,24 @@ def api_weekly_week():
         last_final_week = 0  # no finalized weeks → all weeks show projections
 
     resolved_league_id = ctx.get("resolved_league_id", league_id)
-    _api_vid = str((ctx.get("viewer") or {}).get("viewer_roster_id") or "")
+    # Resolve the viewer from THIS request, never from the shared
+    # league ctx's stamp: the ctx is one mutable dict shared across
+    # viewers, its "viewer" belongs to whichever serve path last
+    # stamped it, and this endpoint's render is cached (in-process +
+    # shared store, 24h for finalized weeks) - a ctx-stamped vid baked
+    # one manager's "Your matchup" into a payload another manager was
+    # served (Kaedon, 2026-12-30: the 3rd Place Game badged as his in
+    # a week his team had no game). Same per-request resolution the
+    # league-scores endpoint uses.
+    _api_vid = ""
+    try:
+        _api_viewer = get_viewer_session_for_league(
+            ctx.get("users") or [], ctx.get("rosters") or [],
+            platform, league_id, season)
+        _api_vid = str((_api_viewer or {}).get("viewer_roster_id") or "")
+    except Exception:
+        logger.debug("[api_weekly_week] viewer resolve failed", exc_info=True)
+        _api_vid = ""
 
     # Render-cache hit: serve the stored build (its ETag still gates a 304)
     # instead of re-rendering every slide for a repeat poll. In-process
@@ -32502,8 +32600,13 @@ def api_weekly_week():
                     ) or None
             except Exception:
                 _api_ls_seed_by_rid = None
+            # Viewer-free build (viewer_rid=""): is_you is a viewer
+            # flag and must never be baked into a payload this render
+            # cache can serve to someone else. The client stamps it
+            # from window._viewerRid at render time (the same pattern
+            # as the hub's embedded payload).
             _api_ls_payload = build_league_scores_list(
-                matchups, _api_vid, status_by_pid, _api_ls_proj_map,
+                matchups, "", status_by_pid, _api_ls_proj_map,
                 proj_lookup=_api_ls_pid_proj, frac_lookup=_api_ls_frac,
                 margin_lookup=make_margin_lookup(
                     team_game_lookup or {},
@@ -32518,12 +32621,31 @@ def api_weekly_week():
             logger.debug("[api_weekly_week] league-scores payload failed", exc_info=True)
             _api_ls_payload = []
 
+    # Rail block that rides the League Scores payload (viewer-free
+    # league data, same cache safety as the payload itself): the
+    # week's Highlights items for the left rail. Fails closed to an
+    # empty list. (The Playoff Bracket block was unhooked from the
+    # rail on Kaedon's 2026-12-30 round-2 ruling.)
+    _api_ls_highlights = []
+    if request.args.get("ls") != "0":
+        try:
+            _api_ls_highlights = _weekly_highlights_summary(
+                df_weekly, week,
+                proj_by_roster=ctx.get("proj_by_roster") or {},
+                matchups_by_week=matchups_by_week,
+                playoff_week_start=int((ctx.get("league_settings") or {}).get("playoff_week_start") or 0) or None,
+            )
+        except Exception:
+            logger.debug("[api_weekly_week] highlights summary failed", exc_info=True)
+            _api_ls_highlights = []
+
     payload = {
         "ok": True,
         "top_html": top_html,
         "highlights_html": highlights_html,
         "matchups_html": matchups_html,
-        "league_scores": {"matchups": _api_ls_payload, "week": week},
+        "league_scores": {"matchups": _api_ls_payload, "week": week,
+                          "highlights": _api_ls_highlights},
         "week_has_scores": bool(_api_wrapped_url),
         "wrapped_url": _api_wrapped_url,
     }

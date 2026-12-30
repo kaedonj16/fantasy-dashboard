@@ -62007,10 +62007,11 @@ table.rz-bs-table.rz-bs-teamcmp tr.rz-bs-teamcmp-bar td:last-child { padding-lef
 .ls-card-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 .ls-status { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--text-subtle); white-space: nowrap; }
 .ls-status.is-live { color: var(--dot-live); }
-.ls-you-badge { font-size: 11px; font-weight: 700; color: var(--accent); background: var(--accent-soft); border-radius: var(--radius-sm); padding: 2px 6px; white-space: nowrap; }
+/* (The old viewer-badge pill was removed 2026-12-30: the
+   viewer's own team carries the .ls-you-star marker instead.) */
 /* Bracket/context tag (Playoffs Rd 1, Toilet Bowl Rd 1, placement
-   games): the ls-you-badge pill shape, neutral by default and accent
-   for winners-bracket games. One shared class for every card. */
+   games): a small pill, neutral by default and accent for
+   winners-bracket games. One shared class for every card. */
 .ls-tag { font-size: 11px; font-weight: 700; color: var(--text-muted); background: var(--card-soft); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 2px 6px; white-space: nowrap; }
 .ls-tag.is-playoff { color: var(--accent); background: var(--accent-soft); border-color: transparent; }
 /* GOTW / Div game pills inside League Scores cards reuse the slide
@@ -66733,10 +66734,9 @@ html:not([data-theme="dark"]) .home-pro-inner { background: #f2f7fb; }
         position: static;
     }
     .hub-rail-left .ls-card { cursor: pointer; }
-    .hub-rail-left .ls-card.is-viewing {
-        border-color: var(--accent);
-        box-shadow: 0 0 0 1px var(--accent);
-    }
+    /* The open game's only mark is the subtle .is-viewing row
+       highlight in the round-2 flatten section below - no outline
+       ring, no VIEWING tag (Kaedon, 2026-12-30 round 2). */
     .weekly-hub .wk-desktop-three .ls-tabs { display: none; }
 
     /* Rail density (mock parity): at 262px the full League Scores
@@ -66754,7 +66754,7 @@ html:not([data-theme="dark"]) .home-pro-inner { background: #f2f7fb; }
        name wraps to two lines instead, mock treatment. */
     .hub-rail-left .ls-team { align-items: flex-start; }
     .hub-rail-left .ls-team-name {
-        font-size: 13.5px;
+        font-size: 12.5px;
         white-space: normal;
         overflow: visible;
         text-overflow: clip;
@@ -66779,7 +66779,7 @@ html:not([data-theme="dark"]) .home-pro-inner { background: #f2f7fb; }
        name ~74px at rail width and ellipsizes every starter. Slim the
        panel padding, avatar column and gaps inside the rail only so
        full names fit; the wide-column page keeps the shared grid. */
-    .wk-hub-three .wk-scorers-panel { padding: 4px 10px 10px; }
+    .wk-hub-three .wk-scorers-panel { padding: 4px 4px 10px; }
     .wk-hub-three .wk-srow {
         grid-template-columns: 16px 40px minmax(0, 1fr) 64px;
         column-gap: 6px;
@@ -66787,19 +66787,25 @@ html:not([data-theme="dark"]) .home-pro-inner { background: #f2f7fb; }
     .wk-hub-three .wk-srow[data-top] .wk-nm { font-size: 14.5px; }
 
     /* Top Scorers compactness ported from the approved mock
-       (Kaedon, 2026-12-30). The wide-column desktop rules stretch
-       every row to share the panel height evenly (flex: 1 rows on a
-       1fr grid), which at rail height left each mock-compact row
-       floating in ~90px of space. In the rail the rows take the
-       mock's natural compact geometry and pack at the top: panel
-       padding 6px 12px 8px, section padding 4px 0 6px, head 36px /
-       14px, rows 50px (58px for #1) on a 14/38/1fr/56 grid with 6px
-       gaps, bust 36px (42px for #1), name 13.5px (15px #1), meta
-       11.5px, points 15.5px (18px #1), bar 56px. Rail scope only;
-       the wide-column Scorers page keeps the shared geometry. */
+       (Kaedon, 2026-12-30), tightened again in round 2 the same
+       day: smaller avatars and shorter rows across every rail.
+       The wide-column desktop rules stretch every row to share
+       the panel height evenly (flex: 1 rows on a 1fr grid), which
+       at rail height left each mock-compact row floating in ~90px
+       of space. In the rail the rows take the compact geometry
+       and pack at the top: panel padding 4px 10px 6px, section
+       padding 4px 0 6px, head 32px / 14px, rows 44px (50px for
+       #1) on a 14/32/1fr/56 grid with 6px gaps, avatar disc 30px,
+       name 13.5px (15px #1), meta 11.5px, points 15.5px (18px
+       #1), bar 56px. Rail scope only; the wide-column Scorers
+       page keeps the shared geometry. */
     .wk-hub-three #weeklyLeftTabs.wk-desktop .wk-scorers-panel {
         flex: none;
-        padding: 6px 12px 8px;
+        /* Round 3 (Kaedon, 2026-12-30): Scorers horizontal padding
+           reduced (panel 10px -> 4px, rows 2px -> 0) so the rows use
+           more of the rail width; headings and the score column's
+           right edge ride the same inset and stay aligned. */
+        padding: 4px 4px 6px;
     }
     .wk-hub-three #weeklyLeftTabs.wk-desktop .wk-scorers-grid {
         flex: none;
@@ -66808,27 +66814,27 @@ html:not([data-theme="dark"]) .home-pro-inner { background: #f2f7fb; }
     .wk-hub-three #weeklyLeftTabs.wk-desktop .wk-pos-rows { flex: none; }
     .wk-hub-three #weeklyLeftTabs.wk-desktop .wk-srow { flex: none; }
     .wk-hub-three .wk-pos-section { padding: 4px 0 6px; }
-    .wk-hub-three .wk-pos-head { height: 36px; }
+    .wk-hub-three .wk-pos-head { height: 32px; }
     .wk-hub-three .wk-pos-head h3 { font-size: 14px; }
     .wk-hub-three .wk-srow {
-        grid-template-columns: 14px 38px minmax(0, 1fr) 56px;
+        grid-template-columns: 14px 32px minmax(0, 1fr) 56px;
         column-gap: 6px;
-        height: 50px;
-        padding: 0 2px;
+        height: 44px;
+        padding: 0;
     }
-    .wk-hub-three .wk-srow[data-top] { height: 58px; }
-    .wk-hub-three .wk-id { width: 36px; height: 46px; }
-    .wk-hub-three .wk-srow[data-top] .wk-id { width: 42px; height: 54px; }
-    .wk-hub-three .wk-face { width: 36px; height: 46px; }
-    .wk-hub-three .wk-srow[data-top] .wk-face { width: 42px; height: 54px; }
+    .wk-hub-three .wk-srow[data-top] { height: 50px; }
+    .wk-hub-three .wk-id { width: 30px; height: 40px; }
+    .wk-hub-three .wk-srow[data-top] .wk-id { width: 30px; height: 46px; }
+    .wk-hub-three .wk-face { width: 30px; height: 40px; }
+    .wk-hub-three .wk-srow[data-top] .wk-face { width: 30px; height: 46px; }
     .wk-hub-three .wk-id .team-badge.wk-badge {
-        width: 36px;
-        height: 30px;
-        font-size: 11px;
+        width: 30px;
+        height: 25px;
+        font-size: 10px;
     }
     .wk-hub-three .wk-srow[data-top] .wk-id .team-badge.wk-badge {
-        width: 42px;
-        height: 36px;
+        width: 30px;
+        height: 25px;
     }
     .wk-hub-three .wk-nm { font-size: 13.5px; }
     .wk-hub-three .wk-srow[data-top] .wk-nm { font-size: 15px; }
@@ -66839,8 +66845,8 @@ html:not([data-theme="dark"]) .home-pro-inner { background: #f2f7fb; }
     /* Rail scorer names wrap, never ellipsize (the same rule the
        League Scores rail names got): the row grows from its base
        height instead of clipping a long name. */
-    .wk-hub-three .wk-srow { height: auto; min-height: 50px; }
-    .wk-hub-three .wk-srow[data-top] { height: auto; min-height: 58px; }
+    .wk-hub-three .wk-srow { height: auto; min-height: 44px; }
+    .wk-hub-three .wk-srow[data-top] { height: auto; min-height: 50px; }
     .wk-hub-three .wk-nm {
         white-space: normal;
         overflow: visible;
@@ -66848,7 +66854,246 @@ html:not([data-theme="dark"]) .home-pro-inner { background: #f2f7fb; }
         line-height: 1.25;
         overflow-wrap: break-word;
     }
+    /* Round 3 (Kaedon, 2026-12-30): long scorer names step down a
+       size and stay on ONE line instead of wrapping (the tier class
+       is stamped by render_top_three from the name's length). The
+       floor is 11px; standard names keep the wrap treatment above. */
+    .wk-hub-three .wk-nm.wk-nm-s1 { font-size: 12px; white-space: nowrap; }
+    .wk-hub-three .wk-srow[data-top] .wk-nm.wk-nm-s1 { font-size: 13.5px; }
+    .wk-hub-three .wk-nm.wk-nm-s2 { font-size: 11px; white-space: nowrap; }
+    .wk-hub-three .wk-srow[data-top] .wk-nm.wk-nm-s2 { font-size: 12px; }
 }
+
+/* ── Weekly Hub containment + rail restyle (2026-12-30) ─────────────
+   Kaedon, comparing live against the approved mock: keep the center
+   column's styles, improve the rails to the mock, and contain the
+   hub - the mock is a contained, centered column, not full width.
+   1400px is the site's sanctioned .shell-data width and lands on
+   the mock's measured proportions (262 rail + 16 gap + ~820 center
+   + 16 gap + 302 rail). Desktop only; the mobile layout is
+   untouched. The center column's own rules are NOT touched here -
+   its only change is the narrower width this container gives it. */
+@media (min-width: 1100px) {
+    .page-layout.weekly-hub {
+        max-width: 1400px;
+        margin-inline: auto;
+    }
+    /* Rail header row: title left, week/live meta right (the meta
+       text is stamped by the League Scores render). */
+    .hub-rail-title {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 8px;
+    }
+    .hub-rail-meta {
+        font-size: 11.5px;
+        font-weight: 600;
+        letter-spacing: 0;
+        text-transform: none;
+        color: var(--text-subtle);
+        white-space: nowrap;
+    }
+}
+
+/* League Scores rows, mock treatment (hub view only - the desktop
+   rail and the mobile League panel share this node): placement
+   label plain on the left of the head, status chip on the right,
+   initials avatar disc per team row. Round 2 (Kaedon, 2026-12-30):
+   the rows are FLAT sections of the one rail panel, not cards
+   inside it - no background, border, radius or shadow of their
+   own; hairline dividers separate the games and the type runs one
+   step smaller so the list stays short. */
+.weekly-hub [data-ls-view="league"] .ls-list { gap: 0; }
+.weekly-hub [data-ls-view="league"] .ls-card {
+    background: transparent;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    padding: 7px 6px 8px;
+}
+.weekly-hub [data-ls-view="league"] .ls-card + .ls-card {
+    border-top: 1px solid var(--border);
+}
+/* The open game: a subtle row highlight only - no outline ring and
+   no VIEWING tag (Kaedon, 2026-12-30 round 2). */
+.weekly-hub [data-ls-view="league"] .ls-card.is-viewing {
+    background: var(--accent-soft);
+    border-radius: var(--radius-sm);
+    box-shadow: none;
+}
+/* Compact rail type for the game rows (shared rail density):
+   smaller team names and scores, tighter team stacking. */
+.weekly-hub [data-ls-view="league"] .ls-card-head { margin-bottom: 5px; }
+.weekly-hub [data-ls-view="league"] .ls-teams { gap: 4px; margin-bottom: 0; }
+.weekly-hub [data-ls-view="league"] .ls-team-score { font-size: 14px; }
+/* The viewer's own team: a small star by the name, no badge text. */
+.ls-you-star {
+    color: var(--accent);
+    font-size: 10px;
+    margin-left: 5px;
+    white-space: nowrap;
+}
+.weekly-hub [data-ls-view="league"] .ls-card-head {
+    flex-wrap: nowrap;
+    justify-content: space-between;
+}
+.ls-head-tags {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    min-width: 0;
+}
+.ls-head-status {
+    display: inline-flex;
+    align-items: center;
+    margin-left: auto;
+}
+.weekly-hub [data-ls-view="league"] .ls-tag {
+    background: none;
+    border: none;
+    padding: 0;
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+}
+.weekly-hub [data-ls-view="league"] .ls-tag.is-playoff {
+    background: none;
+    color: var(--accent);
+}
+.weekly-hub [data-ls-view="league"] .ls-status {
+    background: var(--card-soft);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 2px 6px;
+}
+/* (The VIEWING chip that used to sit in the status slot is gone -
+   Kaedon, 2026-12-30 round 2. The status chip now stays visible on
+   the open game too; .is-viewing only drives the row highlight.) */
+.ls-ava {
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--ls-ava) 18%, transparent);
+    color: var(--ls-ava);
+    font-size: 9px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    align-self: center;
+}
+
+/* Rail block under the League Scores list: Highlights (the Week
+   Leaders items as compact rail rows - the top strip stays gone).
+   One flat section of the rail panel: hairline above the block and
+   between items, never a boxed sub-card. Round 2 styling (Kaedon,
+   2026-12-30): no markers or glyphs on the items - the styling is
+   the type alone. The label runs muted and small on the first line
+   with the value emphasised at the right, and the team line sits
+   under it at full width so long names never squeeze the value.
+   Round 3 (same day): every colour experiment on this block was
+   tried and rejected in turn (icon chips, sky values, a heading
+   tick, a per-row sky wash) - Kaedon's final ruling is "go back
+   to what you had originally", so the block below is the round-2
+   form exactly: plain rows, default-colour values, hairline
+   dividers, no colour anywhere.
+   (The Playoff Bracket block that shared this template was removed
+   from the rail in round 2.) */
+.ls-block {
+    margin-top: 12px;
+    border-top: 1px solid var(--border);
+    padding-top: 10px;
+}
+.ls-block-title {
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    margin-bottom: 2px;
+}
+.ls-hl-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+        "label val"
+        "main main";
+    column-gap: 8px;
+    row-gap: 1px;
+    align-items: center;
+    padding: 7px 0;
+    font-size: 12.5px;
+    line-height: 1.35;
+}
+.ls-hl-row + .ls-hl-row { border-top: 1px solid var(--border); }
+.ls-hl-label {
+    grid-area: label;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    white-space: nowrap;
+}
+.ls-hl-main { grid-area: main; min-width: 0; color: var(--text); }
+.ls-hl-val {
+    grid-area: val;
+    font-size: 13px;
+    font-weight: 800;
+    white-space: nowrap;
+}
+
+/* Scorer rows, mock treatment: initials disc in the position colour
+   instead of the headshot bust, and the meta line's team name wraps
+   (never ellipsizes) with the row growing to fit - player names keep
+   their current treatment. Round 2 (Kaedon, 2026-12-30): the disc
+   drops to 30px and the rows tighten again, and inside the hub
+   tabs the scorers panel is FLAT - it is a section of the one rail
+   panel, so its own card chrome and the #1 row's tint box come off
+   (the matchup carousel inside the same tabs card already dropped
+   its chrome for the same reason). */
+.wk-ava {
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    background: var(--wk-pos);
+    color: #fff;
+    font-size: 11px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+.wk-srow[data-top] .wk-ava { width: 30px; height: 30px; font-size: 11px; }
+.wk-id { align-self: center; align-items: center; height: auto; }
+.wk-srow[data-top] .wk-id { height: auto; }
+.wk-hub-three .wk-id { width: 30px; height: auto; }
+.wk-hub-three .wk-srow[data-top] .wk-id { width: 30px; height: auto; }
+#weeklyLeftTabs .wk-tm {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    line-height: 1.3;
+    overflow-wrap: break-word;
+}
+#weeklyLeftTabs .wk-srow { height: auto; min-height: 48px; }
+#weeklyLeftTabs .wk-srow[data-top] { height: auto; min-height: 54px; }
+#weeklyLeftTabs .wk-scorers-panel {
+    background: transparent;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+}
+#weeklyLeftTabs .wk-srow[data-top] {
+    background: transparent;
+    border-radius: 0;
+    border-bottom: 1px solid var(--border);
+}
+#weeklyLeftTabs .wk-pos-head { height: 38px; }
 
 /* Finals in League Scores: winner's name bold (client stamps
    .is-winner on the winning team row only). */
@@ -66859,6 +67104,7 @@ html:not([data-theme="dark"]) .home-pro-inner { background: #f2f7fb; }
    the mobile Scores panel share this node; Kaedon, 2026-12-30). */
 .weekly-hub [data-ls-view="league"] .ls-team { align-items: flex-start; }
 .weekly-hub [data-ls-view="league"] .ls-team-name {
+    font-size: 12.5px;
     white-space: normal;
     overflow: visible;
     text-overflow: clip;
@@ -66896,66 +67142,61 @@ html:not([data-theme="dark"]) .home-pro-inner { background: #f2f7fb; }
 }
 
 /* ── Scout / Playoff Path modals + rail Lineup (2026-12-30) ────────
-   Scout and Playoff Path are reports, not lists: they left the rail
-   tabs (the rail tabs are Scorers / Lineup only) and open in
-   .for-modal shells from full-width launcher cards. The Scout tab
-   button remains in the bar for mobile only, where tapping it opens
-   the same modal; it is hidden at desktop widths and in the reflow's
-   desktop rail, exactly like .wk-league-tab. The Lineup tab renders
-   the compact rail shape (.lw-rail) at every width: summary stats,
-   starters in slot order on the rail scorer row geometry, bench
-   collapsed underneath. */
+   Scout and Playoff Path are reports, not lists: they sit in the
+   rail tab bar (Scorers / Lineup / Scout / Playoff Path) as tabs
+   that fire .for-modal modals instead of switching panels - the
+   launcher cards that briefly sat under the rail are gone (Kaedon:
+   "they should be tabs at the top"). On mobile the Scout tab is in
+   the five-tab bar; Playoff Path has no room for a sixth tab, so
+   the Matchups panel carries a tab-style button at its top. The
+   Lineup tab renders the compact rail shape (.lw-rail) at every
+   width: summary stats, starters in slot order on the rail scorer
+   row geometry, bench collapsed underneath. */
+/* Rail tab bar: four tabs share the 302px rail without truncation -
+   compact padding/font from the mock's tab style, never ellipsized.
+   Flex order puts Lineup second in the rail (the DOM order keeps
+   the mobile bar at Matchups / League / Scorers / Scout / Lineup). */
 @media (min-width: 1100px) {
-    #weeklyLeftTabs .wk-scout-tab { display: none; }
+    .wk-hub-three #weeklyLeftTabs .tab-bar {
+        width: auto;
+        margin: 10px 10px 8px;
+    }
+    .wk-hub-three #weeklyLeftTabs .tab-btn {
+        flex: 1 1 0;
+        padding: 7px 4px;
+        font-size: 12.5px;
+        text-align: center;
+    }
+    .wk-hub-three #weeklyLeftTabs .tab-btn[data-tab="scorers"] { order: 1; }
+    .wk-hub-three #weeklyLeftTabs .tab-btn[data-tab="optimal"] { order: 2; }
+    .wk-hub-three #weeklyLeftTabs .tab-btn[data-tab="scout"] { order: 3; }
+    .wk-hub-three #weeklyLeftTabs .tab-btn[data-tab="path"] { order: 4; }
 }
-#weeklyLeftTabs.wk-desktop .wk-scout-tab { display: none; }
-
-.hub-launchers {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 10px 12px 12px;
-    border-top: 1px solid var(--border);
+/* The Playoff Path tab itself is desktop-only; mobile uses the
+   in-panel row below instead of a sixth tab. (Canonical 1100px
+   breakpoint, per the CSS health cap; the min-width restore block
+   after it wins the exact-1100px overlap.) */
+@media (max-width: 1100px) {
+    #weeklyLeftTabs .wk-path-tab { display: none; }
 }
-.hub-launcher {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    width: 100%;
-    text-align: left;
-    font: inherit;
-    cursor: pointer;
-    background: var(--card-soft, var(--card));
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    padding: 10px 12px;
-    color: var(--text);
+.hub-path-mobile-row { display: none; }
+@media (max-width: 1100px) {
+    .hub-path-mobile-row {
+        display: flex;
+        margin-bottom: 10px;
+    }
+    .hub-path-mobile-btn {
+        flex: 1;
+        background: var(--card-soft);
+        border: 1px solid var(--border);
+        color: var(--text);
+        font-weight: 700;
+    }
 }
-.hub-launcher-main {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-}
-.hub-launcher-title { font-size: 14px; font-weight: 800; }
-.hub-launcher-sub {
-    font-size: 11.5px;
-    color: var(--text-muted);
-    line-height: 1.3;
-}
-.hub-launcher-open {
-    font-size: 12.5px;
-    font-weight: 800;
-    color: var(--accent);
-    white-space: nowrap;
-}
-/* The in-panel Playoff Path launcher is the mobile copy; the rail
-   launcher covers desktop. */
 @media (min-width: 1100px) {
-    .hub-launcher-mobile { display: none; }
+    #weeklyLeftTabs .wk-path-tab { display: inline-block; }
+    .hub-path-mobile-row { display: none; }
 }
-.matchups-shell .hub-launcher-mobile { margin-top: 10px; }
 
 .hub-modal-overlay[hidden] { display: none; }
 .hub-modal-wide { max-width: 880px; }
@@ -66982,10 +67223,11 @@ html:not([data-theme="dark"]) .home-pro-inner { background: #f2f7fb; }
     }
 }
 
-/* Rail Lineup rows: the rail Top Scorers geometry (50px rows, name
-   13.5px, meta 11.5px, points 15.5px right-aligned) with the shared
-   .pos-badge chip in the avatar column's place. */
-.lw-rail { padding: 6px 12px 10px; }
+/* Rail Lineup rows: the rail Top Scorers geometry (44px rows after
+   the 2026-12-30 round-2 density pass, name 13.5px, meta 11.5px,
+   points 15.5px right-aligned) with the shared .pos-badge chip in
+   the avatar column's place. */
+.lw-rail { padding: 4px 10px 8px; }
 .lw-rstats {
     display: flex;
     gap: 8px;
@@ -67017,10 +67259,10 @@ html:not([data-theme="dark"]) .home-pro-inner { background: #f2f7fb; }
 .lw-rswap-delta { font-weight: 800; color: var(--win); }
 .lw-rrow {
     display: grid;
-    grid-template-columns: 38px minmax(0, 1fr) 56px;
+    grid-template-columns: 34px minmax(0, 1fr) 56px;
     column-gap: 6px;
     align-items: center;
-    height: 50px;
+    height: 44px;
     padding: 0 2px;
     border-bottom: 1px solid var(--border);
 }
@@ -67095,7 +67337,7 @@ html:not([data-theme="dark"]) .home-pro-inner { background: #f2f7fb; }
 }
 /* Mobile Scorers panel: player names wrap like the rails' do
    instead of ellipsizing at phone widths. */
-#weeklyLeftTabs.wk-mobile .wk-srow { height: auto; min-height: 54px; }
+#weeklyLeftTabs.wk-mobile .wk-srow { height: auto; min-height: 48px; }
 #weeklyLeftTabs.wk-mobile .wk-nm {
     white-space: normal;
     overflow: visible;
@@ -67103,6 +67345,21 @@ html:not([data-theme="dark"]) .home-pro-inner { background: #f2f7fb; }
     line-height: 1.25;
     overflow-wrap: break-word;
 }
+/* Round 3: Scorers horizontal padding reduced on mobile too -
+   panel 12px -> 6px (the <=640px base rule), rows 4px -> 0 - so
+   the rows use more of the panel width, headings and score edge
+   aligned on the same inset. Mobile scope is :not(.wk-desktop):
+   the reflow script only ever adds .wk-desktop (mobile mode is
+   the tabs node without it), so the older .wk-mobile-scoped
+   rules above never match anything. */
+#weeklyLeftTabs:not(.wk-desktop) .wk-scorers-panel { padding: 4px 6px 8px; }
+#weeklyLeftTabs:not(.wk-desktop) .wk-srow { padding: 0; }
+/* Round 3: the same length tiers as the desktop rail - long names
+   step down and hold one line (floor 11.5px at phone widths). */
+#weeklyLeftTabs:not(.wk-desktop) .wk-nm.wk-nm-s1 { font-size: 13px; white-space: nowrap; }
+#weeklyLeftTabs:not(.wk-desktop) .wk-srow[data-top] .wk-nm.wk-nm-s1 { font-size: 14.5px; }
+#weeklyLeftTabs:not(.wk-desktop) .wk-nm.wk-nm-s2 { font-size: 11.5px; white-space: nowrap; }
+#weeklyLeftTabs:not(.wk-desktop) .wk-srow[data-top] .wk-nm.wk-nm-s2 { font-size: 12.5px; }
 
 .wk-hub-col-tabs > #weeklyLeftTabs {
     flex: 1;

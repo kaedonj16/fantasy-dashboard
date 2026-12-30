@@ -160,7 +160,10 @@ def test_ls_card_head_declutter_css():
     # so it keeps its contrast on the white card.
     assert ".ls-card { background: var(--card);" in css
     assert ".ls-tag { font-size: 11px; font-weight: 700; color: var(--text-muted); background: var(--card-soft);" in css
-    assert ".ls-you-badge {" in css and "white-space: nowrap; }" in css
+    # The "Your matchup" badge pill is gone (Kaedon, 2026-12-30
+    # round 2): the viewer's own team carries the star marker.
+    assert ".ls-you-badge" not in css
+    assert ".ls-you-star {" in css and "white-space: nowrap; }" in css
     assert ".ls-view .ls-list { padding-top: 4px; }" in css
     assert ".m-playoff-banner {" in css
     # Winners strip is the sky gradient with navy text (mock variant B,
@@ -424,7 +427,7 @@ def _run_harness(scenario):
 def _pregame_matchup(**extra):
     m = {
         "left": {"name": "Make Kamaraca Great Again", "score": 0.0, "proj": 122.6,
-                 "record": "5-9", "seed": 6},
+                 "record": "5-9", "seed": 6, "roster_id": "6", "is_you": True},
         "right": {"name": "Caleb's Casting Couch", "score": 0.0, "proj": 154.2,
                   "record": "10-4", "seed": 3},
         "win_prob": 22.0, "status": "pre", "is_you": True,
@@ -468,7 +471,10 @@ def test_client_renders_tags_and_no_week_label():
     assert "Toilet Bowl Rd 1" in html
     assert "GOTW" in html
     assert "Div game" in html
-    assert "Your matchup" in html
+    # The viewer's team (left, is_you) carries the star after its
+    # name; no badge text anywhere.
+    assert "ls-you-star" in html
+    assert "Your matchup" not in html
     # (d) no per-card week label anywhere.
     assert "Wk 15" not in html
     assert "WK 15" not in html

@@ -5274,6 +5274,11 @@ def build_league_scores_list(matchups, viewer_rid, status_by_pid, proj_map, proj
             "name": team.get("name") or "",
             "avatar": team.get("avatar") or "",
             "roster_id": rid,
+            # Per-side viewer flag: the League Scores client marks the
+            # viewer's own team with a star (no badge text). Viewer-free
+            # builds (viewer_rid="") leave this False on every side and
+            # the client stamps it from window._viewerRid instead.
+            "is_you": bool(viewer_rid) and rid == str(viewer_rid),
             "score": round(float(actual or 0.0), 1),
             "proj": round(float(proj or 0.0), 1),
             # Card meta the preview team blocks already carry: season
@@ -5378,4 +5383,99 @@ def build_league_scores_list(matchups, viewer_rid, status_by_pid, proj_map, proj
         0 if x["is_you"] else 1,
         -((x["left"]["score"] or 0) + ((x["right"] or {}).get("score") or 0)),
     ))
+    return out
+
+
+_BRACKET_LABEL_ORDER = {
+    "Championship": 0, "3rd Place": 1, "5th Place": 2, "7th Place": 3,
+    "9th Place": 4, "11th Place": 5,
+}
+_BRACKET_LABEL_TEXT = {
+    "Championship": "Champion", "3rd Place": "3rd place",
+    "5th Place": "5th place", "7th Place": "7th place",
+    "9th Place": "9th place", "11th Place": "11th place",
+}
+
+
+def build_playoff_bracket_summary(matchups_by_week, last_final_week,
+                                  playoff_week_start):
+    """Placement outcomes for the Weekly Hub rail's Playoff Bracket
+    block (approved mock, Kaedon 2026-12-30): one line per decided or
+    in-progress placement game (Champion / 3rd place / 5th place /
+    ...), derived only from matchups carrying real bracket provenance
+    (``matchup_bracket_tag`` - the provider's winners bracket, never a
+    guessed pairing).
+
+    A game spread over a two-week round aggregates both weeks'
+    points, matching the site's round accounting. A line is "final"
+    only when its last leg week is finalized; a game with no points
+    yet contributes no line. Fail closed: no confirmed placement
+    games, empty list (the block is omitted, never invented).
+    """
+    try:
+        pws = int(playoff_week_start or 0)
+    except (TypeError, ValueError):
+        return []
+    if not pws or not matchups_by_week:
+        return []
+    games: dict = {}
+    for wk, wk_matchups in (matchups_by_week or {}).items():
+        try:
+            wk_i = int(wk)
+        except (TypeError, ValueError):
+            continue
+        if wk_i < pws:
+            continue
+        for m in wk_matchups or []:
+            tag = matchup_bracket_tag(m)
+            if tag not in _BRACKET_LABEL_ORDER:
+                continue
+            left = m.get("left") or {}
+            right = m.get("right") or {}
+            lrid = str(left.get("roster_id") or "")
+            rrid = str(right.get("roster_id") or "")
+            if not lrid or not rrid:
+                continue
+            key = (tag, frozenset((lrid, rrid)))
+            g = games.get(key)
+            if g is None:
+                g = games[key] = {
+                    "tag": tag, "last_week": wk_i,
+                    "sides": {
+                        lrid: {"name": left.get("name") or "", "pts": 0.0},
+                        rrid: {"name": right.get("name") or "", "pts": 0.0},
+                    },
+                }
+            g["last_week"] = max(g["last_week"], wk_i)
+            for rid, side in ((lrid, left), (rrid, right)):
+                try:
+                    g["sides"][rid]["pts"] += float(side.get("pts_total") or 0.0)
+                except (TypeError, ValueError):
+                    pass
+                if side.get("name"):
+                    g["sides"][rid]["name"] = side.get("name")
+    out = []
+    for g in games.values():
+        sides = sorted(g["sides"].values(), key=lambda s: -s["pts"])
+        lead, trail = sides[0], sides[1]
+        if g["last_week"] <= int(last_final_week or 0):
+            status = "final"
+        elif lead["pts"] > 0 or trail["pts"] > 0:
+            status = "in"
+        else:
+            continue  # not started: no line yet
+        if status == "final" and lead["pts"] == trail["pts"]:
+            continue  # a tie decides nothing; never crown a winner
+        out.append({
+            "label": _BRACKET_LABEL_TEXT[g["tag"]],
+            "status": status,
+            "winner": lead["name"],
+            "loser": trail["name"],
+            "wscore": round(lead["pts"], 1),
+            "lscore": round(trail["pts"], 1),
+            "_ord": _BRACKET_LABEL_ORDER[g["tag"]],
+        })
+    out.sort(key=lambda x: x["_ord"])
+    for o in out:
+        o.pop("_ord", None)
     return out

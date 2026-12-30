@@ -48168,7 +48168,41 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
     + '<div class="sk-card-row"><div class="skeleton sk-av"></div><div class="sk-lines"><div class="skeleton skeleton-line w-60"></div><div class="skeleton skeleton-line w-40"></div></div><div class="skeleton sk-chip"></div></div>'
     + '<div class="sk-card-row"><div class="skeleton sk-av"></div><div class="sk-lines"><div class="skeleton skeleton-line w-60"></div><div class="skeleton skeleton-line w-40"></div></div><div class="skeleton sk-chip"></div></div>'
     + '</div>';
-  function _lsRenderList(view, matchups, week) {
+  var _LS_AVA_COLORS = ['#2563eb', '#22c55e', '#f59e0b', '#8b5cf6', '#c92c68', '#0ea5e9'];
+  function _lsInitials(name) {
+    var chars = [];
+    String(name || '').split(/\s+/).forEach(function (w) {
+      if (chars.length >= 2) return;
+      for (var i = 0; i < w.length; i++) {
+        if (/[A-Za-z0-9]/.test(w.charAt(i))) { chars.push(w.charAt(i).toUpperCase()); break; }
+      }
+    });
+    return chars.join('') || '?';
+  }
+  function _lsAvaColor(name) {
+    var h = 0, s = String(name || '');
+    for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+    return _LS_AVA_COLORS[h % _LS_AVA_COLORS.length];
+  }
+  function _lsHighlightsHtml(items) {
+    if (!items || !items.length) return '';
+    var rows = items.map(function (it) {
+      var main, val;
+      if (it.opp) {
+        main = '<b>' + escapeHtml(it.name || '') + '</b> ' + Number(it.wscore || 0).toFixed(1)
+          + ' · ' + escapeHtml(it.opp || '') + ' ' + Number(it.lscore || 0).toFixed(1);
+        val = Number(it.value || 0).toFixed(1) + ' pt';
+      } else {
+        main = escapeHtml(it.name || '');
+        val = Number(it.value || 0).toFixed(1) + (it.mode === 'proj' ? ' proj' : '');
+      }
+      return '<div class="ls-hl-row"><span class="ls-hl-label">' + escapeHtml(it.label || '')
+        + '</span><span class="ls-hl-main">' + main + '</span>'
+        + '<span class="ls-hl-val">' + val + '</span></div>';
+    }).join('');
+    return '<div class="ls-block"><div class="ls-block-title">Highlights</div>' + rows + '</div>';
+  }
+  function _lsRenderList(view, matchups, week, extra) {
     if (!matchups || !matchups.length) {
       view.innerHTML = '<div class="ls-empty">No matchups found for Week ' + escapeHtml(String(week)) + '.'
         + ' <button type="button" data-ls-retry>Retry</button></div>';
@@ -48202,17 +48236,23 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
       html += '<div class="ls-card' + (m.is_you ? ' is-you' : '') + '"'
         + ' data-ls-lrid="' + escapeHtml(String(left.roster_id || '')) + '"'
         + ' data-ls-rrid="' + escapeHtml(String((right || {}).roster_id || '')) + '">';
-      // One shared pill row for every card: bracket/context tag first
-      // (Playoffs Rd 1, Toilet Bowl Rd 1, placement games), then GOTW
-      // and Div game, then the viewer's badge. Tags render only when
-      // the payload carries them (real bracket / GOTW / division data).
-      var head = '';
-      if (statusLabel) head += '<span class="ls-status' + (m.status === 'in' ? ' is-live' : '') + '">' + escapeHtml(statusLabel) + '</span>';
-      if (m.bracket_tag) head += '<span class="ls-tag' + (String(m.bracket_tag).indexOf('Playoffs') === 0 || m.bracket_tag === 'Semifinals' || m.bracket_tag === 'Championship' ? ' is-playoff' : '') + '">' + escapeHtml(m.bracket_tag) + '</span>';
-      if (m.is_gotw) head += '<span class="m-gotw-badge"><i class="fa-solid fa-fire" aria-hidden="true"></i>GOTW</span>';
-      if (m.is_div_game) head += '<span class="div-badge">Div game</span>';
-      if (m.is_you) head += '<span class="ls-you-badge">Your matchup</span>';
-      if (head) html += '<div class="ls-card-head">' + head + '</div>';
+      // Card head, mock layout (2026-12-30): placement/context tags
+      // on the LEFT (bracket tag first, then GOTW / Div game), the
+      // status chip on the RIGHT (FINAL, or LIVE with the one pulse
+      // dot inside it). No viewer badge and no VIEWING tag
+      // (Kaedon, 2026-12-30 round 2): the viewer's own team carries
+      // a small star in its team row instead, and the open game gets
+      // only the subtle .is-viewing row highlight. Tags render only
+      // when the payload carries them (real bracket / GOTW /
+      // division data).
+      var tags = '';
+      if (m.bracket_tag) tags += '<span class="ls-tag' + (String(m.bracket_tag).indexOf('Playoffs') === 0 || m.bracket_tag === 'Semifinals' || m.bracket_tag === 'Championship' ? ' is-playoff' : '') + '">' + escapeHtml(m.bracket_tag) + '</span>';
+      if (m.is_gotw) tags += '<span class="m-gotw-badge"><i class="fa-solid fa-fire" aria-hidden="true"></i>GOTW</span>';
+      if (m.is_div_game) tags += '<span class="div-badge">Div game</span>';
+      var status = '';
+      if (statusLabel) status += '<span class="ls-status' + (m.status === 'in' ? ' is-live' : '') + '">' + escapeHtml(statusLabel) + '</span>';
+      html += '<div class="ls-card-head"><span class="ls-head-tags">' + tags
+        + '</span><span class="ls-head-status">' + status + '</span></div>';
       html += '<div class="ls-teams">';
       // Pregame: the projection IS the number (no 0.0 hero for a game
       // that has not started). Live/final keep the same template with
@@ -48230,7 +48270,18 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
         if (t.record) meta = meta ? meta + ' · ' + escapeHtml(t.record) : escapeHtml(t.record);
         var big = pre ? Number(t.proj || 0) : Number(t.score || 0);
         var small = pre ? 'proj' : 'proj ' + Number(t.proj || 0).toFixed(1);
-        return '<div class="ls-team' + (isWinner ? ' is-winner' : '') + '"><span class="ls-team-name">' + escapeHtml(t.name || 'TBD') + '</span>'
+        var ava = '<span class="ls-ava" style="--ls-ava:' + _lsAvaColor(t.name || '') + '" aria-hidden="true">'
+          + escapeHtml(_lsInitials(t.name || '')) + '</span>';
+        // The viewer's own team gets a small star by its name - no
+        // badge text anywhere (Kaedon, 2026-12-30 round 2). With a
+        // viewer rid the star is stamped from the roster id (the
+        // cached-payload path); without one it falls back to the
+        // payload's per-side flag (per-request API payloads).
+        var isYou = _vid ? String(t.roster_id || '') === _vid : !!t.is_you;
+        var star = isYou
+          ? '<span class="ls-you-star" role="img" aria-label="Your team" title="Your team"><i class="fa-solid fa-star" aria-hidden="true"></i></span>'
+          : '';
+        return '<div class="ls-team' + (isWinner ? ' is-winner' : '') + '">' + ava + '<span class="ls-team-name">' + escapeHtml(t.name || 'TBD') + star + '</span>'
           + (meta ? '<span class="ls-team-meta">' + meta + '</span>' : '')
           + '<span class="ls-team-score">' + big.toFixed(1) + '</span><span class="ls-team-proj">' + small + '</span></div>';
       }
@@ -48260,14 +48311,47 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
       html += '</div>';
     });
     html += '</div>';
+    // Rail block under the list (Weekly Hub only - the same view
+    // node serves the desktop left rail and the mobile League panel):
+    // the week's Highlights. It rides the payload and fails closed
+    // to absent. (The Playoff Bracket block was removed from the
+    // rail on Kaedon's 2026-12-30 round-2 ruling.)
+    if (extra && view.closest && view.closest('.weekly-hub')) {
+      html += _lsHighlightsHtml(extra.highlights);
+    }
+    function postRender() {
+      view.dataset.lsLoaded = 'true';
+      var inRail = !!(view.closest && view.closest('.hub-rail-left'));
+      if (!inRail) return;
+      // Rail header meta (mock: "Week 16 · 1 live"), stamped from the
+      // payload actually rendered - the reflow builds the slot.
+      var meta = document.querySelector('[data-hub-rail-meta]');
+      if (meta) {
+        var live = 0;
+        matchups.forEach(function (m) { if (m.status === 'in') live++; });
+        meta.textContent = 'Week ' + week + (live ? ' · ' + live + ' live' : '');
+      }
+      // Initial VIEWING card: the game the center carousel opens on
+      // (its first slide after the generic body's viewer reorder).
+      var first = document.querySelector('#weeklyMatchupsContainer .m-slide');
+      if (first) {
+        var fl = first.getAttribute('data-mb-left-rid') || '';
+        var fr = first.getAttribute('data-mb-right-rid') || '';
+        view.querySelectorAll('.ls-card').forEach(function (c) {
+          var cl = c.getAttribute('data-ls-lrid') || '';
+          var cr = c.getAttribute('data-ls-rrid') || '';
+          c.classList.toggle('is-viewing', (cl === fl && cr === fr) || (cl === fr && cr === fl));
+        });
+      }
+    }
     // Swap the list in: tween any win bars and count up scores from the
     // previous render instead of jumping (plain swap under reduced motion).
     if (window.brAnimateMatchupRefresh) {
-      window.brAnimateMatchupRefresh(view, html, function () { view.innerHTML = html; }, '.ls-team-score');
+      window.brAnimateMatchupRefresh(view, html, function () { view.innerHTML = html; postRender(); }, '.ls-team-score');
     } else {
       view.innerHTML = html;
+      postRender();
     }
-    view.dataset.lsLoaded = 'true';
   }
   function _lsShellOf(node) {
     // The League Scores view lives inside .matchups-shell on mobile but
@@ -48329,7 +48413,7 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
       if (matchups.length) {
         _lsCache[key] = { t: Date.now(), d: d };
       }
-      _lsRenderList(view, matchups, (d && d.week) || week);
+      _lsRenderList(view, matchups, (d && d.week) || week, d);
     }
     function fail(status) {
       tabs._lsLoading = false;

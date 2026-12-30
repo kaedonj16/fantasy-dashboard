@@ -347,7 +347,10 @@ def test_scorers_prekickoff_follow_pool_scores(monkeypatch):
         "L1", pd.DataFrame(), {}, players, projections, {}, 5, [],
         "sleeper", "2026", roster_positions=["RB"], top_n=5)
     assert html_proj.index("Proj Leader") < html_proj.index("Score Leader")
-    assert "Ranked by projection" in html_proj
+    # No sort label in either pool (Kaedon, 2026-12-30: "Remove the
+    # label, keep start-score order"); the sort itself is unchanged.
+    assert "Ranked by projection" not in html_proj
+    assert "Ranked by start score" not in html_proj
 
 
 # ── Item 1: BR Assistant follows its own candidate ranking ──────────────
