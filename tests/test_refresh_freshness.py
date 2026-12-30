@@ -384,7 +384,11 @@ def test_home_resume_refresh_wired():
     assert "function homeResumeRefresh()" in src
     assert "location.pathname !== '/'" in src
     assert "window.refreshHomeLeagues({ force: true })" in src
-    assert "window.__homeTickerHtml = ''" in src
+    # In-place ticker refresh: forced refetch swaps the new marquee in one
+    # step; the painted ticker is never blanked first (no cache/track wipe).
+    assert "window.populateHomeTicker({ force: true })" in src
+    assert "window.__homeTickerHtml = ''" not in src
+    assert "track.innerHTML = ''" not in src
     assert "window.brHomeResumeRefresh = homeResumeRefresh" in src
     assert "resumeGateCheck(awayMs, awayMs >= AWAY_REFRESH_MS);" in src
     assert "resumeGateCheck(awayMs, awayMs === null || awayMs >= AWAY_REFRESH_MS);" in src

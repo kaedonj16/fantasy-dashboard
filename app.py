@@ -11496,6 +11496,21 @@ def refresh_league_ctx_section(platform: str, league_id: str, page: str, season:
         clear_activity_cache_for_league(resolved_league_id)
     except Exception:
         logger.debug("suppressed exception", exc_info=True)
+    if platform == "sleeper":
+        # The activity clearer above does not cover _fetch_league, so the
+        # league object itself (scoring settings, roster positions, total
+        # rosters) survived a section refresh on its 300s TTL while every
+        # other platform's payload caches were busted below. Clear the
+        # Sleeper provider caches too, symmetric with ESPN/Yahoo/
+        # Fleaflicker/MFL and with the ctx rebuild path.
+        try:
+            from utils.utils import clear_league_provider_cache_for_league
+            # Phase 1: matchup payloads are evicted only for the weeks
+            # the rebuild will re-fetch, same as the ctx rebuild path.
+            clear_league_provider_cache_for_league(
+                resolved_league_id, matchup_weeks=_nonfinal_matchup_weeks(ctx))
+        except Exception:
+            logger.debug("suppressed exception", exc_info=True)
     if platform == "espn":
         try:
             from dashboard_services.providers.espn_api import clear_espn_league_caches
@@ -11518,6 +11533,14 @@ def refresh_league_ctx_section(platform: str, league_id: str, page: str, season:
                 clear_fleaflicker_league_caches,
             )
             clear_fleaflicker_league_caches(resolved_league_id, viewed_season)
+        except Exception:
+            logger.debug("suppressed exception", exc_info=True)
+    if platform == "mfl":
+        try:
+            from dashboard_services.providers.mfl_api import (
+                clear_mfl_league_caches,
+            )
+            clear_mfl_league_caches(resolved_league_id, viewed_season)
         except Exception:
             logger.debug("suppressed exception", exc_info=True)
 
@@ -20407,6 +20430,14 @@ def _get_league_ctx_from_cache_impl(
                     clear_fleaflicker_league_caches(league_id, season)
                 except Exception:
                     logger.debug("[refresh] Fleaflicker provider cache clear failed", exc_info=True)
+            elif platform == "mfl":
+                try:
+                    from dashboard_services.providers.mfl_api import (
+                        clear_mfl_league_caches,
+                    )
+                    clear_mfl_league_caches(league_id, season)
+                except Exception:
+                    logger.debug("[refresh] MFL provider cache clear failed", exc_info=True)
             rss_before = None
             try:
                 import psutil
@@ -55023,7 +55054,7 @@ def build_portfolio_body(
         ".pf-move-urgency--medium{color:#b45309;background:color-mix(in srgb,#f59e0b 16%,transparent);}"
         ".pf-move-urgency--low{color:var(--text-muted);background:color-mix(in srgb,var(--text-muted) 12%,transparent);}"
         ".pf-move-kind{flex-shrink:0;font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;"
-        "padding:3px 8px;border-radius:999px;line-height:1.2;}"
+        "padding:3px 8px;border-radius:var(--radius-pill);line-height:1.2;}"
         ".pf-move-row--lineup .pf-move-kind{color:#b91c1c;background:color-mix(in srgb,#ef4444 14%,transparent);}"
         ".pf-move-row--injury .pf-move-kind{color:#b45309;background:color-mix(in srgb,#f59e0b 16%,transparent);}"
         ".pf-move-row--roster .pf-move-kind{color:#047857;background:color-mix(in srgb,#10b981 16%,transparent);}"
@@ -55340,7 +55371,7 @@ def build_portfolio_body(
         ".pf-rc-total{border-top:1px solid var(--grid);padding:7px 0 2px;font-size:11.5px;color:var(--text-muted);font-variant-numeric:tabular-nums;white-space:nowrap;text-align:right;}"
         ".pf-rc-net{font-size:12.5px;font-weight:800;}"
         ".pf-rc-net.w{color:var(--win);}.pf-rc-net.l{color:var(--loss);}"
-        ".pf-rc-tag{flex:0 0 30px;width:30px;height:22px;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;font-size:10.5px;font-weight:800;letter-spacing:.02em;border-radius:999px;}"
+        ".pf-rc-tag{flex:0 0 30px;width:30px;height:22px;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;font-size:10.5px;font-weight:800;letter-spacing:.02em;border-radius:var(--radius-pill);}"
         ".pf-rc-tag.w{background:#dcf2e4;color:#15803d;}.pf-rc-tag.l{background:#fbe0e0;color:#b91c1c;}"
         ".pf-rc-tag.t{background:#fbeecd;color:#92400e;}"
         ".pf-rc-tag.w.solid{background:#15803d;color:#fff;}.pf-rc-tag.l.solid{background:#b91c1c;color:#fff;}"
@@ -55349,9 +55380,9 @@ def build_portfolio_body(
         ".pf-scanline{display:flex;align-items:center;gap:7px;padding:5px 12px;border-top:1px solid var(--grid);font-size:12px;color:var(--text-muted);}"
         ".pf-scan-dot{width:7px;height:7px;border-radius:50%;background:var(--win);flex:0 0 auto;}"
         ".pf-scan-r{margin-left:auto;font-variant-numeric:tabular-nums;white-space:nowrap;}"
-        ".pf-done-pill{font-size:11px;font-weight:800;background:var(--grid);border-radius:999px;padding:3px 9px;display:inline-flex;flex-direction:column;gap:3px;}"
-        ".pf-done-bar{display:block;height:3px;border-radius:999px;background:rgba(15,23,42,.14);overflow:hidden;}"
-        ".pf-done-bar-fill{display:block;height:100%;border-radius:999px;background:var(--win);}"
+        ".pf-done-pill{font-size:11px;font-weight:800;background:var(--grid);border-radius:var(--radius-pill);padding:3px 9px;display:inline-flex;flex-direction:column;gap:3px;}"
+        ".pf-done-bar{display:block;height:3px;border-radius:99px;background:rgba(15,23,42,.14);overflow:hidden;}"
+        ".pf-done-bar-fill{display:block;height:100%;border-radius:99px;background:var(--win);}"
         ".pf-gen-btn{border:1px solid var(--grid);background:var(--card);color:var(--text);border-radius:8px;padding:6px 12px;font-size:12px;font-weight:700;cursor:pointer;}"
         ".pf-gen-btn:disabled{opacity:.55;cursor:default;}"
         ".pf-moves-head-r{display:flex;align-items:center;gap:8px;}"
@@ -55361,7 +55392,7 @@ def build_portfolio_body(
         ".pf-group-name{font-weight:800;font-size:14px;letter-spacing:-.01em;}"
         ".pf-group-meta{font-size:11px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:0;}"
         ".pf-delta.up{color:var(--win);}.pf-delta.down{color:var(--loss);}"
-        ".pf-lgcount{margin-left:auto;font-size:11px;font-weight:700;color:var(--text-muted);white-space:nowrap;background:var(--grid);border-radius:999px;padding:2px 8px;}"
+        ".pf-lgcount{margin-left:auto;font-size:11px;font-weight:700;color:var(--text-muted);white-space:nowrap;background:var(--grid);border-radius:var(--radius-pill);padding:2px 8px;}"
         ".pf-chev{color:var(--text-subtle);font-weight:800;}"
         ".pf-group-x{border:0;background:none;font-size:15px;font-weight:700;color:var(--text-subtle);cursor:pointer;padding:2px 4px;line-height:1;}"
         ".pf-group-strip{display:flex;align-items:center;gap:9px;border:1px dashed var(--grid);border-radius:12px;padding:7px 12px;margin-bottom:8px;font-size:12px;color:var(--text-muted);}"
@@ -55378,24 +55409,24 @@ def build_portfolio_body(
         ".pf-rank.marked{background:#f59e0b;}"
         ".pf-move-main{flex:1;min-width:0;}"
         ".pf-move-title{font-size:13.5px;font-weight:700;line-height:1.35;}"
-        ".pf-top-tag{font-size:9px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;background:#fbeecd;color:#92400e;border-radius:999px;padding:1px 6px;margin-left:6px;vertical-align:2px;white-space:nowrap;}"
+        ".pf-top-tag{font-size:9px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;background:#fbeecd;color:#92400e;border-radius:var(--radius-pill);padding:1px 6px;margin-left:6px;vertical-align:2px;white-space:nowrap;}"
         ".pf-facts{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px;}"
-        ".pf-fact{font-size:11px;font-weight:600;color:var(--text-muted);background:var(--grid);border-radius:999px;padding:2px 8px;}"
+        ".pf-fact{font-size:11px;font-weight:600;color:var(--text-muted);background:var(--grid);border-radius:var(--radius-pill);padding:2px 8px;}"
         ".pf-move-why{font-size:12px;color:var(--text-muted);line-height:1.45;margin-top:2px;}"
         ".pf-move-after{font-size:12px;color:var(--text-muted);margin-top:2px;}"
         ".pf-move-after strong{color:var(--text);font-weight:700;}"
         ".pf-move-x{border:0;background:none;font-size:15px;font-weight:700;color:var(--text-subtle);cursor:pointer;padding:0 2px;line-height:1;flex:0 0 auto;}"
         ".pf-group-x:hover,.pf-move-x:hover{color:var(--text);}"
         ".pf-move-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:5px;}"
-        ".pf-kind{font-size:10px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;padding:2px 7px;border-radius:999px;box-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 16%,transparent);}"
+        ".pf-kind{font-size:10px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;padding:2px 7px;border-radius:var(--radius-pill);box-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 16%,transparent);}"
         ".pf-kind.lineup{background:#e3ecfd;color:#2456a6;}.pf-kind.waiver{background:#dcf2e4;color:#15803d;}"
         ".pf-kind.injury{background:#fde3e3;color:#b91c1c;}.pf-kind.roster{background:#efe9fd;color:#6d28d9;}"
         ".pf-kind.calendar,.pf-kind.trade{background:#fdeeda;color:#92400e;}"
-        ".pf-dep{font-size:10px;font-weight:700;padding:2px 7px;border-radius:999px;background:var(--grid);color:var(--text-muted);}"
-        ".pf-timing{font-size:11px;font-weight:700;color:var(--text-muted);background:var(--grid);border-radius:999px;padding:2px 8px;}"
+        ".pf-dep{font-size:10px;font-weight:700;padding:2px 7px;border-radius:var(--radius-pill);background:var(--grid);color:var(--text-muted);}"
+        ".pf-timing{font-size:11px;font-weight:700;color:var(--text-muted);background:var(--grid);border-radius:var(--radius-pill);padding:2px 8px;}"
         ".pf-timing.lock{color:var(--loss);}"
         ".pf-timing.urgent{background:#fbeecd;color:#92400e;}"
-        ".pf-done-tag{font-size:10px;font-weight:800;letter-spacing:.05em;padding:2px 7px;border-radius:999px;background:#dcf2e4;color:#15803d;}"
+        ".pf-done-tag{font-size:10px;font-weight:800;letter-spacing:.05em;padding:2px 7px;border-radius:var(--radius-pill);background:#dcf2e4;color:#15803d;}"
         ".pf-done-tag.marked{background:#fbeecd;color:#92400e;}"
         ".pf-move-btns{margin-left:auto;display:flex;gap:6px;align-items:center;}"
         ".pf-ev-btn,.pf-open-btn{border:1px solid var(--grid);background:var(--card);color:var(--text);border-radius:8px;padding:4px 9px;font-size:12px;font-weight:700;cursor:pointer;text-decoration:none;}"
@@ -55454,7 +55485,7 @@ def build_portfolio_body(
         ".pf-groups-wrap.pf-capped{overflow:hidden;}"
         ".pf-cap-fade{position:absolute;left:0;right:0;bottom:0;height:72px;background:linear-gradient(180deg,rgba(255,255,255,0) 0%,var(--card) 78%);pointer-events:none;z-index:2;}"
         ".pf-cap-row{display:flex;justify-content:center;padding:10px 0 2px;}"
-        ".pf-cap-btn{border:1px solid var(--border);background:var(--card);border-radius:999px;padding:7px 16px;font-size:12.5px;font-weight:800;color:var(--accent);cursor:pointer;box-shadow:var(--shadow-sm);font-family:inherit;}"
+        ".pf-cap-btn{border:1px solid var(--border);background:var(--card);border-radius:var(--radius-pill);padding:7px 16px;font-size:12.5px;font-weight:800;color:var(--accent);cursor:pointer;box-shadow:var(--shadow-sm);font-family:inherit;}"
         ".pf-cap-btn:hover{background:var(--accent-soft);}"
         ".pf-completed{margin-top:8px;border-top:1px solid var(--grid);padding-top:4px;}"
         ".pf-completed-h{display:flex;align-items:center;gap:8px;width:100%;background:none;border:0;padding:7px 6px;cursor:pointer;font:inherit;font-size:13px;font-weight:800;color:var(--text-muted);text-align:left;}"
@@ -55599,7 +55630,7 @@ def build_portfolio_body(
         ".pf-bye-row:first-child{border-top:0;}"
         ".pf-bye-name{font-weight:800;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}"
         ".pf-bye-out{color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;}"
-        ".pf-bye-verdict{justify-self:end;font-size:10px;font-weight:800;letter-spacing:.04em;padding:2px 8px;border-radius:999px;white-space:nowrap;}"
+        ".pf-bye-verdict{justify-self:end;font-size:10px;font-weight:800;letter-spacing:.04em;padding:2px 8px;border-radius:var(--radius-pill);white-space:nowrap;}"
         ".pf-bye-verdict.ok{background:#dcf2e4;color:#15803d;}"
         ".pf-bye-verdict.hole{background:#fbe0e0;color:#b91c1c;}"
         ".pf-bye-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#22a355;margin-right:5px;vertical-align:1px;}"
@@ -55615,8 +55646,8 @@ def build_portfolio_body(
         "}"
         ".pf-bye-make{border:0;background:none;color:var(--accent);font-weight:800;font-size:11px;cursor:pointer;padding:0;}"
         ".pf-ins-loading,.pf-ins-empty{font-size:12px;color:var(--text-subtle);padding:6px 0;}"
-        ".pf-conc{display:inline-block;margin-left:7px;font-size:9px;font-weight:800;letter-spacing:.05em;background:#fbeecd;color:#92400e;border-radius:999px;padding:1px 6px;vertical-align:1px;}"
-        ".pf-hstatus{font-size:10px;font-weight:800;padding:1px 6px;border-radius:999px;}"
+        ".pf-conc{display:inline-block;margin-left:7px;font-size:9px;font-weight:800;letter-spacing:.05em;background:#fbeecd;color:#92400e;border-radius:var(--radius-pill);padding:1px 6px;vertical-align:1px;}"
+        ".pf-hstatus{font-size:10px;font-weight:800;padding:1px 6px;border-radius:var(--radius-pill);}"
         ".pf-hstatus.warn{background:#fbeecd;color:#92400e;}"
         ".pf-hstatus.bad{background:#fbe0e0;color:#b91c1c;}"
         ".pf-trend{font-weight:800;font-size:12px;}"
@@ -55641,7 +55672,7 @@ def build_portfolio_body(
         ".pf-stat-bar--5 .pf-stat:nth-child(4),.pf-stat-bar--4 .pf-stat:nth-child(3){border-left:0;}"
         ".pf-stat-btn{border-radius:0;}"
         ".pf-phonetabs{display:flex;gap:6px;position:sticky;top:52px;z-index:30;background:var(--bg);padding:8px 0;margin-bottom:10px;overflow-x:auto;}"
-        ".pf-phonetabs button{flex:1;border:1px solid var(--grid);background:var(--card);color:var(--text-muted);border-radius:999px;padding:7px 4px;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap;}"
+        ".pf-phonetabs button{flex:1;border:1px solid var(--grid);background:var(--card);color:var(--text-muted);border-radius:var(--radius-pill);padding:7px 4px;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap;}"
         ".pf-phonetabs button.on{background:var(--text);color:var(--card);border-color:var(--text);}"
         ".pf-rc-lg{flex-basis:30%;}"
         "}"
@@ -56627,7 +56658,7 @@ def build_portfolio_body(
         ".pf-live-skel-head{height:8px;width:132px;border-radius:4px;}"
         ".pf-live-skel-score{height:20px;width:52px;border-radius:4px;margin-top:2px;}"
         ".pf-live-skel-proj{height:7px;width:40px;border-radius:4px;}"
-        ".pf-live-skel-wp{height:6px;width:100%;border-radius:999px;margin-top:2px;}"
+        ".pf-live-skel-wp{height:6px;width:100%;border-radius:99px;margin-top:2px;}"
         ".pf-live-dot{width:8px;height:8px;border-radius:50%;background:var(--text-subtle);flex:0 0 auto;}"
         # Head-to-head: your side left-aligned, opponent right-aligned. The leader's
         # score is crisp; the trailer's is muted, so who's ahead reads at a glance.
@@ -56661,9 +56692,9 @@ def build_portfolio_body(
         # color). Your percentage lives on the head line, so the bar
         # carries no labels under it.
         ".pf-live-wp{display:flex;flex-direction:column;gap:3px;}"
-        ".pf-live-wp-track{position:relative;height:6px;border-radius:999px;overflow:hidden;"
+        ".pf-live-wp-track{position:relative;height:6px;border-radius:99px;overflow:hidden;"
         "background:#fecaca;}"
-        ".pf-live-wp-fill{position:absolute;left:0;top:0;bottom:0;border-radius:999px;"
+        ".pf-live-wp-fill{position:absolute;left:0;top:0;bottom:0;border-radius:99px;"
         "background:var(--win);transition:width .5s ease;}"
         # Final verdict banner: solid green/red strip bleeding to the band's
         # top edges, FINAL + week on the left, the margin verdict in 15px

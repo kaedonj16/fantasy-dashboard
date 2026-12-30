@@ -202,7 +202,7 @@ def test_board_css_round2_rules():
     src = (ROOT / "app.py").read_text(encoding="utf-8")
     # Polish deltas from the approved mock.
     assert ".pf-group{border:1px solid var(--border);border-radius:14px" in src
-    assert ".pf-lgcount{" in src and "border-radius:999px;padding:2px 8px;}" in src
+    assert ".pf-lgcount{" in src and "border-radius:var(--radius-pill);padding:2px 8px;}" in src
     assert ".pf-kind{" in src and "color-mix(in srgb,currentColor 16%,transparent)" in src
     # New components.
     for rule in (".pf-completed{", ".pf-completed-item{", ".pf-cap-btn{",
