@@ -32890,11 +32890,24 @@ def api_weekly_week():
         "viewer_resolved": bool(_api_vid),
         "viewer_has_matchup": _hub_viewer_has_matchup,
     }
+    # Live flag for the DISPLAYED week (same rule the hub body bakes for
+    # the initial week): any starter's game in progress, or a game
+    # scheduled today in this week. The hub's header badge and 20s poll
+    # follow this flag, so a final/future week never renders LIVE and a
+    # week that goes final mid-poll turns its own live UI off.
+    try:
+        from utils.data_cache import STATUS_IN_PROGRESS as _STATUS_IN_PROGRESS
+        _api_week_live = any(
+            v == _STATUS_IN_PROGRESS for v in status_by_pid.values()
+        ) or bool(_games_scheduled_today(season, week))
+    except Exception:
+        _api_week_live = False
     payload = {
         "ok": True,
         "top_html": top_html,
         "highlights_html": highlights_html,
         "matchups_html": matchups_html,
+        "week_live": _api_week_live,
         "league_scores": {"matchups": _api_ls_payload, "week": week,
                           "highlights": _api_ls_highlights},
         "week_has_scores": bool(_api_wrapped_url),
