@@ -19,7 +19,22 @@
     var mw=parseFloat(cs.minWidth); if(mw>0) wrap.style.minWidth=mw+'px';
     var listId='csd-list-'+(++seq); trigger.type='button'; trigger.className='csd-trigger';
     trigger.setAttribute('role','combobox'); trigger.setAttribute('aria-haspopup','listbox'); trigger.setAttribute('aria-expanded','false'); trigger.setAttribute('aria-controls',listId);
-    trigger.style.fontWeight=cs.fontWeight; trigger.style.borderRadius=cs.borderRadius; trigger.style.paddingTop=cs.paddingTop; trigger.style.paddingBottom=cs.paddingBottom; trigger.style.paddingLeft=cs.paddingLeft;
+    function copyTriggerStyles(){ var csNow=getComputedStyle(sel); trigger.style.fontWeight=csNow.fontWeight; trigger.style.borderRadius=csNow.borderRadius; trigger.style.paddingTop=csNow.paddingTop; trigger.style.paddingBottom=csNow.paddingBottom; trigger.style.paddingLeft=csNow.paddingLeft; }
+    copyTriggerStyles();
+    // The main stylesheet loads async on full pages (the media="print"
+    // trick in the page shell), so the measurements above can be UA
+    // defaults when this runs before the sheet applies -- and baked
+    // inline styles would then override the select's real CSS rules
+    // forever (e.g. the Weekly Hub week select kept font-weight 400 and
+    // zero vertical padding instead of its 800 / padded trigger look).
+    // While the sheet is still pending (its link still has
+    // media="print"), re-measure the moment it lands; window load is
+    // the backstop for the sheet's error path.
+    var mainCss=document.getElementById('brMainCss');
+    if(mainCss && mainCss.media==='print'){
+      mainCss.addEventListener('load',copyTriggerStyles);
+      window.addEventListener('load',copyTriggerStyles);
+    }
     trigger.innerHTML='<span class="csd-value"></span><span class="csd-arrow">'+ARROW+'</span>';
     list.id=listId; list.className='csd-list'; list.setAttribute('role','listbox'); list.style.display='none';
     error.id=listId+'-error'; error.className='csd-error'; error.setAttribute('role','alert'); error.hidden=true;

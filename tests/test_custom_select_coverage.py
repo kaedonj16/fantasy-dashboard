@@ -11,6 +11,21 @@ def _read(*parts):
     return (ROOT.joinpath(*parts)).read_text()
 
 
+def test_custom_select_remeasures_trigger_styles_when_main_css_lands():
+    # The main stylesheet loads async (media="print" trick), so the
+    # enhancer can measure a select before its CSS applies and bake UA
+    # defaults (weight 400, zero padding) into the trigger's inline
+    # styles, overriding the select's real rules forever -- the Weekly
+    # Hub week select was the visible case. Both enhancer copies must
+    # re-measure once the sheet lands.
+    for name in ("app.js", "custom_selects.js"):
+        source = _read("static", name)
+        assert "function copyTriggerStyles()" in source
+        assert "getElementById('brMainCss')" in source
+        assert "mainCss.media==='print'" in source
+        assert "addEventListener('load',copyTriggerStyles)" in source
+
+
 def test_paywall_league_picker_select_is_enhanced():
     source = _read("static", "paywall.js")
     block = source.split("function _showLeaguePickerModal(")[1].split("\nfunction ")[0]

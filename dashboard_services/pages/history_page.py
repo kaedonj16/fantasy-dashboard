@@ -7301,9 +7301,12 @@ def _wrapped_overlay_markup(slides: list, share_data: dict | None = None,
     )
     # League | Personal scope switcher: sits in the chrome row's center
     # so Share / Link / Pause / Close keep their exact places. The team
-    # picker is a panel under it, listing every team in the league; a
-    # Personal deck is always a SPECIFIED team's deck (named here and in
-    # the share data), never just whoever is signed in.
+    # picker is a panel under it, listing every team in the league. A
+    # Personal deck on screen is always a NAMED team's deck (named here
+    # and in the share data): the picker specifies the team, and on
+    # weekly decks the Personal button first asks the endpoint for the
+    # signed-in viewer's own team (a team-less request), falling back
+    # to this picker only when no team resolves for the viewer.
     _scope_html = ""
     if teams:
         _lg_cls = " wrapped-scope-on" if scope != "personal" else ""
@@ -9489,15 +9492,19 @@ def _wrapped_weekly_share_data(slides: list, league_name: str, season, week) -> 
 
 
 def render_weekly_wrapped_overlay(ctx: dict, week, show_pro_cta: bool = False,
-                                  scope: str = "league", team: str = "") -> str:
+                                  scope: str = "league", team: str = "",
+                                  viewer: dict | None = None) -> str:
     """Build the full Weekly Wrapped overlay markup (including the boxscore-backed
     top-player / position-leader / dud slides). Called by the lazy /wrapped
     endpoint on first open. ``show_pro_cta`` appends the free-user "Unlock the
     full story with PRO" finale slide client-side (never on public share pages).
 
     ``scope='personal'`` with a ``team`` name/roster id builds the Personal
-    deck for that SPECIFIED team; an unresolvable team falls back to the
-    league deck."""
+    deck for that SPECIFIED team. With NO team specified, the deck defaults
+    to the signed-in ``viewer``'s own team (resolved with the same probe
+    Season Personal uses); when no viewer team resolves, the league deck is
+    built instead and the client opens the team picker. A specified but
+    unresolvable team keeps the historical first-team fallback."""
     league = ctx.get("league") or {}
     league_name = league.get("name") or "League"
     season = ctx.get("season")
@@ -9510,7 +9517,22 @@ def render_weekly_wrapped_overlay(ctx: dict, week, show_pro_cta: bool = False,
     _rid = _team_name = None
     if _personal:
         _rid, _team_name = _wrapped_resolve_team(ctx, team)
-        if _team_name is None and teams:
+        if _team_name is None and not team and viewer:
+            # Weekly Personal default (Kaedon, 2026-12-31): no team
+            # specified means "my team" -- resolve the signed-in
+            # viewer's team with the same probe Season Personal uses
+            # (_wrapped_your_season: roster_id -> owner_id -> username
+            # against this league's rosters). When nothing resolves
+            # (spectator / unlinked viewer) the league deck below is
+            # built instead and the client opens the team picker.
+            _ys_probe = _wrapped_your_season(
+                ctx, _build_summary(ctx),
+                _wrapped_all_games(ctx.get("df_weekly", pd.DataFrame())),
+                viewer)
+            if _ys_probe:
+                _rid, _team_name = _wrapped_resolve_team(
+                    ctx, _ys_probe.get("team"))
+        if _team_name is None and team and teams:
             _rid, _team_name = _wrapped_resolve_team(ctx, teams[0])
     if _personal and _team_name:
         slides = _build_weekly_personal_slides(ctx, league_name, season,
@@ -10888,10 +10910,13 @@ _WRAPPED_BOOTSTRAP_JS = r"""
     overlay.__open = open;
     overlay.__close = close;
     // League | Personal scope switcher: re-fetches the overlay for the
-    // chosen scope (Personal names a SPECIFIED team) from the same lazy
-    // endpoint the launcher used, swaps the deck in place, and refreshes
-    // the pristine snapshot so the Link button shares the deck on
-    // screen. Hidden on public share pages (no launcher, no endpoint).
+    // chosen scope from the same lazy endpoint the launcher used, swaps
+    // the deck in place, and refreshes the pristine snapshot so the
+    // Link button shares the deck on screen. Team buttons name a
+    // SPECIFIED team; on weekly decks the Personal button first tries
+    // the team-less request (the viewer's own team -- see
+    // loadPersonalDefault). Hidden on public share pages (no launcher,
+    // no endpoint).
     var scopeEl = document.getElementById('wrappedScope');
     if (scopeEl) {
       if (window.__wrappedSharePublic || !launch) {
@@ -10923,11 +10948,54 @@ _WRAPPED_BOOTSTRAP_JS = r"""
               toast('Could not load that deck');
             });
         };
+        // Weekly Personal default (Kaedon, 2026-12-31): on a weekly
+        // deck the Personal button means "my team" -- fetch the
+        // team-less Personal deck, which the endpoint builds for the
+        // signed-in viewer's own team. When no team resolves for the
+        // viewer the endpoint returns the league deck instead; detect
+        // that and open the team picker on the current deck rather
+        // than swapping decks.
+        var loadPersonalDefault = function () {
+          var url = launch.getAttribute('data-' + 'wrapped-url');
+          if (!url) return;
+          var sep = url.indexOf('?') >= 0 ? '&' : '?';
+          launch.classList.add('wrapped-launch-loading');
+          fetch(url + sep + 'scope=personal', { headers: { 'X-Requested-With': 'fetch' } })
+            .then(function (r) { if (!r.ok) throw new Error('http ' + r.status); return r.json(); })
+            .then(function (d) {
+              launch.classList.remove('wrapped-launch-loading');
+              if (d && d.html) {
+                var probe = document.createElement('div');
+                probe.innerHTML = d.html;
+                var nov = probe.querySelector('.wrapped-overlay');
+                if (nov && nov.getAttribute('data-scope') === 'personal') {
+                  close();
+                  mount.innerHTML = d.html;
+                  launch.__wrappedPristine = d.html;
+                  var ov = bindOverlay();
+                  if (ov && ov.__open) ov.__open();
+                } else if (teamsEl) {
+                  teamsEl.hidden = false;
+                }
+              } else { toast('Could not load that deck'); }
+            })
+            .catch(function () {
+              launch.classList.remove('wrapped-launch-loading');
+              toast('Could not load that deck');
+            });
+        };
         scopeEl.querySelectorAll('.wrapped-scope-btn').forEach(function (b) {
           b.addEventListener('click', function (e) {
             e.stopPropagation();
             if (b.getAttribute('data-scope') === 'personal') {
-              if (teamsEl) teamsEl.hidden = !teamsEl.hidden;
+              // Already on a Personal deck (any namespace), and on
+              // every non-weekly deck: the button just toggles the
+              // team picker (that is also how you change teams once a
+              // Personal deck is showing).
+              if (overlay.classList.contains('wrapped-overlay-wk')
+                  && overlay.getAttribute('data-scope') !== 'personal') {
+                loadPersonalDefault();
+              } else if (teamsEl) teamsEl.hidden = !teamsEl.hidden;
             } else {
               if (teamsEl) teamsEl.hidden = true;
               if (overlay.getAttribute('data-scope') !== 'personal') return;

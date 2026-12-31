@@ -291,6 +291,100 @@ def test_personal_weekly_render_scope_and_share(monkeypatch):
     assert "data-scope='personal'" in html
     assert "data-team='Alpha'" in html
     assert "wrapped-timo" in html
+
+
+def _weekly_viewer_ctx():
+    """The weekly ctx plus the roster/owner identity the viewer probe
+    (_wrapped_your_season) resolves against: roster_map, rosters with
+    owner ids, and the league's users."""
+    ctx = _weekly_ctx()
+    ctx["roster_map"] = {"r1": "Alpha", "r2": "Beta",
+                         "r3": "Gamma", "r4": "Delta"}
+    ctx["rosters"] = [
+        {"roster_id": "r1", "owner_id": "u1"},
+        {"roster_id": "r2", "owner_id": "u2"},
+        {"roster_id": "r3", "owner_id": "u3"},
+        {"roster_id": "r4", "owner_id": "u4"},
+    ]
+    ctx["users"] = [
+        {"user_id": "u1", "username": "alpha_user"},
+        {"user_id": "u2", "username": "beta_user"},
+        {"user_id": "u3", "username": "gamma_user"},
+        {"user_id": "u4", "username": "delta_user"},
+    ]
+    return ctx
+
+
+def test_personal_weekly_defaults_to_viewer_team_by_roster_id(monkeypatch):
+    monkeypatch.setattr(
+        "dashboard_services.platform_api.get_matchups", _weekly_boxscores)
+    html = H.render_weekly_wrapped_overlay(
+        _weekly_viewer_ctx(), 3, scope="personal", team="",
+        viewer={"roster_id": "r3", "user_id": None, "username": None})
+    assert "data-scope='personal'" in html
+    assert "data-team='Gamma'" in html
+
+
+def test_personal_weekly_defaults_to_viewer_team_by_user_id(monkeypatch):
+    monkeypatch.setattr(
+        "dashboard_services.platform_api.get_matchups", _weekly_boxscores)
+    html = H.render_weekly_wrapped_overlay(
+        _weekly_viewer_ctx(), 3, scope="personal", team="",
+        viewer={"roster_id": None, "user_id": "u2", "username": None})
+    assert "data-scope='personal'" in html
+    assert "data-team='Beta'" in html
+
+
+def test_personal_weekly_specified_team_beats_viewer_default(monkeypatch):
+    monkeypatch.setattr(
+        "dashboard_services.platform_api.get_matchups", _weekly_boxscores)
+    html = H.render_weekly_wrapped_overlay(
+        _weekly_viewer_ctx(), 3, scope="personal", team="Alpha",
+        viewer={"roster_id": "r3", "user_id": None, "username": None})
+    assert "data-scope='personal'" in html
+    assert "data-team='Alpha'" in html
+
+
+def test_personal_weekly_unresolvable_viewer_gets_league_deck(monkeypatch):
+    # Spectator / unlinked viewer: no team is guessed -- the league deck
+    # comes back and the client opens the team picker instead.
+    monkeypatch.setattr(
+        "dashboard_services.platform_api.get_matchups", _weekly_boxscores)
+    html = H.render_weekly_wrapped_overlay(
+        _weekly_viewer_ctx(), 3, scope="personal", team="",
+        viewer={"roster_id": None, "user_id": "u-nobody", "username": None})
+    assert "data-scope='league'" in html
+
+
+def test_personal_weekly_no_viewer_gets_league_deck(monkeypatch):
+    monkeypatch.setattr(
+        "dashboard_services.platform_api.get_matchups", _weekly_boxscores)
+    html = H.render_weekly_wrapped_overlay(
+        _weekly_viewer_ctx(), 3, scope="personal", team="")
+    assert "data-scope='league'" in html
+
+
+def test_weekly_endpoint_wires_viewer_and_viewer_cache_key():
+    # The /api/weekly/.../wrapped endpoint must hand the renderer the
+    # session viewer (same keys the Season endpoint reads) and keep
+    # team-less Personal decks from crossing viewers in the cache.
+    from pathlib import Path
+    src = Path("routes/history_bp.py").read_text()
+    block = src.split("def api_weekly_wrapped")[1].split("\ndef ")[0]
+    assert '"viewer_user_id"' in block and '"viewer_roster_id"' in block
+    assert "viewer=viewer" in block
+    assert "_wrapped_viewer_digest(viewer)" in block
+
+
+def test_weekly_bootstrap_personal_default_path():
+    # The weekly Personal button fetches the team-less Personal deck
+    # and only swaps when the returned deck is actually Personal;
+    # otherwise the team picker opens on the current deck.
+    js = H._wrapped_bootstrap_js("weekly-wrapped")
+    assert "loadPersonalDefault" in js
+    assert "scope=personal'" in js
+    assert "wrapped-overlay-wk" in js
+    assert "getAttribute('data-scope') === 'personal'" in js
     data = H._wrapped_weekly_personal_share_data([], "Alpha", "Test League",
                                                   2026, 3)
     assert data["team"] == "Alpha"

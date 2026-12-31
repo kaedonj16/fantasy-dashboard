@@ -225,7 +225,8 @@ def test_weekly_wrapped_repeat_open_hits_cache(monkeypatch):
     store = _FakePageStore()
     renders = {"n": 0}
 
-    def fake_render(ctx, week, show_pro_cta=False, scope="league", team=""):
+    def fake_render(ctx, week, show_pro_cta=False, scope="league", team="",
+                    viewer=None):
         renders["n"] += 1
         return "<div class='wrapped-slide'>DECK</div>"
 
