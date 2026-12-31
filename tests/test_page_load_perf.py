@@ -127,6 +127,12 @@ def test_signed_in_first_paint_bundle_weight_budget(offline_client):
     to 2,970,000 bytes. A change that pushes first-paint weight past the
     cap fails here on purpose: shrink the bundle or raise the cap
     deliberately with a new measurement.
+
+    Re-measured 2026-12-30 on main 2921e8751 after the deferred app.js
+    work: the same four served files totalled 2,971,284 bytes, 1,284
+    bytes over the old cap. Cap raised deliberately to 3,000,000 bytes
+    (the new measurement plus ~1% headroom, rounded up), per Kaedon's
+    decision on 2026-12-30.
     """
     import re
 
@@ -148,7 +154,7 @@ def test_signed_in_first_paint_bundle_weight_budget(offline_client):
         served = STATIC / name
         assert served.exists(), name
         total += served.stat().st_size
-    cap = 2_970_000
+    cap = 3_000_000
     assert total <= cap, (
         f"deferred first-paint bundles total {total} bytes, over the "
         f"{cap} byte budget (see measurement note in this test)"
