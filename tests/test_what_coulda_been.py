@@ -1,9 +1,12 @@
 """What Coulda Been (Personal Wrapped, 2026-12): the gated what-if
-slides. Weekly Personal gains The One Swap (a single swap that flips a
-loss); Season Personal gains Perfect Coach Record, Pick Right After
-Yours, The Drop That Beat You, and Trade You'd Undo (multi-player
-packages only). Every finder gates hard: no candidate clearing the
-bar, no slide.
+finders. Weekly Personal gains The One Swap (a single swap that flips
+a loss); Season Personal's four finders (Perfect Coach Record, Pick
+Right After Yours, The Drop That Beat You, Trade You'd Undo) still
+compute and gate exactly as before, but since Kaedon's 2026-12-31
+story cut their slides no longer ride the Season Personal deck (the
+seven story slides replaced them), so their values are pinned at the
+helper level. Every finder gates hard: no candidate clearing the bar,
+no result.
 
 Fixture league: 4 teams, regular season Weeks 1-4, playoffs Week 5.
 Alpha goes 1-3 with the league's best optimal lineups (4-0, top seed),
@@ -190,29 +193,38 @@ def _by_kind(slides, kind):
     return next(s for s in slides if s["kind"] == kind)
 
 
-# ── Season Personal: all four slides fire, in order ──────────────────
+# ── Season Personal: the finders still compute; the story deck ──────
+# (Kaedon's 2026-12-31 story cut) no longer carries coulda slides --
+# its seven slides are the story slides only. The finder values below
+# are pinned at the helper level, where they always lived.
 
-def test_season_personal_coulda_slides_fire_in_order():
+def test_season_personal_story_deck_combines_coulda_finders():
+    # Kaedon's follow-up ruling (2026-12-31): the four coulda finders
+    # return as beats of ONE What Coulda Been story slide, never as
+    # standalone slides.
     slides = _personal()
     kinds = [s["kind"] for s in slides]
+    assert kinds == ["cover", "arc", "mvp", "transactions", "draft",
+                     "build", "coulda", "trophies", "ended", "finalcard"]
     for kind in ("coulda_coach", "coulda_pick", "coulda_drop",
                  "coulda_trade"):
-        assert kind in kinds
-    assert (kinds.index("coulda_coach") < kinds.index("coulda_pick")
-            < kinds.index("coulda_drop") < kinds.index("coulda_trade")
-            < kinds.index("pstanding"))
+        assert kind not in kinds
+    coulda = next(s for s in slides if s["kind"] == "coulda")
+    html = " ".join(b["html"] for b in coulda["beats"])
+    assert "Perfect Coach" in html
 
 
 def test_perfect_coach_record_values():
-    coach = _by_kind(_personal(), "coulda_coach")
-    assert "4-0" in coach["title"]
-    boxes = {b["label"]: b["num"] for b in coach["boxes"]}
-    assert boxes["Actual · No. 3 seed"] == "1-3"
-    assert boxes["Optimal · No. 1 seed"] == "4-0"
-    assert boxes["Points left on the bench"] == "80.0"
-    # The biggest single miss is one proof line, not a second swap slide.
-    miss = [b for b in coach["blocks"] if b["k"] == "BIGGEST MISS"]
-    assert len(miss) == 1 and miss[0]["n"] == "Week 2"
+    coach = H._coulda_perfect_coach(
+        _ctx(), "Alpha", 1, H._wrapped_all_games(_df()))
+    assert coach is not None
+    assert coach["actual_record"] == "1-3"
+    assert coach["opt_record"] == "4-0"
+    assert coach["actual_seed"] == 3
+    assert coach["opt_seed"] == 1
+    assert coach["bench_left"] == 80.0
+    # The biggest single miss is one proof line, not a second swap.
+    assert coach["miss"] is not None and coach["miss"]["week"] == 2
 
 
 def test_perfect_coach_gates_off_without_a_better_fate(monkeypatch):
@@ -227,14 +239,14 @@ def test_perfect_coach_gates_off_without_a_better_fate(monkeypatch):
 
 
 def test_next_pick_slide_values():
-    pick = _by_kind(_personal(), "coulda_pick")
-    assert pick["blocks"][0]["n"] == "Weak Pick"
-    assert pick["blocks"][1]["n"] == "Next Star"
+    pick = H._coulda_next_pick(_ctx(), 1)
+    assert pick is not None
+    assert pick["mine"]["name"] == "Weak Pick"
+    assert pick["next"]["name"] == "Next Star"
     # Next Star 126.0 season points, Weak Pick 22.0: a 104.0 gap.
-    assert "104.0" in pick["title"]
-    boxes = {b["label"]: b["num"] for b in pick["boxes"]}
-    assert boxes["Your pick finished"] == "RB4"
-    assert boxes["The next pick finished"] == "RB1"
+    assert pick["delta"] == 104.0
+    assert pick["mine"]["pos_rank"] == 4
+    assert pick["next"]["pos_rank"] == 1
 
 
 def test_next_pick_gates_off_below_the_bar(monkeypatch):
@@ -260,37 +272,33 @@ def test_next_pick_gates_off_below_the_bar(monkeypatch):
 
 
 def test_drop_slide_values_and_timeline():
-    drop = _by_kind(_personal(), "coulda_drop")
-    assert "THEN HE BEAT YOU" in drop["title"]
-    assert "TE3" not in drop["title"] and "WR1" in drop["title"]
-    blocks = {b["k"]: b for b in drop["blocks"]}
-    assert blocks["DROPPED"]["n"] == "Week 1"
-    assert blocks["CLAIMED"]["n"] == "Week 2"
-    assert "Gamma" in blocks["CLAIMED"]["note"]
-    assert blocks["AFTER THE DROP"]["value"] == "78.0 PTS"
-    assert "25.0" in blocks["THE REMATCH"]["note"]
+    drop = H._coulda_drop(_ctx(), "Alpha", 1)
+    assert drop is not None
+    assert drop["pos"] == "WR" and drop["pos_rank"] == 1
+    assert drop["week"] == 1
+    assert drop["claimed"]["week"] == 2
+    assert "Gamma" in drop["claimed"]["team"]
+    assert drop["pts"] == 78.0
+    assert drop["beat"]["pts"] == 25.0
 
 
 def test_drop_gates_off_when_activity_has_no_drops():
     assert H._coulda_drop(_ctx(drops=False), "Alpha", 1) is None
-    kinds = [s["kind"] for s in _personal(drops=False)]
-    assert "coulda_drop" not in kinds
 
 
 def test_trade_undo_is_a_multi_player_package():
-    trade = _by_kind(_personal(), "coulda_trade")
-    deals = {d["label"]: d["entries"] for d in trade["deals"]}
-    sent = deals["SENT TO Beta"]
-    got = deals["GOT BACK"]
+    trade = H._coulda_trade_undo(_ctx(), "Alpha", 1)
+    assert trade is not None
+    sent = trade["gave"]
+    got = trade["got"]
     assert [e["name"] for e in sent] == ["Sent Star", "Sent Gem"]
     assert [e["name"] for e in got] == ["Trade Dud", "Trade Dud Two"]
-    # Post-trade starter points and PPG travel with every player.
+    # Post-trade points and PPG travel with every player.
     assert sent[0]["pts"] == 58.0 and sent[0]["ppg"] == 29.0
     assert got[0]["pts"] == 11.0 and got[0]["ppg"] == 5.5
-    boxes = {b["label"]: b["num"] for b in trade["boxes"]}
-    assert boxes["Points you sent"] == "100.0"
-    assert boxes["Points back"] == "18.0"
-    assert boxes["Point gap"] == "82.0"
+    assert sum(e["pts"] for e in sent) == 100.0
+    assert sum(e["pts"] for e in got) == 18.0
+    assert trade["gap"] == 82.0
 
 
 def test_trade_undo_gates(monkeypatch):
@@ -411,13 +419,11 @@ def test_personal_weekly_deck_carries_the_swap_slide():
     assert not any(k in swap for k in ("toggle", "action", "button"))
 
 
-def test_coulda_slides_render_in_the_timo_deck():
+def test_story_deck_renders_without_coulda_markup():
     slides = _personal()
     html = H._wrapped_overlay_markup(
         slides, share_data={"league": "Coulda League"}, season=2025,
         scope="personal", team="Alpha")
-    assert "WHAT COULDA BEEN" in html
-    assert "ONE PICK LATER" in html
-    assert "THE TRADE YOU&#x27;D UNDO" in html  # apostrophe is HTML-escaped
+    assert "ws-story" in html
+    assert "WHAT COULDA BEEN" not in html
     assert "border-radius: 999px" not in html
-    assert "—" not in html.split("WHAT COULDA BEEN")[1][:2000]

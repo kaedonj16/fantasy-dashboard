@@ -95,14 +95,13 @@ def test_cover_team_block_not_pinned_to_slide_bottom():
 
 
 def test_cover_keeps_existing_fields_only():
-    # Superseded by the approved overview build (below): the old
-    # "no new cover data" restriction is lifted. What still holds:
-    # no PF-rank box was ever added to the personal cover.
-    src = (Path(__file__).resolve().parent.parent
-           / "dashboard_services" / "pages"
-           / "history_page.py").read_text(encoding="utf-8")
-    cover = src[src.index("_cover_boxes = ["):src.index("slides.append(_cover_slide)")]
-    assert "Points rank" not in cover
+    # Superseded twice over: the story cut (2026-12-31) replaced the
+    # personal cover entirely -- it is a story slide now and carries
+    # no stat boxes at all (the record and scoring rank ride its
+    # second beat instead).
+    cover = _personal()[0]
+    assert cover.get("story") is True
+    assert "boxes" not in cover
 
 
 # ── The approved overview cover (2026-12-30, "love it / build it") ──
@@ -149,32 +148,27 @@ def _personal(team="Alpha", rid=1):
         _ctx(), _summary(), "Expansion League", 2025, team, rid)
 
 
-def test_personal_cover_four_boxes_and_ppg_arithmetic():
+def test_personal_cover_is_a_story_slide_with_record_line():
     cover = _personal()[0]
-    assert [b["label"] for b in cover["boxes"]] == [
-        "Record", "Points for", "Pts / Game", "Finish"]
-    nums = {b["label"]: b["num"] for b in cover["boxes"]}
-    # Alpha's regular season in the fixture: 3-1 over Weeks 1-4,
-    # 90+120+130+125 = 465 points for. The PPG denominator is the
-    # games count from the same stats row (W+L+T = 4), never a
-    # hardcoded week count: 465 / 4 = 116.25 -> "116.2".
-    assert nums["Record"] == "3-1"
-    assert nums["Points for"] == "465"
-    assert nums["Pts / Game"] == f"{465 / 4:.1f}"
-    assert nums["Finish"] == "1st"
+    assert cover["kind"] == "cover" and cover["ground"] == "blue"
+    html = " ".join(b["html"] for b in cover["beats"])
+    assert "Alpha" in html
+    # Alpha's regular season in the fixture: 3-1, No. 1 in scoring --
+    # the cover's second beat carries exactly that, nothing more.
+    assert "3-1 · No. 1 in scoring" in html
 
 
 def test_personal_cover_verdict_comes_from_posmix_data():
+    # The posmix slide and its cover verdict are gone in the story
+    # cut; the share the verdict quoted now headlines the Signature
+    # Player slide, computed from the same leaders data.
     slides = _personal()
-    cover, mix = slides[0], next(s for s in slides if s["kind"] == "posmix")
-    total = sum(m["pts"] for m in mix["mix"])
-    top = max(mix["mix"], key=lambda m: m["pts"])
-    share = top["pts"] / total * 100.0
-    assert cover["cover_verdict_strong"] == f"{share:.0f}% of your points"
-    assert cover["cover_verdict"].endswith(f"led by {top['best']}.")
-    body = H._wrapped_timo_body(cover, scope="personal")
-    assert "tw-cover-verdict" in body
-    assert f"<strong>{share:.0f}% of your points</strong>" in body
+    assert all(s["kind"] != "posmix" for s in slides)
+    cover = slides[0]
+    assert "cover_verdict" not in cover
+    mvp = next(s for s in slides if s["kind"] == "mvp")
+    html = " ".join(b["html"] for b in mvp["beats"])
+    assert "of your starter points" in html
 
 
 def test_personal_cover_verdict_omitted_without_posmix(monkeypatch):
@@ -243,23 +237,17 @@ def test_weekly_covers_overview_boxes():
 
 
 def test_cover_contents_numbers_match_final_slide_order():
+    # The story cover carries no contents list (the story cut's cover
+    # is a title slide); what must hold instead: every story slide
+    # renders in deck order, stamped with its story label, and the
+    # section count matches the deck exactly.
     slides = _personal()
-    slides.append({"kind": "recap", "eyebrow": "2025 RECAP", "num": False,
-                   "big": "", "dp": 0, "suffix": "", "label": "", "sub": "",
-                   "recap": {}})
     html = H._wrapped_overlay_markup(slides, {}, season=2025,
                                      scope="personal", team="Alpha")
-    cover_html = html.split("data-kind='cover'", 1)[1].split("</section>", 1)[0]
-    assert "tw-cover-contents" in cover_html
-    entries = re.findall(
-        r"tw-cc-n'>(\d+)</span><span class='tw-cc-t'>([^<]+)</span>",
-        cover_html)
-    # Slides 3 and 4 plus the finale, numbered by their real
-    # positions in the deck the user pages through.
-    assert [n for n, _t in entries] == ["03", "04", f"{len(slides):02d}"]
-    assert entries[0][1] == "Position Mix"  # slide 3 is the posmix slide
-    assert entries[-1][1] == "The Finish"   # the recap finale
     assert html.count("<section") == len(slides)
+    heads = re.findall(r"data-head='([^']*)'", html)
+    labels = [s["story_label"] for s in slides]
+    assert heads[:len(labels)] == labels
 
 
 def test_my_season_cover_inherits_overview():
@@ -274,11 +262,15 @@ def test_my_season_cover_inherits_overview():
                       "In playoff position", "Win rate"]
     win_box = cover["boxes"][-1]
     assert win_box["text"] == f"{agg['win_pct'] * 100:.1f}%"
-    # No headline/posmix data exists in this deck: the verdict is
-    # omitted, and the shared contents list still renders.
+    # Story form (Kaedon, 2026-12-31): the cover is a story slide --
+    # the overview boxes ride its count beat, and the old tw cover
+    # furniture (contents list, verdict panel) is gone with the chalk
+    # system.
     html = H.render_my_season_wrapped_overlay(agg, 2026, "Kaedon")
     cover_html = html.split("data-kind='cover'", 1)[1].split("</section>", 1)[0]
-    assert "tw-cover-contents" in cover_html
+    assert "data-lava=" in cover_html
+    assert "Combined record" in cover_html
+    assert "tw-cover-contents" not in cover_html
     assert "tw-cover-verdict" not in cover_html
 
 

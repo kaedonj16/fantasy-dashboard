@@ -159,11 +159,12 @@ def test_weekly_wrapped_top_performers_crowns_top_scorer(monkeypatch):
     assert crowned[0][1] == "R Bee"  # 38.5, the highest
 
     html = H.render_weekly_wrapped_overlay(ctx, 1)
-    before, _, after = html.partition("data-kind='performers'")
-    sec = before.rsplit("<section", 1)[1] + "data-kind='performers'" + after.split("</section>", 1)[0]
-    # Exact-match design: the top scorer's row is the gold-outlined
-    # crowned row (the mock's treatment; no headshots in the rows).
-    assert sec.count("tw-crowned") == 1
-    _top_row = sec[sec.find("tw-crowned"):]
-    _top_row = _top_row.split("<div class='tw-row", 1)[0]
+    before, _, after = html.partition("data-kind='stars'")
+    sec = before.rsplit("<section", 1)[1] + "data-kind='stars'" + after.split("</section>", 1)[0]
+    # Story form (Kaedon, 2026-12-31): performers ride The Stars story
+    # slide; the top scorer's row carries the crown marker (a gold
+    # diamond before the name; no headshots in the rows).
+    assert sec.count("trow crown") == 1
+    _top_row = sec[sec.find("trow crown"):]
+    _top_row = _top_row.split("<div class='trow", 1)[0]
     assert "R Bee" in _top_row

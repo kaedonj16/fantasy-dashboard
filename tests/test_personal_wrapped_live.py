@@ -76,14 +76,21 @@ def _by_kind(slides, kind):
 
 # ── Live gating: no confirmed finish, no placement claim ────────────
 
+def _beats_html(slide):
+    return " ".join(b["html"] for b in slide.get("beats") or [])
+
+
 def test_live_without_finish_drops_standing_and_cover_box():
     slides = _live("Beta", 2, None)
-    assert "pstanding" not in _kinds(slides)
-    cover = _by_kind(slides, "cover")
-    assert [b["label"] for b in cover["boxes"]] == [
-        "Record", "Points for", "Pts / Game"]
-    # The share card's FINISH highlight comes from the standing
-    # slide, so it is gone too.
+    # The story deck always ships its seven slides, but with no
+    # confirmed finish the Final Card claims no place and no outcome.
+    card = _by_kind(slides, "finalcard")
+    assert card["big"] == ""
+    chtml = _beats_html(card)
+    assert "Final Place" not in chtml
+    assert "Runner-Up" not in chtml and "Champion" not in chtml
+    # The share card's FINISH highlight comes from the final card,
+    # so it is gone too.
     data = H._wrapped_personal_share_data(
         "Beta", slides, "Expansion League", 2025)
     assert all(h["k"] != "FINISH" for h in data["highlights"])
@@ -91,41 +98,32 @@ def test_live_without_finish_drops_standing_and_cover_box():
 
 def test_live_with_confirmed_finish_uses_it_everywhere():
     slides = _live("Beta", 2, 5)
-    standing = _by_kind(slides, "pstanding")
-    assert standing["big"] == "#5"
-    cover = _by_kind(slides, "cover")
-    finish_box = next(b for b in cover["boxes"] if b["label"] == "Finish")
-    assert finish_box["num"] == "5th"
+    card = _by_kind(slides, "finalcard")
+    assert card["big"] == "#5"
+    chtml = _beats_html(card)
+    assert "Final Place" in chtml and "#5" in chtml
     data = H._wrapped_personal_share_data(
         "Beta", slides, "Expansion League", 2025)
     finish = next(h for h in data["highlights"] if h["k"] == "FINISH")
     assert finish["v"] == "#5"
 
 
-def test_live_archetype_fallback_never_claims_a_place(monkeypatch):
-    # Force the no-badges fallback block (the only archetype content
-    # that ever printed a place).
-    monkeypatch.setattr(H, "_wrapped_personal_archetype",
-                        lambda *a, **k: ("THE GRINDER", []))
-    archived = H._build_season_personal_slides(
-        _ctx(), _summary(), "Expansion League", 2025, "Beta", 2)
-    assert _by_kind(archived, "archetype")["blocks"][0]["n"] == \
-        "3-1 · #2 of 4"
+def test_live_deck_never_claims_an_unconfirmed_place():
+    # No slide in a live deck without a confirmed finish may print a
+    # place: the only place-bearing surface is the Final Card grid.
     live_open = _live("Beta", 2, None)
-    assert _by_kind(live_open, "archetype")["blocks"][0]["n"] == "3-1"
+    for slide in live_open:
+        assert "Final Place" not in _beats_html(slide)
     live_placed = _live("Beta", 2, 5)
-    assert _by_kind(live_placed, "archetype")["blocks"][0]["n"] == \
-        "3-1 · #5 of 4"
+    assert _by_kind(live_placed, "finalcard")["big"] == "#5"
 
 
 def test_archived_path_is_unchanged():
     slides = H._build_season_personal_slides(
         _ctx(), _summary(), "Expansion League", 2025, "Beta", 2)
-    standing = _by_kind(slides, "pstanding")
-    assert standing["big"] == "#2"  # runner-up, from the summary
-    cover = _by_kind(slides, "cover")
-    finish_box = next(b for b in cover["boxes"] if b["label"] == "Finish")
-    assert finish_box["num"] == "2nd"
+    card = _by_kind(slides, "finalcard")
+    assert card["big"] == "#2"  # runner-up, from the summary
+    assert "Runner-Up" in _beats_html(card)
 
 
 def test_overlay_threads_live_kwargs_to_personal_builder(monkeypatch):
@@ -200,8 +198,9 @@ def test_endpoint_serves_placed_team_with_its_finish(_endpoint,
     html = _get_wrapped(_endpoint, history_season=2025,
                         scope="personal", team=3)
     assert html and "Gamma" in html
-    # Runner-up is bracket-confirmed, so the standing slide rides.
-    assert "FINAL STANDING" in html
+    # Runner-up is bracket-confirmed, so the Final Card claims its
+    # place (the grid cell only renders when a finish is known).
+    assert "Final Place" in html and "Runner-Up" in html
 
 
 def test_endpoint_serves_eliminated_team_without_a_finish(_endpoint,
@@ -216,7 +215,7 @@ def test_endpoint_serves_eliminated_team_without_a_finish(_endpoint,
     html = _get_wrapped(_endpoint, history_season=2025,
                         scope="personal", team=2)
     assert html and "Beta" in html
-    assert "FINAL STANDING" not in html
+    assert "Final Place" not in html
 
 
 def test_endpoint_refuses_a_team_still_playing(_endpoint, monkeypatch):

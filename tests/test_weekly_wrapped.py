@@ -613,13 +613,13 @@ def test_weekly_overlay_footer_and_recap_finale(offline_client):
     assert "tw-foot" in html
     assert "TEST LEAGUE" in html
     assert "SEASON WRAPPED" not in html
-    # The deck opens on the mock's Cover: WEEK 3 / WRAPPED hero wordmark
-    # + the headline stat grid (which counts up: three count targets).
+    # The deck opens on The Week story slide (cover + headline merged,
+    # Kaedon 2026-12-31): WEEK 3 WRAPPED eyebrow, the league head, and
+    # the week's stat grid as a count beat.
     assert "data-kind='cover'" in html
-    assert "tw-huge-word'>WEEK 3<br>" in html
-    assert "tw-sky'>WRAPPED</span>" in html
-    assert html.count("tw-tg") >= 3
-    assert "data-w-count='480.1'" in html
+    assert "WEEK 3 WRAPPED" in html
+    assert "480.1" in html
+    assert "ws-story" in html
     # The deck ends on the shareable recap card, like Season Wrapped.
     assert "data-kind='recap'" in html
     assert "WEEK 3 RECAP" in html
@@ -1419,12 +1419,14 @@ def test_weekly_deck_matches_mock_order_for_settled_week(offline_client):
     assert blocks["BENCH REGRET"]["value"] == "31.8 PTS ON THE BENCH"
     assert "Delta started Cold QB (9.4)" in blocks["BENCH REGRET"]["note"]
 
-    # Rendered deck: 10 sections, recap finale last, one crown total.
-    # With a settled picture the finale is the mock's outro: the
-    # share-card panel with the IN · OUT headline, not highlight rows.
-    assert html.count("<section class='wrapped-slide") == 10
+    # Rendered deck: the story merge (Kaedon 2026-12-31) folds the
+    # nine raw slides into seven story slides, recap finale last, one
+    # crown total. With a settled picture the finale is the mock's
+    # outro: the share-card panel with the IN · OUT headline, not
+    # highlight rows.
+    assert html.count("<section class='wrapped-slide") == 8
     assert html.rfind("data-kind='recap'") > html.rfind("data-kind='ohmy'")
-    assert html.count("tw-crowned") == 1
+    assert html.count("trow crown") == 1
     assert "4 IN · 4 OUT" in html
 
 
@@ -1476,18 +1478,19 @@ def test_weekly_live_diff_markup_contract():
          mock.patch.object(H, "_next_week_gotw_game", return_value=game):
         html = H.render_weekly_wrapped_overlay(ctx, 3)
 
-    # Cover: the mock's hero wordmark + stat grid; no logo block.
-    assert "tw-huge-word" in html
+    # Cover: the story slide's WEEK 3 WRAPPED eyebrow + stat grid;
+    # no logo block.
+    assert "WEEK 3 WRAPPED" in html
     assert "wrapped-cover-logo" not in html
     # Scoreboard: game rows (winner/loser lines + margin), with the
     # statement-win badge on the blowout and closest on the 0.6 game.
     assert "STATEMENT WIN" in html and "CLOSEST GAME" in html
     assert "60.3" in html and "0.6" in html
-    # GOTW: record · seed metas inside the versus block.
+    # GOTW: record · seed metas ride the duel rows.
     assert "2-0 · Seed 1" in html
     assert "1-1 · Seed 2" in html
-    # Coaching: sectioned rows (efficiency + misses) in the tw system.
-    assert "tw-sec" in html
+    # Coaching: sectioned rows (efficiency + misses) as story trows.
+    assert "class='trow'" in html
     assert "18.4" in html
     # Recap finale without a playoff picture keeps the highlight grid
     # (the outro's IN · OUT panel needs a settled picture).

@@ -69837,102 +69837,6 @@ html.br-scroll-locked {
 .wrapped-overlay.wrapped-overlay-myseason .wrapped-stage .wrapped-slide.timo-t-gold { background: #e9b949; }
 .wrapped-overlay.wrapped-overlay-myseason .wrapped-stage .wrapped-slide.timo-t-sky { background: #38bdf8; }
 
-/* The shared chalk play: identical svg on every slide, all copies on
-   the same 20s cycle from inject time, so the crossfade reads as one
-   fixed layer. Ink is currentColor from the slide theme. */
-.ms-play {
-    position: absolute;
-    inset: 0;
-    z-index: 0;
-    pointer-events: none;
-    color: #ffffff;
-}
-.wrapped-timo-light .ms-play { color: #122d4b; }
-.ms-play-dim { opacity: .55; }
-.ms-play svg { width: 100%; height: 100%; display: block; }
-.ms-los { opacity: 0; animation: msLos 20s linear infinite; }
-.ms-m {
-    opacity: 0;
-    transform-box: fill-box;
-    transform-origin: center;
-    animation: msMark 20s linear infinite;
-    animation-delay: var(--d, 0s);
-    animation-fill-mode: backwards;
-}
-.ms-route {
-    opacity: .35;
-    stroke-dasharray: 100;
-    stroke-dashoffset: 100;
-    animation: msRoute 20s linear infinite;
-    animation-delay: var(--d, 0s);
-    animation-fill-mode: backwards;
-}
-.ms-dot {
-    opacity: 0;
-    animation: msDot 20s linear infinite;
-    animation-delay: var(--d, 0s);
-    animation-fill-mode: backwards;
-}
-.ms-qb {
-    opacity: 0;
-    animation: msQb 20s linear infinite;
-    animation-delay: .3s;
-    animation-fill-mode: backwards;
-}
-.ms-held { animation: msHeld 20s linear infinite; }
-.ms-ball-static { display: none; }
-@keyframes msLos {
-    0% { opacity: 0; }
-    4% { opacity: .22; }
-    88% { opacity: .22; }
-    95%, 100% { opacity: 0; }
-}
-@keyframes msMark {
-    0% { opacity: 0; transform: scale(.4); }
-    4% { opacity: .3; transform: scale(1.1); }
-    7% { transform: scale(1); }
-    88% { opacity: .3; }
-    95%, 100% { opacity: 0; }
-}
-@keyframes msRoute {
-    0% { stroke-dashoffset: 100; }
-    13% { stroke-dashoffset: 0; }
-    88% { opacity: .35; }
-    95%, 100% { opacity: 0; }
-}
-@keyframes msDot {
-    0% { opacity: 0; }
-    3% { opacity: .4; }
-    88% { opacity: .4; }
-    95%, 100% { opacity: 0; }
-}
-@keyframes msQb {
-    0% { opacity: 0; transform: translateY(0); }
-    3% { opacity: .32; }
-    38% { transform: translateY(0); }
-    44% { transform: translateY(6px); }
-    50% { transform: translateY(12px); }
-    56% { transform: translateY(19px); }
-    88% { opacity: .32; transform: translateY(19px); }
-    95%, 100% { opacity: 0; transform: translateY(19px); }
-}
-@keyframes msHeld {
-    0%, 60% { opacity: .5; }
-    62%, 100% { opacity: 0; }
-}
-@media (prefers-reduced-motion: reduce) {
-    .ms-play line, .ms-play circle, .ms-play path, .ms-play g {
-        animation: none !important;
-    }
-    .ms-los { opacity: .22; }
-    .ms-m { opacity: .3; transform: none; }
-    .ms-route { stroke-dashoffset: 0; opacity: .35; }
-    .ms-dot { opacity: .4; }
-    .ms-qb { opacity: .32; transform: none; }
-    .ms-held, .ms-ball, .ms-pulse, .ms-yac { display: none; }
-    .ms-ball-static { display: block; }
-}
-
 .tw-footnote {
     font-family: "IBM Plex Mono", ui-monospace, monospace;
     font-size: clamp(9.5px, 2.5cqw, 11.5px);
@@ -71770,6 +71674,271 @@ html.br-scroll-locked {
   .it-team-visual { grid-column: 1; }
   .it-team-grade { grid-row: 1; grid-column: 2; }
   .it-glance-board { grid-template-columns: 1fr; }
+}
+
+/* ══ Wrapped Story system (approved story cut, 2026-12-31) ═══════════
+   Ported from the approved mock (wrapped-deck-lengths-mock): staged
+   beats on every slide of every Wrapped deck, a lava-flow aurora
+   background (directional color masses under a heavy blur, no shapes,
+   no edges), full-slide wipe transitions, settled revisits, and the
+   story-slide component set (b-* / trow / statgrid / story-lines).
+   Grounds stay the decks' own family colors; lime's wash runs a notch
+   stronger. Radius tokens only, never the banned pill radius. */
+
+/* ---- grounds: flat ground + ink per story ground key ---- */
+.wrapped-overlay .wrapped-stage .wrapped-slide.ws-g-blue { background: #2f3df0; color: #ffffff; }
+.wrapped-overlay .wrapped-stage .wrapped-slide.ws-g-royal { background: #2743d6; color: #ffffff; }
+.wrapped-overlay .wrapped-stage .wrapped-slide.ws-g-yellow { background: #f0bd45; color: #17130a; }
+.wrapped-overlay .wrapped-stage .wrapped-slide.ws-g-lime { background: #cdf463; color: #131a05; }
+.wrapped-overlay .wrapped-stage .wrapped-slide.ws-g-maroon { background: #571116; color: #ffe9e4; }
+.wrapped-overlay .wrapped-stage .wrapped-slide.ws-g-black { background: #101014; color: #f5f2ea; }
+.wrapped-overlay .wrapped-stage .wrapped-slide.ws-g-green { background: #0d7a38; color: #eafff1; }
+.wrapped-overlay .wrapped-stage .wrapped-slide.ws-g-cream { background: #f6efdd; color: #191510; }
+.wrapped-overlay .wrapped-stage .wrapped-slide.ws-g-navy { background: #122d4b; color: #ffffff; }
+.wrapped-overlay .wrapped-stage .wrapped-slide.ws-g-gold { background: #e3a81c; color: #1d1503; }
+.wrapped-overlay .wrapped-stage .wrapped-slide.ws-g-slate { background: #39424f; color: #eef1f5; }
+
+/* ---- lava flow, aurora rendering (JS-driven .ws-field masses) ---- */
+.wrapped-slide > .ws-lava {
+    position: absolute; inset: 0; overflow: hidden; z-index: 0;
+    pointer-events: none;
+}
+.wrapped-slide > .ws-lava .ws-fields {
+    position: absolute; inset: -35%;
+    filter: blur(70px) saturate(1.45); opacity: .68;
+}
+.wrapped-slide > .ws-lava.ws-strong .ws-fields { opacity: .88; }
+.wrapped-slide > .ws-lava .ws-field {
+    position: absolute; border-radius: 50%; will-change: transform;
+}
+.wrapped-slide > .ws-lava::after {
+    content: ""; position: absolute; inset: 0; opacity: .16;
+    mix-blend-mode: overlay; z-index: 3;
+    background-size: 160px 160px;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)' opacity='0.6'/%3E%3C/svg%3E");
+}
+
+/* ---- full-slide wipe ghost: the outgoing slide as one surface ---- */
+.wrapped-slide.ws-ghost { z-index: 4 !important; pointer-events: none; }
+
+/* ---- beats: every type enters its own way, by meaning; every .on
+   end state rests at exactly zero offset ---- */
+.wrapped-slide .ws-beat {
+    width: 100%; margin: 0; padding: 0; opacity: 0; visibility: hidden;
+    transition: opacity .45s ease, transform .55s cubic-bezier(.22,.8,.3,1),
+        clip-path .55s cubic-bezier(.22,.8,.3,1), filter .55s ease,
+        visibility 0s linear .55s;
+}
+.wrapped-slide .ws-beat > * { margin-left: 0; padding-left: 0; text-align: left; }
+.wrapped-slide .ws-beat.on {
+    opacity: 1; visibility: visible; transform: none; filter: none;
+    clip-path: inset(0 0 0 0);
+    transition: opacity .45s ease, transform .55s cubic-bezier(.22,.8,.3,1),
+        clip-path .55s cubic-bezier(.22,.8,.3,1), filter .55s ease;
+}
+/* settled / revisited slides: final state only, no transitions */
+.wrapped-slide.ws-settled .ws-beat,
+.wrapped-slide.ws-settled .ws-beat *,
+.wrapped-slide.ws-settled .ws-wm { transition: none !important; animation: none !important; }
+.wrapped-slide.ws-settled .ws-beat {
+    opacity: 1; visibility: visible; transform: none !important;
+    filter: none !important; clip-path: inset(0 0 0 0) !important;
+}
+.wrapped-slide.ws-settled .ws-beat > *,
+.wrapped-slide.ws-settled .ws-beat .trow,
+.wrapped-slide.ws-settled .ws-beat .ltr { transform: none !important; opacity: 1 !important; }
+.wrapped-slide.ws-settled .anim-track .b-head::after { transition: none !important; transform: scaleX(1) !important; }
+.wrapped-slide.ws-settled .anim-stamp::after { display: none; }
+/* numbers: slot-roll punch as the count lands */
+.wrapped-slide .ws-beat.anim-count { transform: scale(.84) translateY(8px); transform-origin: left center; }
+.wrapped-slide .ws-beat.anim-count.on { transform: none; animation: wsCountPunch .62s cubic-bezier(.22,.8,.3,1) both; }
+@keyframes wsCountPunch { 0% { transform: scale(.84) translateY(8px); } 62% { transform: scale(1.055) translateY(0); } 82% { transform: scale(.985); } 100% { transform: scale(1); } }
+.wrapped-slide .ws-beat.anim-count .b-huge.landed,
+.wrapped-slide .ws-beat.anim-count .statgrid .v.landed { animation: wsDigitPunch .3s cubic-bezier(.22,.8,.3,1) both; display: inline-block; transform-origin: left center; }
+@keyframes wsDigitPunch { 0% { transform: scale(1); } 45% { transform: scale(1.09); } 100% { transform: scale(1); } }
+/* verdicts: a seal hitting paper -- hard stamp, one ring pulse */
+.wrapped-slide .ws-beat.anim-stamp { position: relative; transform: scale(1.45) rotate(-2.5deg); transform-origin: left center; opacity: 0; }
+.wrapped-slide .ws-beat.anim-stamp.on { transform: none; opacity: 1; animation: wsStampHit .38s cubic-bezier(.22,.8,.3,1) both; }
+@keyframes wsStampHit { 0% { transform: scale(1.45) rotate(-2.5deg); opacity: 0; } 55% { transform: scale(.94) rotate(.4deg); opacity: 1; } 78% { transform: scale(1.03) rotate(0deg); } 100% { transform: scale(1) rotate(0deg); opacity: 1; } }
+.wrapped-slide .ws-beat.anim-stamp::after {
+    content: ""; position: absolute; inset: -4px -8px;
+    border: 2px solid currentColor; border-radius: var(--radius-sm);
+    opacity: 0; pointer-events: none;
+}
+.wrapped-slide .ws-beat.anim-stamp.on::after { animation: wsRingPulse .5s ease-out .06s both; }
+@keyframes wsRingPulse { 0% { opacity: .85; transform: scale(.93); } 100% { opacity: 0; transform: scale(1.05); } }
+/* player reveals: mask wipes one way, the name slides against it */
+.wrapped-slide .ws-beat.anim-slide-l { clip-path: inset(-3% 100% -3% 0); transform: none; }
+.wrapped-slide .ws-beat.anim-slide-r { clip-path: inset(-3% 0 -3% 100%); transform: none; }
+.wrapped-slide .ws-beat.anim-slide-l > *,
+.wrapped-slide .ws-beat.anim-slide-r > * { transition: transform .55s cubic-bezier(.22,.8,.3,1); }
+.wrapped-slide .ws-beat.anim-slide-l > * { transform: translateX(30px); }
+.wrapped-slide .ws-beat.anim-slide-r > * { transform: translateX(-30px); }
+.wrapped-slide .ws-beat.anim-slide-l.on,
+.wrapped-slide .ws-beat.anim-slide-r.on { clip-path: inset(-3% 0 -3% 0); transform: none; }
+.wrapped-slide .ws-beat.anim-slide-l.on > *,
+.wrapped-slide .ws-beat.anim-slide-r.on > * { transform: none; }
+/* trade rows: GAVE and GOT arrive from opposite sides and meet */
+.wrapped-slide .ws-beat.anim-wipe { transform: none; }
+.wrapped-slide .ws-beat.anim-wipe .trow { opacity: 0; transition: transform .55s cubic-bezier(.22,1.15,.3,1), opacity .4s ease; }
+.wrapped-slide .ws-beat.anim-wipe .trow:nth-child(1) { transform: translateX(-38px); }
+.wrapped-slide .ws-beat.anim-wipe .trow:nth-child(2) { transform: translateX(38px); }
+.wrapped-slide .ws-beat.anim-wipe .b-line { opacity: 0; transition: opacity .4s ease .18s; }
+.wrapped-slide .ws-beat.anim-wipe.on .trow { transform: none; opacity: 1; }
+.wrapped-slide .ws-beat.anim-wipe.on .b-line { opacity: .8; }
+/* headlines: letters stagger in over a self-drawing rule */
+.wrapped-slide .ws-beat.anim-track { transform: none; position: relative; }
+.wrapped-slide .ws-beat.anim-track .wrd { display: inline-block; white-space: nowrap; }
+.wrapped-slide .ws-beat.anim-track .ltr {
+    display: inline-block; opacity: 0; transform: translateY(16px);
+    transition: opacity .34s ease, transform .44s cubic-bezier(.22,.8,.3,1);
+    transition-delay: calc(var(--i, 0) * 22ms);
+}
+.wrapped-slide .ws-beat.anim-track.on .ltr { opacity: 1; transform: none; }
+.wrapped-slide .ws-beat.anim-track .b-head { position: relative; }
+.wrapped-slide .ws-beat.anim-track .b-head::after {
+    content: ""; position: absolute; left: 0; bottom: -2.6cqw; height: 1px;
+    width: 100%; background: currentColor; transform: scaleX(0);
+    transform-origin: left center;
+    transition: transform .55s cubic-bezier(.22,.8,.3,1) .18s;
+}
+.wrapped-slide .ws-beat.anim-track .b-head + .b-line { margin-top: 4.8cqw; }
+.wrapped-slide .ws-beat.anim-track.on .b-head::after { transform: scaleX(1); }
+/* drought / negative beats drop in while the color drains back */
+.wrapped-slide .ws-beat.anim-drop { transform: translateY(-28px); filter: saturate(.05) brightness(.82); }
+.wrapped-slide .ws-beat.anim-drop.on { transform: none; filter: saturate(1) brightness(1); transition-duration: .7s; }
+.wrapped-slide .ws-beat.anim-drop .tick-num { display: inline-block; opacity: .25; transform: scale(.9); transition: opacity .3s ease, transform .3s ease; }
+.wrapped-slide .ws-beat.anim-drop .tick-num.lit { opacity: 1; transform: scale(1.12); }
+.wrapped-slide .ws-beat.anim-drop .tick-num.done { transform: scale(1); }
+/* supporting lines simply fade in place */
+.wrapped-slide .ws-beat.anim-fade { transform: none; }
+.wrapped-slide .ws-beat.anim-fade.on { transform: none; }
+
+/* ---- story slide frame ---- */
+.wrapped-overlay .wrapped-stage .wrapped-slide.ws-story {
+    padding: 36px 24px 14px; justify-content: flex-start;
+    font-family: "Archivo", -apple-system, BlinkMacSystemFont, sans-serif;
+}
+.ws-story .ws-wm {
+    position: absolute; top: 50%; left: 50%;
+    transform: translate(-50%,-50%) rotate(90deg) scale(.88);
+    font-family: "Anton", sans-serif; font-size: 34cqw; letter-spacing: 0.04em;
+    color: transparent; -webkit-text-stroke: 2px currentColor; opacity: 0.13;
+    white-space: nowrap; pointer-events: none; z-index: 1;
+    transition: transform .9s cubic-bezier(.22,.8,.3,1);
+}
+.ws-story.ws-wm-grow .ws-wm { transform: translate(-50%,-50%) rotate(90deg) scale(1.06); }
+.ws-story .ws-top {
+    display: flex; justify-content: space-between; align-items: center;
+    flex: none; margin-top: 2px; margin-bottom: 6px;
+    position: relative; z-index: 2;
+    font-size: 0.68rem; font-weight: 700; letter-spacing: 0.32em;
+    text-transform: uppercase;
+}
+.ws-story .ws-body {
+    flex: 1 1 auto; display: flex; flex-direction: column;
+    justify-content: center; align-items: stretch; gap: 5cqw;
+    position: relative; z-index: 2; min-height: 0; overflow: hidden;
+    padding: 1cqw 0 2cqw;
+}
+.ws-story .ws-foot {
+    display: flex; justify-content: space-between; align-items: baseline;
+    gap: 12px; flex: none; border-top: 1px solid currentColor;
+    padding-top: 9px; margin-top: 6px; position: relative; z-index: 2;
+    font-size: 0.66rem; font-weight: 700; letter-spacing: 0.3em;
+    text-transform: uppercase;
+}
+.ws-story .ws-foot .team { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 65%; opacity: .85; }
+.ws-story .ws-foot .count { font-variant-numeric: tabular-nums; letter-spacing: 0.18em; }
+
+/* ---- story components ---- */
+.ws-story .b-eyebrow { font-size: 3.4cqw; font-weight: 700; letter-spacing: 0.3em; text-transform: uppercase; opacity: .75; margin-bottom: 2.2cqw; }
+.ws-story .b-huge {
+    font-family: "Anton", sans-serif; font-weight: 400; line-height: 0.95;
+    font-size: 30cqw; letter-spacing: 0.005em; white-space: nowrap; margin: 0;
+}
+.ws-story .b-huge.sm { font-size: 19cqw; }
+.ws-story .b-head {
+    font-family: "Anton", sans-serif; font-weight: 400; line-height: 0.96;
+    letter-spacing: 0.01em; font-size: 13.5cqw; text-transform: uppercase;
+    margin: 0; text-wrap: balance;
+}
+.ws-story .b-head.sm { font-size: 10.5cqw; }
+.ws-story .b-line { font-size: 4.6cqw; font-weight: 600; line-height: 1.35; margin-top: 2.2cqw; max-width: 34ch; text-wrap: balance; }
+.ws-story .b-line.dim { opacity: .8; font-weight: 500; }
+.ws-story .b-verdict { display: inline-block; margin-top: 3cqw; font-weight: 800; font-size: 4.8cqw; line-height: 1.3; text-wrap: balance; }
+.ws-story .trow {
+    display: flex; align-items: center; gap: 3cqw; padding: 3.2cqw 0;
+    border-top: 1px solid currentColor;
+}
+.ws-story .trow:last-child { border-bottom: 1px solid currentColor; }
+.ws-story .trow .dir { font-size: 3.3cqw; font-weight: 800; letter-spacing: 0.07em; text-transform: uppercase; width: 13.5cqw; flex: none; opacity: .78; }
+.ws-story .trow .who { flex: 1; min-width: 0; }
+.ws-story .trow .who .nm { font-weight: 800; font-size: 5.2cqw; line-height: 1.15; }
+.ws-story .trow .who .meta { font-size: 3.6cqw; opacity: .75; font-weight: 500; margin-top: 0.6cqw; }
+.ws-story .trow .pts {
+    font-family: "Anton", sans-serif; font-size: 8.5cqw; flex: none;
+    text-align: right; min-width: 19cqw; font-variant-numeric: tabular-nums;
+    letter-spacing: 0.01em;
+}
+.ws-story .pos {
+    display: inline-block; font-size: 3cqw; font-weight: 800;
+    letter-spacing: 0.06em; border-radius: var(--radius-sm);
+    padding: 0.5cqw 1.8cqw; vertical-align: middle; margin-right: 1.6cqw;
+    background: #122d4b; color: #ffffff;
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,.22);
+}
+.ws-story .statgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 4cqw 6cqw; }
+.ws-story .statgrid .cell .k { font-size: 3.2cqw; font-weight: 700; letter-spacing: 0.26em; text-transform: uppercase; opacity: .7; }
+.ws-story .statgrid .cell .v {
+    font-family: "Anton", sans-serif; font-size: 11.5cqw; line-height: 1.05;
+    margin-top: 1cqw; white-space: nowrap;
+}
+.ws-story .story-lines { display: flex; flex-direction: column; }
+.ws-story .sline {
+    display: flex; justify-content: space-between; align-items: baseline;
+    gap: 3cqw; padding: 1.7cqw 0; border-top: 1px solid currentColor;
+}
+.ws-story .sline:last-child { border-bottom: 1px solid currentColor; }
+.ws-story .sline .sk { font-size: 2.8cqw; font-weight: 800; letter-spacing: .18em; text-transform: uppercase; opacity: .72; flex: none; }
+.ws-story .sline .sv { font-weight: 700; font-size: 4.1cqw; text-align: right; line-height: 1.2; }
+.ws-story .ws-heat { display: flex; gap: 1.4cqw; margin-top: 1cqw; }
+.ws-story .ws-heat i { flex: 1 1 0; height: 7.5cqw; background: currentColor; border-radius: var(--radius-sm); }
+.ws-story .trow.crown .nm::before { content: ''; display: inline-block; width: 1.6cqw; height: 1.6cqw; margin-right: 1.6cqw; background: #d4a017; transform: rotate(45deg); vertical-align: 0.4cqw; }
+/* dense slides: compact scale so the full beat stack fits the frame */
+.ws-story .ws-body.dense { gap: 2cqw; justify-content: center; padding: 0; }
+.ws-story .ws-body.dense .b-head.sm { font-size: 7.9cqw; line-height: .94; }
+.ws-story .ws-body.dense .b-head { font-size: 9.5cqw; }
+.ws-story .ws-body.dense .b-huge { font-size: 13.8cqw; }
+.ws-story .ws-body.dense .b-eyebrow { font-size: 2.9cqw; margin-bottom: 1.1cqw; }
+.ws-story .ws-body.dense .trow .who .nm { font-size: 4.5cqw; }
+.ws-story .ws-body.dense .trow .pts { font-size: 6.9cqw; min-width: 16cqw; }
+.ws-story .ws-body.dense .trow { padding: 1.9cqw 0; gap: 2.4cqw; }
+.ws-story .ws-body.dense .trow .dir { width: 11.5cqw; font-size: 3cqw; }
+.ws-story .ws-body.dense .b-line { font-size: 4cqw; line-height: 1.3; margin-top: 1.2cqw; }
+.ws-story .ws-body.dense .b-verdict { font-size: 4.2cqw; margin-top: 1.6cqw; }
+.ws-story .ws-body.dense .statgrid { gap: 2.6cqw 5cqw; }
+.ws-story .ws-body.dense .statgrid .v { font-size: 9.8cqw; }
+.ws-story .ws-body.dense .statgrid .k { font-size: 2.8cqw; }
+.ws-story .ws-body.dense .ws-beat.anim-count { padding: 0.6cqw 0 0; }
+.ws-story .ws-body.dense .ws-beat.anim-count .b-huge { font-variant-numeric: tabular-nums; text-align: left; }
+.ws-story .ws-body.dense .ws-beat.anim-count .b-line { margin-top: 1.4cqw; }
+.ws-story .ws-body.dense .ws-beat.anim-track .b-head::after { bottom: -1.6cqw; }
+.ws-story .ws-body.dense .ws-beat.anim-track .b-head + .b-line { margin-top: 3cqw; }
+.ws-story .ws-body.dense .sline { padding: 1.35cqw 0; }
+.ws-story .ws-body.dense .sline .sv { font-size: 3.8cqw; }
+
+@media (prefers-reduced-motion: reduce) {
+    .wrapped-slide .ws-beat, .wrapped-slide .ws-beat *,
+    .wrapped-slide .ws-beat .trow, .wrapped-slide .ws-beat .ltr {
+        transition: none !important; animation: none !important;
+        transform: none !important; filter: none !important;
+        clip-path: none !important; opacity: 1;
+    }
+    .wrapped-slide .ws-beat { visibility: visible; }
+    .wrapped-slide .ws-beat.anim-stamp::after,
+    .wrapped-slide .ws-beat.anim-track .b-head::after { display: none; }
+    .ws-story .ws-wm { transform: translate(-50%,-50%) rotate(90deg) scale(1); transition: none; }
 }
 
 /* ============================================================

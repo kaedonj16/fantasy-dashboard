@@ -277,8 +277,9 @@ def test_postseason_slide_renders_count_up_rows():
     from dashboard_services.pages import history_page as H
     agg = aggregate_portfolio(_portfolio())
     html = H.render_my_season_wrapped_overlay(agg, 2026, "Kaedon")
-    assert "mspostseason" in html
-    assert "tw-psrow" in html
-    assert "data-w-count='4'" in html
+    # Story form (Kaedon, 2026-12-31): the postseason rides its own
+    # story slide as staged beats, counts as stat rows.
+    assert "data-kind='postseason'" in html
+    assert "class='trow'" in html
     assert "Made the playoffs" in html
     assert "Won the championship" in html

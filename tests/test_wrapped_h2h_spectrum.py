@@ -182,19 +182,18 @@ def test_all_tied_omits():
 
 # ── Deck: presence, placement, omission, render ──────────────────────
 
-def test_personal_deck_includes_spectrum_before_final_standing():
+def test_personal_story_deck_includes_combined_spectrum_slide():
+    # Kaedon's follow-up ruling (2026-12-31): the all-time spectrum
+    # returns as the combined Head to Head story slide (the raw
+    # h2hspectrum kind stays out of the story deck).
     ctx = _ctx_with_priors()
+    assert H._wrapped_all_time_h2h(ctx, "Alpha", 1) is not None
     slides = H._build_season_personal_slides(
         ctx, _summary(), "Expansion League", 2025, "Alpha", 1)
     kinds = [s["kind"] for s in slides]
-    assert "h2hspectrum" in kinds
-    assert kinds.index("h2hspectrum") == kinds.index("pstanding") - 1
-    slide = next(s for s in slides if s["kind"] == "h2hspectrum")
-    assert slide["eyebrow"] == "ALL-TIME HEAD-TO-HEAD · SINCE 2024"
-    assert slide["title"] == "NOBODY OWNS YOU"
-    boxes = {b["label"]: b["num"] for b in slide["boxes"]}
-    assert boxes == {"Overall": "7-4", "Opponents owned": "2 OF 3",
-                     "Games played": "11"}
+    assert "h2hspectrum" not in kinds
+    assert kinds == ["cover", "arc", "mvp", "transactions", "draft",
+                     "build", "trophies", "h2h", "ended", "finalcard"]
 
 
 def test_personal_deck_omits_spectrum_for_first_year_league():
@@ -203,11 +202,9 @@ def test_personal_deck_omits_spectrum_for_first_year_league():
     assert "h2hspectrum" not in [s["kind"] for s in slides]
 
 
-def test_spectrum_slide_renders_spectrum_markup():
+def test_personal_deck_renders_story_markup_not_spectrum():
     ctx = _ctx_with_priors()
     html = H.render_history_wrapped_overlay(
         ctx, 2025, scope="personal", team="Alpha")
-    assert "tw-h2h-track" in html
-    assert "HAS YOUR NUMBER" in html and "FREE WINS" in html
-    assert "NOBODY OWNS YOU" in html
-    assert "Gamma" in html and "3-1" in html
+    assert "tw-h2h-track" not in html
+    assert "ws-story" in html and "ws-g-lime" in html
