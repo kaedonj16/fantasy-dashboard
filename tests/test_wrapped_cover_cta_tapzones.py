@@ -19,7 +19,12 @@ Three fixes pinned here:
   same day (approved mock view-your-recap-cta-mock): the CTA is
   NOT full width -- it sits on the RIGHT of the same row as the
   "Your Recap is ready." sentence (space-between flex row, boxy
-  var(--radius-pill) corners).
+  var(--radius-pill) corners). REVISED again 2026-12-31: on the
+  live card the button sat inset, because the real launcher emits
+  its empty overlay mount after the button and the mount counted
+  as a third flex item, taking the far-right slot under
+  space-between; the mount's box is now display:contents inside
+  this row only, so the button reaches the far right.
 - Fix 3: on desktop (>=768px) the prev/next tap zones anchor to the
   centered stage via --wrap-w / --wrap-h instead of the viewport,
   so the prev zone covers the slide's left 40% (it used to catch
@@ -350,6 +355,38 @@ def test_other_launchers_keep_the_pill():
     rule = _rule(".wrapped-launch")
     assert "linear-gradient" in rule
     assert "border-radius: 999px" not in CSS
+
+
+# ── Fix 2b: the button reaches the row's far right on the REAL
+# markup (2026-12-31). #4076's fixture held only the sentence and
+# the button, so space-between put the button flush right; the real
+# launcher also emits its empty overlay mount AFTER the button, and
+# that mount is a third flex item -- it took the far-right slot and
+# held the button one full free-space gap off the card's right edge
+# on the live dashboard. The mount's box comes out of the row.
+
+def test_launcher_emits_mount_after_button():
+    # The real-markup structure the row actually contains: button,
+    # then the mount div, then the bootstrap script. This ordering
+    # is what made the mount a flex item in the row.
+    html = H._wrapped_launcher_html("/wrapped", label="View Your Recap")
+    assert html.index("wrapped-launch") < html.index("id='wrappedMount'")
+    assert html.index("id='wrappedMount'") < html.index("<script>")
+
+
+def test_recap_cta_mount_box_removed_from_row():
+    # display:contents: the mount generates no box, so the row is
+    # back to two flex items (sentence, button) and space-between
+    # puts the button at the card content's right edge. The overlay
+    # the mount hosts is position:fixed, so it renders as before.
+    rule = _rule('.os-matchup-next.os-recap-cta-row > div[id$="Mount"]')
+    assert "display: contents" in rule
+
+
+def test_recap_cta_mount_fix_scoped_to_the_row():
+    # Other launcher placements (History, Weekly, My Season) are
+    # not in this row; their mounts keep the default block box.
+    assert CSS.count('id$="Mount"') == 1
 
 
 # ── Fix 3: tap zones anchor to the stage on desktop ─────────────────
