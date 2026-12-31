@@ -19106,6 +19106,25 @@ a.signed-home-league:hover {
     cursor: pointer;
 }
 
+/* Final matchup head: no win bar, only the graph toggle, riding the
+   team-names row's centre slot (Kaedon, 2026-12-31, approved mock
+   v3): tight, centred between the two names, no separate row and no
+   padding of its own, so the final head is a live head minus the bar
+   row. The grid placement lives with the .m-espn-teams rules. */
+.m-wpg-toggle {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+}
+
+/* While the graph is open its legend carries the percentages, so the
+   bar row's end labels hide (Kaedon, 2026-12-31) -- visibility, not
+   display, so the track keeps its geometry and nothing shifts. */
+.m-wpg.is-open .m-win-bar .m-wp-pct {
+    visibility: hidden;
+}
+
 .m-wpg-hint {
     font-size: 11px;
     font-weight: 600;
@@ -27488,6 +27507,7 @@ td.t-g, td.t-o, td.t-r { font-weight: 700; }
    auto-placement pull the right team into the centre column. */
 .m-espn-teams .m-espn-team-l { grid-column: 1; grid-row: 1; }
 .m-espn-teams .m-line { grid-column: 2; grid-row: 1; }
+.m-espn-teams .m-wpg-toggle { grid-column: 2; grid-row: 1; justify-self: center; }
 .m-espn-teams .m-espn-team-r { grid-column: 3; grid-row: 1; }
 .m-espn-tname { font-size: 13px; font-weight: 800; line-height: 1.3; }
 .m-espn-team-r { text-align: right; }
@@ -27537,6 +27557,7 @@ td.t-g, td.t-o, td.t-r { font-weight: 700; }
     .m-espn-teams { grid-template-columns: 1fr 1fr; }
     .m-espn-teams .m-espn-team-r { grid-column: 2; grid-row: 1; }
     .m-espn-teams .m-line { grid-column: 1 / -1; grid-row: 2; margin: 7px 2px 0; }
+    .m-espn-teams .m-wpg-toggle { grid-column: 1 / -1; grid-row: 2; margin: 7px 2px 0; justify-self: center; }
 }
 
 /* Weekly Recap GOTW card: why explanation + deep link. */
@@ -66009,12 +66030,11 @@ html:not([data-theme="dark"]) .home-pro-inner { background: #f2f7fb; }
         font-size: 11.5px;
         margin-top: 2px;
     }
-    .weekly-hub .m-espn-wp { display: inline; }
+    .weekly-hub .m-espn-wp { display: none; }
     .weekly-hub .m-win-bar {
         padding: 0 2px 8px;
         margin-bottom: 0;
     }
-    .weekly-hub .m-head .m-win-bar .m-wp-pct { display: none; }
     .weekly-hub .m-wp-track { height: 4px; }
     .weekly-hub .m-espn-teams {
         gap: 8px;
@@ -67945,7 +67965,7 @@ body.otc-sticky-on { padding-bottom: 72px; }
     .weekly-hub .m-dot.active { background: var(--accent); }
 
     /* Preview header at Sleeper density: 28px avatars, 24px scores,
-       win percentage on the projection line, slim 4px win bar. The
+       win percentages at the win bar's ends, slim 4px win bar. The
        header sits on a card too (Kaedon, 2026-11-03, "like the
        mock"): the same surface as the board card below, as its own
        separate card. Internals untouched; the position dots stay
@@ -67976,16 +67996,17 @@ body.otc-sticky-on { padding-bottom: 72px; }
         font-size: 11.5px;
         margin-top: 2px;
     }
-    .weekly-hub .m-espn-wp { display: inline; }
+    .weekly-hub .m-espn-wp { display: none; }
     .weekly-hub .m-win-bar {
         padding: 0 2px 8px;
         margin-bottom: 0;
     }
-    /* Bar end labels hide ONLY in the preview header (.m-head), where
-       the same percentage already sits on the projection line. League
-       Scores cards (.ls-card) reuse .m-win-bar and have no projection-
-       line percentage, so their labels must stay visible. */
-    .weekly-hub .m-head .m-win-bar .m-wp-pct { display: none; }
+    /* Bar end labels show in the preview header too (Kaedon,
+       2026-12-31: the actual percentages must be visible in the
+       closed state, not just the bar fill -- the projection-line
+       percentage above is retired instead, so the head carries one
+       readout). League Scores cards (.ls-card) reuse .m-win-bar and
+       keep their labels as before. */
     .weekly-hub .ls-card .m-win-bar .m-wp-pct { display: block; }
     .weekly-hub .m-wp-track { height: 4px; }
     .weekly-hub .m-espn-teams {
@@ -68030,6 +68051,7 @@ body.otc-sticky-on { padding-bottom: 72px; }
        line on phones (the pre-centre-stack order): the line drops to
        the team grid's third row here instead of its second. */
     .weekly-hub .m-espn-teams .m-line { grid-row: 3; }
+    .weekly-hub .m-espn-teams .m-wpg-toggle { grid-column: 1 / -1; grid-row: 3; justify-self: center; }
     .weekly-hub .m-h2h-under .m-h2h {
         font-size: 11px;
         color: inherit;

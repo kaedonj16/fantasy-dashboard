@@ -276,10 +276,13 @@ def test_slide_win_pct_rides_the_projection_line(monkeypatch):
 def test_preview_header_density_css():
     css = _css()
     assert ".weekly-hub .m-espn-num { font-size: 24px; }" in css
-    assert ".weekly-hub .m-espn-wp { display: inline; }" in css
+    # Kaedon (2026-12-31): the closed head's odds readout sits at the
+    # win bar's ends -- the projection-line percentage is retired in
+    # the hub and the bar-end labels are no longer hidden there.
+    assert ".weekly-hub .m-espn-wp { display: inline; }" not in css
     assert ".m-espn-wp { display: none; }" in css
     assert ".weekly-hub .m-wp-track { height: 4px; }" in css
-    assert ".weekly-hub .m-head .m-win-bar .m-wp-pct { display: none; }" in css
+    assert ".weekly-hub .m-head .m-win-bar .m-wp-pct { display: none; }" not in css
     assert ".weekly-hub .m-espn-meta" in css
     assert ".weekly-hub .m-espn-proj {\n        font-size: 11.5px;" in css
 

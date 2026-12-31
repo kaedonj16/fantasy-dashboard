@@ -44708,6 +44708,9 @@ window.brWinGraph = (function () {
     });
   }
 
+  // Final components carry no bar since 2026-12-31 (toggle only), so
+  // every element lookup below simply misses and this is a no-op for
+  // them; it stays for any older cached markup that still has a bar.
   function fillFinalBar(el, body) {
     var last = body.points[body.points.length - 1];
     var lp = Math.round(last.left_prob * 100);
@@ -44817,11 +44820,17 @@ window.brWinGraph = (function () {
           if (!entry.isIntersecting) return;
           io.disconnect();
           ensureData(el, st, function (ok) {
-            if (!ok) { el.remove(); return; }
+            // The final toggle lives on the team-names row, outside
+            // the component (Kaedon, 2026-12-31, mock v3): it is
+            // revealed and removed together with the component.
+            var slide = el.closest('.m-slide');
+            var tg = slide ? slide.querySelector('[data-wpg-toggle]') : null;
+            if (!ok) { el.remove(); if (tg) tg.remove(); return; }
             fillFinalBar(el, st.data);
             var p2 = el.querySelector('.m-wpg-panel');
             if (p2) p2.hidden = false;
             el.hidden = false;
+            if (tg) tg.hidden = false;
           });
         });
       }, { threshold: 0.15 });
@@ -44835,8 +44844,16 @@ window.brWinGraph = (function () {
 
   document.addEventListener('click', function (ev) {
     var bar = ev.target.closest ? ev.target.closest('[data-wpg] .m-win-bar') : null;
-    if (!bar) return;
-    var el = bar.closest('[data-wpg]');
+    var el = bar ? bar.closest('[data-wpg]') : null;
+    if (!el) {
+      // A final matchup's head has no .m-win-bar (Kaedon, 2026-12-31):
+      // its toggle sits on the team-names row, OUTSIDE the component,
+      // so resolve the component from the slide that holds them both.
+      var tg = ev.target.closest ? ev.target.closest('[data-wpg-toggle]') : null;
+      if (!tg) return;
+      var slide = tg.closest('.m-slide') || tg.parentElement;
+      el = slide ? slide.querySelector('[data-wpg]') : null;
+    }
     if (!el || !el._wpg) return;
     var st = el._wpg;
     if (el.classList.contains('is-open')) { closeGraph(el); return; }
@@ -44858,7 +44875,12 @@ window.brWinGraph = (function () {
       if (!st.pendingOpen || st.openSeq !== seq) return;
       st.pendingOpen = false;
       if (!ok) {
-        if (el.classList.contains('m-wpg--final')) el.remove();
+        if (el.classList.contains('m-wpg--final')) {
+          var tg2 = el.closest('.m-slide');
+          var tgEl = tg2 ? tg2.querySelector('[data-wpg-toggle]') : null;
+          el.remove();
+          if (tgEl) tgEl.remove();
+        }
         else { closeGraph(el); deadComponent(el); }
         return;
       }

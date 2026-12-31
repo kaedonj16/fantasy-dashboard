@@ -7790,11 +7790,32 @@ def api_matchup_win_graph():
 
     def _frozen_body():
         try:
-            return _freeze.get_freeze(
+            body = _freeze.get_freeze(
                 platform, league_id, season, week, left_rid, right_rid)
         except Exception:
             logger.debug("[win-graph] freeze read failed", exc_info=True)
             return None
+        # A freeze is by construction a FINAL matchup's series, and a
+        # final series ends at exactly 100% / 0% (tie 50%): freezes
+        # written before the deterministic-odds fix (Kaedon, 2026-12-31)
+        # can carry a model-smoothed last point (~97%), so snap the
+        # trailing points that carry the final totals to the exact end
+        # on serve rather than serving the stale number forever.
+        try:
+            pts = (body or {}).get("points") or []
+            if pts:
+                _lt = float(pts[-1].get("left_pts") or 0.0)
+                _rt = float(pts[-1].get("right_pts") or 0.0)
+                _snap = 1.0 if _lt > _rt else (0.0 if _rt > _lt else 0.5)
+                for _p in reversed(pts):
+                    if (float(_p.get("left_pts") or 0.0) == _lt
+                            and float(_p.get("right_pts") or 0.0) == _rt):
+                        _p["left_prob"] = _snap
+                    else:
+                        break
+        except Exception:
+            logger.debug("[win-graph] freeze snap failed", exc_info=True)
+        return body
 
     if season != default_season or week != cur_week:
         _frozen = _frozen_body()
