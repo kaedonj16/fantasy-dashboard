@@ -71685,18 +71685,31 @@ html.br-scroll-locked {
    Grounds stay the decks' own family colors; lime's wash runs a notch
    stronger. Radius tokens only, never the banned pill radius. */
 
-/* ---- grounds: flat ground + ink per story ground key ---- */
-.wrapped-overlay .wrapped-stage .wrapped-slide.ws-g-blue { background: #2f3df0; color: #ffffff; }
-.wrapped-overlay .wrapped-stage .wrapped-slide.ws-g-royal { background: #2743d6; color: #ffffff; }
-.wrapped-overlay .wrapped-stage .wrapped-slide.ws-g-yellow { background: #f0bd45; color: #17130a; }
-.wrapped-overlay .wrapped-stage .wrapped-slide.ws-g-lime { background: #cdf463; color: #131a05; }
-.wrapped-overlay .wrapped-stage .wrapped-slide.ws-g-maroon { background: #571116; color: #ffe9e4; }
-.wrapped-overlay .wrapped-stage .wrapped-slide.ws-g-black { background: #101014; color: #f5f2ea; }
-.wrapped-overlay .wrapped-stage .wrapped-slide.ws-g-green { background: #0d7a38; color: #eafff1; }
-.wrapped-overlay .wrapped-stage .wrapped-slide.ws-g-cream { background: #f6efdd; color: #191510; }
-.wrapped-overlay .wrapped-stage .wrapped-slide.ws-g-navy { background: #122d4b; color: #ffffff; }
-.wrapped-overlay .wrapped-stage .wrapped-slide.ws-g-gold { background: #e3a81c; color: #1d1503; }
-.wrapped-overlay .wrapped-stage .wrapped-slide.ws-g-slate { background: #39424f; color: #eef1f5; }
+/* ---- grounds: flat ground + veil per story ground key ----
+   ONE text color on every story slide (Kaedon's rule, 2026-12-31):
+   white on the colored grounds, BLACK on the cream ground, the
+   system's one light ground (Kaedon's refinement: on white and
+   cream it should be black text). Each ground's ink rides
+   --ws-ink; hierarchy is size, weight and tracking only, and a
+   muted tier is the ink at a reduced opacity, never another hue.
+   --ws-scrim is the legibility veil for a white-ink ground: a
+   soft dark radial behind the content (see .ws-scrim) whose alpha
+   is the minimum that keeps every text tier at WCAG AA (>= 4.5:1)
+   against the ground's brightest lava wash state -- light colored
+   grounds therefore carry the deepest veils, since white type sits
+   on them. Cream carries NO veil: black type passes AA on the
+   light ground as-is, so its ground and wash read light again. */
+.wrapped-overlay .wrapped-stage .wrapped-slide.ws-g-blue { background: #2f3df0; color: #ffffff; --ws-ink: #ffffff; --ws-scrim: rgba(5,8,16,.26); }
+.wrapped-overlay .wrapped-stage .wrapped-slide.ws-g-royal { background: #2743d6; color: #ffffff; --ws-ink: #ffffff; --ws-scrim: rgba(5,8,16,.18); }
+.wrapped-overlay .wrapped-stage .wrapped-slide.ws-g-yellow { background: #f0bd45; color: #ffffff; --ws-ink: #ffffff; --ws-scrim: rgba(5,8,16,.44); }
+.wrapped-overlay .wrapped-stage .wrapped-slide.ws-g-lime { background: #cdf463; color: #ffffff; --ws-ink: #ffffff; --ws-scrim: rgba(5,8,16,.52); }
+.wrapped-overlay .wrapped-stage .wrapped-slide.ws-g-maroon { background: #571116; color: #ffffff; --ws-ink: #ffffff; --ws-scrim: rgba(5,8,16,.10); }
+.wrapped-overlay .wrapped-stage .wrapped-slide.ws-g-black { background: #101014; color: #ffffff; --ws-ink: #ffffff; --ws-scrim: rgba(5,8,16,.07); }
+.wrapped-overlay .wrapped-stage .wrapped-slide.ws-g-green { background: #0d7a38; color: #ffffff; --ws-ink: #ffffff; --ws-scrim: rgba(5,8,16,.43); }
+.wrapped-overlay .wrapped-stage .wrapped-slide.ws-g-cream { background: #f6efdd; color: #000000; --ws-ink: #000000; --ws-scrim: rgba(5,8,16,0); --ws-chip-bg: transparent; --ws-chip-ink: #000000; --ws-chip-ring: rgba(0,0,0,.55); }
+.wrapped-overlay .wrapped-stage .wrapped-slide.ws-g-navy { background: #122d4b; color: #ffffff; --ws-ink: #ffffff; --ws-scrim: rgba(5,8,16,.29); }
+.wrapped-overlay .wrapped-stage .wrapped-slide.ws-g-gold { background: #e3a81c; color: #ffffff; --ws-ink: #ffffff; --ws-scrim: rgba(5,8,16,.38); }
+.wrapped-overlay .wrapped-stage .wrapped-slide.ws-g-slate { background: #39424f; color: #ffffff; --ws-ink: #ffffff; --ws-scrim: rgba(5,8,16,.24); }
 
 /* ---- lava flow, aurora rendering (JS-driven .ws-field masses) ---- */
 .wrapped-slide > .ws-lava {
@@ -71716,6 +71729,18 @@ html.br-scroll-locked {
     mix-blend-mode: overlay; z-index: 3;
     background-size: 160px 160px;
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)' opacity='0.6'/%3E%3C/svg%3E");
+}
+
+/* ---- legibility veil: a soft dark radial behind every content
+   zone (top line, body, footer all sit inside its plateau), so the
+   moving lava wash can never wash out a text tier. Its alpha is
+   per-ground (--ws-scrim on .ws-g-*); the wash still blooms past
+   the falloff at the edges. Cream's alpha is 0: its black ink
+   needs no veil, so nothing darkens its light ground. ---- */
+.ws-story .ws-scrim {
+    position: absolute; inset: 0; z-index: 1; pointer-events: none;
+    background: radial-gradient(120% 96% at 50% 48%,
+        var(--ws-scrim, rgba(5,8,16,0)) 62%, transparent 88%);
 }
 
 /* ---- full-slide wipe ghost: the outgoing slide as one surface ---- */
@@ -71785,7 +71810,7 @@ html.br-scroll-locked {
 .wrapped-slide .ws-beat.anim-wipe .trow:nth-child(2) { transform: translateX(38px); }
 .wrapped-slide .ws-beat.anim-wipe .b-line { opacity: 0; transition: opacity .4s ease .18s; }
 .wrapped-slide .ws-beat.anim-wipe.on .trow { transform: none; opacity: 1; }
-.wrapped-slide .ws-beat.anim-wipe.on .b-line { opacity: .8; }
+.wrapped-slide .ws-beat.anim-wipe.on .b-line { opacity: .92; }
 /* headlines: letters stagger in over a self-drawing rule */
 .wrapped-slide .ws-beat.anim-track { transform: none; position: relative; }
 .wrapped-slide .ws-beat.anim-track .wrd { display: inline-block; white-space: nowrap; }
@@ -71816,7 +71841,14 @@ html.br-scroll-locked {
 
 /* ---- story slide frame ---- */
 .wrapped-overlay .wrapped-stage .wrapped-slide.ws-story {
-    padding: 36px 24px 14px; justify-content: flex-start;
+    /* Top padding clears the overlay chrome on every deck: the
+       progress segments end ~41px below the slide top and the
+       share/link/pause/close cluster ends at ~82px (desktop) /
+       max(84px, safe-area + 70px) (phone fullscreen), so content
+       starts at safe-area + 92px, the same clearance the Timo
+       slides use. Nothing is ever clipped at the top edge. */
+    padding: calc(env(safe-area-inset-top) + 92px) 24px 14px;
+    justify-content: flex-start;
     font-family: "Archivo", -apple-system, BlinkMacSystemFont, sans-serif;
 }
 .ws-story .ws-wm {
@@ -71841,6 +71873,14 @@ html.br-scroll-locked {
     position: relative; z-index: 2; min-height: 0; overflow: hidden;
     padding: 1cqw 0 2cqw;
 }
+/* The beat stack is wrapped by wsFitText in .ws-stack and scaled
+   down as one unit when the full stack is taller than the body, so
+   a dense slide fits above the footer with clearance instead of
+   clipping a half-rendered row at either edge. */
+.ws-story .ws-body > .ws-stack {
+    display: flex; flex-direction: column; justify-content: center;
+    gap: inherit; width: 100%; transform-origin: center center;
+}
 .ws-story .ws-foot {
     display: flex; justify-content: space-between; align-items: baseline;
     gap: 12px; flex: none; border-top: 1px solid currentColor;
@@ -71848,11 +71888,30 @@ html.br-scroll-locked {
     font-size: 0.66rem; font-weight: 700; letter-spacing: 0.3em;
     text-transform: uppercase;
 }
-.ws-story .ws-foot .team { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 65%; opacity: .85; }
-.ws-story .ws-foot .count { font-variant-numeric: tabular-nums; letter-spacing: 0.18em; }
+.ws-story .ws-foot .team { white-space: nowrap; overflow: hidden; flex: 1 1 auto; min-width: 0; opacity: .95; }
+.ws-story .ws-foot .count { flex: none; font-variant-numeric: tabular-nums; letter-spacing: 0.18em; }
 
-/* ---- story components ---- */
-.ws-story .b-eyebrow { font-size: 3.4cqw; font-weight: 700; letter-spacing: 0.3em; text-transform: uppercase; opacity: .75; margin-bottom: 2.2cqw; }
+/* ---- story components ----
+   Every text-bearing component is pinned to the ground's one ink
+   color (var(--ws-ink): white on the colored grounds, black on
+   cream), not left to inheritance, so no legacy deck rule can
+   recolor a story tier. Secondary tiers (eyebrow, trow meta/dir,
+   statgrid keys, story-line keys, dim lines) share one opacity
+   floor, .92: with the per-ground --ws-scrim veil (white-ink
+   grounds) that is the minimum that holds WCAG AA against the
+   brightest lava wash state on every ground; black on cream
+   clears it with room to spare. Do not mute a story tier below
+   the floor, and do not introduce a text color other than the
+   ground's ink anywhere in this system. The position chip keeps
+   its own filled treatment on colored grounds (navy fill, white
+   text) and follows the ink on cream via --ws-chip-*. */
+.ws-story .ws-top, .ws-story .ws-foot, .ws-story .b-eyebrow,
+.ws-story .b-head, .ws-story .b-huge, .ws-story .b-line,
+.ws-story .b-verdict, .ws-story .trow .dir, .ws-story .trow .nm,
+.ws-story .trow .meta, .ws-story .trow .pts,
+.ws-story .statgrid .k, .ws-story .statgrid .v,
+.ws-story .sline .sk, .ws-story .sline .sv { color: var(--ws-ink, #ffffff); }
+.ws-story .b-eyebrow { font-size: 3.4cqw; font-weight: 700; letter-spacing: 0.3em; text-transform: uppercase; opacity: .92; margin-bottom: 2.2cqw; }
 .ws-story .b-huge {
     font-family: "Anton", sans-serif; font-weight: 400; line-height: 0.95;
     font-size: 30cqw; letter-spacing: 0.005em; white-space: nowrap; margin: 0;
@@ -71865,17 +71924,17 @@ html.br-scroll-locked {
 }
 .ws-story .b-head.sm { font-size: 10.5cqw; }
 .ws-story .b-line { font-size: 4.6cqw; font-weight: 600; line-height: 1.35; margin-top: 2.2cqw; max-width: 34ch; text-wrap: balance; }
-.ws-story .b-line.dim { opacity: .8; font-weight: 500; }
+.ws-story .b-line.dim { opacity: .92; font-weight: 500; }
 .ws-story .b-verdict { display: inline-block; margin-top: 3cqw; font-weight: 800; font-size: 4.8cqw; line-height: 1.3; text-wrap: balance; }
 .ws-story .trow {
     display: flex; align-items: center; gap: 3cqw; padding: 3.2cqw 0;
     border-top: 1px solid currentColor;
 }
 .ws-story .trow:last-child { border-bottom: 1px solid currentColor; }
-.ws-story .trow .dir { font-size: 3.3cqw; font-weight: 800; letter-spacing: 0.07em; text-transform: uppercase; width: 13.5cqw; flex: none; opacity: .78; }
+.ws-story .trow .dir { font-size: 3.3cqw; font-weight: 800; letter-spacing: 0.07em; text-transform: uppercase; width: 13.5cqw; flex: none; opacity: .92; }
 .ws-story .trow .who { flex: 1; min-width: 0; }
 .ws-story .trow .who .nm { font-weight: 800; font-size: 5.2cqw; line-height: 1.15; }
-.ws-story .trow .who .meta { font-size: 3.6cqw; opacity: .75; font-weight: 500; margin-top: 0.6cqw; }
+.ws-story .trow .who .meta { font-size: 3.6cqw; opacity: .92; font-weight: 500; margin-top: 0.6cqw; }
 .ws-story .trow .pts {
     font-family: "Anton", sans-serif; font-size: 8.5cqw; flex: none;
     text-align: right; min-width: 19cqw; font-variant-numeric: tabular-nums;
@@ -71885,11 +71944,11 @@ html.br-scroll-locked {
     display: inline-block; font-size: 3cqw; font-weight: 800;
     letter-spacing: 0.06em; border-radius: var(--radius-sm);
     padding: 0.5cqw 1.8cqw; vertical-align: middle; margin-right: 1.6cqw;
-    background: #122d4b; color: #ffffff;
-    box-shadow: inset 0 0 0 1px rgba(255,255,255,.22);
+    background: var(--ws-chip-bg, #122d4b); color: var(--ws-chip-ink, #ffffff);
+    box-shadow: inset 0 0 0 1px var(--ws-chip-ring, rgba(255,255,255,.22));
 }
 .ws-story .statgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 4cqw 6cqw; }
-.ws-story .statgrid .cell .k { font-size: 3.2cqw; font-weight: 700; letter-spacing: 0.26em; text-transform: uppercase; opacity: .7; }
+.ws-story .statgrid .cell .k { font-size: 3.2cqw; font-weight: 700; letter-spacing: 0.26em; text-transform: uppercase; opacity: .92; }
 .ws-story .statgrid .cell .v {
     font-family: "Anton", sans-serif; font-size: 11.5cqw; line-height: 1.05;
     margin-top: 1cqw; white-space: nowrap;
@@ -71900,7 +71959,7 @@ html.br-scroll-locked {
     gap: 3cqw; padding: 1.7cqw 0; border-top: 1px solid currentColor;
 }
 .ws-story .sline:last-child { border-bottom: 1px solid currentColor; }
-.ws-story .sline .sk { font-size: 2.8cqw; font-weight: 800; letter-spacing: .18em; text-transform: uppercase; opacity: .72; flex: none; }
+.ws-story .sline .sk { font-size: 2.8cqw; font-weight: 800; letter-spacing: .18em; text-transform: uppercase; opacity: .92; flex: none; }
 .ws-story .sline .sv { font-weight: 700; font-size: 4.1cqw; text-align: right; line-height: 1.2; }
 .ws-story .ws-heat { display: flex; gap: 1.4cqw; margin-top: 1cqw; }
 .ws-story .ws-heat i { flex: 1 1 0; height: 7.5cqw; background: currentColor; border-radius: var(--radius-sm); }

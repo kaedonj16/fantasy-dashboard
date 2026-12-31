@@ -361,3 +361,153 @@ def test_story_slide_markup_carries_lava_and_beats():
     # The story engine ships in the shared bootstrap for every deck.
     js = H._wrapped_bootstrap_js("wrapped")
     assert "wsBuildLava" in js and "wsWipeTo" in js and "wsStageBeats" in js
+
+
+# ── Readability: one ink color per ground, AA contrast, chrome ──────
+# clearance, and fit (Kaedon's live report, 2026-12-31: muted tiers
+# washed out on the colored grounds, the control cluster sat on the
+# eyebrow, dense slides clipped a row at the footer, the footer team
+# name truncated, and story text must be one color -- white on the
+# colored grounds, black on cream, the system's one light ground
+# ("on white and cream it should be black text"); hierarchy from
+# size/weight/tracking, muted tiers are the ink at reduced opacity).
+
+from pathlib import Path as _Path
+
+_ROOT = _Path(__file__).resolve().parents[1]
+_CSS_ALL = (_ROOT / "static/dashboard.css").read_text()
+_STORY_CSS = _CSS_ALL.split("Wrapped Story system", 1)[1].split(
+    "MERGED: icons.css", 1)[0]
+_STORY_CSS_NC = re.sub(r"/\*.*?\*/", "", _STORY_CSS, flags=re.S)
+
+
+def _ground_rules():
+    rules = {}
+    for name, body in re.findall(
+            r"\.ws-g-(\w+) \{ ([^}]*) \}", _STORY_CSS_NC):
+        bg = re.search(r"background: (#[0-9a-f]{6})", body).group(1)
+        scrim = re.search(r"--ws-scrim: rgba\(5,8,16,([0-9.]+)\)", body)
+        ink = re.search(r"--ws-ink: (#[0-9a-f]{6})", body).group(1)
+        rules[name] = (bg, float(scrim.group(1)) if scrim else 0.0, ink)
+    return rules
+
+
+# Per-ground ink: black only on cream, the system's one light
+# ground (Kaedon: "on white and cream it should be black text" --
+# no ground keyed white ships; cream #f6efdd is the near-white
+# ground he was looking at). Every other ground, lime / yellow /
+# gold included, keeps white ink.
+_WS_BLACK_INK = {"cream"}
+
+
+def test_story_text_ink_is_one_color_per_ground():
+    rules = _ground_rules()
+    assert len(rules) == 11  # every story ground key
+    for name, body in re.findall(
+            r"\.ws-g-(\w+) \{ ([^}]*) \}", _STORY_CSS_NC):
+        ink = "#000000" if name in _WS_BLACK_INK else "#ffffff"
+        assert f"color: {ink}" in body, name
+        assert f"--ws-ink: {ink}" in body, name
+        assert rules[name][2] == ink, name
+    # Cream carries no dark veil: black ink needs none, so the
+    # light ground and its wash read light again.
+    assert rules["cream"][1] == 0.0
+    # No text color declaration anywhere in the story system other
+    # than the two inks, referenced directly or through the ink
+    # vars (the outline watermark's transparent fill is the one
+    # exception; its stroke is currentColor = the ink).
+    values = {v.strip() for v in
+              re.findall(r"(?<![-\w])color:\s*([^;]+);", _STORY_CSS_NC)}
+    assert values <= {"#ffffff", "#000000", "transparent",
+                      "var(--ws-ink, #ffffff)",
+                      "var(--ws-chip-ink, #ffffff)"}, values
+    # The leaf components are pinned to the ground ink directly, so
+    # the global .meta / .pts utility rules can never recolor a
+    # story tier.
+    for leaf in (".trow .meta", ".trow .pts", ".trow .nm",
+                 ".statgrid .k", ".statgrid .v",
+                 ".sline .sk", ".sline .sv"):
+        assert leaf in _STORY_CSS_NC
+    assert "color: var(--ws-ink, #ffffff)" in _STORY_CSS_NC.split(
+        ".sline .sk, .ws-story .sline .sv", 1)[1].split("}", 1)[0]
+
+
+def _lum(rgb):
+    def lin(v):
+        v = v / 255.0
+        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+    r, g, b = (lin(c) for c in rgb)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def _blend(fg, bg, a):
+    return tuple(a * f + (1 - a) * b for f, b in zip(fg, bg))
+
+
+def _cr(c1, c2):
+    l1, l2 = _lum(c1), _lum(c2)
+    if l1 < l2:
+        l1, l2 = l2, l1
+    return (l1 + 0.05) / (l2 + 0.05)
+
+
+def _hex(c):
+    return tuple(int(c[i:i + 2], 16) for i in (1, 3, 5))
+
+
+def test_story_tiers_pass_aa_against_brightest_wash():
+    src = (_ROOT / "dashboard_services/pages/history_page.py").read_text()
+    lava = {}
+    block = src.split("WS_LAVA_COLORS = {", 1)[1].split("}", 1)[0]
+    for name, cols in re.findall(r'(\w+):\s*\[([^\]]*)\]', block):
+        lava[name] = [_hex(c) for c in re.findall(r'"(#[0-9a-f]{6})"', cols)]
+    base_op = float(re.search(
+        r"\.ws-fields \{\s*position: absolute; inset: -35%;\s*"
+        r"filter: blur\(70px\) saturate\(1\.45\); opacity: ([0-9.]+);",
+        _STORY_CSS_NC).group(1))
+    strong_op = float(re.search(
+        r"\.ws-strong \.ws-fields \{ opacity: ([0-9.]+); \}",
+        _STORY_CSS_NC).group(1))
+    black = (0, 0, 0)
+    for name, (bg_hex, scrim, ink_hex) in _ground_rules().items():
+        bg = _hex(bg_hex)
+        ink = _hex(ink_hex)  # white on colored grounds, black on cream
+        layer_op = strong_op if name == "lime" else base_op
+        worst = None
+        for af in (0.92, 1.0):  # sustained dense wash, absolute peak
+            for wash in lava[name]:
+                eff = _blend(wash, bg, layer_op * af)
+                if scrim:
+                    eff = _blend(black, eff, scrim)
+                for op in (0.92, 0.95, 1.0):  # sub tier, footer, full
+                    v = _cr(_blend(ink, eff, op), eff)
+                    worst = v if worst is None else min(worst, v)
+            flat = _blend(black, bg, scrim) if scrim else bg
+            for op in (0.92, 0.95, 1.0):
+                v = _cr(_blend(ink, flat, op), flat)
+                worst = v if worst is None else min(worst, v)
+        assert worst >= 4.5, f"{name}: worst tier contrast {worst:.2f}"
+
+
+def test_story_top_padding_clears_overlay_chrome():
+    # Progress segments end ~41px below the slide top and the
+    # share/link/pause/close cluster at ~82px (desktop) /
+    # max(84px, safe-area + 70px) (phone fullscreen): story content
+    # starts at safe-area + 92px, the Timo slides' clearance.
+    assert ("padding: calc(env(safe-area-inset-top) + 92px) 24px 14px;"
+            in _STORY_CSS_NC)
+
+
+def test_story_fit_stack_scrim_and_footer_autofit():
+    assert ".ws-body > .ws-stack" in _STORY_CSS_NC
+    assert ".ws-story .ws-scrim" in _STORY_CSS_NC
+    foot = _STORY_CSS_NC.split(".ws-foot .team", 1)[1].split("}", 1)[0]
+    assert "text-overflow: ellipsis" not in foot
+    assert "max-width: 65%" not in foot
+    js = H._wrapped_bootstrap_js("wrapped")
+    assert "ws-stack" in js and "team.scrollWidth" in js
+    body = H._wrapped_story_body(
+        {"beats": [{"anim": "fade", "html": "<div class='b-line'>x</div>"}],
+         "story_label": "The Build", "wm": ""},
+        team_name="Reg Season Warriors", idx=5, total=12)
+    assert "ws-scrim" in body
