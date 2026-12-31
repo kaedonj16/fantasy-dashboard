@@ -1,6 +1,7 @@
 """Mobile dashboard stack order (approved mock: mobile-dashboard-layout).
 
-Phone-only (<=768px): the flattened .os-layout stack runs hero, ScoreZone
+Phone-only (<=768px): the flattened .os-layout stack runs hero, Season in
+Review (moved to the top on mobile only, Kaedon 2026-12-31), ScoreZone
 banner, Matchup, Next Steps, Injury Watch, Usage Movers, Front Office,
 Standings, League Activity, League Awards. The order lives in the CSS
 `order` values of the mobile reorg block. Usage Movers is ONE merged card
@@ -78,10 +79,11 @@ def test_left_rail_restored_in_phone_stack():
 def test_mobile_stack_order():
     css = _css()
     anchor = css.index("Approved mobile flow")
-    block = css[anchor:anchor + 1500]
+    block = css[anchor:anchor + 2500]
     expected = [
         "os-hero-strip",       # hero stays on top
-        "weekly-rz-cta",       # banner directly under the hero
+        "cc-sr-card",          # Season in Review right under the hero (2026-12-31)
+        "weekly-rz-cta",       # banner under the hero / Season in Review
         "os-matchup-preview",  # 1. Your Matchup
         "os-action-queue",     # 2. Next Steps
         "cc-inj-card",         # 3. Injury Watch
@@ -93,4 +95,9 @@ def test_mobile_stack_order():
     ]
     orders = [_order(block, sel) for sel in expected]
     assert orders == sorted(orders), f"mobile stack order wrong: {orders}"
-    assert len(set(orders)) == len(orders), f"duplicate order values: {orders}"
+    # Only tie allowed: Season in Review shares order 2 with the
+    # ScoreZone banner and wins the tie on DOM order (the left rail
+    # renders before the main column), landing directly under the hero.
+    assert orders[1] == orders[2] == 2, f"Season in Review tie wrong: {orders}"
+    rest = orders[:1] + orders[3:]
+    assert len(set(rest)) == len(rest), f"duplicate order values: {orders}"
