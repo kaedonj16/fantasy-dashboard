@@ -49,6 +49,28 @@ Guardrails enforced here, at placement time, against fresh reads:
   A target who cannot clear it is skipped for the next target, the
   same way an unavailable target is. With an open roster slot there
   is no displaced player, so any honestly scored target clears.
+- Drop order is keep-worth, not start score (Kaedon, 2026-12-30):
+  the drop is the player worth the least to keep, where
+  keep-worth is his Kaedon-served player value in the league's
+  format split across the bench cover at his position (the sole
+  bench backup at a position carries its whole bench value; each
+  of two bench WRs carries half). One comparison, no thresholds:
+  start score plays no part, so a player out for two weeks is
+  not the drop for that reason (Chase Brown, league 887776065,
+  dropped 2026-12-30 under the old score order to fund a K
+  claim); a sole backup's keep-worth is undiscounted, so he is
+  not dropped over a deeper bench spot of similar value; and a
+  super-low-value player's keep-worth is near zero whatever his
+  position, so he is naturally the drop. An exact keep-worth tie
+  breaks on positional standing in the served table (deeper =
+  more replaceable). A candidate with no served value sorts
+  behind every valued candidate and is logged: missing data
+  never makes a player the easiest drop. Only when NO candidate
+  carries a served value does the legacy start-score order
+  return, and that is logged too. The x1.05 bar above still
+  compares start scores, but it prices the pickup against the
+  player actually dropped: a claim-worthiness check, not the
+  drop order.
 - FAAB caps bind at execution: the bid is the league's minimum bid,
   and a claim is not placed when the bid would breach the per-claim
   cap, the weekly cap (bids on this week's pending + won claims), or
@@ -229,6 +251,177 @@ def _scores(account_id, league_id, season, period, state,
     except Exception:
         logger.debug("autopilot cascade scoring failed", exc_info=True)
     return out
+
+
+#: ESPN lineup slot id whose presence makes a league superflex for
+#: served-value purposes: slot 7 is ESPN's OP slot, which espn_api
+#: maps to the canonical SUPER_FLEX (autopilot_plan._CANONICAL_SLOT_IDS
+#: carries the same id).
+_SUPERFLEX_SLOT_ID = 7
+
+#: Positional-rank sentinel for a valued player whose position group
+#: cannot be ranked from the served table: treated as the most
+#: replaceable standing, and only ever reached when his served value
+#: exactly ties another candidate's.
+_UNKNOWN_POS_RANK = 9999
+
+
+
+
+def _drop_value_format(payload, platform):
+    """(primary, fallback) served-value columns for this league.
+
+    Mirrors the site's waiver-surface rule (app._waiver_value_keys):
+    ESPN has no dynasty product, so an ESPN league prices off the
+    redraft columns; an OP slot in the payload's lineup slot counts
+    makes it superflex. The fallback is always the matching dynasty
+    column, so a player missing a redraft price still ranks off his
+    dynasty value instead of reading as unpriced.
+    """
+    from utils.trade import format_value_keys
+
+    is_sf = _slot_counts(payload).get(_SUPERFLEX_SLOT_ID, 0) > 0
+    is_redraft = str(platform or "").strip().lower() == "espn"
+    return format_value_keys(is_redraft=is_redraft, is_sf=is_sf)
+
+
+def _drop_value_data(candidates, scores, payload, platform, entries):
+    """Keep-worth data for every drop candidate.
+
+    Kaedon's ruling (2026-12-30): the drop is simply the player
+    worth the least to keep, and it should just be logical about
+    it. One comparison, no thresholds and no special cases:
+
+        keep-worth = served value / (1 + other bench players
+                      at his position)
+
+    Served value is Kaedon's own FC+DP+WLS composite as served by
+    player_value_history.load_current_values_from_db, read in the
+    league's format (see _drop_value_format). Dividing by the
+    bench cover at his position is value over replacement in
+    roster terms: if he is the only bench RB, his whole value is
+    at stake when he goes; if two bench WRs remain, each carries
+    half the position's bench value, because the position still
+    has cover either way. That one number produces each behavior
+    Kaedon named, with no rule written for any of them:
+
+    - Start score plays no part, so a player out for two weeks
+      (start score at or near zero) is not the drop for that
+      reason (Chase Brown, league 887776065, dropped 2026-12-30
+      under the old start-score order to fund a K claim).
+    - A sole backup's keep-worth is undiscounted, so he is not
+      dropped over a deeper bench spot of similar value.
+    - A super-low-value player's keep-worth is near zero whatever
+      his position, so he is naturally the drop.
+
+    Returns {espn_pid: (keep_worth, pos_rank)} for the candidates
+    who carry a served value; pos_rank is his rank inside his
+    position group in the served table and format (1 = the
+    position's most valuable player) and only breaks exact
+    keep-worth ties. A candidate with NO served value is absent
+    from the result: _drop_sort_key ranks him behind every valued
+    candidate, so an unpriced player never becomes the easiest
+    drop by default; each such case is logged. Any failure loading
+    values returns {} rather than guessing a price; _drop_sort_key
+    then falls back to the legacy start-score order for the whole
+    group, which is also what happens when no candidate is priced
+    at all.
+    """
+    if len(candidates) < 2:
+        return {}
+    try:
+        from dashboard_services.player_value_history import (
+            load_current_values_from_db,
+        )
+        from utils.trade import row_format_value
+
+        rows = load_current_values_from_db() or []
+    except Exception:
+        logger.warning(
+            "autopilot cascade drop order: served values failed "
+            "to load; falling back to start-score order",
+            exc_info=True)
+        return {}
+    primary, fallback = _drop_value_format(payload, platform)
+    by_canon: Dict[str, dict] = {}
+    for row in rows:
+        if isinstance(row, dict) and row.get("id") is not None:
+            by_canon[str(row["id"])] = row
+    from dashboard_services import autopilot_plan
+
+    bench = [e for e in entries or []
+             if int(e["slot"]) == BENCH_SLOT]
+    valued: Dict[int, Any] = {}
+    wanted_pos = set()
+    for pid, _score, entry in candidates:
+        canon = (scores.get(pid) or {}).get("canon")
+        row = by_canon.get(str(canon)) if canon else None
+        value = row_format_value(row, primary, fallback) if row else 0.0
+        if row is None or value <= 0:
+            logger.info(
+                "autopilot cascade drop order: no served value "
+                "for %s (espn pid %s); he sorts behind every valued "
+                "candidate", entry.get("name"), pid)
+            continue
+        pos = autopilot_plan._normalize_pos(row.get("position"))
+        # Bench cover at his position: how many OTHER bench
+        # players share it. His keep-worth is his served value
+        # split across that cover (himself included): the sole
+        # bench backup at a position carries the position's whole
+        # bench value alone.
+        entry_pos = str(entry.get("position") or "").upper()
+        cover = sum(
+            1 for e in bench
+            if int(e["player_id"]) != pid
+            and str(e.get("position") or "").upper() == entry_pos)
+        valued[pid] = (value / (1 + cover), pos, str(canon))
+        if pos:
+            wanted_pos.add(pos)
+    if not valued:
+        logger.info(
+            "autopilot cascade drop order: no drop candidate "
+            "carries a served value; falling back to start-score "
+            "order")
+        return {}
+    # Pool-wide positional ranks in the league's format, computed
+    # only for the positions the candidates play.
+    ranks: Dict[str, Dict[str, int]] = {}
+    for pos in wanted_pos:
+        group = [
+            row for row in by_canon.values()
+            if autopilot_plan._normalize_pos(row.get("position")) == pos
+        ]
+        group.sort(
+            key=lambda r: row_format_value(r, primary, fallback),
+            reverse=True)
+        ranks[pos] = {str(r["id"]): i + 1 for i, r in enumerate(group)}
+    out: Dict[int, Any] = {}
+    for pid, (keep_worth, pos, canon) in valued.items():
+        rank = ranks.get(pos, {}).get(canon, _UNKNOWN_POS_RANK)
+        out[pid] = (keep_worth, rank)
+    return out
+
+
+def _drop_sort_key(candidate, drop_data):
+    """Drop-candidate order (Kaedon, 2026-12-30): lowest
+    keep-worth drops first, where keep-worth is served value
+    split across the bench cover at his position (see
+    _drop_value_data). An exact keep-worth tie breaks on
+    positional standing (the deeper a player ranks at his
+    position, the more replaceable he is), then name. Start score
+    never orders valued candidates. A candidate with no served
+    value sorts behind every valued candidate; among the unvalued
+    the legacy start-score-then-name order applies, so when no
+    candidate is priced at all the decision falls back to the
+    pre-value order instead of the alphabet, and missing data
+    still never makes a player the easiest drop."""
+    pid, score, entry = candidate
+    name = str(entry.get("name") or "")
+    info = drop_data.get(pid)
+    if info is None:
+        return (1, score, 0, name)
+    keep_worth, pos_rank = info
+    return (0, keep_worth, -pos_rank, name)
 
 
 def _slot_counts(payload: dict) -> Dict[int, int]:
@@ -630,7 +823,9 @@ def place_current_target(account_id, platform, league_id, season,
                     "No legal drop: every bench player is protected, "
                     "locked, or needed, so no roster spot can be "
                     "opened for a pickup.", now=now)
-            candidates.sort(key=lambda c: (c[1], str(c[2].get("name") or "")))
+            drop_data = _drop_value_data(candidates, scores, payload,
+                                         platform, entries)
+            candidates.sort(key=lambda c: _drop_sort_key(c, drop_data))
             drop_pid, drop_score, drop_entry = candidates[0]
             if target_score < WAIVER_BAR * drop_score:
                 _append_attempt(
