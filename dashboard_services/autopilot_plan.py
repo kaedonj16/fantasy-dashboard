@@ -204,6 +204,16 @@ def _player_score(canon_pid: str, bundles: Dict[str, dict], season: int,
     (no honest score exists). ``excluded`` marks the IR/Out/PUP/NFI pool
     exclusion; such a player scores 0.0 so the optimizer benches him, and
     callers must never promote him from the bench.
+
+    The dict also carries the bundle's raw legs -- ``proj_pts`` (the
+    site's projection for the week), ``recent_ppg`` (actual scoring
+    over his last 3 played games) and ``played_games`` -- unadjusted,
+    exactly as the start/sit surfaces show them. The blended score
+    dilutes those legs (projection blended with last-4 form at a 20%
+    weight, the form factor capped at +/-8%), so a caller deciding a
+    roster swap head-to-head (the cascade's upgrade gate) needs the
+    legs themselves, not just the blend. A leg the bundle does not
+    carry comes back None, never a guessed number.
     """
     bundle = bundles.get(str(canon_pid))
     if not isinstance(bundle, dict):
@@ -222,9 +232,22 @@ def _player_score(canon_pid: str, bundles: Dict[str, dict], season: int,
     pos = _normalize_pos(bundle.get("pos"))
     if pos not in _PLAN_POSITIONS:
         return None
+
+    def _leg(key):
+        try:
+            value = bundle.get(key)
+            return None if value is None else float(value)
+        except (TypeError, ValueError):
+            return None
+
+    legs = {
+        "proj_pts": _leg("proj_pts"),
+        "recent_ppg": _leg("recent_ppg"),
+        "played_games": _leg("played_games"),
+    }
     status = live_status or bundle.get("injury_status")
     if start_sit_pool_excluded(status):
-        return {"score": 0.0, "pos": pos, "excluded": True}
+        return {"score": 0.0, "pos": pos, "excluded": True, **legs}
 
     lead_pid = bundle.get("lead_pid")
     lead_bundle: Dict[str, Any] = {}
@@ -348,7 +371,8 @@ def _player_score(canon_pid: str, bundles: Dict[str, dict], season: int,
                 touch_lead_pid=tl_pid,
                 lead_status=tl_bundle.get("injury_status"),
                 lead_proj_pts=tl_bundle.get("proj_pts"))
-    return {"score": float(score or 0.0), "pos": pos, "excluded": False}
+    return {"score": float(score or 0.0), "pos": pos, "excluded": False,
+            **legs}
 
 
 def _league_globals_from_payload(payload: dict) -> Dict[str, Any]:

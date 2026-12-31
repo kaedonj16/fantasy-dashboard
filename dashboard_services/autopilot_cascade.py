@@ -49,6 +49,14 @@ Guardrails enforced here, at placement time, against fresh reads:
   A target who cannot clear it is skipped for the next target, the
   same way an unavailable target is. With an open roster slot there
   is no displaced player, so any honestly scored target clears.
+- The upgrade comparison (2026-12-30): an UPGRADE cascade is a
+  swap, so clearing the bar is not enough -- the pickup must also
+  be at least as good as the player he displaces on projection,
+  on recent form (actual PPG over his last 3 played games), and,
+  when both are priced, on keep-worth (see _upgrade_verdict). The
+  blend dilutes the first two legs and carries no value at all,
+  which is how in-form starters were dropped for spike weeks.
+  Coverage-gap fills are not swaps and are never gated by it.
 - Drop order is keep-worth, not start score (Kaedon, 2026-12-30):
   the drop is the player worth the least to keep, where
   keep-worth is his Kaedon-served player value in the league's
@@ -190,7 +198,13 @@ def _scores(account_id, league_id, season, period, state,
     scoring settings from the payload, same _player_score), so a
     cascade decision prices players the way the planner did. Any
     failure leaves scores empty: callers treat unscored as 0.0 for
-    drop ranking and as unavailable for targets."""
+    drop ranking and as unavailable for targets.
+
+    Each entry also carries the raw legs _player_score read off the
+    bundle -- ``proj`` (the week's projection), ``recent`` (actual
+    PPG over the last 3 played games) and ``games`` (played games
+    behind that recent mark) -- for the upgrade gate's head-to-head
+    comparison; a leg the bundle does not carry is None."""
     out: Dict[int, Dict[str, Any]] = {}
     try:
         from dashboard_services import autopilot_plan
@@ -236,17 +250,22 @@ def _scores(account_id, league_id, season, period, state,
             ) or {}
         for pid, canon in wanted.items():
             if not canon:
-                out[pid] = {"score": None, "excluded": False, "canon": None}
+                out[pid] = {"score": None, "excluded": False, "canon": None,
+                            "proj": None, "recent": None, "games": None}
                 continue
             scored = autopilot_plan._player_score(
                 canon, bundles, int(season), live_status.get(pid))
             if scored is None:
-                out[pid] = {"score": None, "excluded": False, "canon": canon}
+                out[pid] = {"score": None, "excluded": False, "canon": canon,
+                            "proj": None, "recent": None, "games": None}
             else:
                 out[pid] = {
                     "score": float(scored["score"]),
                     "excluded": bool(scored["excluded"]),
                     "canon": canon,
+                    "proj": scored.get("proj_pts"),
+                    "recent": scored.get("recent_ppg"),
+                    "games": scored.get("played_games"),
                 }
     except Exception:
         logger.debug("autopilot cascade scoring failed", exc_info=True)
@@ -283,6 +302,81 @@ def _drop_value_format(payload, platform):
     is_sf = _slot_counts(payload).get(_SUPERFLEX_SLOT_ID, 0) > 0
     is_redraft = str(platform or "").strip().lower() == "espn"
     return format_value_keys(is_redraft=is_redraft, is_sf=is_sf)
+
+
+def _value_table(payload, platform):
+    """The served-value table for this league's format:
+    ({canon_id: row}, primary_key, fallback_key), or None when the
+    values cannot be loaded (the failure is logged; callers treat
+    every player as unpriced rather than guess a price). Shared by
+    the drop order (_drop_value_data) and the upgrade gate
+    (_upgrade_verdict), so both price players off the same read."""
+    try:
+        from dashboard_services.player_value_history import (
+            load_current_values_from_db,
+        )
+
+        rows = load_current_values_from_db() or []
+    except Exception:
+        logger.warning(
+            "autopilot cascade drop order: served values failed "
+            "to load; falling back to start-score order",
+            exc_info=True)
+        return None
+    primary, fallback = _drop_value_format(payload, platform)
+    by_canon: Dict[str, dict] = {}
+    for row in rows:
+        if isinstance(row, dict) and row.get("id") is not None:
+            by_canon[str(row["id"])] = row
+    return by_canon, primary, fallback
+
+
+def _served_value(canon, table):
+    """One player's served value in the league's format, or None
+    when he carries no price (no row, or no positive value in
+    either column): an unpriced player never reads as zero."""
+    if not canon or table is None:
+        return None
+    by_canon, primary, fallback = table
+    row = by_canon.get(str(canon))
+    if row is None:
+        return None
+    from utils.trade import row_format_value
+
+    value = row_format_value(row, primary, fallback)
+    return float(value) if value and value > 0 else None
+
+
+def _priced_candidate(pid, entry, scores, table, entries):
+    """(keep_worth, pos, canon) for one drop candidate, or None
+    when he carries no served value (logged: he must never read
+    as the easiest drop by default). Keep-worth is his served
+    value split across the bench cover at his position -- see
+    _drop_value_data for the doctrine."""
+    canon = (scores.get(pid) or {}).get("canon")
+    value = _served_value(canon, table)
+    if value is None:
+        logger.info(
+            "autopilot cascade drop order: no served value "
+            "for %s (espn pid %s); he sorts behind every valued "
+            "candidate", entry.get("name"), pid)
+        return None
+    by_canon, _primary, _fallback = table
+    row = by_canon.get(str(canon)) or {}
+    from dashboard_services import autopilot_plan
+
+    pos = autopilot_plan._normalize_pos(row.get("position"))
+    # Bench cover at his position: how many OTHER bench players
+    # share it. His keep-worth is his served value split across
+    # that cover (himself included): the sole bench backup at a
+    # position carries the position's whole bench value alone.
+    entry_pos = str(entry.get("position") or "").upper()
+    cover = sum(
+        1 for e in entries or []
+        if int(e["slot"]) == BENCH_SLOT
+        and int(e["player_id"]) != pid
+        and str(e.get("position") or "").upper() == entry_pos)
+    return value / (1 + cover), pos, str(canon)
 
 
 def _drop_value_data(candidates, scores, payload, platform, entries):
@@ -329,52 +423,21 @@ def _drop_value_data(candidates, scores, payload, platform, entries):
     """
     if len(candidates) < 2:
         return {}
-    try:
-        from dashboard_services.player_value_history import (
-            load_current_values_from_db,
-        )
-        from utils.trade import row_format_value
-
-        rows = load_current_values_from_db() or []
-    except Exception:
-        logger.warning(
-            "autopilot cascade drop order: served values failed "
-            "to load; falling back to start-score order",
-            exc_info=True)
+    table = _value_table(payload, platform)
+    if table is None:
         return {}
-    primary, fallback = _drop_value_format(payload, platform)
-    by_canon: Dict[str, dict] = {}
-    for row in rows:
-        if isinstance(row, dict) and row.get("id") is not None:
-            by_canon[str(row["id"])] = row
+    by_canon, primary, fallback = table
     from dashboard_services import autopilot_plan
+    from utils.trade import row_format_value
 
-    bench = [e for e in entries or []
-             if int(e["slot"]) == BENCH_SLOT]
     valued: Dict[int, Any] = {}
     wanted_pos = set()
     for pid, _score, entry in candidates:
-        canon = (scores.get(pid) or {}).get("canon")
-        row = by_canon.get(str(canon)) if canon else None
-        value = row_format_value(row, primary, fallback) if row else 0.0
-        if row is None or value <= 0:
-            logger.info(
-                "autopilot cascade drop order: no served value "
-                "for %s (espn pid %s); he sorts behind every valued "
-                "candidate", entry.get("name"), pid)
+        priced = _priced_candidate(pid, entry, scores, table, entries)
+        if priced is None:
             continue
-        pos = autopilot_plan._normalize_pos(row.get("position"))
-        # Bench cover at his position: how many OTHER bench
-        # players share it. His keep-worth is his served value
-        # split across that cover (himself included): the sole
-        # bench backup at a position carries the position's whole
-        # bench value alone.
-        entry_pos = str(entry.get("position") or "").upper()
-        cover = sum(
-            1 for e in bench
-            if int(e["player_id"]) != pid
-            and str(e.get("position") or "").upper() == entry_pos)
-        valued[pid] = (value / (1 + cover), pos, str(canon))
+        keep_worth, pos, canon = priced
+        valued[pid] = (keep_worth, pos, canon)
         if pos:
             wanted_pos.add(pos)
     if not valued:
@@ -422,6 +485,113 @@ def _drop_sort_key(candidate, drop_data):
         return (1, score, 0, name)
     keep_worth, pos_rank = info
     return (0, keep_worth, -pos_rank, name)
+
+
+def _upgrade_verdict(target_id, target_name, drop_pid, drop_entry, *,
+                     scores, payload, platform, entries):
+    """The upgrade comparison (Kaedon, 2026-12-30): is the pickup
+    genuinely a better player to roster than the player he
+    displaces? Returns None when the swap may fire, else the
+    plain-language reason it may not.
+
+    One comparison, three legs, no weights and no thresholds: the
+    pickup must be at least as good as the drop on every leg that
+    can speak --
+
+    - projection: his projected points for this week (the site's
+      own projection, the number start/sit shows);
+    - recent form: his actual PPG over his last 3 played games.
+      A multi-game average is what keeps one spike game from
+      making an "upgrade": the spike is in the window, but it is
+      one game of three, so a target whose case is one huge week
+      on a weak base still trails a steady drop here;
+    - value: when both players carry a served value, the
+      pickup's value must at least match the drop's keep-worth
+      (served value split across bench cover, #4077), so a
+      valuable player is never churned for a rental.
+
+    The x1.05 start-score bar still applies on top (checked by
+    the caller): the legs keep the swap honest about WHO is
+    better, the bar keeps it from firing on a coin flip. The
+    blended start score alone could not do this job: it dilutes
+    projection and form (a 20% last-4 blend, a form factor capped
+    at +/-8%) and carries no value at all, which is how Hampton
+    was dropped for Perine's spike week and Etienne for Tucker's
+    (Dec 24-26, 2026): in both, the dropped player was the one
+    producing, and no leg ever said so.
+
+    Missing data fails safe toward NOT swapping, and is logged:
+    a leg that cannot be read on either side (no projection, no
+    played games behind the recent mark) blocks the swap, and so
+    does a value leg priced on exactly one side -- an unpriced
+    player never reads as worthless, so a priced player is never
+    dropped for an unpriced one (or the reverse) on a guess. When
+    NEITHER side is priced the value leg is simply silent: the
+    served table prices no kickers or defenses at all, so a
+    value requirement there would disable K/DEF upgrades
+    outright; those swaps are decided by the projection and
+    recent-form legs, which every bundle carries.
+
+    Only upgrade cascades are gated here. A coverage-gap fill is
+    not a swap -- the slot is empty -- so gap cascades never call
+    this; their drop is chosen by keep-worth as before.
+    """
+    target = scores.get(target_id) or {}
+    drop = scores.get(drop_pid) or {}
+    target_name = target_name or "The pickup"
+    drop_name = drop_entry.get("name") or "The rostered player"
+
+    # --- Projection leg -------------------------------------------
+    t_proj, d_proj = target.get("proj"), drop.get("proj")
+    if t_proj is None or d_proj is None:
+        logger.info(
+            "autopilot cascade upgrade gate: no projection for "
+            "%s or %s; swap held", target_name, drop_name)
+        return (f"Not an upgrade: a projection is missing for "
+                f"{target_name if t_proj is None else drop_name}, "
+                "so the swap cannot be verified.")
+    if t_proj < d_proj:
+        return (f"Not an upgrade: {drop_name} projects for "
+                f"{d_proj:.1f} this week, more than {target_name} "
+                f"({t_proj:.1f}).")
+
+    # --- Recent-form leg ------------------------------------------
+    t_recent, d_recent = target.get("recent"), drop.get("recent")
+    if t_recent is None or d_recent is None \
+            or not target.get("games") or not drop.get("games"):
+        logger.info(
+            "autopilot cascade upgrade gate: no recent scoring "
+            "for %s or %s; swap held", target_name, drop_name)
+        return (f"Not an upgrade: recent scoring is missing for "
+                f"{target_name if not target.get('games') else drop_name}, "
+                "so the swap cannot be verified.")
+    if t_recent < d_recent:
+        return (f"Not an upgrade: {drop_name} has outscored "
+                f"{target_name} over the last 3 played games "
+                f"({d_recent:.1f} vs {t_recent:.1f} PPG).")
+
+    # --- Value leg --------------------------------------------------
+    table = _value_table(payload, platform)
+    drop_kw = None
+    if table is not None:
+        priced = _priced_candidate(
+            drop_pid, drop_entry, scores, table, entries)
+        if priced is not None:
+            drop_kw = priced[0]
+    target_value = _served_value(target.get("canon"), table)
+    if (target_value is None) != (drop_kw is None):
+        logger.info(
+            "autopilot cascade upgrade gate: served value priced "
+            "on one side only (%s vs %s); swap held",
+            target_name, drop_name)
+        return (f"Not an upgrade: {target_name} and {drop_name} "
+                "cannot both be priced, so the swap cannot be "
+                "verified.")
+    if target_value is not None and target_value < drop_kw:
+        return (f"Not an upgrade: {target_name} is worth "
+                f"{target_value:.0f} to keep against {drop_name}'s "
+                f"keep-worth of {drop_kw:.0f}.")
+    return None
 
 
 def _slot_counts(payload: dict) -> Dict[int, int]:
@@ -838,6 +1008,28 @@ def place_current_target(account_id, platform, league_id, season,
                 store.update_cascade(cascade["id"], current_index=index + 1)
                 cascade["current_index"] = index + 1
                 continue
+            if cascade.get("gap_reason") == "upgrade":
+                # An upgrade is a swap, not a fill: clearing the
+                # blended bar is not enough on its own. The pickup
+                # must also win the head-to-head comparison against
+                # the player he displaces -- projection, recent
+                # form, and keep-worth (see _upgrade_verdict) -- on
+                # these same fresh reads. Gap cascades never reach
+                # this: their slot is empty, so there is no player
+                # being swapped out to compare against.
+                verdict = _upgrade_verdict(
+                    target_id, target.get("name"), drop_pid, drop_entry,
+                    scores=scores, payload=payload, platform=platform,
+                    entries=entries)
+                if verdict is not None:
+                    _append_attempt(
+                        cascade, now, action="check",
+                        target_id=target_id, drop_id=drop_pid,
+                        outcome="not_an_upgrade", detail=verdict)
+                    store.update_cascade(
+                        cascade["id"], current_index=index + 1)
+                    cascade["current_index"] = index + 1
+                    continue
 
         acq = espn_writes.parse_acquisition_settings(payload)
         team_id = int(state["team_id"])

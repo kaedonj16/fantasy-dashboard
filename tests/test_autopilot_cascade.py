@@ -35,13 +35,14 @@ CANON = {
     "106": "te1", "107": "wr3", "108": "k1", "-16007": "KC",
     "110": "rb3", "111": "wr4", "112": "qb2", "113": "rb4", "114": "te2",
     "115": "wr5", "116": "wr6",
-    "201": "fte1", "202": "fte2", "203": "fte3",
+    "201": "fte1", "202": "fte2", "203": "fte3", "204": "frb1",
 }
 POS = {
     "q1": "QB", "rb1": "RB", "rb2": "RB", "rb3": "RB", "rb4": "RB",
     "wr1": "WR", "wr2": "WR", "wr3": "WR", "wr4": "WR", "wr5": "WR",
     "wr6": "WR", "te1": "TE", "te2": "TE", "k1": "K", "KC": "DEF",
     "qb2": "QB", "fte1": "TE", "fte2": "TE", "fte3": "TE",
+    "frb1": "RB",
 }
 POS_ID = {"QB": 1, "RB": 2, "WR": 3, "TE": 4, "K": 5, "DEF": 16}
 ELIGIBLE = {
@@ -52,7 +53,7 @@ SCORES = {
     "q1": 20, "rb1": 8, "rb2": 15, "wr1": 14, "wr2": 13, "te1": 10,
     "wr3": 12, "k1": 8, "KC": 7, "rb3": 18, "wr4": 9, "qb2": 18,
     "rb4": 5, "te2": 6, "wr5": 11, "wr6": 4,
-    "fte1": 11, "fte2": 14, "fte3": 12,
+    "fte1": 11, "fte2": 14, "fte3": 12, "frb1": 13,
 }
 BASE_SLOTS = {
     101: 0, 102: 2, 103: 2, 104: 4, 105: 4, 106: 6, 107: 23, 108: 17,
@@ -1429,3 +1430,271 @@ def test_super_low_value_sole_backup_still_drops(
         {"playerId": 202, "type": "ADD", "toTeamId": 2},
         {"playerId": 110, "type": "DROP", "fromTeamId": 2},
     ]
+
+
+# ── Upgrade comparison: value + projection + recent form ───────────
+# Kaedon's ruling (2026-12-30, later the same night as keep-worth):
+# an upgrade swap judged on one number at a time is not logical.
+# Hampton was dropped for Perine's spike week and Etienne for
+# Tucker's because the x1.05 bar on the blended start score was the
+# whole decision -- and the blend dilutes projection and recent
+# form (20% last-4 weight, form factor capped at +/-8%) and
+# carries no value at all. The gate in _upgrade_verdict compares
+# the pickup against the player he displaces on all three legs:
+# he must be at least as good on projection, on recent form (PPG
+# over the last 3 played games), and, when both are priced, on
+# keep-worth. The bar still applies on top.
+#
+# Fixture algebra: with season_ppg == recent_ppg the form factor is
+# neutral and with last4_ppg == proj_pts the blended base is the
+# projection, so a _legs_bundle player's start score equals his
+# proj_pts unless a test deliberately moves last4 (the spike's
+# lever) or season (the form lever) to lift the blend over the bar
+# while the raw legs trail.
+
+def _legs_bundle(canon, proj, recent, *, last4=None, season=None,
+                 games=8):
+    return {
+        "pos": POS[canon], "proj_pts": float(proj),
+        "recent_ppg": float(recent),
+        "season_ppg": float(recent if season is None else season),
+        "last4_ppg": float(proj if last4 is None else last4),
+        "played_games": games, "on_bye": False,
+        "injury_status": None, "team": "KC", "opponent": "DEN",
+    }
+
+
+def _seed_upgrade(h, *, starter_id=102, target_pid=204):
+    plan = {
+        "id": 79, "scoring_period": 13,
+        "waiver_upgrades": [{
+            "kind": "waiver_upgrade", "slot": "RB", "slot_id": 2,
+            "reason": "upgrade", "starter_id": starter_id,
+            "starter_name": "Player rb1", "starter_score": 14.0,
+            "targets": [{
+                "player_id": target_pid,
+                "canon_id": CANON[str(target_pid)],
+                "name": f"Player {CANON[str(target_pid)]}",
+                "pos": "RB", "score": 16.0,
+                "availability": "free_agent", "waiver_clear": None}],
+        }],
+    }
+    created = cascade_mod.seed_cascades_from_plan(
+        ACCOUNT, "espn", LEAGUE, SEASON, plan)
+    assert len(created) == 1
+    return created[0]
+
+
+def _place_upgrade(h, cascade):
+    transport = FakeTransport(
+        make_payload(), pool_payload({204: "FREEAGENT"}))
+    out = cascade_mod.place_current_target(
+        ACCOUNT, "espn", LEAGUE, SEASON, cascade["id"],
+        transport=transport, now=TUE_EVENING)
+    return out, transport
+
+
+def _gate_attempt(h, cascade):
+    row = h["cascades"].get(cascade["id"])
+    return [a for a in row["attempts"]
+            if a.get("outcome") == "not_an_upgrade"]
+
+
+def test_upgrade_blocked_when_drop_leads_projection_and_form(
+        harness, monkeypatch):
+    # The Perine shape: the rostered starter projects for more AND
+    # has scored more over the last 3 than the pickup. The pickup
+    # still clears the blended bar -- one spike week inside his
+    # last 4 (last4 30) lifts the blend to ~16.8 against the 14.7
+    # bar -- and his served value (481) dwarfs the starter's (100).
+    # Neither saves the swap: the player producing is not dropped
+    # for a spike and a price tag.
+    harness["bundles"] = {
+        **make_bundles(),
+        "rb1": _legs_bundle("rb1", 14, 15),
+        "frb1": _legs_bundle("frb1", 13, 12, last4=30, season=10),
+    }
+    _patch_values(monkeypatch, [
+        _value_row("rb1", "RB", redraft_value_1qb=100.0),
+        _value_row("frb1", "RB", redraft_value_1qb=481.0),
+    ])
+    cascade = _seed_upgrade(harness)
+    out, transport = _place_upgrade(harness, cascade)
+    assert out["outcome"] == "exhausted"
+    assert transport.posts == []
+    attempts = _gate_attempt(harness, cascade)
+    assert len(attempts) == 1
+    assert "projects for 14.0" in attempts[0]["detail"]
+
+
+def test_upgrade_blocked_when_drop_is_on_a_hot_run(
+        harness, monkeypatch):
+    # The Tucker shape: the starter is on a multi-week hot run
+    # (16.0 PPG over his last 3). The pickup projects for more
+    # this week (17 vs 14) and is worth more (300 vs 200), and his
+    # blended score clears the bar (~16.3 vs ~15.3) -- but his
+    # recent form (11.0) trails the run, so he is not the better
+    # player right now and the swap does not fire.
+    harness["bundles"] = {
+        **make_bundles(),
+        "rb1": _legs_bundle("rb1", 14, 16, season=13),
+        "frb1": _legs_bundle("frb1", 17, 11, season=14),
+    }
+    _patch_values(monkeypatch, [
+        _value_row("rb1", "RB", redraft_value_1qb=200.0),
+        _value_row("frb1", "RB", redraft_value_1qb=300.0),
+    ])
+    cascade = _seed_upgrade(harness)
+    out, transport = _place_upgrade(harness, cascade)
+    assert out["outcome"] == "exhausted"
+    assert transport.posts == []
+    attempts = _gate_attempt(harness, cascade)
+    assert len(attempts) == 1
+    assert "outscored" in attempts[0]["detail"]
+    assert "16.0 vs 11.0" in attempts[0]["detail"]
+
+
+def test_clear_upgrade_still_fires(harness, monkeypatch):
+    # The pickup leads on every leg -- projection (16 vs 11),
+    # recent form (15 vs 10), and value (350 against the starter's
+    # keep-worth of 300 split across the two bench RBs, 100) -- and
+    # clears the bar. The swap executes exactly as before.
+    harness["bundles"] = {
+        **make_bundles(),
+        "rb1": _legs_bundle("rb1", 11, 10),
+        "frb1": _legs_bundle("frb1", 16, 15),
+    }
+    _patch_values(monkeypatch, [
+        _value_row("rb1", "RB", redraft_value_1qb=300.0),
+        _value_row("frb1", "RB", redraft_value_1qb=350.0),
+    ])
+    cascade = _seed_upgrade(harness)
+    out, transport = _place_upgrade(harness, cascade)
+    assert out["outcome"] == "filled"
+    assert transport.posts[0]["items"] == [
+        {"playerId": 102, "type": "DROP", "fromTeamId": 2}]
+    assert transport.posts[1]["items"] == [
+        {"playerId": 204, "type": "ADD", "toTeamId": 2}]
+    roster_ids = {e["playerId"] for e in transport.payload["teams"][0]
+                  ["roster"]["entries"]}
+    assert 204 in roster_ids and 102 not in roster_ids
+
+
+def test_one_week_spike_does_not_make_an_upgrade(
+        harness, monkeypatch):
+    # The pickup's last 3 games are 3, 4 and a 32-point spike:
+    # his recent mark (13.0) still trails the steady starter's
+    # 13.5, because one game is one game of three. His projection
+    # chased the spike (16 vs 13) and his value is higher, and the
+    # blend clears the bar (~16.0 vs ~13.7) -- the recent-form leg
+    # is what refuses to call the spike an upgrade.
+    harness["bundles"] = {
+        **make_bundles(),
+        "rb1": _legs_bundle("rb1", 13, 13.5, season=13),
+        "frb1": _legs_bundle("frb1", 16, 13.0, last4=12, season=8),
+    }
+    _patch_values(monkeypatch, [
+        _value_row("rb1", "RB", redraft_value_1qb=150.0),
+        _value_row("frb1", "RB", redraft_value_1qb=400.0),
+    ])
+    cascade = _seed_upgrade(harness)
+    out, transport = _place_upgrade(harness, cascade)
+    assert out["outcome"] == "exhausted"
+    assert transport.posts == []
+    attempts = _gate_attempt(harness, cascade)
+    assert len(attempts) == 1
+    assert "13.5 vs 13.0" in attempts[0]["detail"]
+
+
+def test_upgrade_blocked_when_pickup_is_worth_less_than_the_drop(
+        harness, monkeypatch):
+    # The value leg on its own: the pickup wins the week (proj 16
+    # vs 11, form 15 vs 10) but he is a rental -- worth 120 against
+    # the starter's keep-worth of 900 split across the two bench
+    # RBs (300). Winning one week does not justify churning the
+    # roster's most valuable bench-adjacent asset.
+    harness["bundles"] = {
+        **make_bundles(),
+        "rb1": _legs_bundle("rb1", 11, 10),
+        "frb1": _legs_bundle("frb1", 16, 15),
+    }
+    _patch_values(monkeypatch, [
+        _value_row("rb1", "RB", redraft_value_1qb=900.0),
+        _value_row("frb1", "RB", redraft_value_1qb=120.0),
+    ])
+    cascade = _seed_upgrade(harness)
+    out, transport = _place_upgrade(harness, cascade)
+    assert out["outcome"] == "exhausted"
+    assert transport.posts == []
+    attempts = _gate_attempt(harness, cascade)
+    assert len(attempts) == 1
+    assert "keep-worth of 300" in attempts[0]["detail"]
+
+
+def test_upgrade_blocked_when_value_is_priced_on_one_side_only(
+        harness, monkeypatch):
+    # The starter is priced (100) and the pickup has no served
+    # value at all. An unpriced player never reads as worthless,
+    # so the value leg cannot be verified and the swap is held --
+    # even though the pickup wins both on-field legs.
+    harness["bundles"] = {
+        **make_bundles(),
+        "rb1": _legs_bundle("rb1", 11, 10),
+        "frb1": _legs_bundle("frb1", 16, 15),
+    }
+    _patch_values(monkeypatch, [
+        _value_row("rb1", "RB", redraft_value_1qb=100.0),
+        # no frb1 row: no served value
+    ])
+    cascade = _seed_upgrade(harness)
+    out, transport = _place_upgrade(harness, cascade)
+    assert out["outcome"] == "exhausted"
+    assert transport.posts == []
+    attempts = _gate_attempt(harness, cascade)
+    assert len(attempts) == 1
+    assert "cannot both be priced" in attempts[0]["detail"]
+
+
+def test_upgrade_blocked_when_recent_scoring_is_missing(
+        harness, monkeypatch):
+    # The pickup has no played games: there is no recent form to
+    # compare, so the swap cannot be verified and does not fire,
+    # even with the higher projection and value.
+    harness["bundles"] = {
+        **make_bundles(),
+        "rb1": _legs_bundle("rb1", 11, 10),
+        "frb1": _legs_bundle("frb1", 16, 0.0, games=0),
+    }
+    _patch_values(monkeypatch, [
+        _value_row("rb1", "RB", redraft_value_1qb=100.0),
+        _value_row("frb1", "RB", redraft_value_1qb=481.0),
+    ])
+    cascade = _seed_upgrade(harness)
+    out, transport = _place_upgrade(harness, cascade)
+    assert out["outcome"] == "exhausted"
+    assert transport.posts == []
+    attempts = _gate_attempt(harness, cascade)
+    assert len(attempts) == 1
+    assert "recent scoring is missing" in attempts[0]["detail"]
+
+
+def test_gap_fill_is_not_gated_by_the_upgrade_comparison(harness):
+    # A coverage gap is not a swap: the TE slot is empty, so the
+    # fill executes even though the target's recent form (2.0)
+    # trails the drop's (rb4, 5.0). The gate only ever runs on
+    # upgrade cascades; the gap's drop is still chosen by
+    # keep-worth / the fallback order, exactly as before.
+    harness["bundles"] = {
+        **make_bundles(),
+        "fte1": _legs_bundle("fte1", 11, 2.0),
+    }
+    cascade = seed(harness, targets=TARGETS[:1])
+    transport = FakeTransport(make_payload())
+    out = cascade_mod.place_current_target(
+        ACCOUNT, "espn", LEAGUE, SEASON, cascade["id"],
+        transport=transport, now=TUE_EVENING)
+    assert out["outcome"] == "filled"
+    assert transport.posts[0]["items"] == [
+        {"playerId": 113, "type": "DROP", "fromTeamId": 2}]
+    assert transport.posts[1]["items"] == [
+        {"playerId": 201, "type": "ADD", "toTeamId": 2}]
