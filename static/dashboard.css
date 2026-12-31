@@ -530,14 +530,15 @@
 }
 
 /* Character cards (Standings, Awards, Front Office, Injury Watch,
-   Activity) carry their own hardcoded light shadow and never consume
-   the shadow tokens, so the dark top highlight would miss them. Give
-   all five the shared dark shadow token instead. */
+   Activity, Season in Review) carry their own hardcoded light shadow
+   and never consume the shadow tokens, so the dark top highlight
+   would miss them. Give them all the shared dark shadow token. */
 :root[data-theme="dark"] .cc-st-card,
 :root[data-theme="dark"] .cc-aw-card,
 :root[data-theme="dark"] .cc-fo-card,
 :root[data-theme="dark"] .cc-inj-card,
-:root[data-theme="dark"] .cc-act-card {
+:root[data-theme="dark"] .cc-act-card,
+:root[data-theme="dark"] .cc-sr-card {
     box-shadow: var(--shadow-sm);
 }
 
@@ -12062,15 +12063,38 @@ select:focus {
     margin: 0;
 }
 
-.os-recap-panel .sr-grid {
+/* Inside the in-place recap panel the card shell is stripped, so the
+   navy banner head flattens to a plain head row on the host card. */
+.os-recap-panel .cc-sr-head {
+    background: transparent;
+    color: var(--text);
+    padding: 0 0 4px;
+}
+.os-recap-panel .cc-sr-head-icon {
+    background: var(--card-soft);
+    border: 1px solid var(--border);
+    color: var(--accent);
+}
+.os-recap-panel .cc-sr-head-icon .fa-trophy {
+    filter: brightness(0) saturate(100%) invert(16%) sepia(0%) saturate(0%) hue-rotate(0deg) brightness(95%) contrast(100%);
+}
+:root[data-theme="dark"] .os-recap-panel .cc-sr-head-icon .fa-trophy {
+    filter: brightness(0) saturate(100%) invert(100%);
+}
+.os-recap-panel .cc-sr-title {
+    color: var(--text);
+}
+.os-recap-panel .cc-sr-sub {
+    color: var(--text-muted);
+}
+.os-recap-panel .cc-sr-meta {
+    display: none;
+}
+
+.os-recap-panel .cc-sr-body {
     padding-left: 0;
     padding-right: 0;
     padding-bottom: 4px;
-}
-
-.os-recap-panel .sr-links {
-    padding-left: 0;
-    padding-right: 0;
 }
 
 /* The eliminated card's Wrapped launcher is a real CTA under the
@@ -34912,56 +34936,195 @@ table.mid-table {
     }
 }
 
-/* Season in Review card */
+/* Season in Review card: a character card in the rail family.
+   Kaedon, 2026-12-30: it sat below Standings looking like a stray
+   panel; it now leads the left rail above Standings. Header is the
+   rail cards' navy band (icon chip, white title, muted sub inside
+   the band, league meta at the right edge); the body uses the
+   League Awards row language (approved mock): a one-line lead, then
+   ONE shared row template -- small-caps label, context sub-line,
+   big right-aligned value, hairlines -- and a fail-closed Playoffs
+   block (confirmed finish / deciding game / Deserved Seed). */
+.cc-sr-card {
+    background: var(--card, #fff);
+    border: 1px solid var(--border, #e8eef4);
+    border-radius: 16px;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06), 0 8px 24px rgba(0, 0, 0, 0.06);
+    overflow: hidden;
+}
+.cc-sr-head {
+    background: #122d4b;
+    color: #fff;
+    padding: 14px 16px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+.cc-sr-head > div:nth-child(2) {
+    flex: 1;
+    min-width: 0;
+}
+.cc-sr-head-icon {
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+    background: #24466b;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 16px;
+    flex-shrink: 0;
+}
+/* The merged PNG icon mapping tints fa-trophy gold, so override it
+   to white on the navy band (same fix as the Standings head's
+   fa-clipboard-list override). */
+.cc-sr-head-icon .fa-trophy {
+    filter: brightness(0) saturate(100%) invert(100%);
+}
+.cc-sr-title {
+    font-size: 16px;
+    font-weight: 700;
+    color: #fff;
+    margin: 0;
+}
+.cc-sr-sub {
+    font-size: 12px;
+    color: #9db4cc;
+    margin-top: 2px;
+}
+.cc-sr-meta {
+    margin-left: auto;
+    flex-shrink: 0;
+    font-size: 11.5px;
+    color: #9db4cc;
+    text-align: right;
+}
+.cc-sr-body {
+    padding: 18px 20px 20px;
+}
+
+/* Lead line: what the season was, before the numbers. */
+.cc-sr-lead {
+    margin: 0 0 4px;
+    font-size: 14px;
+    line-height: 1.55;
+    color: var(--text-muted);
+}
+.cc-sr-lead strong {
+    color: var(--text);
+    font-weight: 700;
+}
+
+/* One shared row template for every stat row (League Awards
+   language): label + context on the left, big value right. */
+.sr-rows {
+    display: flex;
+    flex-direction: column;
+}
+.sr-row {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 11px 0;
+}
+.sr-row + .sr-row {
+    border-top: 1px solid var(--border);
+}
+.sr-row-label {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: .07em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+}
+.sr-row-sub {
+    margin-top: 2px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text);
+}
+.sr-row-sub.plain {
+    color: var(--text-muted);
+    font-weight: 400;
+}
+.sr-row-sub.sky {
+    color: #0284c7;
+}
+:root[data-theme="dark"] .sr-row-sub.sky {
+    color: #38bdf8;
+}
+.sr-row-value {
+    margin-left: auto;
+    flex-shrink: 0;
+    font-size: 24px;
+    font-weight: 800;
+    letter-spacing: -.02em;
+    line-height: 1.1;
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+.sr-row-score {
+    font-size: 18px;
+    letter-spacing: -.01em;
+}
+
+/* Playoffs block: closes the body, hairline above, finish at the
+   head's right edge. Lines render only from confirmed bracket data. */
+.sr-po {
+    margin-top: 16px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border);
+}
+.sr-po-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 2px;
+}
+.sr-po-title {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: .09em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+}
+.sr-po-finish {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text);
+}
+
+/* Footer links: full-width tappable rows, chevron at the right
+   edge, matching the nav rows in the other rail cards. */
 .sr-links {
     display: flex;
-    gap: 18px;
-    padding: 10px 16px 14px;
+    flex-direction: column;
+    margin-top: 14px;
+    padding-top: 4px;
     border-top: 1px solid var(--border);
 }
 .sr-link {
-    font-size: 13px;
-    font-weight: 700;
-    color: var(--accent);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 5px;
+    min-height: 44px;
+    padding: 10px 2px;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text);
     text-decoration: none;
 }
-.sr-link:hover { text-decoration: underline; }
-
-.sr-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
-    gap: 10px;
-    padding: 14px 16px 16px;
+.sr-link + .sr-link {
+    border-top: 1px solid var(--border);
 }
-
-.sr-stat {
-    background: var(--bg-alt);
-    border: 0.5px solid var(--border);
-    border-radius: var(--radius);
-    padding: 10px 12px;
-}
-
-.sr-stat-label {
+.sr-link .fa-chevron-right {
     font-size: 11px;
-    text-transform: uppercase;
-    letter-spacing: .04em;
     color: var(--text-muted);
-    font-weight: 700;
 }
-
-.sr-stat-value {
-    font-size: 22px;
-    font-weight: 800;
-    color: var(--text);
-    line-height: 1.15;
-    margin-top: 2px;
-}
-
-.sr-stat-sub {
-    font-size: 13px;
-    color: var(--text-muted);
-    margin-top: 1px;
-}
+.sr-link:hover { color: var(--accent); }
 
 /* Star icon: hollow + muted when empty, filled gold when it has players. */
 .watchlist-star {
@@ -63617,9 +63780,9 @@ body.td-lock .br-asst-bubble {
     flex-shrink: 0;
   }
 
-  /* Default: supporting sections (season review, bench check,
-     best-ball outlook, since-last-visit) go last. ScoreZone is ordered
-     explicitly below (right under the hero). */
+  /* Default: supporting sections (bench check, best-ball outlook,
+     since-last-visit) go last. ScoreZone is ordered explicitly below
+     (right under the hero). */
   .os-layout section,
   .os-layout .os-action-queue,
   .os-layout .slv-wrap {
@@ -63627,8 +63790,11 @@ body.td-lock .br-asst-bubble {
   }
   /* Approved mobile flow: hero first, ScoreZone banner right under it,
      then Matchup, Next Steps, Injury Watch, Usage Movers (Risers and
-     Fallers in one merged card), Front Office, Standings, League
-     Activity, League Awards. */
+     Fallers in one merged card), Front Office, Season in Review,
+     Standings, League Activity, League Awards. Season in Review ties
+     Standings at order 9 and precedes it in the DOM (it leads the left
+     rail), so it lands directly above Standings here too (Kaedon,
+     2026-12-30: the card was hidden below Standings). */
   .os-layout .os-hero-strip { order: 1; }
   .os-layout .weekly-rz-cta { order: 2; }
   .os-layout .os-matchup-preview { order: 3; }
@@ -63636,6 +63802,7 @@ body.td-lock .br-asst-bubble {
   .os-layout .cc-inj-card { order: 5; }
   .os-layout .usage-movers-card { order: 6; }
   .os-layout .cc-fo-card { order: 8; }
+  .os-layout .cc-sr-card { order: 9; }
   .os-layout .cc-st-card { order: 9; }
   .os-layout .cc-act-card { order: 10; }
   .os-layout .cc-aw-card { order: 11; }

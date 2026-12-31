@@ -13236,58 +13236,245 @@ def _render_season_review_card(ctx: dict, viewer_roster_id, df_weekly, team_stat
         if not r:
             return ""
 
-        def _stat(label, value, sub=""):
-            sub_html = f"<div class='sr-stat-sub'>{sub}</div>" if sub else ""
-            return (f"<div class='sr-stat'><div class='sr-stat-label'>{html.escape(label)}</div>"
-                    f"<div class='sr-stat-value'>{value}</div>{sub_html}</div>")
+        # ---- Playoffs (fail-closed): finish + deciding game come
+        # only from decided bracket matches, via the same helpers the
+        # live Wrapped deck gate uses. Anything unconfirmed simply
+        # omits its line; nothing is manufactured from standings.
+        _po_finish = None
+        _po_game = None
+        try:
+            from dashboard_services.platform_api import get_bracket
+            from utils.standings import (
+                confirmed_placement_finish,
+                confirmed_placement_game,
+            )
 
-        stats = []
-        _rec = html.escape(r["record"])
+            _sr_season = ctx.get("current_season") or ctx.get("season")
+            _winners = get_bracket(ctx.get("platform", "sleeper"),
+                                   str(ctx.get("league_id", "")),
+                                   "winners", int(_sr_season)) or []
+            _losers = get_bracket(ctx.get("platform", "sleeper"),
+                                  str(ctx.get("league_id", "")),
+                                  "losers", int(_sr_season)) or []
+            _po_finish = confirmed_placement_finish(
+                _winners, _losers, viewer_roster_id, num_teams)
+            _po_game = confirmed_placement_game(
+                _winners, _losers, viewer_roster_id, num_teams)
+        except Exception:
+            _po_finish = None
+            _po_game = None
+
+        # Deciding-game score line: aggregate the game's week(s) from
+        # the weekly table (two-week rounds sum both weeks, matching
+        # how the round itself is scored). Needs the league's playoff
+        # start + round shape; without them the game row is omitted.
+        _po_game_row = ""
+        if _po_game and _po_game.get("round"):
+            try:
+                _settings = ctx.get("league_settings") or {}
+                _pws = int(_settings.get("playoff_week_start") or 0)
+                _rtype = int(_settings.get("playoff_round_type") or 0)
+                _max_round = max(
+                    [int(b.get("r")) for b in _winners + _losers
+                     if isinstance(b, dict)
+                     and str(b.get("r") or "").isdigit()] or [0])
+                _target = int(_po_game["round"])
+
+                def _round_weeks(_rd):
+                    if _rtype == 1:
+                        return 2
+                    if _rtype == 2 and _rd == _max_round and _max_round > 1:
+                        return 2
+                    return 1
+
+                if _pws:
+                    _wk = _pws + sum(_round_weeks(_x)
+                                      for _x in range(1, _target))
+                    _game_weeks = list(range(_wk, _wk + _round_weeks(_target)))
+                    _mine_rows = [w for w in weekly
+                                  if w["week"] in _game_weeks]
+                    _opp_name = str(roster_map.get(
+                        str(_po_game.get("opponent_rid"))) or "")
+                    _opp_rows = []
+                    if _opp_name:
+                        _opp_fin = fin[fin["owner"] == _opp_name]
+                        _opp_rows = [
+                            float(_orow["points"] or 0)
+                            for _, _orow in _opp_fin.iterrows()
+                            if int(_orow["week"]) in _game_weeks
+                        ]
+                    if (len(_mine_rows) == len(_game_weeks)
+                            and len(_opp_rows) == len(_game_weeks)):
+                        _my_pts = sum(w["points"] for w in _mine_rows)
+                        _opp_pts = sum(_opp_rows)
+                        _po_game_row = (
+                            f"<div class='sr-row'>"
+                            f"<div><div class='sr-row-label'>"
+                            f"{html.escape(_po_game['label'])}</div>"
+                            f"<div class='sr-row-sub'>"
+                            f"{'Won' if _po_game['won'] else 'Lost'} to "
+                            f"{html.escape(_opp_name)}</div></div>"
+                            f"<div class='sr-row-value sr-row-score'>"
+                            f"{_my_pts:.2f} &ndash; {_opp_pts:.2f}</div>"
+                            f"</div>")
+            except Exception:
+                _po_game_row = ""
+
+        def _row(label, value, sub="", sub_cls=""):
+            _cls = f" class='sr-row-sub {sub_cls}'" if sub_cls else " class='sr-row-sub'"
+            sub_html = f"<div{_cls}>{sub}</div>" if sub else ""
+            return (f"<div class='sr-row'><div>"
+                    f"<div class='sr-row-label'>{html.escape(label)}</div>"
+                    f"{sub_html}</div>"
+                    f"<div class='sr-row-value'>{value}</div></div>")
+
+        rows = []
         _finish = f"{_ord_str(r['finish_rank'])}" + (f" of {r['num_teams']}" if r.get("num_teams") else "") if r.get(
             "finish_rank") else ""
-        stats.append(_stat("Record", _rec, _finish))
-        stats.append(_stat("Points For", f"{r['points_for']:.0f}",
-                           (f"{_ord_str(r['pf_rank'])} in scoring" if r.get(
-                               "pf_rank") else f"{r['avg_points']:.1f}/wk")))
-        stats.append(_stat("Best Week", f"{r['best_week']['points']:.0f}", f"Week {r['best_week']['week']}"))
-        stats.append(_stat("Worst Week", f"{r['worst_week']['points']:.0f}", f"Week {r['worst_week']['week']}"))
+        rows.append(_row("Record", html.escape(r["record"]), _finish, "sky"))
+        rows.append(_row("Points For", f"{r['points_for']:.0f}",
+                         (f"{_ord_str(r['pf_rank'])} in scoring" if r.get(
+                             "pf_rank") else f"{r['avg_points']:.1f}/wk"),
+                         "sky" if r.get("pf_rank") else "plain"))
+        rows.append(_row("Best Week", f"{r['best_week']['points']:.0f}",
+                         f"Week {r['best_week']['week']}", "plain"))
+        rows.append(_row("Worst Week", f"{r['worst_week']['points']:.0f}",
+                         f"Week {r['worst_week']['week']}", "plain"))
         if r.get("longest_win_streak"):
-            stats.append(_stat("Longest Streak", f"{r['longest_win_streak']}W", ""))
+            rows.append(_row("Longest Streak", f"{r['longest_win_streak']}W",
+                             "Wins in a row", "plain"))
+        _luck_word = ""
         if r.get("all_play_record"):
             _ld = r.get("luck_delta")
             _luck_sub = ""
             if _ld is not None:
                 if _ld >= 1:
+                    _luck_word = "Lucky"
                     _luck_sub = f"Lucky (+{_ld:.1f} wins)"
                 elif _ld <= -1:
+                    _luck_word = "Unlucky"
                     _luck_sub = f"Unlucky ({_ld:.1f} wins)"
                 else:
+                    _luck_word = "About deserved"
                     _luck_sub = "About deserved"
-            stats.append(_stat("All-Play", html.escape(r["all_play_record"]), _luck_sub))
-        if r.get("expected_seed") and r.get("finish_rank"):
-            _seed_sub = "Matched your seed" if r["expected_seed"] == r[
-                "finish_rank"] else f"Finished {_ord_str(r['finish_rank'])}"
-            stats.append(_stat("Deserved Seed", _ord_str(r["expected_seed"]), _seed_sub))
+            try:
+                _ap_parts = str(r["all_play_record"]).split("-")
+                _ap_w = float(_ap_parts[0])
+                _ap_l = float(_ap_parts[1])
+                _ap_t = float(_ap_parts[2]) if len(_ap_parts) > 2 else 0.0
+                _ap_pct = round(
+                    100.0 * (_ap_w + 0.5 * _ap_t)
+                    / max(1.0, _ap_w + _ap_l + _ap_t))
+                _pct_txt = f"won {_ap_pct:.0f}% of matchups"
+                _luck_sub = (f"{_luck_sub} &middot; {_pct_txt}"
+                             if _luck_sub else _pct_txt)
+            except (TypeError, ValueError, IndexError):
+                pass
+            rows.append(_row("All-Play", html.escape(r["all_play_record"]),
+                             _luck_sub, "plain"))
+
+        # Lead line: what the season was, in one line, before the
+        # numbers. Bold half from scoring rank + seed + the all-play
+        # read; plain half carries the confirmed playoff finish only.
+        _lead_parts = []
+        if r.get("pf_rank"):
+            _lead_parts.append(f"{_ord_str(r['pf_rank'])} in scoring")
+        if r.get("finish_rank"):
+            _lead_parts.append(f"{r['finish_rank']} seed")
+        if _luck_word == "About deserved":
+            _lead_parts.append("the all-play record backs it up")
+        elif _luck_word == "Lucky":
+            _lead_parts.append("the all-play record says the record flattered it")
+        elif _luck_word == "Unlucky":
+            _lead_parts.append("the all-play record says it deserved better")
+        _lead_html = ""
+        if _lead_parts:
+            if len(_lead_parts) > 2:
+                _bold = ", ".join(_lead_parts[:-1]) + f", and {_lead_parts[-1]}"
+            elif len(_lead_parts) == 2:
+                _bold = f"{_lead_parts[0]} and {_lead_parts[1]}"
+            else:
+                _bold = _lead_parts[0]
+            _bold = _bold[0].upper() + _bold[1:] + "."
+            _rest = ""
+            if _po_game:
+                _lbl = _po_game["label"]
+                _lbl_low = ("the championship" if _lbl == "Championship"
+                            else "the " + _lbl.lower().replace(
+                                " place game", "-place game"))
+                if _po_game["won"]:
+                    _rest = (f" Won {_lbl_low} to finish "
+                             f"{_ord_str(_po_finish)}.")
+                else:
+                    _rest = (f" The run ended in {_lbl_low}, a "
+                             f"{_ord_str(_po_finish)} place finish.")
+            elif _po_finish:
+                _rest = f" Finished {_ord_str(_po_finish)}."
+            _lead_html = (f"<p class='cc-sr-lead'><strong>"
+                          f"{html.escape(_bold)}</strong>"
+                          f"{html.escape(_rest)}</p>")
+
+        # Playoffs block: confirmed finish + deciding game (above)
+        # and the Deserved Seed verdict row. Renders whenever any of
+        # the three exists; each line is independently fail-closed.
+        _po_html = ""
+        if _po_finish or _po_game_row or (
+                r.get("expected_seed") and r.get("finish_rank")):
+            _po_rows = _po_game_row
+            if r.get("expected_seed") and r.get("finish_rank"):
+                if r["expected_seed"] == r["finish_rank"]:
+                    _ds_sub = (f"{r['finish_rank']} seed &middot; "
+                               f"matched your seed")
+                else:
+                    _ds_sub = (f"{r['finish_rank']} seed &middot; "
+                               f"all-play said "
+                               f"{_ord_str(r['expected_seed'])}")
+                _po_rows += _row("Deserved Seed",
+                                 _ord_str(r["expected_seed"]),
+                                 _ds_sub, "plain")
+            _finish_html = (
+                f"<span class='sr-po-finish'>Finished "
+                f"{_ord_str(_po_finish)}</span>" if _po_finish else "")
+            _po_html = (f"<div class='sr-po'><div class='sr-po-head'>"
+                        f"<span class='sr-po-title'>Playoffs</span>"
+                        f"{_finish_html}</div>{_po_rows}</div>")
+
+        _league_name = str(
+            (ctx.get("league") or {}).get("name")
+            or ctx.get("league_name") or "")
+        _meta = ""
+        if _league_name and num_teams:
+            _meta = (f"<div class='cc-sr-meta'>{html.escape(_league_name)}"
+                     f" &middot; {num_teams} teams</div>")
+        elif _league_name:
+            _meta = (f"<div class='cc-sr-meta'>"
+                     f"{html.escape(_league_name)}</div>")
 
         _sr_base = {"platform": ctx.get("platform", "sleeper"),
                     "season": ctx.get("current_season") or ctx.get("season"),
                     "league_id": ctx.get("league_id", "")}
         _sr_links = (
             f'<div class="sr-links">'
-            f'<a class="sr-link" href="{url_for("league_pages.page_history", **_sr_base)}">League History</a>'
-            f'<a class="sr-link" href="{url_for("page_awards", **_sr_base)}">Awards</a>'
+            f'<a class="sr-link" href="{url_for("league_pages.page_history", **_sr_base)}">League History<i class="fa-solid fa-chevron-right" aria-hidden="true"></i></a>'
+            f'<a class="sr-link" href="{url_for("page_awards", **_sr_base)}">Awards<i class="fa-solid fa-chevron-right" aria-hidden="true"></i></a>'
             f'</div>'
         )
         return f"""
-        <section class="os-card sr-card" id="dash-sec-season-review">
-          <div class="os-section-head">
-            <div class="os-section-head-content">
-              <h2 class="os-section-title">Season in Review</h2>
-              <div class="os-section-subtitle">{html.escape(owner)} &middot; through {len(weekly)} week{'s' if len(weekly) != 1 else ''}</div>
+        <section class="os-side-plain cc-sr-card sr-card" id="dash-sec-season-review">
+          <div class="cc-sr-head">
+            <div class="cc-sr-head-icon"><i class="fa-solid fa-trophy" aria-hidden="true"></i></div>
+            <div>
+              <h2 class="cc-sr-title">Season in Review</h2>
+              <div class="cc-sr-sub">{html.escape(owner)} &middot; through {len(weekly)} week{'s' if len(weekly) != 1 else ''}</div>
             </div>
+            {_meta}
           </div>
-          <div class="sr-grid">{''.join(stats)}</div>
-          {_sr_links}
+          <div class="cc-sr-body">
+            {_lead_html}
+            <div class="sr-rows">{''.join(rows)}</div>
+            {_po_html}
+            {_sr_links}
+          </div>
         </section>"""
     except Exception:
         logger.debug("season review card failed", exc_info=True)

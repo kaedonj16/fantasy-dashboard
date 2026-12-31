@@ -2026,6 +2026,153 @@ def confirmed_placement_finish(winners, losers, roster_id, n_teams=None):
     return None
 
 
+def _placement_ordinal(n):
+    n = int(n)
+    if 10 <= n % 100 <= 20:
+        suffix = "th"
+    else:
+        suffix = {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+    return f"{n}{suffix}"
+
+
+def confirmed_placement_game(winners, losers, roster_id, n_teams=None):
+    """The DECIDED bracket match that fixed one team's confirmed
+    placement, for the Season in Review card's playoffs block.
+
+    Returns None unless ``confirmed_placement_finish`` confirms a
+    place AND the deciding match itself is positively identified
+    under the same fail-closed discipline (decided match naming the
+    team; duplicated placement ``p`` or a split appearance is
+    ambiguous -> None). On success a dict:
+
+    - ``finish``: the confirmed 1-based place (same value
+      ``confirmed_placement_finish`` returns).
+    - ``label``: "Championship" (winners final), "{p} Place Game"
+      (winners placement match), or "Last Place Game" (losers final).
+    - ``won``: the team won the deciding match.
+    - ``opponent_rid``: the other team's roster id (str), resolved
+      through decided feeder specs when the slot names one.
+    - ``round``: the match's bracket round (int) or None.
+
+    Scores are NOT read here (bracket entries carry none); the
+    caller derives them from the weekly table for the game's weeks.
+    """
+    finish = confirmed_placement_finish(winners, losers, roster_id,
+                                        n_teams)
+    if finish is None or roster_id is None:
+        return None
+    rid = str(roster_id)
+
+    def _place(b):
+        p = b.get("p")
+        if p is None:
+            return None
+        try:
+            return int(p)
+        except (TypeError, ValueError):
+            return None
+
+    def _prepare(bracket):
+        matches = [b for b in (bracket or []) if isinstance(b, dict)]
+        by_mid = {}
+        for b in matches:
+            if b.get("m") is not None:
+                by_mid[str(b.get("m"))] = b
+        return matches, by_mid
+
+    def _resolve(b, side, by_mid):
+        v = b.get(side)
+        if v is not None:
+            return str(v)
+        spec = b.get(f"{side}_from")
+        if isinstance(spec, dict):
+            for key in ("w", "l"):
+                if spec.get(key) is not None:
+                    feed = by_mid.get(str(spec.get(key)))
+                    if feed is not None and feed.get(key) is not None:
+                        return str(feed.get(key))
+        return None
+
+    def _game(b, by_mid, label):
+        t1 = _resolve(b, "t1", by_mid)
+        t2 = _resolve(b, "t2", by_mid)
+        opp = t2 if t1 == rid else t1 if t2 == rid else None
+        if opp is None:
+            return None
+        try:
+            rnd = int(b.get("r"))
+        except (TypeError, ValueError):
+            rnd = None
+        return {
+            "finish": finish,
+            "label": label,
+            "won": b.get("w") is not None and str(b.get("w")) == rid,
+            "opponent_rid": opp,
+            "round": rnd,
+        }
+
+    def _final_of(matches, by_mid):
+        p1 = [b for b in matches if _place(b) == 1]
+        if len(p1) == 1:
+            return p1[0], False
+        if len(p1) > 1:
+            return None, any(
+                rid in (_resolve(b, "t1", by_mid),
+                        _resolve(b, "t2", by_mid)) for b in p1)
+        main = [b for b in matches
+                if _place(b) is None or _place(b) == 1]
+        return bracket_final_match(main), False
+
+    # ---- Winners bracket: final, then placement matches. ----
+    w_matches, w_mid = _prepare(winners)
+    if w_matches:
+        final, ambiguous = _final_of(w_matches, w_mid)
+        if ambiguous:
+            return None
+        if (final is not None and final.get("w") is not None
+                and final.get("l") is not None
+                and rid in (_resolve(final, "t1", w_mid),
+                            _resolve(final, "t2", w_mid))):
+            return _game(final, w_mid, "Championship")
+        by_place: Dict[int, list] = {}
+        for b in w_matches:
+            p = _place(b)
+            if p is not None and p != 1:
+                by_place.setdefault(p, []).append(b)
+        hits = []
+        for p, group in by_place.items():
+            mine = [b for b in group
+                    if rid in (_resolve(b, "t1", w_mid),
+                               _resolve(b, "t2", w_mid))]
+            if not mine:
+                continue
+            if len(group) != 1 or len(mine) != 1:
+                return None
+            b = mine[0]
+            if b.get("w") is None or b.get("l") is None:
+                return None
+            hits.append((p, b))
+        if len(hits) == 1:
+            p, b = hits[0]
+            return _game(b, w_mid, f"{_placement_ordinal(p)} Place Game")
+        if len(hits) > 1:
+            return None
+
+    # ---- Losers bracket: only its final, and only its loser. ----
+    l_matches, l_mid = _prepare(losers)
+    if l_matches:
+        final, ambiguous = _final_of(l_matches, l_mid)
+        if ambiguous:
+            return None
+        if (final is not None and final.get("w") is not None
+                and final.get("l") is not None
+                and str(final.get("l")) == rid
+                and rid in (_resolve(final, "t1", l_mid),
+                            _resolve(final, "t2", l_mid))):
+            return _game(final, l_mid, "Last Place Game")
+    return None
+
+
 def _infer_field(
     seed_ids: List[int],
     actual: List[Dict[str, Any]],

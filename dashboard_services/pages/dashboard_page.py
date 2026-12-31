@@ -954,10 +954,10 @@ def _dashboard_matchup_state(ctx: dict, *, last_final_week: int) -> dict:
                             "View Your Recap &rarr;</a></div>"
                             + _locked_nm
                         )
-                        # Open in place (Kaedon, 2026-12-29): the rail
-                        # Season in Review is the LAST section of the
-                        # left column, so the anchor jump clamps at the
-                        # page bottom and the recap never reaches the
+                        # Open in place (Kaedon, 2026-12-29): when the
+                        # rail Season in Review sat at the bottom of the
+                        # left column, the anchor jump clamped at the
+                        # page bottom and the recap never reached the
                         # top of the screen -- the click read as "just
                         # scrolls to the bottom". Embed the same review
                         # card in a hidden panel inside THIS card and
@@ -2927,7 +2927,7 @@ def build_dashboard_body(ctx: dict, defer_injury: bool = False,
     body = f"""
     <div class="os-layout">
       <aside class="os-left-col os-side-rail">
-        {gm_card_html}
+        {season_review_html}
         <section class="os-side-plain cc-st-card" data-section="standings" id="dash-sec-standings" data-viewer-team="{html.escape(str(_vname or ""), quote=True)}">
           <div class="cc-st-head">
             <div class="cc-st-head-icon"><i class="fa-solid fa-clipboard-list" aria-hidden="true"></i></div>
@@ -2939,7 +2939,7 @@ def build_dashboard_body(ctx: dict, defer_injury: bool = False,
             {standings_html}
           </div>
         </section>
-        {season_review_html}
+        {gm_card_html}
       </aside>
 
       <main class="os-main-col">

@@ -28,10 +28,12 @@ def test_dashboard_action_first_hierarchy():
     assert DASH.index("{_action_queue_html}") < DASH.index("{usage_movers_html}")
     assert DASH.index("sinceLastVisitCard") > DASH.index("{_action_queue_html}")
     assert DASH.index("do_next_waiver_html") < DASH.index("{_matchup_preview_html}")
-    # Front Office Report sits above Standings in the left rail.
+    # Left rail order (Dec 30, 2026): Season in Review above Standings,
+    # Front Office Report below Standings.
     left = DASH[DASH.index("os-left-col"): DASH.index('class="os-main-col"')]
     assert "{gm_card_html}" in left
-    assert left.index("{gm_card_html}") < left.index("dash-standings-body")
+    assert left.index("{season_review_html}") < left.index("dash-standings-body")
+    assert left.index("dash-standings-body") < left.index("{gm_card_html}")
     assert "{_matchup_preview_html}" not in left
     assert "Waiver Wire Targets" not in DASH
     assert "_render_next_steps_queue" in DASH
