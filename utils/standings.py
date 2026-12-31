@@ -1799,6 +1799,138 @@ def postseason_card_info(winners, losers, roster_id, current_round_no=None):
     return win_info or lose_info
 
 
+def hero_odds_stage(winners, losers, roster_id, current_round_no=None, *,
+                    field_size=None, round_weeks=None, as_of_week=None):
+    """Staged hero-odds state for one team, from the brackets alone.
+
+    Returns None when the bracket does not positively confirm a stage
+    (callers fall back to their previous odds display, never a guessed
+    stage). Otherwise a dict with ``stage`` in:
+
+    - ``semifinal_chase``: the team is alive in a winners-bracket round
+      BEFORE the semifinal round -- it still has to win to reach the
+      semis, so the hero's big number is its semifinal odds.
+    - ``title``: the team is alive in the semifinal round or later, or
+      enters on a bye (a bye team is already in the semis, so it skips
+      the chase stage) -- the hero's big number is its title odds.
+    - ``eliminated``: the team made the playoffs and its run is over
+      (a decided loss ending its run, or runner-up in a decided
+      final) -- the hero shows Title Odds 0%.
+    - ``missed``: the bracket's final is positively identified, its
+      field is complete (the participant count reaches the league's
+      verified ``field_size``) and this team is not in it -- the hero
+      hides the odds tile. Absence from a partial bracket, or a field
+      whose size is unknown, is NOT a miss and returns None.
+
+    A decided champion returns None: the championship-game tile owns
+    that state, not this staging. Two-week rounds: ``round_weeks``
+    (service.playoff_round_week_spans) plus ``as_of_week`` gate the
+    elimination read exactly as in bracket_alive_rids -- a recorded
+    loser in a round whose span has not ended is not out yet, and the
+    caller's ``current_round_no`` (span-derived) only advances once a
+    round actually ends, so no stage progresses mid-round.
+    """
+    if roster_id is None:
+        return None
+    rid = str(roster_id)
+    matches = [b for b in (winners or []) if isinstance(b, dict)]
+    matches = [b for b in matches
+               if (b.get("p") is None or b.get("p") == 1)
+               and not b.get("placement_family")]
+    if not matches:
+        return None
+
+    def _round(b):
+        try:
+            return int(b.get("r"))
+        except (TypeError, ValueError):
+            return None
+
+    rounds = sorted({r for r in (_round(b) for b in matches)
+                     if r is not None})
+    if not rounds:
+        return None
+    # The bracket's final must be positively identified before any
+    # stage (or miss) is claimed from its shape.
+    final = bracket_final_match(matches)
+    if final is None:
+        for b in matches:
+            if _round(b) == rounds[-1] and b.get("p") == 1:
+                final = b
+                break
+    if final is None:
+        return None
+    by_mid = {}
+    for b in matches:
+        if b.get("m") is not None:
+            by_mid[str(b.get("m"))] = b
+
+    def _resolve(b, side):
+        v = b.get(side)
+        if v is not None:
+            return str(v)
+        spec = b.get(f"{side}_from")
+        if isinstance(spec, dict):
+            for key in ("w", "l"):
+                if spec.get(key) is not None:
+                    feed = by_mid.get(str(spec.get(key)))
+                    if feed is not None and feed.get(key) is not None:
+                        return str(feed.get(key))
+        return None
+
+    participants = set()
+    for b in matches:
+        for side in ("t1", "t2"):
+            r = _resolve(b, side)
+            if r is not None:
+                participants.add(r)
+
+    info = postseason_card_info(winners, losers, rid, current_round_no)
+    if info and info.get("kind") == "winners":
+        if info.get("placement") == "champion":
+            return None
+        eliminated = bool(info.get("eliminated")) \
+            or info.get("placement") == "runner_up"
+        if eliminated and round_weeks and as_of_week is not None:
+            alive = bracket_alive_rids(
+                matches, round_weeks, as_of_week)
+            if alive is not None and rid in alive:
+                eliminated = False
+        if eliminated:
+            return {"stage": "eliminated",
+                    "round": info.get("round"),
+                    "total_rounds": info.get("total_rounds")}
+        if info.get("is_bye"):
+            return {"stage": "title",
+                    "round": info.get("round"),
+                    "total_rounds": info.get("total_rounds")}
+        cur = info.get("round")
+        if cur not in rounds:
+            return None
+        pos = rounds.index(cur)
+        # The semifinal round is the second-to-last round. Before it
+        # the team is chasing the semis; in it (or the final) the
+        # title is the headline.
+        if len(rounds) >= 2 and pos < len(rounds) - 2:
+            stage = "semifinal_chase"
+        else:
+            stage = "title"
+        return {"stage": stage, "round": cur,
+                "total_rounds": info.get("total_rounds")}
+    if rid in participants:
+        # In the field but its current state is not positively
+        # confirmed (e.g. it won and the next round is not posted).
+        return None
+    try:
+        fs = int(field_size)
+    except (TypeError, ValueError):
+        fs = None
+    if fs and len(participants) >= fs:
+        return {"stage": "missed", "round": None,
+                "total_rounds": len(rounds)}
+    return None
+
+
 def postseason_finish(winners, roster_id):
     """Deepest positively-confirmed winners-bracket finish for one
     team, for end-of-season recounts (My Season Wrapped).

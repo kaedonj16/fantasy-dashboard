@@ -1117,6 +1117,81 @@ def _title_tile_from_cache(odds_rows, viewer_roster_id, champ_rows, *,
     return "Title odds", _fmt_playoff_pct_display(title_raw), sub
 
 
+def _hero_staged_tile_from_cache(odds_rows, viewer_roster_id, champ_rows,
+                                 stage, *, current_week=0,
+                                 playoff_week_start=None):
+    """The dashboard hero tile under the staged odds progression.
+
+    ``stage`` is the bracket-confirmed state from
+    utils.standings.hero_odds_stage (or None). Returns a dict --
+    ``{"hide": True}`` when the team positively missed the playoffs,
+    else ``{"label", "pct", "sub"}`` for the staged tile -- or None
+    when no stage applies, in which case the caller keeps the existing
+    Playoff Odds / Title Odds behaviour exactly as before. The
+    semifinal stage reads the championship sim's own ``semis_pct``
+    for this roster (Semifinal Odds big, Title Odds underneath); a
+    missing sim row or value falls back (None), never an invented
+    number. An eliminated team's 0% needs no sim: the bracket itself
+    confirms the run is over, so the title odds are exactly 0.
+    """
+    if not stage or not viewer_roster_id:
+        return None
+    if not _playoffs_started(
+            odds_rows, current_week=current_week,
+            playoff_week_start=playoff_week_start):
+        return None
+    name = stage.get("stage") if isinstance(stage, dict) else None
+    if name == "missed":
+        return {"hide": True}
+    if name == "eliminated":
+        return {"label": "Title odds", "pct": "0", "sub": "Eliminated"}
+    if name not in ("semifinal_chase", "title"):
+        return None
+    rid = str(viewer_roster_id)
+    crow = next(
+        (c for c in (champ_rows or [])
+         if str((c or {}).get("roster_id")) == rid),
+        None,
+    )
+    if crow is None:
+        return None
+    try:
+        title_raw = float(crow.get("title_pct"))
+    except (TypeError, ValueError):
+        return None
+    if name == "title":
+        tile = _title_tile_from_cache(
+            odds_rows, viewer_roster_id, champ_rows,
+            current_week=current_week,
+            playoff_week_start=playoff_week_start)
+        if tile is None:
+            return None
+        return {"label": tile[0], "pct": tile[1], "sub": tile[2]}
+    # semifinal_chase: Semifinal Odds are the big number, Title Odds
+    # the smaller line underneath.
+    if crow.get("semis_pct") is None:
+        return None
+    try:
+        semis_raw = float(crow.get("semis_pct"))
+    except (TypeError, ValueError):
+        return None
+    if title_raw <= 0 or semis_raw <= 0:
+        # The sim has this team out; defer to the title tile's
+        # eliminated read instead of a 0% semifinal headline.
+        tile = _title_tile_from_cache(
+            odds_rows, viewer_roster_id, champ_rows,
+            current_week=current_week,
+            playoff_week_start=playoff_week_start)
+        if tile is None:
+            return None
+        return {"label": tile[0], "pct": tile[1], "sub": tile[2]}
+    return {
+        "label": "Semifinal odds",
+        "pct": _fmt_playoff_pct_display(semis_raw),
+        "sub": f"Title odds {_fmt_playoff_pct_display(title_raw)}%",
+    }
+
+
 def _playoff_tile_from_cache(odds_rows, viewer_roster_id, *, projected=False,
                              title_pct=None):
     """Fill a hub playoff tile from a warm sim cache so first paint is not '-'.
@@ -48112,8 +48187,73 @@ def api_playoff_odds():
                 logger.debug("[playoff-odds] outcome freeze skipped",
                              exc_info=True)
 
+        # Hero staged progression (dashboard hero tile only): each
+        # roster's bracket-confirmed stage, computed from the real
+        # brackets so the hero's client fill stages identically to
+        # the server tile. Fail-closed: any gap (no bracket, partial
+        # bracket, unknown field size) leaves a roster out of the map
+        # and the client keeps its existing Playoff/Title behaviour.
+        hero_stage: dict = {}
+        try:
+            if _playoffs_started(
+                    odds, current_week=current_week,
+                    playoff_week_start=playoff_week_start):
+                from dashboard_services.platform_api import (
+                    get_bracket as _get_bracket_hs,
+                )
+                from dashboard_services.service import (
+                    playoff_round_for_week as _prfw_hs,
+                    playoff_round_week_spans as _prws_hs,
+                )
+                from data_building.simulate_playoff_bracket import (
+                    bracket_format as _bf_hs,
+                )
+                from utils.standings import hero_odds_stage as _hos_hs
+                _wb_hs = _get_bracket_hs(
+                    platform, str(league_id), "winners", season) or []
+                _lb_hs = _get_bracket_hs(
+                    platform, str(league_id), "losers", season) or []
+                _rounds_hs = sorted({
+                    int(b.get("r")) for b in _wb_hs
+                    if isinstance(b, dict)
+                    and str(b.get("r") or "").isdigit()
+                })
+                if _rounds_hs:
+                    _spans_hs = _prws_hs(
+                        playoff_week_start, _rounds_hs, settings)
+                    _ri_hs = _prfw_hs(
+                        playoff_week_start, _rounds_hs, settings,
+                        current_week)
+                    _cur_hs = _ri_hs["round"] if _ri_hs else _rounds_hs[0]
+                    _fmt_hs = _bf_hs(ctx, platform) or {}
+                    _asof_hs = None
+                    try:
+                        _df_hs = ctx.get("df_weekly")
+                        if _df_hs is not None and not _df_hs.empty \
+                                and "finalized" in _df_hs.columns:
+                            _fin_hs = _df_hs[_df_hs["finalized"] == True]
+                            if not _fin_hs.empty:
+                                _asof_hs = int(_fin_hs["week"].max())
+                    except Exception:
+                        _asof_hs = None
+                    for _r_hs in odds:
+                        _st_hs = _hos_hs(
+                            _wb_hs, _lb_hs,
+                            (_r_hs or {}).get("roster_id"), _cur_hs,
+                            field_size=_fmt_hs.get("playoff_teams"),
+                            round_weeks=_spans_hs,
+                            as_of_week=_asof_hs)
+                        if _st_hs:
+                            hero_stage[str((_r_hs or {}).get("roster_id"))] = \
+                                _st_hs["stage"]
+        except Exception:
+            logger.debug("[playoff-odds] hero stage skipped",
+                         exc_info=True)
+            hero_stage = {}
+
         return jsonify({
             "odds": odds_out,
+            "hero_stage": hero_stage,
             "movement": movement,
             "season": season,
             "current_week": current_week,

@@ -66,6 +66,13 @@ and the tier decides how loudly it ships.
 
 CHANGELOG = [
     {
+        "date": "2026-12-31",
+        "tag": "update",
+        "title": "Dashboard hero: odds follow your playoff run",
+        "text": "The dashboard hero odds now progress with your bracket: Semifinal Odds lead with Title Odds underneath in the first playoff round, Title Odds take over from the semifinals on, the tile hides if you missed the playoffs, and an eliminated team reads Title Odds 0%.",
+        "link": "/dashboard"
+    },
+    {
         "date": "2026-12-30",
         "tag": "update",
         "title": "My Leagues: smaller cards, honest banners",
