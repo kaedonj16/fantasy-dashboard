@@ -63814,10 +63814,11 @@ body.td-lock .br-asst-bubble {
   /* Approved mobile flow: hero first, ScoreZone banner right under it,
      then Matchup, Next Steps, Injury Watch, Usage Movers (Risers and
      Fallers in one merged card), Front Office, Season in Review,
-     Standings, League Activity, League Awards. Season in Review ties
-     Standings at order 9 and precedes it in the DOM (it leads the left
-     rail), so it lands directly above Standings here too (Kaedon,
-     2026-12-30: the card was hidden below Standings). */
+     Standings, League Activity, League Awards. Front Office leads the
+     left rail (order 8); Season in Review ties Standings at order 9
+     and precedes it in the DOM, so it lands directly above Standings
+     here too (Kaedon, 2026-12-30: Season in Review above Standings,
+     Front Office Report still at the top of the rail). */
   .os-layout .os-hero-strip { order: 1; }
   .os-layout .weekly-rz-cta { order: 2; }
   .os-layout .os-matchup-preview { order: 3; }

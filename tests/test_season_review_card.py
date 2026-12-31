@@ -5,9 +5,9 @@ approved the body mock ("good"): the rail cards' navy band header,
 League Awards row language instead of tiles, and a Playoffs block.
 
 Pins:
-- In the dashboard left rail the card renders BEFORE Standings, and
-  Standings before Front Office (Season in Review / Standings /
-  Front Office).
+- In the dashboard left rail Front Office renders first, then the
+  card, then Standings (Front Office / Season in Review / Standings;
+  Kaedon, 2026-12-30: "FO report should still be at the top").
 - Header band: trophy chip, title + team sub inside the band, league
   meta at the right edge.
 - Body: a lead line, then ONE shared .sr-row template for every stat
@@ -121,13 +121,13 @@ def _card(app, monkeypatch, winners="default"):
 
 # ── Rail order ───────────────────────────────────────────────────────
 
-def test_rail_order_review_then_standings_then_front_office():
+def test_rail_order_front_office_then_review_then_standings():
     rail = DASH_PY[DASH_PY.index('<aside class="os-left-col os-side-rail">'):]
     rail = rail[:rail.index("</aside>")]
+    i_front_office = rail.index("{gm_card_html}")
     i_review = rail.index("{season_review_html}")
     i_standings = rail.index('id="dash-sec-standings"')
-    i_front_office = rail.index("{gm_card_html}")
-    assert i_review < i_standings < i_front_office
+    assert i_front_office < i_review < i_standings
 
 
 # ── Header band ──────────────────────────────────────────────────────
@@ -252,9 +252,11 @@ def test_no_banned_pill_radius():
     assert "border-radius:999px" not in CSS
 
 
-def test_mobile_flow_orders_review_with_standings():
-    # In the flattened <=1280px flow the card ties Standings at
-    # order 9 and precedes it in the DOM, so it renders directly
-    # above Standings on phones too, not in the order-20 last group.
+def test_mobile_flow_orders_front_office_review_standings():
+    # In the flattened <=1280px flow Front Office (order 8) leads the
+    # rail, and the card ties Standings at order 9 and precedes it in
+    # the DOM, so phones resolve Front Office, Season in Review,
+    # Standings too — not the order-20 last group.
+    assert ".os-layout .cc-fo-card { order: 8; }" in CSS
     assert ".os-layout .cc-sr-card { order: 9; }" in CSS
     assert ".os-layout .cc-st-card { order: 9; }" in CSS
