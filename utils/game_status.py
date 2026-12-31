@@ -155,8 +155,27 @@ def normalize_game_status_from_scoreboard(game: dict, now: datetime | None = Non
     if code == "1" or "in progress" in status or "live" in status:
         return "in"
 
-    # Scheduled → pre
+    # Scheduled → pre, unless the row is a stale placeholder: the
+    # never-refreshed on-disk schedule also carries rows captured before
+    # kickoff times were set (gameTime "TBD", no epoch, status still
+    # "Scheduled"). With no epoch there is no window math to flip them,
+    # so they read "pre" forever -- Week 16's CAR@PIT / CIN@IND /
+    # TB@ATL / WSH@MIN rows (gameDate 20261227) kept their starters
+    # not_started days after the games were played, which kept final
+    # matchup heads from recognising the game as final (win bar and
+    # PROJ lines stayed). A scheduled row whose game date is more than
+    # a day old is a played game (2026-12-31, same expiry rule as the
+    # live-verdict guard above).
     if code == "0" or "scheduled" in status:
+        _gdate = str(game.get("gameDate") or "")[:8]
+        if len(_gdate) == 8 and _gdate.isdigit():
+            try:
+                from datetime import timedelta as _td
+                _stale_before = (now.astimezone().date() - _td(days=1)).strftime("%Y%m%d")
+                if _gdate < _stale_before:
+                    return "post"
+            except Exception:
+                pass
         return "pre"
 
     # Default
