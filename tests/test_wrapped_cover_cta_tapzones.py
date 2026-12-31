@@ -14,8 +14,12 @@ Three fixes pinned here:
   margin-top:auto.
 - Fix 2: the dashboard eliminated card's "View Your Recap" launcher
   inside .os-matchup-next is a real CTA (solid site navy, white
-  14px/700 label, star icon visible, block-level padding) instead
-  of the stripped 13px text link. Scoped to .os-matchup-next only.
+  14px/700 label, star icon visible) instead of the stripped 13px
+  text link. Scoped to .os-matchup-next only. REVISED later the
+  same day (approved mock view-your-recap-cta-mock): the CTA is
+  NOT full width -- it sits on the RIGHT of the same row as the
+  "Your Recap is ready." sentence (space-between flex row, boxy
+  var(--radius-pill) corners).
 - Fix 3: on desktop (>=768px) the prev/next tap zones anchor to the
   centered stage via --wrap-w / --wrap-h instead of the viewport,
   so the prev zone covers the slide's left 40% (it used to catch
@@ -281,17 +285,52 @@ def test_cover_css_uses_shared_templates():
     assert "border-radius: 999px" not in CSS
 
 
-# ── Fix 2: View Your Recap is a real CTA in .os-matchup-next ───────
+# ── Fix 2: View Your Recap CTA, right side of the ready row ────────
 
-def test_recap_cta_is_solid_navy_block_button():
+def test_recap_cta_row_is_space_between_flex():
+    # The row carrying the sentence + launcher is a flex row: the
+    # sentence takes the left, the button the right (approved mock).
+    rule = _rule(".os-matchup-next.os-recap-cta-row")
+    assert "display: flex" in rule
+    assert "justify-content: space-between" in rule
+    assert "align-items: center" in rule
+
+
+def test_recap_cta_button_is_not_full_width():
     rule = _rule(".os-matchup-next .wrapped-launch")
     assert "background: #122d4b" in rule
     assert "color: #fff" in rule
-    assert "display: flex" in rule  # block-level, under the sentence
-    assert "width: 100%" in rule
+    assert "display: flex" in rule
+    # Right-side row button: it keeps its own size, never the old
+    # full-width block, and never a pill.
+    assert "width: 100%" not in rule
+    assert "flex: 0 0 auto" in rule
+    assert "border-radius: var(--radius-pill)" in rule  # boxy 8px
+    assert "border-radius: 999px" not in CSS
     assert "padding: 10px 18px" in rule
     assert "font-size: 14px" in rule
     assert "font-weight: 700" in rule
+
+
+def test_recap_cta_row_markup_shares_the_sentence_row():
+    # dashboard_page.py: the wrapped launcher row is the one div
+    # carrying both the ready sentence and the launcher, tagged
+    # with the row class the CSS above keys on.
+    src = (Path(__file__).resolve().parent.parent
+           / "dashboard_services" / "pages"
+           / "dashboard_page.py").read_text(encoding="utf-8")
+    row = src.index("os-recap-cta-row")
+    assert src.index('"Your Recap is ready. "', row) > row
+    assert src.index("_launcher_nm(", row) > row
+
+
+def test_recap_cta_button_carries_star_as_only_icon():
+    # The shared launcher markup: a classic five-point star and the
+    # label, no sparkle, no trailing arrow entity.
+    html = H._wrapped_launcher_html("/wrapped", label="View Your Recap")
+    assert "fa-solid fa-star" in html
+    assert "fa-wand" not in html and "&rarr;" not in html
+    assert "> View Your Recap</button>" in html
 
 
 def test_recap_cta_star_icon_visible_again():
