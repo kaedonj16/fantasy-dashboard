@@ -38650,6 +38650,13 @@ button:disabled {
     }
 }
 
+/* Per-week tab availability (Kaedon, 2026-12-30): a hub tab whose
+   week has no data for it is not rendered at all - the class is
+   applied by wkApplyHubTabData in the hub body script. */
+#weeklyLeftTabs .tab-btn.hub-tab-nodata {
+    display: none !important;
+}
+
 #weeklyLeftTabs .tab-panel {
     display: none;
 }
@@ -66085,8 +66092,25 @@ html:not([data-theme="dark"]) .home-pro-inner { background: #f2f7fb; }
     .wk-hub-three .wk-hub-col-tabs {
         position: sticky;
         top: calc(var(--rz-nav-h, 72px) + 12px);
-        max-height: calc(100vh - var(--rz-nav-h, 72px) - 24px);
+        height: calc(100vh - var(--rz-nav-h, 72px) - 24px);
+    }
+    /* Scorers fit-or-scroll (Kaedon, 2026-12-30 live review): the
+       tabs card fills the sticky rail column and its PANELS scroll
+       internally (tab bar pinned), so TE / K / DEF are reachable
+       by scrolling the rail alone. Thin scrollbar via the standard
+       properties (the .scroll-box colours). */
+    .wk-hub-three #weeklyLeftTabs {
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+    }
+    .wk-hub-three #weeklyLeftTabs .tab-bar { flex: none; }
+    .wk-hub-three #weeklyLeftTabs .tab-panels {
+        flex: 1 1 auto;
+        min-height: 0;
         overflow-y: auto;
+        scrollbar-width: thin;
+        scrollbar-color: #cbd5e1 transparent;
     }
     /* The old two-column layout stuck the matchup shell in its own
        column; in the three-column layout the center IS the page
@@ -66202,6 +66226,10 @@ html:not([data-theme="dark"]) .home-pro-inner { background: #f2f7fb; }
        height instead of clipping a long name. */
     .wk-hub-three .wk-srow { height: auto; min-height: 44px; }
     .wk-hub-three .wk-srow[data-top] { height: auto; min-height: 50px; }
+    /* Headshots back (Kaedon, 2026-12-30 live review): the bust
+       sits flush with the row's bottom edge in the identity slot,
+       the pre-disc treatment, at the compact rail width. */
+    .wk-hub-three .wk-id { align-self: end; align-items: flex-end; }
     .wk-hub-three .wk-nm {
         white-space: normal;
         overflow: visible;
@@ -66340,6 +66368,17 @@ html:not([data-theme="dark"]) .home-pro-inner { background: #f2f7fb; }
     flex-shrink: 0;
     align-self: center;
 }
+/* Team pics in the League Scores rows (Kaedon, 2026-12-30): the
+   team's avatar image at the old disc's size; no avatar, no
+   element at all (the renderer omits it - no placeholder). */
+.ls-ava-img {
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    object-fit: cover;
+    flex-shrink: 0;
+    align-self: center;
+}
 
 /* Rail block under the League Scores list: Highlights (the Week
    Leaders items as compact rail rows - the top strip stays gone).
@@ -66351,10 +66390,11 @@ html:not([data-theme="dark"]) .home-pro-inner { background: #f2f7fb; }
    under it at full width so long names never squeeze the value.
    Round 3 (same day): every colour experiment on this block was
    tried and rejected in turn (icon chips, sky values, a heading
-   tick, a per-row sky wash) - Kaedon's final ruling is "go back
-   to what you had originally", so the block below is the round-2
-   form exactly: plain rows, default-colour values, hairline
-   dividers, no colour anywhere.
+   tick, a per-row sky wash) - Kaedon's ruling then was "go back
+   to what you had originally", the round-2 form. Live review
+   (later the same day) superseded it: the plain rows read as
+   "bland text", so the rows below carry the typography pass -
+   structure and type only, still none of the rejected decoration.
    (The Playoff Bracket block that shared this template was removed
    from the rail in round 2.) */
 .ls-block {
@@ -66370,22 +66410,37 @@ html:not([data-theme="dark"]) .home-pro-inner { background: #f2f7fb; }
     color: var(--text-muted);
     margin-bottom: 2px;
 }
+/* Highlights typography pass (Kaedon, 2026-12-30 live review):
+   the plain rows read as "bland text", so the design comes from
+   structure - a 3px sky accent bar at each item's left edge, label
+   small-caps muted with the value bold at the right, and every
+   team on its own line (name semibold, score right) so two-team
+   items stack. Still none of the rejected decoration (no icons,
+   pills, discs, wash, or sky values). */
 .ls-hl-row {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas:
-        "label val"
-        "main main";
-    column-gap: 8px;
-    row-gap: 1px;
-    align-items: center;
-    padding: 7px 0;
-    font-size: 12.5px;
+    position: relative;
+    padding: 8px 0 8px 11px;
+    font-size: 13px;
     line-height: 1.35;
 }
+.ls-hl-row::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 9px;
+    bottom: 9px;
+    width: 3px;
+    border-radius: 2px;
+    background: var(--accent);
+}
 .ls-hl-row + .ls-hl-row { border-top: 1px solid var(--border); }
+.ls-hl-top, .ls-hl-team {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+}
 .ls-hl-label {
-    grid-area: label;
     font-size: 11px;
     font-weight: 700;
     letter-spacing: 0.05em;
@@ -66393,23 +66448,38 @@ html:not([data-theme="dark"]) .home-pro-inner { background: #f2f7fb; }
     color: var(--text-muted);
     white-space: nowrap;
 }
-.ls-hl-main { grid-area: main; min-width: 0; color: var(--text); }
 .ls-hl-val {
-    grid-area: val;
-    font-size: 13px;
+    font-size: 13.5px;
     font-weight: 800;
+}
+.ls-hl-team {
+    margin-top: 2px;
+}
+.ls-hl-tname {
+    min-width: 0;
+    font-weight: 600;
+    color: var(--text);
+    overflow-wrap: break-word;
+}
+.ls-hl-tscore {
+    font-weight: 700;
+}
+.ls-hl-val, .ls-hl-tscore {
     white-space: nowrap;
+    font-variant-numeric: tabular-nums;
 }
 
-/* Scorer rows, mock treatment: initials disc in the position colour
-   instead of the headshot bust, and the meta line's team name wraps
-   (never ellipsizes) with the row growing to fit - player names keep
-   their current treatment. Round 2 (Kaedon, 2026-12-30): the disc
-   drops to 30px and the rows tighten again, and inside the hub
-   tabs the scorers panel is FLAT - it is a section of the one rail
-   panel, so its own card chrome and the #1 row's tint box come off
-   (the matchup carousel inside the same tabs card already dropped
-   its chrome for the same reason). */
+/* Scorer rows: the meta line's team name wraps (never ellipsizes)
+   with the row growing to fit - player names keep their current
+   treatment. Round 2 (Kaedon, 2026-12-30): the rows tightened, and
+   inside the hub tabs the scorers panel is FLAT - it is a section
+   of the one rail panel, so its own card chrome and the #1 row's
+   tint box come off (the matchup carousel inside the same tabs
+   card already dropped its chrome for the same reason). The
+   initials disc round (mock parity) was REVERTED at live review
+   the same day: rows carry the real headshot bust again (.wk-face),
+   and the disc below survives only as the bust's load-failure
+   fallback, swapped in by the img's onerror. */
 .wk-ava {
     width: 30px;
     height: 30px;
@@ -66512,7 +66582,17 @@ html:not([data-theme="dark"]) .home-pro-inner { background: #f2f7fb; }
 @media (min-width: 1100px) {
     .wk-hub-three #weeklyLeftTabs .tab-bar {
         width: auto;
-        margin: 10px 10px 8px;
+        /* Tab-to-first-group gap roughly halved (Kaedon, 2026-12-30):
+           margin-bottom 8px -> 4px here, panel top padding 10px ->
+           4px in the rail scope below; group gaps untouched. */
+        margin: 10px 10px 4px;
+    }
+    .wk-hub-three #weeklyLeftTabs .tab-panel.active {
+        padding-top: 4px;
+    }
+    /* First group only: its top padding is part of that gap. */
+    .wk-hub-three .wk-pos-section:first-child {
+        padding-top: 0;
     }
     .wk-hub-three #weeklyLeftTabs .tab-btn {
         flex: 1 1 0;
@@ -69098,6 +69178,9 @@ button.mb-fld-link {
 .path-hero h3{margin:6px 0 0;font-size:25px;font-weight:800;letter-spacing:-.01em;color:var(--text);display:flex;align-items:center;flex-wrap:wrap}
 .path-hero .path-you-tag{background:#38bdf8;color:#0b2239;vertical-align:0}
 .path-hero-sub{margin:5px 0 0;font-size:13.5px;color:var(--text-muted)}
+/* (The Playoff Path bracket fallback renders the site's real
+   Playoff Picture tree - .pb-* above - since Kaedon's 2026-12-30
+   ruling; the round-1 bracket_state summary styles are gone.) */
 .path-hero-stats{display:flex;margin-top:18px;background:var(--row);border:1px solid var(--border);border-radius:10px;overflow:hidden}
 .path-hstat{flex:1;padding:12px 16px;min-width:0}
 .path-hstat + .path-hstat{border-left:1px solid var(--border)}

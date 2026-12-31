@@ -941,6 +941,10 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
           wbtn.style.display = (data.week_has_scores && data.wrapped_url) ? '' : 'none';
         }}
 
+        // Tab availability follows the displayed week: re-evaluate
+        // from the payload's per-request hub_tabs flags.
+        if (data.hub_tabs && window.__hubApplyTabData) window.__hubApplyTabData(data.hub_tabs);
+
         lastGoodWeek = w;
         window.__hubWeekLoad = {{ seq: mySeq, ok: true, at: Date.now() }};
       }})
@@ -1130,6 +1134,7 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
         else if (window.brFlashUpdates) window.brFlashUpdates(matchupsContainer, '.m-score-val', _applyMatchups);
         else _applyMatchups();
       }}
+      if (data.hub_tabs && window.__hubApplyTabData) window.__hubApplyTabData(data.hub_tabs);
     }}).catch(function() {{}});
   }}, 20000);
 }})();
@@ -1188,6 +1193,69 @@ function wkActivateTab(tab) {{
   if (panel) panel.classList.add('active');
 }}
 
+// ── Per-week tab availability (Kaedon's standing rule, 2026-12-30:
+// "all tabs should hide in weeks where they have no data") ─────────
+// A tab renders only when it has real content for the DISPLAYED
+// week: Lineup/Scout hide when the resolved viewer has no matchup
+// that week; Scorers hides when the week produced no scorer rows
+// (no played games and no projection pool). Playoff Path keeps its
+// own availability windows and is never governed here. Flags arrive
+// with every /api/weekly-week payload (hub_tabs, resolved per
+// request server-side); the initial page derives the same flags from
+// the DOM it was served with. An unresolved viewer (no roster id)
+// keeps Lineup/Scout - tabs are hidden only on a POSITIVE
+// resolved-and-no-game determination, never on a resolution failure.
+// If the active tab hides, fall back to the first visible tab for
+// the current mode so no orphaned active state or empty panel can
+// be reached.
+function wkApplyHubTabData(flags) {{
+  var container = document.getElementById('weeklyLeftTabs');
+  if (!container || !flags) return;
+  var map = {{ scorers: flags.scorers, optimal: flags.lineup, scout: flags.scout }};
+  Object.keys(map).forEach(function(name) {{
+    var show = map[name];
+    if (show === undefined || show === null) return;
+    var btn = container.querySelector('.tab-btn[data-tab="' + name + '"]');
+    if (btn) btn.classList.toggle('hub-tab-nodata', !show);
+  }});
+  var active = container.querySelector('.tab-btn.active');
+  if (active && active.classList.contains('hub-tab-nodata')) {{
+    var desktop = window.matchMedia('(min-width: 1100px)').matches;
+    var order = desktop ? ['scorers', 'optimal'] : ['matchups', 'league', 'scorers', 'optimal'];
+    for (var i = 0; i < order.length; i++) {{
+      var b = container.querySelector('.tab-btn[data-tab="' + order[i] + '"]');
+      if (b && !b.classList.contains('hub-tab-nodata') && b.style.display !== 'none') {{
+        wkActivateTab(order[i]);
+        break;
+      }}
+    }}
+  }}
+}}
+window.__hubApplyTabData = wkApplyHubTabData;
+
+// Initial-load derivation from the served DOM: the viewer's matchup
+// presence from the week's slides (same data-mb-*-rid attributes the
+// generic personalization reads), scorer presence from the rows the
+// panel actually rendered. Anything indeterminate stays null, which
+// wkApplyHubTabData treats as "keep".
+function wkDeriveHubTabFlags() {{
+  var rid = (window._viewerRid != null && String(window._viewerRid) !== '')
+    ? String(window._viewerRid) : '';
+  var hasMatchup = null;
+  var mc = document.getElementById('weeklyMatchupsContainer');
+  var slides = mc ? mc.querySelectorAll('[data-mb-left-rid], [data-mb-right-rid]') : [];
+  if (rid && slides.length) {{
+    hasMatchup = false;
+    slides.forEach(function(s) {{
+      if (s.getAttribute('data-mb-left-rid') === rid
+          || s.getAttribute('data-mb-right-rid') === rid) hasMatchup = true;
+    }});
+  }}
+  var panel = document.querySelector('#weeklyLeftTabs .wk-scorers-panel');
+  var scorers = panel ? !!panel.querySelector('.wk-srow') : null;
+  return {{ scorers: scorers, lineup: hasMatchup, scout: hasMatchup }};
+}}
+
 // Activate left tab from ?tab= query param (e.g. ?tab=scout, ?tab=optimal).
 // Exposed globally so soft-nav can re-apply it after DOM swaps; the IIFE
 // below runs it once on initial page load.
@@ -1199,6 +1267,7 @@ window.wkActivateTabFromUrl = function() {{
     if (!container) return false;
     var btn = container.querySelector('.tab-btn[data-tab=\"' + tabParam + '\"]');
     if (!btn) return false;
+    if (btn.classList.contains('hub-tab-nodata')) return false;
     wkActivateTab(tabParam);
     return true;
   }}
@@ -1384,6 +1453,9 @@ if (!window.__wkLeagueTabBound && document.addEventListener) {{
 
   function apply() {{ if (mq.matches) toDesktop(); else toMobile(); }}
   apply();
+  // Per-week tab availability for the week the page was served with
+  // (week changes re-apply from the payload's hub_tabs flags).
+  if (window.__hubApplyTabData) window.__hubApplyTabData(wkDeriveHubTabFlags());
   function onMqChange() {{
     // Crossing the 1100px breakpoint must not reset the tab the user is on.
     var cur = wkCurrentTabName();
@@ -1554,7 +1626,26 @@ window.__hubSetScoutSummary = function(s) {};
     ]).then(function(res) {
       var oddsData = res[0], scen = res[1];
       if (oddsData && oddsData.is_complete && scen && scen.bracket_path) {
-        panel.innerHTML = _renderBracketPath(scen.bracket_path);
+        // Same fallback chain as the standings Playoff Path panel: a
+        // personal path with real content, else the league's real
+        // bracket (the Playoff Picture tree, server-rendered), else
+        // an honest one-liner - never the subtitle alone (the
+        // blank-modal bug from Kaedon's live review, 2026-12-30).
+        if (window._bracketPathHasContent && _bracketPathHasContent(scen.bracket_path)) {
+          panel.innerHTML = _renderBracketPath(scen.bracket_path);
+        } else if (scen.bracket_html && window._renderBracketHtml) {
+          panel.innerHTML = _renderBracketHtml(scen.bracket_html);
+        } else if (window._renderBracketUnavailable) {
+          panel.innerHTML = _renderBracketUnavailable();
+        } else {
+          panel.innerHTML = _renderBracketPath(scen.bracket_path);
+        }
+        if (window.normalizeClickableAccessibility) normalizeClickableAccessibility(panel);
+        return;
+      }
+      if (oddsData && oddsData.is_complete && scen && scen.bracket_html
+          && window._renderBracketHtml) {
+        panel.innerHTML = _renderBracketHtml(scen.bracket_html);
         if (window.normalizeClickableAccessibility) normalizeClickableAccessibility(panel);
         return;
       }

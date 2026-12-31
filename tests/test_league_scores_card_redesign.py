@@ -386,6 +386,7 @@ global.document = {
   body: makeEl('body'),
 };
 global.window = global;
+if (scenario.viewerRid != null) global._viewerRid = scenario.viewerRid;
 global.escapeHtml = (s) => String(s == null ? '' : s);
 global.fetch = (url) => {
   fetchCalls.push(url);
@@ -454,6 +455,7 @@ def test_client_pregame_shows_projection_not_zero_hero():
 
 def test_client_renders_tags_and_no_week_label():
     out = _run_harness({
+        "viewerRid": "6",
         "apiBody": {"matchups": [
             _pregame_matchup(),
             _pregame_matchup(

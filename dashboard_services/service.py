@@ -312,16 +312,32 @@ def _scorer_initials(name: str) -> str:
 
 
 def _scorer_identity_html(pos: str, row: dict, team: str) -> str:
-    """Identity slot for one scorer row: the initials disc in the
-    position colour from the approved Weekly Hub mock (Kaedon,
-    2026-12-30 - the live rows' large headshot busts were taller and
-    looser than the mock's rail rows). The section already carries
-    --wk-pos, so the disc needs no inline colour. A row with no name
-    to take initials from falls back to the two-tone team badge."""
+    """Identity slot for one scorer row: the player's real headshot
+    bust (Kaedon, 2026-12-30 live review: "replace the circles with
+    initials back to the headshots like it was" - the initials disc
+    round is reverted). The bust renders at the rail's compact size
+    via .wk-face; the initials disc survives ONLY as the image's
+    load-failure fallback (hidden until the img errors, then swapped
+    in by the inline onerror). A DEF row has no person, so it keeps
+    the two-tone team badge; a player row with no headshot URL
+    anywhere gets the initials disc directly (there is no image to
+    fail), and a row with no name at all falls back to the badge."""
     name = row.get("name") or ""
-    if name:
-        return (f"<span class='wk-ava' aria-hidden='true'>"
-                f"{html.escape(_scorer_initials(name))}</span>")
+    if pos != "DEF":
+        url = _scorer_headshot_url(row)
+        if url:
+            disc = ""
+            if name:
+                disc = (f"<span class='wk-ava' style='display:none' aria-hidden='true'>"
+                        f"{html.escape(_scorer_initials(name))}</span>")
+            return (f"<img class='wk-face' src='{html.escape(url, quote=True)}' "
+                    f"alt='' loading='lazy' decoding='async' "
+                    f"onerror=\"this.style.display='none';"
+                    f"var d=this.nextElementSibling;"
+                    f"if(d)d.style.display='inline-flex';\">" + disc)
+        if name:
+            return (f"<span class='wk-ava' aria-hidden='true'>"
+                    f"{html.escape(_scorer_initials(name))}</span>")
     return _scorer_team_badge(team or row.get("pid") or "")
 
 

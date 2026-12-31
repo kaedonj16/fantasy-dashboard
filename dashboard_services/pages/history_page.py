@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import json
 import math
@@ -921,7 +921,8 @@ def _get_history_bracket_html(history_ctx: dict) -> str:
     return bracket_html
 
 
-def _ctx_playoff_bracket(ctx: dict, view_week=None) -> dict:
+def _ctx_playoff_bracket(ctx: dict, view_week=None,
+                         include_losers=False) -> dict:
     """The league's winners bracket from a page ctx, rendered with the
     site's own bracket (service.playoff_bracket) the way the Standings
     Playoff Picture tab renders it: display seeds from the final
@@ -938,6 +939,15 @@ def _ctx_playoff_bracket(ctx: dict, view_week=None) -> dict:
     The render suppresses the placement games (show_placement=False):
     neither the Recap section nor the Wrapped slide shows the 3rd /
     5th Place strip. History's bracket keeps it.
+
+    include_losers=True renders the FULL bracket the bracket page
+    shows (the Playoff Path modal's fallback, Kaedon 2026-12-30: if
+    the modal uses the bracket it uses the real bracket): the losers
+    tree under the winners tree with its own score map, the placement
+    strip on (show_placement=True), loser seed pills extended from
+    the full regular-season order the way the Standings card extends
+    them, and Sleeper's loser-advances recording honoured. The
+    default keeps the Recap / Wrapped render byte-identical.
 
     Returns {"html": str, "field": set[str], "matches": list}: html ""
     and an empty field when the platform serves no bracket (a league
@@ -972,6 +982,8 @@ def _ctx_playoff_bracket(ctx: dict, view_week=None) -> dict:
 
     seed_map = None
     team_meta = None
+    team_stats = None
+    owner_to_rid: dict = {}
     try:
         from dashboard_services.service import seed_top_n_from_team_stats
         team_stats = build_regular_season_team_stats(df_weekly, league)
@@ -1017,21 +1029,62 @@ def _ctx_playoff_bracket(ctx: dict, view_week=None) -> dict:
         _as_of = None
     out["spans"] = _spans
 
+    # The full bracket (Playoff Path modal fallback) adds the losers
+    # tree the bracket page shows: its own bracket and score map
+    # (match ids are numbered per bracket), loser seed pills extended
+    # from the full regular-season order with the winners seeds
+    # winning, and Sleeper's loser-advances recording. Any failure
+    # leaves the winners-only render exactly as the default path.
+    losers_bracket = None
+    losers_scores = None
+    full_seed_map = seed_map
+    if include_losers:
+        try:
+            lb = get_bracket(platform, league_id, "losers", season) or []
+        except Exception:
+            lb = []
+        lb = [m for m in lb if isinstance(m, dict)]
+        if lb:
+            losers_bracket = lb
+            losers_scores = _build_match_scores(lb, df_weekly, league)
+            if team_stats is not None and not team_stats.empty:
+                _order = []
+                for _, _row in team_stats.iterrows():
+                    _rid = owner_to_rid.get(
+                        str(_row.get("owner") or "").strip())
+                    if _rid is None:
+                        continue
+                    _order.append((_rid, int(_row.get("Wins") or 0),
+                                   float(_row.get("PF") or 0)))
+                _order.sort(key=lambda x: (-x[1], -x[2]))
+                _loser_rids = {
+                    str(m.get(k)) for m in lb for k in ("t1", "t2")
+                    if m.get(k) is not None
+                }
+                full_seed_map = dict(seed_map or {})
+                for _i, (_rid, _w, _p) in enumerate(_order):
+                    if _rid in _loser_rids:
+                        full_seed_map.setdefault(_rid, _i + 1)
+
     bracket_html = _render_playoff_bracket(
         wb,
         roster_name_map=dict(roster_map),
         roster_avatar_map=avatar_by_name,
         match_scores=_build_match_scores(wb, df_weekly, league),
-        seed_map=seed_map,
+        seed_map=full_seed_map,
         team_meta=team_meta,
         playoff_week_start=playoff_start,
         round_weeks=_spans or None,
         as_of_week=_as_of,
         anim_week=view_week,
+        losers_bracket=losers_bracket,
+        losers_match_scores=losers_scores,
+        loser_advances=bool(include_losers and platform == "sleeper"),
         # No placement games (3rd/5th Place) on the Recap / Wrapped
         # surfaces (Kaedon, 2026-12-15); History's own bracket render
         # (_get_history_bracket_html) keeps the renderer's default.
-        show_placement=False,
+        # The full bracket keeps the strip, like the bracket page.
+        show_placement=bool(include_losers),
     )
     if bracket_html.strip().startswith("<div class='po-empty'>"):
         out["html"] = ""

@@ -597,7 +597,8 @@ def test_rail_ls_card_mock_treatment_css():
 
 def test_scorer_rows_initials_disc_and_team_name_wrap():
     css = _read("static", "dashboard.css")
-    # Initials disc in the position colour replaces the bust slot.
+    # The initials disc (position colour) survives as the headshot's
+    # load-failure fallback after the live-review revert to busts.
     assert ".wk-ava {" in css
     assert "background: var(--wk-pos)" in css
     # Team names in the scorer meta line wrap, never ellipsize
@@ -613,34 +614,37 @@ def test_scorer_rows_initials_disc_and_team_name_wrap():
     assert "text-overflow: ellipsis" in nm_block
 
 
-def test_highlights_rows_are_the_round2_original():
-    # Round 3 final ruling (Kaedon, 2026-12-30): "go back to what
-    # you had originally." Every colour experiment on this block
-    # (icon chips, sky values, a heading tick, a per-row sky wash)
-    # was tried and rejected; the block is the ROUND-2 form exactly:
-    # plain flat rows, muted uppercase label + emphasised value in
-    # the default text colour, team line under it, hairline dividers
-    # between items. No icons, pills, discs, sky values, heading
-    # tint or row wash anywhere in it.
+def test_highlights_rows_are_the_typography_pass():
+    # Live review (Kaedon, 2026-12-30, supersedes the round-3
+    # plain-rows ruling): the round-2 rows read as "bland text", so
+    # the block gets a typography pass - a thin sky accent bar at
+    # each item's left edge, label small-caps muted with the value
+    # bold at the right, and every team on its OWN line (name
+    # semibold, score right). Two-team items stack; the middot-joined
+    # one-liner is gone. His standing rejections still hold: no
+    # icons, no diamonds, no pills, no avatar discs, no row wash,
+    # and the only sky is the accent bar itself (the var(--accent)
+    # token, never a value colour).
     js = _read("static", "app.js")
     assert "_LS_HL_ICONS" not in js
     for gone in ("ls-hl-ico", "ls-hl-pill", "ls-hl-num", "hl-marker"):
         assert gone not in js
-    # The round-2 row shape, plain values.
-    assert '<span class="ls-hl-main">' in js and '<span class="ls-hl-val">' in js
+    # Stacked team lines, margin as the value line.
+    assert 'class="ls-hl-team"' in js and 'class="ls-hl-tscore"' in js
+    assert 'class="ls-hl-top"' in js and '<span class="ls-hl-val">' in js
     assert "Number(it.value || 0).toFixed(1) + ' pt'" in js
+    # The old middot join is gone from the renderer.
+    assert "' · '" not in js[js.index("_lsHighlightsHtml"):js.index("_lsHighlightsHtml") + 2600]
     css = _read("static", "dashboard.css")
     start = css.index(".ls-hl-row {")
-    block = css[start:start + 1600]
-    assert "grid-template-areas" in block and ".ls-hl-main" in block
-    assert "padding: 7px 0" in block
+    block = css[start:start + 2600]
+    assert ".ls-hl-row::before" in block and "width: 3px" in block
+    assert "background: var(--accent)" in block
     assert ".ls-hl-row + .ls-hl-row { border-top: 1px solid var(--border); }" in block
+    assert ".ls-hl-tname" in block and "font-weight: 600" in block
     for gone in (".ls-hl-ico", ".ls-hl-pill", ".ls-hl-num", ".ls-hl-marker",
                  ".ls-block-title::after"):
         assert gone not in css
-    # No sky anywhere in the block's rules.
-    hl_end = css.index("/* Scorer rows, mock treatment", start)
-    assert "#38bdf8" not in css[start:hl_end]
 
 
 def test_scorer_long_names_get_fit_tier():
