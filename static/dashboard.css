@@ -12135,6 +12135,19 @@ select:focus {
     flex-wrap: wrap;
 }
 
+/* The shared launcher emits its (empty) overlay mount as a sibling
+   right after the button, so the row has THREE flex items, not
+   two: with space-between, the zero-width mount takes the far-right
+   slot and the button is held one full free-space gap off the
+   card's right edge (Kaedon, 2026-12-31: the button sat inset on
+   the live card even though a two-item fixture rendered it flush).
+   display:contents removes the mount's own box from the row; the
+   loading stage and deck overlay it later hosts are
+   position:fixed, so they render exactly as before. */
+.os-matchup-next.os-recap-cta-row > div[id$="Mount"] {
+    display: contents;
+}
+
 .os-matchup-next .wrapped-launch {
     display: flex;
     align-items: center;
