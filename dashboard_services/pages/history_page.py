@@ -1631,12 +1631,93 @@ def _wrapped_roster_week_points(history_ctx: dict) -> dict:
     return out
 
 
+_WRAPPED_ROSTER_TOTAL_CACHE: dict = {}
+
+
+def _wrapped_roster_week_total_points(history_ctx: dict) -> dict:
+    """{(roster_id, week): {player_id: points}} counting EVERY player in
+    that roster's players_points that week, bench included: the Wrapped
+    story decks' points metric (Kaedon, 2026-12-31) -- a player's points
+    count for the roster that held him, started or not, so a trade, claim
+    or draft pick is scored on everything he produced while rostered.
+    Same shared boxscore sweep as the starter map; {} when boxscores are
+    unavailable."""
+    platform = str(history_ctx.get("platform") or "sleeper")
+    league_id = str(history_ctx.get("resolved_league_id") or history_ctx.get("league_id") or "")
+    season = history_ctx.get("season")
+    if not league_id:
+        return {}
+    ckey = (platform, league_id, str(season))
+    if ckey in _WRAPPED_ROSTER_TOTAL_CACHE:
+        return _WRAPPED_ROSTER_TOTAL_CACHE[ckey]
+    out: dict = {}
+    try:
+        for _wk, mus in _wrapped_boxscore_sweep(history_ctx):
+            for m in mus:
+                _rid = _mfield(m, "roster_id")
+                if _rid is None:
+                    continue
+                _pp = _mfield(m, "players_points") or {}
+                _pts = {str(pid): float(pts or 0) for pid, pts in _pp.items()}
+                if _pts:
+                    out[(str(_rid), int(_wk))] = _pts
+    except Exception:
+        out = {}
+    _wrapped_cache_put(_WRAPPED_ROSTER_TOTAL_CACHE, ckey, out)
+    return out
+
+
+def _wrapped_total_points_by_player(history_ctx: dict) -> dict:
+    """{player_id: {week: total points while rostered}} summed across
+    every roster -- the league-wide total production the story decks'
+    trade verdicts score against (a player produces for whoever holds
+    him, so post-trade value is counted wherever he landed, bench weeks
+    included). {} when boxscores are unavailable."""
+    rtp = _wrapped_roster_week_total_points(history_ctx)
+    out: dict = {}
+    for (_rid, _wk), _pm in (rtp or {}).items():
+        for _pid, _pts in _pm.items():
+            _by_wk = out.setdefault(str(_pid), {})
+            _by_wk[int(_wk)] = _by_wk.get(int(_wk), 0.0) + float(_pts or 0)
+    return out
+
+
+def _wrapped_player_total_series(history_ctx: dict) -> dict:
+    """{pid: {weeks: {week: total pts}, total, starts, team_rid}} on the
+    total-while-rostered metric: weeks/total count every point scored
+    while rostered anywhere; starts still counts the weeks he was
+    actually in a starting lineup (from the starter map), and team_rid
+    is the roster he produced most of his total for. {} when
+    unavailable."""
+    rtp = _wrapped_roster_week_total_points(history_ctx)
+    if not rtp:
+        return {}
+    rwp = _wrapped_roster_week_points(history_ctx)
+    out: dict = {}
+    for (_rid, _wk), _pm in rtp.items():
+        _starters = (rwp or {}).get((_rid, _wk)) or {}
+        for _pid, _pts in _pm.items():
+            pid = str(_pid)
+            e = out.setdefault(pid, {"weeks": {}, "total": 0.0,
+                                     "starts": 0, "by_rid": {}})
+            e["weeks"][int(_wk)] = e["weeks"].get(int(_wk), 0.0) + float(_pts or 0)
+            e["total"] += float(_pts or 0)
+            if pid in _starters:
+                e["starts"] += 1
+            e["by_rid"][str(_rid)] = e["by_rid"].get(str(_rid), 0.0) + float(_pts or 0)
+    for e in out.values():
+        e["total"] = round(e["total"], 1)
+        e["team_rid"] = max(e["by_rid"], key=e["by_rid"].get) if e["by_rid"] else ""
+        del e["by_rid"]
+    return out
+
+
 def _wrapped_best_move(history_ctx: dict):
     """Best Move verdict: the waiver/free-agent add who scored the most
-    points AS A STARTER for the team that picked him up, counting only
-    weeks after the add. The signal is points actually produced in the
-    acquiring team's lineup, straight from the activity log + boxscores;
-    no add on record (or none that ever started) returns None."""
+    total points while rostered by the team that picked him up, counting
+    only weeks after the add (bench weeks included; the story decks'
+    metric). Starts are reported alongside so the claim's lineup role
+    stays visible. No add on record (or none that scored) returns None."""
     try:
         if history_ctx.get("activity_df") is None and "activity_df" in history_ctx:
             from app import ensure_activity_bits
@@ -1644,9 +1725,10 @@ def _wrapped_best_move(history_ctx: dict):
         adf = history_ctx.get("activity_df")
         if adf is None or getattr(adf, "empty", True) or "kind" not in getattr(adf, "columns", []):
             return None
-        rwp = _wrapped_roster_week_points(history_ctx)
+        rwp = _wrapped_roster_week_total_points(history_ctx)
         if not rwp:
             return None
+        _starts_map = _wrapped_roster_week_points(history_ctx)
         players_map = history_ctx.get("players_map") or history_ctx.get("players_index") or {}
         best = None
         for _, row in adf.iterrows():
@@ -1668,8 +1750,10 @@ def _wrapped_best_move(history_ctx: dict):
                 for (_r, _w), _pts_map in rwp.items():
                     if _r == rid and _w > wk and pid in _pts_map:
                         pts += _pts_map[pid]
+                for (_r, _w), _pts_map in (_starts_map or {}).items():
+                    if _r == rid and _w > wk and pid in _pts_map:
                         starts += 1
-                if starts < 1 or pts <= 0:
+                if pts <= 0:
                     continue
                 cand = {"team": str(data.get("name") or ""), "rid": rid,
                         "pid": pid, "week": wk, "pts": round(pts, 1),
@@ -1706,13 +1790,16 @@ def _wrapped_post_points(by_player: dict, pid: str, after_week: int) -> float:
 
 def _wrapped_all_trades(history_ctx: dict) -> list:
     """Every scored trade side in the activity log: for every completed
-    trade, each side's net is (starter points its received players scored
-    after the trade week) minus (starter points its sent players scored
-    after the trade week), counted league-wide from the boxscore sweep.
-    Returns [{team, rid, week, partner, got, gave, got_pts, gave_pts,
-    net}] (one entry per side per trade, got/gave as [{name, pos, pid,
-    pts}] sorted by points). [] when there is nothing scoreable (no
-    activity, picks-only deals, or boxscores unavailable)."""
+    trade, each side's net is (total points its received players scored
+    while rostered after the trade week) minus (total points its sent
+    players scored while rostered after the trade week), counted
+    league-wide from the boxscore sweep, bench weeks included (the
+    story decks' metric). Returns [{team, rid, week, partner, got,
+    gave, got_pts, gave_pts, net}] (one entry per side per trade,
+    got/gave as [{name, pos, pid, pts}] sorted by points). A side that
+    received only picks still scores (its net is what it sent away).
+    [] when there is nothing scoreable (no activity or boxscores
+    unavailable)."""
     try:
         if history_ctx.get("activity_df") is None and "activity_df" in history_ctx:
             from app import ensure_activity_bits
@@ -1720,7 +1807,7 @@ def _wrapped_all_trades(history_ctx: dict) -> list:
         adf = history_ctx.get("activity_df")
         if adf is None or getattr(adf, "empty", True) or "kind" not in getattr(adf, "columns", []):
             return []
-        by_player = _wrapped_starter_points_by_player(history_ctx)
+        by_player = _wrapped_total_points_by_player(history_ctx)
         if not by_player:
             return []
         players_map = history_ctx.get("players_map") or history_ctx.get("players_index") or {}
@@ -1761,7 +1848,7 @@ def _wrapped_all_trades(history_ctx: dict) -> list:
                 got_pts = round(sum(p["pts"] for p in got), 1)
                 gave_pts = round(sum(p["pts"] for p in gave), 1)
                 net = round(got_pts - gave_pts, 1)
-                if got_pts <= 0:
+                if got_pts <= 0 and gave_pts <= 0:
                     continue
                 partner = next((str(t.get("name") or "") for t in teams
                                 if t is not tm and t.get("name")), "")
@@ -1774,6 +1861,114 @@ def _wrapped_all_trades(history_ctx: dict) -> list:
         return out
     except Exception:
         return []
+
+
+def _wrapped_team_trade_count(history_ctx: dict, team: str, rid) -> int:
+    """Completed trades involving this team in the activity log, ALL of
+    them -- offseason and picks-only deals included (the Transactions
+    story slide's count line counts deals, not scored sides, so a deal
+    the boxscores cannot score still counts). 0 when no activity."""
+    try:
+        if history_ctx.get("activity_df") is None and "activity_df" in history_ctx:
+            from app import ensure_activity_bits
+            ensure_activity_bits(history_ctx)
+        adf = history_ctx.get("activity_df")
+        if adf is None or getattr(adf, "empty", True) or "kind" not in getattr(adf, "columns", []):
+            return 0
+        n = 0
+        for _, row in adf.iterrows():
+            if row.get("kind") != "trade":
+                continue
+            data = row.get("data") or {}
+            for tm in (data.get("teams") or []):
+                if not isinstance(tm, dict):
+                    continue
+                if str(tm.get("name") or "") == str(team) \
+                        or (rid is not None and str(tm.get("rid") or tm.get("roster_id") or "") == str(rid)):
+                    n += 1
+                    break
+        return n
+    except Exception:
+        return 0
+
+
+def _wrapped_worst_drop(history_ctx: dict, team: str, rid):
+    """Worst Drop for the Transactions story slide: the player this team
+    cut who produced the most after the drop, scored on his total points
+    while rostered by OTHER rosters after the drop week (bench included;
+    weeks he sat on waivers score nothing anywhere, so the claiming
+    teams' production is the countable half of the combo). PPG is per
+    week rostered elsewhere after the drop. Sustained-production gate:
+    at least 3 such weeks, at least 8.0 PPG, and at least half of those
+    weeks at 6+ points -- a 4.6 PPG player with one spike week never
+    qualifies. None when the activity data carries no drops for this
+    team (the Sleeper builder emits adds only) or nothing clears the
+    gate. {name, pos, pid, week, pts, ppg, games, claimed_team}."""
+    try:
+        if history_ctx.get("activity_df") is None and "activity_df" in history_ctx:
+            from app import ensure_activity_bits
+            ensure_activity_bits(history_ctx)
+        adf = history_ctx.get("activity_df")
+        if adf is None or getattr(adf, "empty", True) or "kind" not in getattr(adf, "columns", []):
+            return None
+        rtp = _wrapped_roster_week_total_points(history_ctx)
+        if not rtp:
+            return None
+        pmap = history_ctx.get("players_map") or history_ctx.get("players_index") or {}
+        rmap = history_ctx.get("roster_map") or {}
+        best = None
+        for _, row in adf.iterrows():
+            if row.get("kind") != "waiver":
+                continue
+            data = row.get("data") or {}
+            if str(data.get("rid") or "") != str(rid) \
+                    and str(data.get("name") or "") != team:
+                continue
+            wk = _safe_int(row.get("week"), 0)
+            if not wk:
+                continue
+            for drop in (data.get("drops") or []):
+                if not isinstance(drop, dict):
+                    continue
+                pid = str(drop.get("pid") or drop.get("player_id") or "")
+                if not pid:
+                    continue
+                weekly = []
+                by_rid: dict = {}
+                for (_r, _w), _pm in rtp.items():
+                    if _w > wk and str(_r) != str(rid) and pid in _pm:
+                        weekly.append(float(_pm[pid] or 0))
+                        by_rid[str(_r)] = by_rid.get(str(_r), 0.0) + float(_pm[pid] or 0)
+                games = len(weekly)
+                pts = round(sum(weekly), 1)
+                if games < 3 or pts <= 0:
+                    continue
+                ppg = pts / games
+                if ppg < 8.0:
+                    continue
+                good = sum(1 for v in weekly if v >= 6.0)
+                if good * 2 < games:
+                    continue
+                pm = pmap.get(pid) or {}
+                name = str(drop.get("name") or pm.get("name")
+                           or pm.get("full_name") or "")
+                if not name:
+                    continue
+                _top_rid = max(by_rid, key=by_rid.get) if by_rid else ""
+                _ct = rmap.get(_top_rid)
+                if _ct is None and _top_rid.isdigit():
+                    _ct = rmap.get(int(_top_rid))
+                cand = {"pid": pid, "name": name,
+                        "pos": str(drop.get("pos") or pm.get("pos")
+                                   or pm.get("position") or "").upper(),
+                        "week": wk, "pts": pts, "ppg": round(ppg, 1),
+                        "games": games,
+                        "claimed_team": str(_ct or "")}
+                if best is None or cand["pts"] > best["pts"]:
+                    best = cand
+        return best
+    except Exception:
+        return None
 
 
 def _wrapped_best_trade(history_ctx: dict):
@@ -1793,12 +1988,13 @@ def _wrapped_best_trade(history_ctx: dict):
 
 def _wrapped_waiver_claims(history_ctx: dict, limit: int = 5) -> list:
     """Best Waiver Claims ranking: every waiver/free-agent add scored by
-    the starter points he produced for the claiming team in weeks after
-    the claim (the Best Move metric, ranked). Each entry is {team, rid,
-    pid, name, pos, week, pts, starts, faab} with faab None when the
-    activity data carries no bid (the Sleeper activity builder does not
-    record one; it is read opportunistically when a provider supplies
-    it). [] when there is nothing scoreable."""
+    the total points he produced while rostered by the claiming team in
+    weeks after the claim (bench included; the story decks' metric),
+    ranked. Starts ride along so a claim's lineup role stays visible.
+    Each entry is {team, rid, pid, name, pos, week, pts, starts, faab}
+    with faab None when the activity data carries no bid (the Sleeper
+    activity builder does not record one; it is read opportunistically
+    when a provider supplies it). [] when there is nothing scoreable."""
     try:
         if history_ctx.get("activity_df") is None and "activity_df" in history_ctx:
             from app import ensure_activity_bits
@@ -1806,9 +2002,10 @@ def _wrapped_waiver_claims(history_ctx: dict, limit: int = 5) -> list:
         adf = history_ctx.get("activity_df")
         if adf is None or getattr(adf, "empty", True) or "kind" not in getattr(adf, "columns", []):
             return []
-        rwp = _wrapped_roster_week_points(history_ctx)
+        rwp = _wrapped_roster_week_total_points(history_ctx)
         if not rwp:
             return []
+        _starts_map = _wrapped_roster_week_points(history_ctx)
         players_map = history_ctx.get("players_map") or history_ctx.get("players_index") or {}
         claims = []
         for _, row in adf.iterrows():
@@ -1830,8 +2027,10 @@ def _wrapped_waiver_claims(history_ctx: dict, limit: int = 5) -> list:
                 for (_r, _w), _pts_map in rwp.items():
                     if _r == rid and _w > wk and pid in _pts_map:
                         pts += _pts_map[pid]
+                for (_r, _w), _pts_map in (_starts_map or {}).items():
+                    if _r == rid and _w > wk and pid in _pts_map:
                         starts += 1
-                if starts < 1 or pts <= 0:
+                if pts <= 0:
                     continue
                 faab = add.get("faab")
                 if faab is None:
@@ -1979,6 +2178,15 @@ def _wrapped_player_awards(history_ctx: dict, managers: dict) -> list:
     draft = _wrapped_draft_map(history_ctx)
     n_teams = max(1, len(rmap))
     if draft:
+        # Season totals for the draft plaques ride the story decks'
+        # total-while-rostered metric; eligibility (he actually played)
+        # still reads the starter series.
+        tseries = _wrapped_player_total_series(history_ctx)
+
+        def _tot(pid):
+            e = tseries.get(pid) or series.get(pid) or {}
+            return _safe_float(e.get("total"))
+
         def _round_of(pid):
             d = draft[pid]
             if d["round"]:
@@ -1989,21 +2197,21 @@ def _wrapped_player_awards(history_ctx: dict, managers: dict) -> list:
                    if pid in series and series[pid]["starts"] >= 1]
         late = [(pid, r) for pid, r in drafted if r >= 5]
         if late:
-            pid, rnd = max(late, key=lambda x: series[x[0]]["total"])
+            pid, rnd = max(late, key=lambda x: _tot(x[0]))
             info = _info(pid)
-            if info["name"] and info["total"] > 0:
+            if info["name"] and _tot(pid) > 0:
                 plaques.append(_plaque(
-                    "BREAKOUT", "green", info, f"{info['total']:.1f}",
+                    "BREAKOUT", "green", info, f"{_tot(pid):.1f}",
                     f"pts · drafted round {rnd}"))
         early = [(pid, r) for pid, r in drafted if 1 <= r <= 2]
         if len(early) >= 4:
-            totals = sorted(series[pid]["total"] for pid, _ in early)
+            totals = sorted(_tot(pid) for pid, _ in early)
             median = totals[len(totals) // 2]
-            pid, rnd = min(early, key=lambda x: series[x[0]]["total"])
+            pid, rnd = min(early, key=lambda x: _tot(x[0]))
             info = _info(pid)
-            if info["name"] and info["total"] < median:
+            if info["name"] and _tot(pid) < median:
                 plaques.append(_plaque(
-                    "BIGGEST BUST", "red", info, f"{info['total']:.1f}",
+                    "BIGGEST BUST", "red", info, f"{_tot(pid):.1f}",
                     f"pts · drafted round {rnd}"))
     # Mr Consistent: the steadiest weekly line among regular starters.
     best_cv = None
@@ -3547,32 +3755,69 @@ def _wrapped_personal_archetype(history_ctx: dict, team: str, rid,
     return arch, badges[:4]
 
 
+def _story_trade_in_season(row_ts, week: int, season) -> bool:
+    """Whether an activity trade row happened in-season. Offseason deals
+    in the Sleeper log are bucketed into Week 1 with a created stamp
+    months before Week 1, so the stamp decides when one exists
+    (in-season = on/after Sept 1 of the season year); without a stamp,
+    Week 2+ counts as in-season and Week 1 does not."""
+    try:
+        _yr = int(season)
+    except (TypeError, ValueError):
+        _yr = 0
+    if row_ts is not None and _yr:
+        try:
+            import datetime as _dt
+            if isinstance(row_ts, (int, float)) and row_ts > 1e11:
+                _d = _dt.datetime.fromtimestamp(row_ts / 1000)
+            elif isinstance(row_ts, (int, float)):
+                _d = _dt.datetime.fromtimestamp(row_ts)
+            else:
+                _d = _dt.datetime.fromisoformat(str(row_ts)[:19])
+            # A stamp landing nowhere near this season's window is not
+            # a real stamp for this league (test rows, epoch junk):
+            # fall through to the week rule instead of trusting it.
+            if _yr - 1 <= _d.year <= _yr + 1:
+                return _d >= _dt.datetime(_yr, 9, 1)
+        except Exception:
+            pass
+    return week >= 2
+
+
 def _build_season_personal_slides(history_ctx: dict, summary: dict,
                                   league_name: str, season, team: str,
                                   rid, live: bool = False,
                                   confirmed_finish: int | None = None) -> list:
-    """The Personal Season Wrapped deck for ONE specified team (13 slides
-    when the data supports them): Cover, Archetype, Position Mix, Scoring
-    Heatmap, Team MVP, Best Week, Drought, Hardware (or the empty shelf),
-    Best Trade (won / lost / never dealt), Best Waiver Claim (ranked
-    league-wide), Draft Revisited, the all-time Head-to-Head Spectrum
-    (multi-season leagues only), Final Standing, and the Share Card
-    finale appended by the render function. Slides gate on their own
-    data exactly like the league deck's do.
+    """The Personal Season Wrapped STORY deck for ONE specified team
+    (Kaedon's approved story cut, 2026-12-31): seven story slides --
+    Cover, Season Arc, Signature Player, Transactions, Draft Revisited,
+    How It Ended, Final Card -- each revealed in staged beats by the
+    overlay player, plus the Share Card finale the render function
+    appends. Slides gate on their own data (no draft data, no Draft
+    Revisited; no signature player, no Signature slide).
+
+    Every points figure rides the total-while-rostered metric (bench
+    included) except the signature share, which is starter-based by
+    definition (his share of the team's starter points). The trade
+    count counts every completed deal in the activity log, offseason
+    included; the featured deal is the team's best in-season deal.
 
     ``live`` builds the deck from the CURRENT, still-running season
     (the dashboard's at-elimination Your Recap). Placement is then
     fail-closed: the finish is ``confirmed_finish`` (a bracket-decided
-    place from utils.standings.confirmed_placement_finish) or None --
-    never the archived path's standings-order finish, which would
-    manufacture a playoff finish out of the regular-season table. A
-    None finish drops the Cover's Finish box, the archetype fallback's
-    place claim, and the Final Standing slide entirely."""
-    def _slide(kind, eyebrow, **kw):
-        s = {"kind": kind, "eyebrow": eyebrow, "num": False, "big": "",
-             "dp": 0, "suffix": "", "label": "", "sub": ""}
+    place from utils.standings.confirmed_placement_finish) or None.
+    A None finish drops the Final Card's place cell and outcome
+    headline; the record / points / scoring-rank facts still show."""
+    def _slide(kind, label, ground, beats, **kw):
+        s = {"kind": kind, "eyebrow": label, "num": False, "big": "",
+             "dp": 0, "suffix": "", "label": "", "sub": "",
+             "story": True, "ground": ground, "story_label": label,
+             "beats": beats, "dense": False, "wm": ""}
         s.update(kw)
         return s
+
+    def _beat(anim, html):
+        return {"anim": anim, "html": html}
 
     league = history_ctx.get("league") or {}
     managers = _wrapped_team_managers(history_ctx)
@@ -3597,12 +3842,13 @@ def _build_season_personal_slides(history_ctx: dict, summary: dict,
     runner_up = str(summary.get("runner_up") or "")
     if live:
         # Fail-closed: only a bracket-confirmed place, or no place at
-        # all. The standings-order finish below is an archived-season
-        # read (the bracket is complete, so the summary's champion /
-        # runner-up head the list); on a live season it would print a
-        # regular-season rank as a playoff finish.
+        # all (see the docstring).
         finish = confirmed_finish
     else:
+        # Archived deck: bracket-confirmed places head the list
+        # (champion, runner-up from the summary), and everyone else
+        # falls back to their standings place (Kaedon's Wrapped-only
+        # fallback ruling, 2026-12-31).
         _placement = [t for t in (champ, runner_up) if t and t != "-"]
         _placement += [str(o) for o in stats["owner"] if str(o) not in _placement]
         finish = _placement.index(team) + 1 if team in _placement else pf_rank
@@ -3611,88 +3857,15 @@ def _build_season_personal_slides(history_ctx: dict, summary: dict,
     tdf = df[df["owner"] == team].sort_values("week") if not df.empty else df
     slides = []
 
-    # Player leaders ride the cover too (the verdict line below), so
-    # they are resolved before the cover slide is built; the Position
-    # Mix / MVP sections further down reuse the same lookup.
     leaders = _wrapped_player_leaders(history_ctx) or {}
     _bt = (leaders.get("by_team") or {}).get(str(rid)) or {}
     _pmap = history_ctx.get("players_map") or history_ctx.get("players_index") or {}
+    _platform = str(history_ctx.get("platform") or "sleeper")
+    _platform_name = {"sleeper": "Sleeper", "espn": "ESPN",
+                      "yahoo": "Yahoo", "fleaflicker": "Fleaflicker"}.get(
+                          _platform.lower(), _platform.title())
 
-    # 1. Cover (the approved overview composition: full record, points
-    # for, points per game, finish -- the Finish box rides only on a
-    # known finish, see the live note above; Pts/Game divides the
-    # deck's own points-for by the games its own stats row covers
-    # (W+L+T from the same regular-season aggregation), never a
-    # hardcoded week count)
-    _games = (_safe_int(srow.get("Wins"), 0) + _safe_int(srow.get("Losses"), 0)
-              + _safe_int(srow.get("Ties"), 0))
-    _cover_boxes = [{"num": record, "dp": 0, "label": "Record"},
-                    {"num": f"{pf:,.0f}", "dp": 0, "label": "Points for"}]
-    if _games:
-        _cover_boxes.append({"num": f"{pf / _games:.1f}", "dp": 1,
-                             "label": "Pts / Game"})
-    if finish is not None:
-        _cover_boxes.append({"num": _wrapped_ordinal(int(finish)), "dp": 0,
-                             "label": "Finish"})
-    _cover_slide = _slide(
-        "cover", f"{season} SEASON · {league_name}",
-        big=team, word1="YOUR", word2="SEASON",
-        boxes=_cover_boxes)
-    # Verdict line: one sentence from this deck's own Position Mix
-    # data (top position's share of the mix total + that position's
-    # top scorer). Omitted entirely when the mix data is absent.
-    _pos_pts = _bt.get("pos_pts") or {}
-    _mix_total = sum(_safe_float(v) for v in _pos_pts.values())
-    if _pos_pts and _mix_total > 0:
-        _top_pos = max(_pos_pts, key=lambda p: _safe_float(_pos_pts[p]))
-        _top_share = _safe_float(_pos_pts[_top_pos]) / _mix_total * 100.0
-        _top_best = str(((_bt.get("pos_best") or {}).get(_top_pos) or {})
-                        .get("name") or "")
-        _plural = {"QB": "quarterbacks", "RB": "running backs",
-                   "WR": "receivers", "TE": "tight ends",
-                   "K": "kickers", "DEF": "defense"}.get(_top_pos, "")
-        if _plural and _top_best:
-            _strong = f"{_top_share:.0f}% of your points"
-            _cover_slide["cover_verdict"] = (
-                f"Your {_plural} did the heavy lifting: {_strong}, "
-                f"led by {_top_best}.")
-            _cover_slide["cover_verdict_strong"] = _strong
-    slides.append(_cover_slide)
-
-    # 2. Archetype + badges
-    _arch, _badges = _wrapped_personal_archetype(
-        history_ctx, team, rid, srow, pf_rank, n_teams)
-    if _badges:
-        slides.append(_slide("archetype", "YOUR ARCHETYPE", title=_arch,
-                             blocks=_badges, bgword="STYLE"))
-    else:
-        # Fallback block: record + points only when no finish is known;
-        # a "#finish of n" claim needs the confirmed place.
-        _season_line = (f"{record} · #{finish} of {n_teams}"
-                        if finish is not None else record)
-        slides.append(_slide("archetype", "YOUR ARCHETYPE", title=_arch,
-                             blocks=[{"k": "THE SEASON",
-                                      "n": _season_line,
-                                      "note": f"{pf:.1f} points for"}],
-                             bgword="STYLE"))
-
-    # 3. Position mix
-    if _bt.get("pos_pts"):
-        _order = ["QB", "RB", "WR", "TE", "K", "DEF"]
-        _mix = []
-        for _pos in _order:
-            _pts = _safe_float((_bt.get("pos_pts") or {}).get(_pos))
-            if _pts <= 0:
-                continue
-            _best = (_bt.get("pos_best") or {}).get(_pos) or {}
-            _mix.append({"pos": _pos, "pts": _pts,
-                         "best": str(_best.get("name") or "")})
-        if _mix:
-            slides.append(_slide("posmix", "POSITION MIX",
-                                 title="WHERE THE POINTS CAME FROM",
-                                 mix=_mix, bgword="MIX"))
-
-    # 4. Scoring heatmap + best/worst weeks
+    # Best / worst week from the team's own weekly line.
     best_week = worst_week = None
     if not tdf.empty:
         _bi = tdf["points"].idxmax()
@@ -3701,58 +3874,14 @@ def _build_season_personal_slides(history_ctx: dict, summary: dict,
         _wi = tdf["points"].idxmin()
         worst_week = {"week": _safe_int(tdf.loc[_wi].get("week"), 0),
                       "pts": _safe_float(tdf.loc[_wi].get("points"))}
-        _lo = float(tdf["points"].min())
-        _hi = float(tdf["points"].max())
-        _span = (_hi - _lo) or 1.0
-        _cells = [{"week": _safe_int(_r.get("week"), 0),
-                   "pts": _safe_float(_r.get("points")),
-                   "alpha": 0.15 + 0.85 * (_safe_float(_r.get("points")) - _lo) / _span,
-                   "best": _safe_int(_r.get("week"), 0) == best_week["week"],
-                   "worst": _safe_int(_r.get("week"), 0) == worst_week["week"]}
-                  for _, _r in tdf.iterrows()]
-        slides.append(_slide(
-            "pheat", "SCORING BY WEEK", title="THE HEATMAP", cells=_cells,
-            sub=(f"Best: Week {best_week['week']}, {best_week['pts']:.1f} · "
-                 f"Worst: Week {worst_week['week']}, {worst_week['pts']:.1f}"),
-            bgword="WEEKS"))
-
-    # 5. Team MVP (signature player)
-    _tmvp = _bt.get("mvp")
-    if _tmvp and _tmvp.get("pts"):
-        _meta = " · ".join(x for x in [_tmvp.get("pos"), team, mgr] if x)
-        _share = (_safe_float(_tmvp["pts"]) / pf * 100.0) if pf else 0.0
-        slides.append(_slide(
-            "mvp", "TEAM MVP", title="THE SIGNATURE PLAYER",
-            label=str(_tmvp["name"]), big=f"{_safe_float(_tmvp['pts']):.1f}",
-            hero={"name": str(_tmvp["name"]), "meta": _meta,
-                  "img": _wrapped_face_url(
-                      _tmvp.get("pid"),
-                      _pmap.get(str(_tmvp.get("pid") or "")),
-                      _tmvp.get("pos"), _tmvp.get("nfl"),
-                      history_ctx.get("platform")),
-                  "boxes": [
-                      {"num": f"{_safe_float(_tmvp['pts']):.1f}", "dp": 1,
-                       "label": f"Starter points for {team}"},
-                      {"num": f"{_share:.0f}", "dp": 0, "suffix": "%",
-                       "label": "Share of the team's points"}],
-                  "case": (f"Scored {_share:.0f}% of {team}'s starter "
-                           f"points all season.")},
-            bgword="MVP"))
-
-    # 6. Best week (hero number)
+    _best_opp = ""
     if best_week:
-        _opp = ""
         for _g in games:
             if _g["week"] == best_week["week"] and team in (_g["winner"], _g["loser"]):
-                _opp = _g["loser"] if _g["winner"] == team else _g["winner"]
+                _best_opp = _g["loser"] if _g["winner"] == team else _g["winner"]
                 break
-        slides.append(_slide(
-            "bestweek", "BEST WEEK", num=True, big=f"{best_week['pts']:.1f}",
-            dp=1, suffix="PTS", label=team,
-            sub=(f"Week {best_week['week']}" + (f" against {_opp}" if _opp else "")),
-            bgword="PEAK"))
 
-    # 7. Drought: longest winless run; the quietest week when there is none
+    # Longest winless run (the drought).
     _seq = []
     for _g in sorted((g for g in games if team in (g["winner"], g["loser"])),
                      key=lambda g: g["week"]):
@@ -3768,26 +3897,449 @@ def _build_season_personal_slides(history_ctx: dict, summary: dict,
                 _best_run, _best_start, _best_end = _run, _run_start, _wk
         else:
             _run = 0
-    if _best_run >= 2:
-        slides.append(_slide(
-            "drought", "THEN, NOTHING", num=True, big=str(_best_run), dp=0,
-            suffix="GAMES", label="without a win",
-            sub=f"Weeks {_best_start} to {_best_end}", bgword="COLD"))
-    elif worst_week:
-        slides.append(_slide(
-            "drought", "THEN, NOTHING", num=True,
-            big=f"{worst_week['pts']:.1f}", dp=1, suffix="PTS",
-            label="The quietest week",
-            sub=f"Week {worst_week['week']}", bgword="COLD"))
+    _drought = ({"n": _best_run, "start": _best_start, "end": _best_end}
+                if _best_run >= 2 else None)
 
-    # 8. Hardware won (or the empty shelf)
+    # ── 1. Cover ──────────────────────────────────────────────────────
+    _cover_bits = " · ".join(x for x in [mgr, _platform_name] if x)
+    _cover_beats = [
+        _beat("track",
+              f"<div class='b-eyebrow'>Your {season} Season</div>"
+              f"<h2 class='b-head' style='font-size:15cqw'>{_esc(team)}</h2>"
+              + (f"<div class='b-line dim'>{_esc(_cover_bits)}</div>"
+                 if _cover_bits else "")),
+        _beat("fade",
+              f"<div class='b-line' style='font-size:6cqw;font-weight:800;"
+              f"margin-top:0'>{_esc(record)} · No. {pf_rank} in scoring</div>"),
+    ]
+    slides.append(_slide("cover", "Personal Wrapped", "blue", _cover_beats,
+                         wm=str(season or ""), big=team))
+
+    # ── 2. Season Arc (best week + drought turning point + record) ────
+    _arc_beats = []
+    if best_week:
+        _arc_beats.append(_beat(
+            "count",
+            "<div class='b-eyebrow'>The High</div>"
+            f"<div class='b-huge fit'>{best_week['pts']:.1f}</div>"
+            f"<div class='b-line'>points in Week {best_week['week']}"
+            + (f", against {_esc(_best_opp)}" if _best_opp else "")
+            + "</div>"))
+    if _drought:
+        _arc_beats.append(_beat(
+            "drop",
+            "<div class='b-eyebrow'>Then, Nothing</div>"
+            f"<h2 class='b-head sm'>{_drought['n']} Games Without a Win</h2>"
+            f"<div class='b-line dim'>Weeks {_drought['start']} to "
+            f"{_drought['end']}</div>"))
+    elif worst_week:
+        _arc_beats.append(_beat(
+            "drop",
+            "<div class='b-eyebrow'>The Low</div>"
+            f"<div class='b-huge fit'>{worst_week['pts']:.1f}</div>"
+            f"<div class='b-line'>The quietest week · Week "
+            f"{worst_week['week']}</div>"))
+    _arc_beats.append(_beat(
+        "count",
+        "<div class='b-eyebrow'>And Still</div>"
+        f"<div class='b-huge fit sm'>{_esc(record)}</div>"
+        f"<div class='b-line'>{pf:.1f} points for, No. {pf_rank} in "
+        f"scoring</div>"))
+    slides.append(_slide("arc", "The Season Arc", "black", _arc_beats,
+                         best_week_big=(f"{best_week['pts']:.1f}"
+                                        if best_week else "")))
+
+    # ── 3. Signature Player ───────────────────────────────────────────
+    _tmvp = _bt.get("mvp")
+    if _tmvp and _tmvp.get("pts"):
+        _share = (_safe_float(_tmvp["pts"]) / pf * 100.0) if pf else 0.0
+        _sig_beats = [
+            _beat("slide-l",
+                  "<div class='b-eyebrow'>Team MVP</div>"
+                  f"<h2 class='b-head'>{_esc(str(_tmvp['name']))}</h2>"
+                  f"<div class='b-line dim'>{_esc(str(_tmvp.get('pos') or ''))}"
+                  f" · {_esc(team)}</div>"),
+            _beat("count",
+                  f"<div class='b-huge fit'>{_share:.0f}%</div>"
+                  "<div class='b-line'>of your starter points, all "
+                  "season.</div>"),
+        ]
+        slides.append(_slide(
+            "mvp", "League MVP", "green", _sig_beats,
+            wm="Yours", big=f"{_safe_float(_tmvp['pts']):.1f}",
+            hero={"name": str(_tmvp["name"])}))
+
+    # ── 4. Transactions ───────────────────────────────────────────────
+    _trade_n = _wrapped_team_trade_count(history_ctx, team, rid)
+    _claims = _wrapped_waiver_claims(history_ctx, limit=0)
+    _my_claim = None
+    _my_rank = 0
+    for _i, _c in enumerate(_claims):
+        if _c.get("team") == team or str(_c.get("rid") or "") == str(rid):
+            _my_claim, _my_rank = _c, _i + 1
+            break
+    _drop = _wrapped_worst_drop(history_ctx, team, rid)
+    _tx_beats = []
+    _featured = None
+    if _trade_n:
+        _mine_trades = [_c for _c in _wrapped_all_trades(history_ctx)
+                        if _c.get("team") == team
+                        or str(_c.get("rid") or "") == str(rid)]
+        # The featured deal is the best IN-SEASON deal; offseason deals
+        # count toward the count line but are not featured. The scored
+        # sides carry no stamp, so re-read the activity rows for this
+        # team's deals and tag weeks by the stamp rule.
+        _in_season_weeks = set()
+        try:
+            if history_ctx.get("activity_df") is None \
+                    and "activity_df" in history_ctx:
+                from app import ensure_activity_bits
+                ensure_activity_bits(history_ctx)
+            _adf = history_ctx.get("activity_df")
+            if _adf is not None and not getattr(_adf, "empty", True):
+                for _, _row in _adf.iterrows():
+                    if _row.get("kind") != "trade":
+                        continue
+                    _data = _row.get("data") or {}
+                    _wk = _safe_int(_row.get("week"), 0)
+                    if not _wk:
+                        continue
+                    _involves = any(
+                        isinstance(_tm, dict)
+                        and (str(_tm.get("name") or "") == team
+                             or str(_tm.get("rid") or _tm.get("roster_id") or "") == str(rid))
+                        for _tm in (_data.get("teams") or []))
+                    if _involves and _story_trade_in_season(
+                            _row.get("ts"), _wk, season):
+                        _in_season_weeks.add(_wk)
+        except Exception:
+            _in_season_weeks = set()
+        _in_season = [_c for _c in _mine_trades
+                      if _c.get("week") in _in_season_weeks]
+        _pool = _in_season or _mine_trades
+        if _pool:
+            _featured = max(_pool, key=lambda c: c["net"])
+        _tx_head = (f"You made {_trade_n} trade{'s' if _trade_n != 1 else ''} "
+                    f"this season")
+        _feat_line = ""
+        if _featured:
+            _feat_bits = []
+            if _featured in _in_season:
+                _feat_bits.append("Featured in-season deal")
+            else:
+                _feat_bits.append("Featured deal")
+            _feat_bits.append(f"Week {_featured['week']}")
+            if _featured.get("partner"):
+                _feat_bits.append(f"with {_featured['partner']}")
+            _feat_line = " · ".join(_feat_bits)
+        _tx_beats.append(_beat(
+            "track",
+            f"<h2 class='b-head sm'>{_esc(_tx_head)}</h2>"
+            + (f"<div class='b-line dim'>{_esc(_feat_line)}</div>"
+               if _feat_line else "")))
+        if _featured and (_featured.get("got") or _featured.get("gave")):
+            _rows = ""
+            for _dir, _side, _tot in (
+                    ("Gave", _featured.get("gave") or [], _featured.get("gave_pts")),
+                    ("Got", _featured.get("got") or [], _featured.get("got_pts"))):
+                if not _side:
+                    continue
+                _top = _side[0]
+                _more = (f"<div class='meta'>plus {len(_side) - 1} more</div>"
+                         if len(_side) > 1 else "")
+                _rows += (
+                    f"<div class='trow'><span class='dir'>{_dir}</span>"
+                    f"<span class='who'><span class='nm'>"
+                    f"<span class='pos'>{_esc(str(_top.get('pos') or ''))}</span>"
+                    f"{_esc(str(_top.get('name') or ''))}</span>{_more}</span>"
+                    f"<span class='pts'>{_safe_float(_tot):.1f}</span></div>")
+            if _rows:
+                _tx_beats.append(_beat(
+                    "wipe",
+                    f"<div>{_rows}"
+                    "<div class='b-line dim' style='font-size:3.8cqw'>"
+                    "Points scored while rostered, bench included</div></div>"))
+            _net = _safe_float(_featured.get("net"))
+            _got_top = (_featured.get("got") or [{}])[0].get("name") or ""
+            _gave_top = (_featured.get("gave") or [{}])[0].get("name") or ""
+            if _net >= 0:
+                _vline = (f"{_esc(str(_got_top))} outscored "
+                          f"{_esc(str(_gave_top))} the rest of the way. "
+                          f"You won the deal." if _got_top and _gave_top
+                          else "You won the deal.")
+            else:
+                _vline = (f"{_esc(str(_gave_top))} outscored "
+                          f"{_esc(str(_got_top))} the rest of the way. "
+                          f"That one cost you." if _got_top and _gave_top
+                          else "That one cost you.")
+            _tx_beats.append(_beat(
+                "count",
+                f"<div class='b-huge fit'>{_net:+.1f}</div>"
+                f"<div class='b-line'>{_vline}</div>"))
+    if _my_claim:
+        _tx_beats.append(_beat(
+            "slide-r",
+            "<div class='b-eyebrow'>Best Claim</div>"
+            f"<h2 class='b-head sm'>{_esc(str(_my_claim['name']))}</h2>"
+            f"<div class='b-line'>{_safe_float(_my_claim['pts']):.1f} points "
+            f"while rostered · claimed Week {_my_claim['week']} · "
+            f"{_my_claim['starts']} starts · No. {_my_rank} claim in the "
+            f"league</div>"))
+    if _drop:
+        _tx_beats.append(_beat(
+            "slide-l",
+            "<div class='b-eyebrow'>Worst Drop</div>"
+            f"<h2 class='b-head sm'>{_esc(str(_drop['name']))}</h2>"
+            f"<div class='b-line'>{_drop['pts']:.1f} points after the drop · "
+            f"{_drop['ppg']:.1f} PPG"
+            + (f" · claimed by {_esc(str(_drop['claimed_team']))}"
+               if _drop.get("claimed_team") else "")
+            + "</div>"))
+    if not _tx_beats:
+        # Zero trades and no meaningful adds: the stood-pat slide (the
+        # slide stays; there is simply no transaction beat to stage).
+        _tx_beats = [
+            _beat("track",
+                  "<h2 class='b-head sm'>You stood pat</h2>"
+                  "<div class='b-line dim'>No trades. No claims that "
+                  "stuck.</div>"),
+            _beat("fade",
+                  "<div class='b-line'>The roster you drafted is the "
+                  "roster you rode, all season.</div>"),
+        ]
+    slides.append(_slide("transactions", "Transactions", "lime", _tx_beats,
+                         dense=True))
+
+    # ── 5. Draft Revisited (total points while rostered) ──────────────
+    _picks = []
+    _best_pick = None
+    _draft = _wrapped_draft_map(history_ctx)
+    _tseries = _wrapped_player_total_series(history_ctx)
+    if _draft and _tseries:
+        _n_teams = max(1, len(history_ctx.get("roster_map") or {}) or 1)
+        _picks = []
+        for _pid, _d in _draft.items():
+            if str(_d.get("rid")) != str(rid) or _pid not in _tseries:
+                continue
+            _rnd = _d.get("round") or (
+                (_d["pick_no"] - 1) // _n_teams + 1 if _d.get("pick_no") else 0)
+            _pm = _pmap.get(_pid) or {}
+            _picks.append({"pid": _pid, "round": _rnd,
+                           "name": str(_pm.get("name") or _pm.get("full_name") or ""),
+                           "pos": str(_pm.get("pos") or _pm.get("position") or ""),
+                           "pts": _safe_float(_tseries[_pid].get("total"))})
+        _picks = [_p for _p in _picks if _p["name"]]
+        if _picks:
+            _best_pick = max(_picks, key=lambda p: p["pts"])
+            _dr_beats = [
+                _beat("slide-l",
+                      "<div class='b-eyebrow'>Best Pick</div>"
+                      f"<h2 class='b-head sm'>{_esc(str(_best_pick['name']))}</h2>"
+                      f"<div class='b-line'>{_best_pick['pts']:.1f} points "
+                      f"while rostered</div>"),
+            ]
+            _first = [_p for _p in _picks if _p["round"] == 1]
+            _worst1 = None
+            if len(_first) >= 2:
+                # A lone first-rounder is never its own "worst" plaque
+                # (it is usually the best pick too).
+                _cand = min(_first, key=lambda p: p["pts"])
+                if _cand["pid"] != _best_pick["pid"]:
+                    _worst1 = _cand
+            if _worst1:
+                _dr_beats.append(_beat(
+                    "slide-r",
+                    "<div class='b-eyebrow'>Worst First-Rounder</div>"
+                    f"<h2 class='b-head sm'>{_esc(str(_worst1['name']))}</h2>"
+                    f"<div class='b-line'>{_worst1['pts']:.1f} points while "
+                    f"rostered</div>"))
+                _delta = _best_pick["pts"] - _worst1["pts"]
+                _dr_beats.append(_beat(
+                    "stamp",
+                    f"<div class='b-verdict'>{_esc(str(_best_pick['name']))} "
+                    f"outscored {_esc(str(_worst1['name']))} by "
+                    f"{_delta:.1f} points.</div>"))
+            slides.append(_slide("draft", "Player Awards", "blue", _dr_beats))
+
+    # ── 5b. The Build (archetype + position mix + heatmap, combined) ──
+    # The dropped identity slides return as ONE story slide (Kaedon's
+    # follow-up ruling, 2026-12-31): who this team was, where its
+    # points came from, and how the scoring ran week to week.
+    _arch, _badges = _wrapped_personal_archetype(
+        history_ctx, team, rid, srow, pf_rank, n_teams)
+    _build_beats = [_beat(
+        "track",
+        "<div class='b-eyebrow'>Your Archetype</div>"
+        f"<h2 class='b-head'>{_esc(_arch)}</h2>")]
+    if _badges:
+        _brows = "".join(
+            f"<div class='trow'><span class='who'><span class='nm'>"
+            f"{_esc(str(_b.get('n') or ''))}</span>"
+            f"<div class='meta'>{_esc(str(_b.get('k') or ''))} · "
+            f"{_esc(str(_b.get('note') or ''))}</div></span></div>"
+            for _b in _badges)
+        _build_beats.append(_beat("fade", f"<div>{_brows}</div>"))
+    else:
+        _build_beats.append(_beat(
+            "fade",
+            f"<div class='b-line'>{_esc(record)} · {pf:.1f} points "
+            f"for</div>"))
+    if _bt.get("pos_pts"):
+        _tot_mix = sum(_safe_float(_v)
+                       for _v in (_bt.get("pos_pts") or {}).values()) or 1.0
+        _mix_rows = ""
+        for _pos in ("QB", "RB", "WR", "TE", "K", "DEF"):
+            _pts = _safe_float((_bt.get("pos_pts") or {}).get(_pos))
+            if _pts <= 0:
+                continue
+            _best = (_bt.get("pos_best") or {}).get(_pos) or {}
+            _mix_rows += (
+                f"<div class='trow'><span class='who'><span class='nm'>"
+                f"<span class='pos'>{_pos}</span>"
+                f"{_esc(str(_best.get('name') or _pos))}</span>"
+                f"<div class='meta'>{_pts:.1f} points</div></span>"
+                f"<span class='pts'>{_pts / _tot_mix * 100:.0f}%</span>"
+                f"</div>")
+        if _mix_rows:
+            _build_beats.append(_beat(
+                "wipe",
+                "<div class='b-eyebrow'>Position Mix</div>"
+                f"<div>{_mix_rows}</div>"))
+    if not tdf.empty:
+        _lo = float(tdf["points"].min())
+        _hi = float(tdf["points"].max())
+        _span = (_hi - _lo) or 1.0
+        _cells = "".join(
+            f"<i style='opacity:"
+            f"{0.15 + 0.85 * (_safe_float(_r.get('points')) - _lo) / _span:.2f}'"
+            f" title='Week {_safe_int(_r.get('week'), 0)} · "
+            f"{_safe_float(_r.get('points')):.1f}'></i>"
+            for _, _r in tdf.iterrows())
+        _heat_line = ""
+        if best_week and worst_week:
+            _heat_line = (f"<div class='b-line dim'>Best: Week "
+                          f"{best_week['week']}, {best_week['pts']:.1f} · "
+                          f"Worst: Week {worst_week['week']}, "
+                          f"{worst_week['pts']:.1f}</div>")
+        _build_beats.append(_beat(
+            "fade",
+            "<div class='b-eyebrow'>Scoring by Week</div>"
+            f"<div class='ws-heat'>{_cells}</div>" + _heat_line))
+    slides.append(_slide("build", "The Build", "royal", _build_beats,
+                         wm="STYLE", dense=len(_build_beats) > 3))
+
+    # ── 5c. What Coulda Been (the four finders, one story slide) ──────
+    # Each finder gates on its own data, exactly as its standalone
+    # slide did; the slide ships when at least one finder fires. The
+    # finders keep their own scoring definitions (starter points for
+    # the lineup/trade counterfactuals) -- the story form changes the
+    # presentation, not the math.
+    _coulda_beats = []
+    _cb = _coulda_perfect_coach(history_ctx, team, rid, games)
+    if _cb:
+        _coulda_beats.append(_beat(
+            "track",
+            "<div class='b-eyebrow'>Perfect Coach</div>"
+            f"<h2 class='b-head sm'>Set your best lineup, you go "
+            f"{_esc(str(_cb['opt_record']))}</h2>"))
+        _coulda_beats.append(_beat("count", _ws_boxes_html([
+            {"num": _cb["actual_record"],
+             "label": f"Actual · No. {_cb['actual_seed']} seed"},
+            {"num": _cb["opt_record"],
+             "label": f"Optimal · No. {_cb['opt_seed']} seed"},
+            {"num": f"{_cb['bench_left']:.1f}", "dp": 1,
+             "label": "Points left on the bench"}])))
+        _fate = (f"{_cb['opt_record']} and the No. {_cb['opt_seed']} "
+                 f"seed · "
+                 + ("Good enough for the playoffs"
+                    if _cb.get("playoff_teams")
+                    and _cb["opt_seed"] <= _cb["playoff_teams"]
+                    else "A better January, earned on Sundays"))
+        _coulda_beats.append(_beat(
+            "fade", f"<div class='b-line'>{_esc(_fate)}</div>"))
+        if _cb.get("miss"):
+            _m = _cb["miss"]
+            _mtxt = (f"{_m['player']} scored {_m['pts']:.1f} on the "
+                     f"bench in a loss" if _m.get("player") else
+                     f"{_m['gap']:.1f} points left on the bench in a loss")
+            _coulda_beats.append(_beat(
+                "fade",
+                f"<div class='b-line dim'>Biggest miss · Week "
+                f"{_m['week']}: {_esc(_mtxt)}</div>"))
+    _np = _coulda_next_pick(history_ctx, rid)
+    if _np:
+        _mine_p, _next_p = _np["mine"], _np["next"]
+        _coulda_beats.append(_beat(
+            "track",
+            "<div class='b-eyebrow'>The Next Pick</div>"
+            f"<h2 class='b-head sm'>One pick later, "
+            f"{_np['delta']:.1f} more points</h2>"))
+        _coulda_beats.append(_beat("wipe", "<div>" + _ws_trow(
+            str(_mine_p["name"]),
+            f"Your pick {_mine_p['pick_no']} · Round {_mine_p['round']}"
+            f" · {_mine_p['pos']}", f"{_mine_p['pts']:.1f}")
+            + _ws_trow(
+                str(_next_p["name"]),
+                f"Next pick {_next_p['pick_no']} · Round "
+                f"{_next_p['round']} · {_next_p['pos']}",
+                f"{_next_p['pts']:.1f}") + "</div>"))
+    _dr = _coulda_drop(history_ctx, team, rid)
+    if _dr:
+        _dr_title = (f"You cut the {_dr['pos']}{_dr['pos_rank']}. "
+                     f"Then he beat you."
+                     if _dr.get("beat") and _dr["beat"].get("won")
+                     else f"You cut the {_dr['pos']}{_dr['pos_rank']}.")
+        _coulda_beats.append(_beat(
+            "track",
+            "<div class='b-eyebrow'>The Drop</div>"
+            f"<h2 class='b-head sm'>{_esc(_dr_title)}</h2>"))
+        _coulda_beats.append(_beat("count", _ws_boxes_html([
+            {"num": f"{_dr['pts']:.1f}", "label": "Points after the drop"},
+            {"num": f"{_dr['ppg']:.1f}", "label": "PPG as a starter"},
+            {"num": f"{_dr['pos']}{_dr['pos_rank']}",
+             "label": "Finish after the drop"}])))
+        _coulda_beats.append(_beat("wipe", "<div>" + _ws_trow(
+            str(_dr["name"]),
+            f"Dropped Week {_dr['week']} · {_dr['starts']} starts for "
+            f"other teams", f"{_dr['pts']:.1f}") + "</div>"))
+    _tu = _coulda_trade_undo(history_ctx, team, rid)
+    if _tu:
+        _coulda_beats.append(_beat(
+            "track",
+            "<div class='b-eyebrow'>The Trade You'd Undo</div>"
+            f"<h2 class='b-head sm'>Week {_tu['week']} · vs "
+            f"{_esc(str(_tu['partner']))}</h2>"))
+        for _lbl, _entries in ((f"Sent to {_tu['partner']}", _tu["gave"]),
+                               ("Got back", _tu["got"])):
+            _erows = "".join(
+                _ws_trow(str(_e.get("name") or ""),
+                         f"{_e.get('ppg', 0)} PPG · "
+                         f"{_e.get('starts', 0)} starts",
+                         f"{_safe_float(_e.get('pts')):.1f}",
+                         str(_e.get("pos") or ""))
+                for _e in _entries)
+            if _erows:
+                _coulda_beats.append(_beat(
+                    "wipe",
+                    f"<div class='b-eyebrow'>{_esc(_lbl)}</div>"
+                    f"<div>{_erows}</div>"))
+        _coulda_beats.append(_beat(
+            "count",
+            f"<div class='b-huge fit'>{_tu['gap']:.1f}</div>"
+            "<div class='b-line'>point gap, scored on starter points "
+            "after the trade</div>"))
+    if _coulda_beats:
+        slides.append(_slide("coulda", "What Coulda Been", "maroon",
+                             _coulda_beats, wm="COULDA", dense=True))
+
+    # ── 5d. Your Hardware (the league plaques this team won) ──────────
     _won = []
     try:
-        _league_slides = _build_wrapped_slides(
+        _league_raw = _build_wrapped_slides(
             history_ctx, summary, league_name, season, viewer=None)
     except Exception:
-        _league_slides = []
-    for _ls in _league_slides:
+        _league_raw = []
+    for _ls in _league_raw:
         if _ls.get("kind") == "hardware":
             _won += [_p for _p in (_ls.get("plaques") or [])
                      if str(_p.get("team") or "") == team]
@@ -3796,257 +4348,143 @@ def _build_season_personal_slides(history_ctx: dict, summary: dict,
                      if team in str(_p.get("mgr") or "")]
         elif _ls.get("kind") == "moves":
             for _p in (_ls.get("plaques") or []):
-                if str(_p.get("team") or "") == team or str(_p.get("mgr") or "") == f"dropped by {team}":
+                if str(_p.get("team") or "") == team or \
+                        str(_p.get("mgr") or "") == f"dropped by {team}":
                     _won.append(_p)
+    _hw_beats = [_beat(
+        "track",
+        "<div class='b-eyebrow'>Your Hardware</div>"
+        "<h2 class='b-head sm'>The Trophy Case</h2>")]
     if _won:
-        slides.append(_slide("hardware", "YOUR HARDWARE",
-                             title="THE TROPHY CASE", plaques=_won[:6],
-                             compact=len(_won) > 3, bgword="AWARDS"))
+        _hw_beats.append(_beat("fade", _ws_plaques_html(_won[:6])))
     else:
-        slides.append(_slide("hardware", "YOUR HARDWARE",
-                             title="THE TROPHY CASE", plaques=[],
-                             sub="The shelf is empty. No league plaques this year.",
-                             bgword="AWARDS"))
+        _hw_beats.append(_beat(
+            "fade",
+            "<div class='b-line'>The shelf is empty. No league "
+            "plaques this year.</div>"))
+    slides.append(_slide("trophies", "Your Hardware", "gold", _hw_beats,
+                         wm="AWARDS"))
 
-    # 9. Best trade (won / lost / never dealt)
-    _mine_trades = [_c for _c in _wrapped_all_trades(history_ctx)
-                    if _c.get("team") == team or str(_c.get("rid") or "") == str(rid)]
-    if _mine_trades:
-        _bt_best = max(_mine_trades, key=lambda c: c["net"])
-        slides.append(_slide(
-            "besttrade", "YOUR BEST TRADE",
-            title=("THE TRADE THAT PAID" if _bt_best["net"] >= 0
-                   else "THE TRADE THAT COST"),
-            trade=_bt_best, mgr=mgr, bgword="TRADE"))
-    else:
-        slides.append(_slide(
-            "besttrade", "YOUR BEST TRADE", big=team, label="Never dealt",
-            sub="0 trades this season", bgword="TRADE"))
-
-    # 10. Best waiver claim, ranked league-wide
-    _claims = _wrapped_waiver_claims(history_ctx, limit=0)
-    _my_claim = None
-    _my_rank = 0
-    for _i, _c in enumerate(_claims):
-        if _c.get("team") == team or str(_c.get("rid") or "") == str(rid):
-            _my_claim, _my_rank = _c, _i + 1
-            break
-    if _my_claim:
-        _kbits = [_my_claim.get("pos"), team,
-                  f"claimed Week {_my_claim['week']}",
-                  f"{_my_claim['starts']} starts"]
-        slides.append(_slide(
-            "waivers", "YOUR BEST CLAIM", title="OFF THE WIRE",
-            sub=f"No. {_my_rank} claim in the league",
-            rows=[(" · ".join(x for x in _kbits if x), _my_claim["name"],
-                   f"{_my_claim['pts']:.1f}", "", True)],
-            faces={str(_my_claim["name"]): _wrapped_face_url(
-                _my_claim.get("pid"),
-                _pmap.get(str(_my_claim.get("pid") or "")),
-                _my_claim.get("pos"),
-                (_pmap.get(str(_my_claim.get("pid") or "")) or {}).get("team"),
-                history_ctx.get("platform"))},
-            bgword="WIRE"))
-    else:
-        slides.append(_slide(
-            "waivers", "YOUR BEST CLAIM", big=team,
-            label="No waiver claim scored", sub="", bgword="WIRE"))
-
-    # 11. Draft revisited (this team's picks only)
-    _draft = _wrapped_draft_map(history_ctx)
-    _series = _wrapped_player_series(history_ctx)
-    if _draft and _series:
-        _n_teams = max(1, len(history_ctx.get("roster_map") or {}) or 1)
-        _picks = []
-        for _pid, _d in _draft.items():
-            if str(_d.get("rid")) != str(rid) or _pid not in _series:
-                continue
-            _rnd = _d.get("round") or (
-                (_d["pick_no"] - 1) // _n_teams + 1 if _d.get("pick_no") else 0)
-            _pm = _pmap.get(_pid) or {}
-            _picks.append({"pid": _pid, "round": _rnd,
-                           "name": str(_pm.get("name") or _pm.get("full_name") or ""),
-                           "pos": str(_pm.get("pos") or _pm.get("position") or ""),
-                           "pts": _safe_float(_series[_pid].get("total"))})
-        _picks = [_p for _p in _picks if _p["name"]]
-        if _picks:
-            _plaques = []
-            _best_pick = max(_picks, key=lambda p: p["pts"])
-            _plaques.append({"award": "BEST PICK", "tone": "gold",
-                             "team": _best_pick["name"], "mgr": team,
-                             "stat": f"{_best_pick['pts']:.1f}",
-                             "stat_label": f"pts · round {_best_pick['round']}"})
-            _late = [_p for _p in _picks if _p["round"] >= 5]
-            if _late:
-                _steal = max(_late, key=lambda p: p["pts"])
-                if _steal["pid"] != _best_pick["pid"]:
-                    _plaques.append({"award": "DRAFT STEAL", "tone": "green",
-                                     "team": _steal["name"], "mgr": team,
-                                     "stat": f"{_steal['pts']:.1f}",
-                                     "stat_label": f"pts · round {_steal['round']}"})
-            _first = [_p for _p in _picks if _p["round"] == 1]
-            if len(_first) >= 2:
-                # A lone first-rounder is never its own "worst" plaque
-                # (it is usually the best pick too).
-                _worst1 = min(_first, key=lambda p: p["pts"])
-                if _worst1["pid"] != _best_pick["pid"]:
-                    _plaques.append({"award": "WORST FIRST-ROUNDER", "tone": "red",
-                                     "team": _worst1["name"], "mgr": team,
-                                     "stat": f"{_worst1['pts']:.1f}",
-                                     "stat_label": "pts from the first round"})
-            slides.append(_slide("playerawards", "DRAFT REVISITED",
-                                 title="THE DRAFT, REVISITED",
-                                 plaques=_plaques, compact=True,
-                                 bgword="DRAFT"))
-
-    # ── What Coulda Been: four gated slides, worst case only each ────
-    # Perfect Coach Record (the cumulative optimal-lineup fate, NOT a
-    # second single-swap slide: the biggest single miss rides as one
-    # proof line inside it).
-    _cb = _coulda_perfect_coach(history_ctx, team, rid, games)
-    if _cb:
-        _cb_blocks = [{
-            "k": "THE FATE", "n": f"{_cb['opt_record']} and the "
-            f"No. {_cb['opt_seed']} seed",
-            "note": (f"Good enough for the playoffs"
-                     if _cb["playoff_teams"]
-                     and _cb["opt_seed"] <= _cb["playoff_teams"]
-                     else "A better January, earned on Sundays")}]
-        if _cb.get("miss"):
-            _m = _cb["miss"]
-            _cb_blocks.append({
-                "k": "BIGGEST MISS", "n": f"Week {_m['week']}",
-                "note": (f"{_m['player']} scored {_m['pts']:.1f} on the "
-                         f"bench in a loss" if _m.get("player") else
-                         f"{_m['gap']:.1f} points left on the bench "
-                         f"in a loss")})
-        slides.append(_slide(
-            "coulda_coach", "WHAT COULDA BEEN",
-            title=f"SET YOUR BEST LINEUP, YOU GO {_cb['opt_record']}",
-            boxes=[{"num": _cb["actual_record"], "dp": 0,
-                    "label": f"Actual · No. {_cb['actual_seed']} seed"},
-                   {"num": _cb["opt_record"], "dp": 0,
-                    "label": f"Optimal · No. {_cb['opt_seed']} seed"},
-                   {"num": f"{_cb['bench_left']:.1f}", "dp": 1,
-                    "label": "Points left on the bench"}],
-            blocks=_cb_blocks,
-            sub="The roster was good enough. The Sunday lineup card "
-                "was not.",
-            bgword="COULDA"))
-
-    # Pick Right After Yours (biggest next-pick delta in the draft).
-    _np = _coulda_next_pick(history_ctx, rid)
-    if _np:
-        _mine_p, _next_p = _np["mine"], _np["next"]
-        slides.append(_slide(
-            "coulda_pick", "WHAT COULDA BEEN",
-            title=f"ONE PICK LATER, {_np['delta']:.1f} MORE POINTS",
-            boxes=[{"num": f"{_np['delta']:.1f}", "dp": 1,
-                    "label": "Point gap"},
-                   {"num": f"{_mine_p['pos']}{_mine_p['pos_rank'] or ''}",
-                    "dp": 0, "label": "Your pick finished"},
-                   {"num": f"{_next_p['pos']}{_next_p['pos_rank'] or ''}",
-                    "dp": 0, "label": "The next pick finished"}],
-            blocks=[
-                {"k": f"YOUR PICK {_mine_p['pick_no']}",
-                 "n": _mine_p["name"],
-                 "value": f"{_mine_p['pts']:.1f} PTS",
-                 "note": f"Round {_mine_p['round']} · {_mine_p['pos']} · "
-                         f"finished {_mine_p['pos']}"
-                         f"{_mine_p['pos_rank'] or ''}"},
-                {"k": f"NEXT PICK {_next_p['pick_no']}",
-                 "n": _next_p["name"],
-                 "value": f"{_next_p['pts']:.1f} PTS",
-                 "note": f"Round {_next_p['round']} · {_next_p['pos']} · "
-                         f"finished {_next_p['pos']}"
-                         f"{_next_p['pos_rank'] or ''}"}],
-            sub="He was the next name called. The very next one.",
-            bgword="COULDA"))
-
-    # The Drop That Beat You (worst drop, scored on other rosters).
-    _dr = _coulda_drop(history_ctx, team, rid)
-    if _dr:
-        _dr_blocks = [{"k": "DROPPED", "n": f"Week {_dr['week']}",
-                       "note": f"Cut by {team}"}]
-        if _dr.get("claimed"):
-            _dr_blocks.append({
-                "k": "CLAIMED", "n": f"Week {_dr['claimed']['week']}",
-                "note": f"Picked up by {_dr['claimed']['team']}"})
-        _dr_blocks.append({
-            "k": "AFTER THE DROP", "n": _dr["name"],
-            "value": f"{_dr['pts']:.1f} PTS",
-            "note": f"{_dr['starts']} starts for other teams"})
-        if _dr.get("beat"):
-            _b = _dr["beat"]
-            _dr_blocks.append({
-                "k": "THE REMATCH", "n": f"Week {_b['week']}",
-                "note": (f"Scored {_b['pts']:.1f} for {_b['opp']} "
-                         f"in a win over {team}" if _b.get("won") else
-                         f"Scored {_b['pts']:.1f} for {_b['opp']} "
-                         f"against {team}")})
-        slides.append(_slide(
-            "coulda_drop", "WHAT COULDA BEEN",
-            title=(f"YOU CUT THE {_dr['pos']}{_dr['pos_rank']}. "
-                   f"THEN HE BEAT YOU."
-                   if _dr.get("beat") and _dr["beat"].get("won")
-                   else f"YOU CUT THE {_dr['pos']}{_dr['pos_rank']}."),
-            boxes=[{"num": f"{_dr['pts']:.1f}", "dp": 1,
-                    "label": "Points after the drop"},
-                   {"num": f"{_dr['ppg']:.1f}", "dp": 1,
-                    "label": "PPG as a starter"},
-                   {"num": f"{_dr['pos']}{_dr['pos_rank']}", "dp": 0,
-                    "label": "Finish after the drop"}],
-            blocks=_dr_blocks,
-            sub="You did the hard part. You found him. Then you let "
-                "him go.",
-            bgword="COULDA"))
-
-    # Trade You'd Undo (multi-player packages only, full deal shown).
-    _tu = _coulda_trade_undo(history_ctx, team, rid)
-    if _tu:
-        slides.append(_slide(
-            "coulda_trade", "WHAT COULDA BEEN",
-            title="THE TRADE YOU'D UNDO",
-            boxes=[{"num": f"{_tu['gave_pts']:.1f}", "dp": 1,
-                    "label": "Points you sent"},
-                   {"num": f"{_tu['got_pts']:.1f}", "dp": 1,
-                    "label": "Points back"},
-                   {"num": f"{_tu['gap']:.1f}", "dp": 1,
-                    "label": "Point gap"}],
-            blocks=[{"k": f"WEEK {_tu['week']} · VS {_tu['partner']}",
-                     "n": f"{len(_tu['gave'])} for {len(_tu['got'])}",
-                     "note": "Scored on starter points after the trade"}],
-            deals=[{"label": f"SENT TO {_tu['partner']}",
-                    "entries": _tu["gave"]},
-                   {"label": "GOT BACK", "entries": _tu["got"]}],
-            sub="Every week since, the other side of this deal has "
-                "been a reminder.",
-            bgword="COULDA"))
-
-    # 12. All-time head-to-head spectrum (multi-season leagues only:
-    # _wrapped_all_time_h2h gates on prior-season data being present).
+    # ── 5e. Head to Head (the all-time spectrum, combined) ────────────
     _h2h = _wrapped_all_time_h2h(history_ctx, team, rid)
     if _h2h:
-        slides.append(_slide(
-            "h2hspectrum",
-            f"ALL-TIME HEAD-TO-HEAD · SINCE {_h2h['first_season']}",
-            title=_h2h["headline"], spectrum=_h2h["rows"],
-            boxes=[{"num": f"{_h2h['tot_w']}-{_h2h['tot_l']}", "dp": 0,
-                    "label": "Overall"},
-                   {"num": f"{_h2h['owned']} OF {_h2h['n_opponents']}",
-                    "dp": 0, "label": "Opponents owned"},
-                   {"num": str(_h2h["games"]), "dp": 0,
-                    "label": "Games played"}],
-            bgword="VERSUS"))
+        _h2h_beats = [_beat(
+            "track",
+            f"<div class='b-eyebrow'>All-Time Head-to-Head · Since "
+            f"{_h2h['first_season']}</div>"
+            f"<h2 class='b-head sm'>{_esc(str(_h2h['headline']))}</h2>")]
+        _h2h_beats.append(_beat("count", _ws_boxes_html([
+            {"num": f"{_h2h['tot_w']}-{_h2h['tot_l']}", "label": "Overall"},
+            {"num": f"{_h2h['owned']} OF {_h2h['n_opponents']}",
+             "label": "Opponents owned"},
+            {"num": str(_h2h["games"]), "label": "Games played"}])))
+        _srows = "".join(
+            _ws_trow(str(_r.get("name") or ""),
+                     f"{_r['w']}-{_r['l']} all-time",
+                     f"{_r['pct'] * 100:.0f}%")
+            for _r in (_h2h["rows"] or []))
+        if _srows:
+            _h2h_beats.append(_beat("wipe", f"<div>{_srows}</div>"))
+        slides.append(_slide("h2h", "Head to Head", "slate", _h2h_beats,
+                             wm="VERSUS",
+                             dense=len(_h2h["rows"] or []) > 6))
 
-    # 13. Final standing (only on a known finish: archived seasons
-    # always have one; a live deck appends this slide only when the
-    # bracket has confirmed the team's place)
+    # ── 6. How It Ended ───────────────────────────────────────────────
+    _end_beats = [
+        _beat("count",
+              "<div class='b-eyebrow'>Record</div>"
+              f"<div class='b-huge fit'>{_esc(record)}</div>"),
+        _beat("count",
+              "<div class='b-eyebrow'>Points For</div>"
+              f"<div class='b-huge fit'>{pf:.1f}</div>"),
+        _beat("count",
+              "<div class='b-eyebrow'>Scoring Rank</div>"
+              f"<div class='b-huge fit'>No. {pf_rank}</div>"
+              "<div class='b-line'>in the league</div>"),
+    ]
+    slides.append(_slide("ended", "Final Standing", "cream", _end_beats))
+
+    # ── 7. Final Card ─────────────────────────────────────────────────
+    _settings = league.get("settings") or {}
+    _playoff_teams = _safe_int(_settings.get("playoff_teams"), 0)
+    _outcome = ""
+    _closer_bits = []
     if finish is not None:
-        slides.append(_slide(
-            "pstanding", "FINAL STANDING", big=f"#{finish}", label=team,
-            sub=f"{record} · {pf:.1f} points for · No. {pf_rank} in scoring",
-            bgword="FINAL"))
+        if finish == 1:
+            _outcome = "Champion"
+            _closer_bits.append("Won the league")
+        elif finish == 2:
+            _outcome = "Runner-Up"
+            _closer_bits.append("One win short, in the final")
+        elif _playoff_teams and finish <= _playoff_teams:
+            _outcome = "Playoff Team"
+            _closer_bits.append("Made the playoffs")
+        elif _playoff_teams:
+            _outcome = "Missed Playoffs"
+            _closer_bits.append("No playoffs this year")
+    _cells = []
+    if finish is not None:
+        _cells.append(("Final Place", f"#{finish}"))
+    _cells.append(("Record", record))
+    _cells.append(("Points For", f"{pf:.1f}"))
+    _cells.append(("Scoring Rank", f"No. {pf_rank}"))
+    if finish is None and best_week:
+        _cells.append(("Best Week", f"{best_week['pts']:.1f}"))
+    _grid = "<div class='statgrid'>" + "".join(
+        f"<div class='cell'><div class='k'>{_esc(_k)}</div>"
+        f"<div class='v'>{_esc(_v)}</div></div>" for _k, _v in _cells) + "</div>"
+    _fc_beat1 = (f"<div class='b-eyebrow'>{_esc(team)} · {season}</div>"
+                 + (f"<h2 class='b-head sm'>{_esc(_outcome)}</h2>"
+                    if _outcome else "")
+                 + _grid
+                 + (f"<div class='b-line dim' style='font-size:3.6cqw'>"
+                    f"Best week: Week {best_week['week']} · "
+                    f"{best_week['pts']:.1f}</div>" if best_week else ""))
+    _slines = ""
+    if _tmvp and _tmvp.get("pts"):
+        _share = (_safe_float(_tmvp["pts"]) / pf * 100.0) if pf else 0.0
+        _slines += (f"<div class='sline'><span class='sk'>Signature</span>"
+                    f"<span class='sv'>{_esc(str(_tmvp['name']))} · "
+                    f"{_share:.0f}% of starter points</span></div>")
+    if _featured and (_featured.get("got") or _featured.get("gave")):
+        _g = (_featured.get("got") or [{}])[0].get("name") or ""
+        _a = (_featured.get("gave") or [{}])[0].get("name") or ""
+        if _g and _a:
+            _slines += (f"<div class='sline'><span class='sk'>The Trade</span>"
+                        f"<span class='sv'>{_esc(str(_g))} over "
+                        f"{_esc(str(_a))} · {_safe_float(_featured.get('net')):+.1f}"
+                        f"</span></div>")
+    if _picks:
+        _slines += (f"<div class='sline'><span class='sk'>Best Pick</span>"
+                    f"<span class='sv'>{_esc(str(_best_pick['name']))} · "
+                    f"{_best_pick['pts']:.1f} pts</span></div>")
+    if _my_claim:
+        _slines += (f"<div class='sline'><span class='sk'>Best Claim</span>"
+                    f"<span class='sv'>{_esc(str(_my_claim['name']))} · "
+                    f"{_safe_float(_my_claim['pts']):.1f} pts</span></div>")
+    _fc_beats = [_beat("count", _fc_beat1)]
+    if _slines:
+        _fc_beats.append(_beat("fade",
+                               f"<div class='story-lines'>{_slines}</div>"))
+    _closer = ""
+    if best_week:
+        _closer_bits.append(
+            f"a {best_week['pts']:.1f}-point peak in Week {best_week['week']}")
+    _closer_bits.append(f"No. {pf_rank} in scoring")
+    if _drought:
+        _closer_bits.append(
+            f"a {_drought['n']}-game winless stretch, Weeks "
+            f"{_drought['start']} to {_drought['end']}")
+    if _closer_bits:
+        _closer = ("The season in one line: "
+                   + ", ".join(_closer_bits) + ".")
+        _fc_beats.append(_beat(
+            "fade",
+            f"<div class='b-line' style='font-weight:700'>"
+            f"{_esc(_closer)}</div>"))
+    slides.append(_slide("finalcard", "Final Card", "navy", _fc_beats,
+                         dense=True,
+                         big=(f"#{finish}" if finish is not None else "")))
     return slides
 
 
@@ -4056,9 +4494,10 @@ def _wrapped_personal_share_data(team: str, slides: list, league_name: str,
     numbers, so the Share card and the public link name the team."""
     highlights = []
     for _s in slides:
-        if _s.get("kind") == "pstanding":
-            highlights.append({"k": "FINISH", "n": team,
-                               "v": str(_s.get("big") or "")})
+        if _s.get("kind") in ("pstanding", "finalcard"):
+            if _s.get("big"):
+                highlights.append({"k": "FINISH", "n": team,
+                                   "v": str(_s.get("big") or "")})
         elif _s.get("kind") == "mvp" and _s.get("hero"):
             highlights.append({"k": "TEAM MVP",
                                "n": str(_s["hero"].get("name") or ""),
@@ -4066,6 +4505,9 @@ def _wrapped_personal_share_data(team: str, slides: list, league_name: str,
         elif _s.get("kind") == "bestweek":
             highlights.append({"k": "BEST WEEK", "n": team,
                                "v": str(_s.get("big") or "")})
+        elif _s.get("kind") == "arc" and _s.get("best_week_big"):
+            highlights.append({"k": "BEST WEEK", "n": team,
+                               "v": str(_s.get("best_week_big") or "")})
         elif _s.get("kind") == "archetype":
             highlights.append({"k": "ARCHETYPE", "n": team,
                                "v": str(_s.get("title") or "")})
@@ -5223,114 +5665,6 @@ def _wrapped_timo_body(s, *, scope="league", weekly=False, season="",
     return f"<div class='tw-body{_body_cls}'>{body}</div>"
 
 
-def _ms_play_svg(dense: bool = False) -> str:
-    """The My Season background play: one chalk pass play, QB to WR.
-
-    The SAME svg rides every slide of the deck and all copies start their
-    20s cycle at inject time; production Wrapped crossfades slides rather
-    than swiping them, so the copies stay in phase and the play reads as
-    one fixed layer in the stage that never moves with the page change.
-    Formation: five offensive linemen on the line, the QB in shotgun
-    behind them (he takes a three step drop and plants), the primary WR
-    split wide left. Routes draw in order, endpoint dots only, no
-    arrowheads. The ball leaves the planted QB on an arc with ballistics
-    pacing (fast out, hang, soft arrival), a subtle spiral (radius
-    pulse), one catch pulse, then the WR carries a few steps upfield.
-    Ink is currentColor: the slide theme sets it (light chalk on dark
-    grounds, dark chalk on cream / pink / lime, dark on gold). Dense
-    list slides get the dim variant so the play never fights the rows.
-    No yard lines, no particles."""
-    def _x(cx, cy, r=9):
-        return (f"<line x1='{cx - r}' y1='{cy - r}' x2='{cx + r}' y2='{cy + r}'/>"
-                f"<line x1='{cx - r}' y1='{cy + r}' x2='{cx + r}' y2='{cy - r}'/>")
-
-    def _mark(inner, delay, cls="ms-m"):
-        return (f"<g class='{cls}' style='--d:{delay}s' fill='none' "
-                f"stroke='currentColor' stroke-width='3.5' "
-                f"stroke-linecap='round'>{inner}</g>")
-
-    marks = []
-    # Five offensive linemen on the line of scrimmage (y=640).
-    for _i, _cx in enumerate((155, 185, 215, 245, 275)):
-        marks.append(_mark(f"<circle cx='{_cx}' cy='640' r='8'/>",
-                           f"{0.5 + 0.3 * _i:.1f}"))
-    # Tight end and slot receiver.
-    marks.append(_mark("<circle cx='300' cy='640' r='7.5'/>", "1.9"))
-    marks.append(_mark("<circle cx='352' cy='652' r='7.5'/>", "2.1"))
-    # Primary WR split wide left (an X, ringed by its delay slot).
-    marks.append(_mark(_x(62, 640, 10), "2.3"))
-    # Two defenders above the line.
-    marks.append(_mark(_x(120, 598, 8), "2.6"))
-    marks.append(_mark(_x(308, 594, 8), "2.9"))
-
-    def _route(path, delay, width=5, primary=False):
-        return (f"<path class='ms-route{' ms-route-primary' if primary else ''}' "
-                f"d='{path}' pathLength='100' fill='none' stroke='currentColor' "
-                f"stroke-width='{width}' stroke-linecap='round' "
-                f"style='--d:{delay}s'/>")
-
-    def _dot(cx, cy, delay):
-        return (f"<circle class='ms-dot' cx='{cx}' cy='{cy}' r='5.5' "
-                f"fill='currentColor' style='--d:{delay}s'/>")
-
-    routes = (
-        _route("M352,644 L352,520 Q352,492 326,484 L238,458", "3.4")
-        + _dot(238, 458, "6.0")
-        + _route("M300,632 L296,545 Q294,520 268,510 L196,494", "6.2")
-        + _dot(196, 494, "8.8")
-        + _route("M62,632 L62,452 Q62,424 92,415 L216,388", "9.0",
-                 width=6, primary=True)
-        + _dot(216, 388, "11.6")
-    )
-    qb = (
-        "<g class='ms-qb' fill='none' stroke='currentColor' stroke-width='3.5'>"
-        "<circle cx='215' cy='678' r='9.5'/>"
-        "<circle cx='215' cy='678' r='3' fill='currentColor' stroke='none'/>"
-        "<circle class='ms-held' cx='229' cy='688' r='4' fill='currentColor' "
-        "stroke='none'/>"
-        "</g>"
-    )
-    ball = (
-        "<circle class='ms-ball' r='6' fill='currentColor' opacity='0'>"
-        "<animateMotion dur='20s' repeatCount='indefinite' calcMode='linear' "
-        "path='M215,690 Q345,455 216,388' "
-        "keyPoints='0;0;0.3;0.52;0.72;0.85;0.85' "
-        "keyTimes='0;0.61;0.665;0.7;0.735;0.76;1'/>"
-        "<animate attributeName='opacity' dur='20s' repeatCount='indefinite' "
-        "values='0;0;0.5;0.5;0;0' keyTimes='0;0.605;0.615;0.755;0.765;1'/>"
-        "<animate attributeName='r' dur='20s' repeatCount='indefinite' "
-        "values='6;6;7.5;6.2;7.5;6;6' "
-        "keyTimes='0;0.61;0.64;0.67;0.7;0.735;1'/>"
-        "</circle>"
-        "<circle class='ms-pulse' cx='216' cy='388' r='6' fill='none' "
-        "stroke='currentColor' stroke-width='3' opacity='0'>"
-        "<animate attributeName='r' dur='20s' repeatCount='indefinite' "
-        "values='6;6;30;30' keyTimes='0;0.735;0.8;1'/>"
-        "<animate attributeName='opacity' dur='20s' repeatCount='indefinite' "
-        "values='0;0;0.5;0;0' keyTimes='0;0.73;0.74;0.8;1'/>"
-        "</circle>"
-        "<circle class='ms-yac' r='5.5' fill='currentColor' opacity='0'>"
-        "<animateMotion dur='20s' repeatCount='indefinite' calcMode='linear' "
-        "path='M216,388 L192,338' keyPoints='0;0;1;1' "
-        "keyTimes='0;0.76;0.88;1'/>"
-        "<animate attributeName='opacity' dur='20s' repeatCount='indefinite' "
-        "values='0;0;0.55;0.55;0;0' "
-        "keyTimes='0;0.758;0.765;0.92;0.97;1'/>"
-        "</circle>"
-        "<circle class='ms-ball-static' cx='216' cy='388' r='6' "
-        "fill='currentColor' opacity='0.5'/>"
-    )
-    cls = "ms-play ms-play-dim" if dense else "ms-play"
-    return (
-        f"<div class='{cls}' aria-hidden='true'>"
-        "<svg viewBox='0 0 430 800' preserveAspectRatio='xMidYMid slice'>"
-        "<line class='ms-los' x1='20' y1='640' x2='410' y2='640' "
-        "stroke='currentColor' stroke-width='3'/>"
-        + "".join(marks) + routes + qb + ball
-        + "</svg></div>"
-    )
-
-
 _COVER_SMALL_WORDS = {"the", "to", "of", "a", "an", "in", "on", "by", "vs"}
 
 
@@ -5399,6 +5733,758 @@ def _wrapped_cover_contents(slides: list) -> list:
     return out
 
 
+# ── Story slide bodies (approved story cut, 2026-12-31) ─────────────
+# Mock-exact structure for slides that carry "beats": a BR FANTASY /
+# label top line, an optional giant outline watermark word, the beat
+# stack the overlay player stages in one beat at a time, and a ruled
+# footer with the deck's subject + slide counter. The ground (flat
+# color + lava family) rides the section's ws-g-<ground> class; the
+# lava layer itself is built by the bootstrap JS from data-lava.
+_WS_GROUND_THEME = {"blue": "royal", "black": "black", "green": "green",
+                    "lime": "lime", "cream": "cream", "navy": "navy",
+                    "royal": "royal", "yellow": "gold", "gold": "gold",
+                    "maroon": "red", "slate": "navy"}
+_WS_THEME_LAVA = {"navy": "navy", "royal": "royal", "black": "black",
+                  "lime": "lime", "green": "green", "cream": "cream",
+                  "gold": "gold", "orange": "yellow", "pink": "maroon",
+                  "sky": "slate", "red": "maroon", "paper": "cream"}
+
+
+def _wrapped_story_body(s, *, team_name: str, idx: int, total: int):
+    """Story body HTML for a slide dict with "beats", or None."""
+    beats = s.get("beats")
+    if not beats:
+        return None
+    _wm = (f"<div class='ws-wm' aria-hidden='true'>{_esc(str(s.get('wm')))}</div>"
+           if s.get("wm") else "")
+    _beat_html = "".join(
+        f"<div class='ws-beat anim-{_esc(str(b.get('anim') or 'fade'))}'>"
+        f"{b.get('html') or ''}</div>"
+        for b in beats if isinstance(b, dict))
+    _dense = " dense" if s.get("dense") else ""
+    return (
+        f"{_wm}"
+        "<div class='ws-top'><span>BR Fantasy</span>"
+        f"<span>{_esc(str(s.get('story_label') or s.get('eyebrow') or ''))}</span></div>"
+        f"<div class='ws-body{_dense}'>{_beat_html}</div>"
+        "<div class='ws-foot'>"
+        f"<span class='team'>{_esc(str(team_name or ''))}</span>"
+        f"<span class='count'>{idx + 1:02d} / {total:02d}</span></div>"
+    )
+
+
+# ── Story merges: the other decks in story form ──────────────────────
+# Kaedon's follow-up rulings (2026-12-31): the Season League, Weekly
+# League, Weekly Personal and My Season decks merge into story arcs
+# the same way Season Personal was built -- grouped story slides with
+# staged beats, settled revisits, lava grounds, full-slide wipes and
+# headline auto-fit -- and My Season's 20-second chalk-play background
+# is gone entirely (lava + wipes + beats, like every other deck).
+# The merges run at RENDER time, after share data is computed from the
+# raw slide lists, so the builders, their data helpers and the share
+# cards keep the raw kinds; only the played deck changes shape.
+# Bracket and recap slides keep their own motion and pass through
+# untouched, in place. A group whose members produce no beats falls
+# back to its raw slides, so a merge can never lose content silently.
+
+_WS_PALETTE = ["blue", "black", "green", "lime", "navy", "cream",
+               "royal", "maroon", "gold", "slate"]
+_WS_POS = ("QB", "RB", "WR", "TE", "K", "DEF")
+
+
+def _ws_beat(anim, html):
+    return {"anim": anim, "html": html}
+
+
+def _ws_trow(nm, meta="", pts="", pos="", cls=""):
+    _chip = f"<span class='pos'>{_esc(pos)}</span>" if pos else ""
+    return (f"<div class='trow{' ' + cls if cls else ''}'>"
+            f"<span class='who'><span class='nm'>"
+            f"{_chip}{_esc(nm)}</span>"
+            + (f"<div class='meta'>{_esc(meta)}</div>" if meta else "")
+            + "</span>"
+            + (f"<span class='pts'>{_esc(pts)}</span>" if pts != "" else "")
+            + "</div>")
+
+
+def _ws_sline(k, v):
+    return (f"<div class='sline'><span class='sk'>{_esc(k)}</span>"
+            f"<span class='sv'>{_esc(v)}</span></div>")
+
+
+def _ws_rows_html(rows) -> str:
+    """Performer / standings rows (tuple or dict form) as story trows."""
+    out = []
+    for r in rows or []:
+        if isinstance(r, dict):
+            if r.get("bust"):
+                _b = r["bust"]
+                out.append(_ws_trow(str(_b.get("n") or ""),
+                                    str(_b.get("meta") or ""),
+                                    str(_b.get("v") or "")))
+                continue
+            if r.get("miss"):
+                _m = r["miss"]
+                _who = " · ".join(x for x in [str(_m.get("team") or ""),
+                                              str(_m.get("mgr") or "")] if x)
+                out.append(_ws_trow(str(_m.get("line") or ""), _who,
+                                    str(_m.get("gap") or "")))
+                continue
+            _k = str(r.get("k") or "")
+            _pos = ""
+            if _k.upper() in _WS_POS:
+                _pos, _k = _k.upper(), ""
+            _meta = []
+            if "seed" in r:
+                if r.get("mgr"):
+                    _meta.append(str(r["mgr"]))
+                if r.get("pf"):
+                    _meta.append(str(r["pf"]) if "PF" in str(r["pf"])
+                                 else f"{r['pf']} PF")
+            else:
+                if _k:
+                    _meta.append(_k)
+                if r.get("vnote"):
+                    _meta.append(str(r["vnote"]))
+                if r.get("mgr"):
+                    _meta.append(str(r["mgr"]))
+            _v = r.get("v")
+            out.append(_ws_trow(str(r.get("n") or ""), " · ".join(_meta),
+                                "" if _v in (None, "") else str(_v), _pos))
+        else:
+            _rr = list(r) + ["", "", "", False]
+            _k, _n, _v = str(_rr[0]), str(_rr[1]), str(_rr[2])
+            _pos = ""
+            _meta = ""
+            if "·" in _k:
+                _first = _k.split("·")[0].strip()
+                if _first.upper() in _WS_POS:
+                    _pos = _first.upper()
+                _meta = _k
+            elif _k.upper() in _WS_POS:
+                _pos = _k.upper()
+            else:
+                _meta = _k
+            out.append(_ws_trow(_n, _meta, _v, _pos,
+                                "crown" if len(_rr) > 4 and _rr[4] else ""))
+    return "".join(out)
+
+
+def _ws_blocks_html(blocks) -> str:
+    """Editorial blocks ({k, n, value/scoreline, note, opp}) as trows."""
+    out = []
+    for b in blocks or []:
+        _meta = []
+        if b.get("k"):
+            _meta.append(str(b["k"]))
+        if b.get("opp"):
+            _meta.append(f"vs {b['opp']}")
+        if b.get("note"):
+            _meta.append(str(b["note"]))
+        _v = str(b.get("value") or b.get("scoreline") or "")
+        out.append(_ws_trow(str(b.get("n") or ""), " · ".join(_meta), _v))
+    return "".join(out)
+
+
+def _ws_plaques_html(plaques) -> str:
+    """Award plaques as trows: winner, award + context, the stat."""
+    out = []
+    for p in plaques or []:
+        _meta = [str(p.get("award") or "")]
+        if p.get("mgr"):
+            _meta.append(str(p["mgr"]))
+        if p.get("stat_label"):
+            _meta.append(str(p["stat_label"]))
+        out.append(_ws_trow(str(p.get("team") or ""), " · ".join(_meta),
+                            str(p.get("stat") or "")))
+    return "".join(out)
+
+
+def _ws_boxes_html(boxes) -> str:
+    """Stat boxes ({num|text, prefix, suffix, label}) as a statgrid."""
+    cells = []
+    for b in boxes or []:
+        _num = b.get("num") if b.get("num") not in (None, "") else b.get("text")
+        if _num in (None, ""):
+            continue
+        _v = f"{b.get('prefix') or ''}{_num}{b.get('suffix') or ''}"
+        cells.append(f"<div class='cell'><div class='k'>"
+                     f"{_esc(str(b.get('label') or ''))}</div>"
+                     f"<div class='v'>{_esc(str(_v))}</div></div>")
+    return f"<div class='statgrid'>{''.join(cells)}</div>" if cells else ""
+
+
+def _ws_head(s, head_text="", line="", anim="track"):
+    _eb = str(s.get("eyebrow") or "")
+    return _ws_beat(anim,
+                    (f"<div class='b-eyebrow'>{_esc(_eb)}</div>" if _eb else "")
+                    + (f"<h2 class='b-head sm'>{_esc(head_text)}</h2>"
+                       if head_text else "")
+                    + (f"<div class='b-line dim'>{_esc(line)}</div>"
+                       if line else ""))
+
+
+def _ws_big(s, anim="count"):
+    """A numeric-hero slide (big + suffix + label + sub) as one beat."""
+    _big = f"{s.get('big') or ''}{s.get('suffix') or ''}"
+    return _ws_beat(anim,
+                    (f"<div class='b-eyebrow'>"
+                     f"{_esc(str(s.get('eyebrow') or ''))}</div>"
+                     if s.get("eyebrow") else "")
+                    + f"<div class='b-huge fit'>{_esc(_big)}</div>"
+                    + (f"<div class='b-line'>{_esc(str(s['label']))}</div>"
+                       if s.get("label") else "")
+                    + (f"<div class='b-line dim'>{_esc(str(s['sub']))}</div>"
+                       if s.get("sub") else ""))
+
+
+def _ws_section_beats(sections) -> list:
+    """Labeled row sections (coaching / playoff picture), one beat each."""
+    beats = []
+    for _sec in sections or []:
+        _rows = _ws_rows_html(_sec.get("rows"))
+        if not _rows:
+            continue
+        beats.append(_ws_beat(
+            "fade",
+            f"<div class='b-eyebrow'>{_esc(str(_sec.get('title') or ''))}</div>"
+            f"<div>{_rows}</div>"))
+    return beats
+
+
+def _ws_beats_for_slide(s) -> list:
+    """Beats for ONE raw (Timo-shaped) slide dict, in the story
+    vocabulary. [] when the slide carries nothing stageable."""
+    kind = str(s.get("kind") or "")
+    title = str(s.get("title") or "")
+    sub = str(s.get("sub") or "")
+    beats = []
+
+    if kind in ("cover", "intro"):
+        _w = " ".join(x for x in [str(s.get("word1") or ""),
+                                  str(s.get("word2") or "")] if x)
+        beats.append(_ws_beat(
+            "track",
+            f"<div class='b-eyebrow'>"
+            f"{_esc(_w or str(s.get('eyebrow') or ''))}</div>"
+            + (f"<h2 class='b-head'>{_esc(str(s.get('big') or ''))}</h2>"
+               if s.get("big") else "")
+            + (f"<div class='b-line dim'>{_esc(sub)}</div>" if sub else "")))
+        if s.get("boxes"):
+            beats.append(_ws_beat("count", _ws_boxes_html(s["boxes"])))
+        _v = str(s.get("cover_verdict") or s.get("cover_headline") or "")
+        if _v:
+            beats.append(_ws_beat("fade",
+                                  f"<div class='b-verdict'>{_esc(_v)}</div>"))
+        return beats
+
+    if kind == "champion":
+        _line = " · ".join(x for x in [str(s.get("record") or ""),
+                                       "League champion",
+                                       str(s.get("mgr") or "")] if x)
+        beats.append(_ws_head(s, str(s.get("big") or ""), _line))
+        if s.get("boxes"):
+            beats.append(_ws_beat("count", _ws_boxes_html(s["boxes"])))
+        if s.get("scoreline") and s.get("final_opp"):
+            beats.append(_ws_beat("wipe", "<div>" + _ws_trow(
+                f"The Final · Week {s.get('final_week') or ''}",
+                f"over {s['final_opp']}", str(s["scoreline"])) + "</div>"))
+        if sub:
+            beats.append(_ws_beat(
+                "fade", f"<div class='b-line'>{_esc(sub)}</div>"))
+        return beats
+
+    if kind == "road":
+        beats.append(_ws_head(s, title, str(s.get("seed_txt") or "")))
+        _rows = ""
+        for _n in s.get("nodes") or []:
+            _meta = (f"{str(_n.get('label') or '').title()} · "
+                     f"Week {_n.get('week')}")
+            if _n.get("bye"):
+                _rows += _ws_trow("First-round bye", _meta, "BYE")
+            else:
+                _rows += _ws_trow(
+                    f"Beat {_n.get('opp') or ''}", _meta,
+                    f"{_safe_float(_n.get('pf')):.1f} – "
+                    f"{_safe_float(_n.get('pa')):.1f}")
+        if _rows:
+            beats.append(_ws_beat("wipe", f"<div>{_rows}</div>"))
+        return beats
+
+    if kind == "mvp" and s.get("hero"):
+        _h = s["hero"]
+        beats.append(_ws_beat(
+            "slide-l",
+            f"<div class='b-eyebrow'>{_esc(str(s.get('eyebrow') or ''))}</div>"
+            f"<h2 class='b-head'>{_esc(str(_h.get('name') or ''))}</h2>"
+            + (f"<div class='b-line dim'>{_esc(str(_h.get('meta') or ''))}</div>"
+               if _h.get("meta") else "")))
+        _boxes = _h.get("boxes") or s.get("boxes")
+        if _boxes:
+            beats.append(_ws_beat("count", _ws_boxes_html(_boxes)))
+        elif s.get("big"):
+            beats.append(_ws_beat(
+                "count",
+                f"<div class='b-huge fit'>{_esc(str(s['big']))}"
+                f"{_esc(str(s.get('suffix') or ''))}</div>"))
+        if _h.get("case"):
+            beats.append(_ws_beat(
+                "fade", f"<div class='b-line'>{_esc(str(_h['case']))}</div>"))
+        return beats
+
+    if kind in ("timeline", "records", "history", "ohmy"):
+        beats.append(_ws_head(s, title))
+        if s.get("blocks"):
+            beats.append(_ws_beat("fade", _ws_blocks_html(s["blocks"])))
+        if sub:
+            beats.append(_ws_beat(
+                "fade", f"<div class='b-line dim'>{_esc(sub)}</div>"))
+        return beats
+
+    if kind in ("playerawards", "hardware"):
+        beats.append(_ws_head(s, title, sub if kind == "hardware" else ""))
+        if s.get("plaques"):
+            beats.append(_ws_beat("fade", _ws_plaques_html(s["plaques"])))
+        return beats
+
+    if kind in ("performers", "waivers"):
+        beats.append(_ws_head(s, title))
+        if s.get("rows"):
+            beats.append(_ws_beat("wipe",
+                                  f"<div>{_ws_rows_html(s['rows'])}</div>"))
+        _note = str(s.get("note") or sub)
+        if _note:
+            beats.append(_ws_beat(
+                "fade", f"<div class='b-line dim'>{_esc(_note)}</div>"))
+        return beats
+
+    if kind == "besttrade" and s.get("trade"):
+        _t = s["trade"]
+        beats.append(_ws_head(s, title))
+        _rows = ""
+        for _dir, _side, _tot in (
+                ("Gave", _t.get("gave") or [], _t.get("gave_pts")),
+                ("Got", _t.get("got") or [], _t.get("got_pts"))):
+            if not _side:
+                continue
+            _top = _side[0]
+            _more = (f"<div class='meta'>plus {len(_side) - 1} more</div>"
+                     if len(_side) > 1 else "")
+            _rows += (
+                f"<div class='trow'><span class='dir'>{_dir}</span>"
+                f"<span class='who'><span class='nm'>"
+                f"<span class='pos'>{_esc(str(_top.get('pos') or ''))}</span>"
+                f"{_esc(str(_top.get('name') or ''))}</span>{_more}</span>"
+                f"<span class='pts'>{_safe_float(_tot):.1f}</span></div>")
+        if _rows:
+            beats.append(_ws_beat(
+                "wipe",
+                f"<div>{_rows}"
+                "<div class='b-line dim' style='font-size:3.8cqw'>"
+                "Points scored while rostered, bench included</div></div>"))
+        _net = _safe_float(_t.get("net"))
+        _gt = (_t.get("got") or [{}])[0].get("name") or ""
+        _gv = (_t.get("gave") or [{}])[0].get("name") or ""
+        _vl = (f"{_gt} outscored {_gv} the rest of the way."
+               if _gt and _gv else "The deal that paid all season.")
+        beats.append(_ws_beat(
+            "count",
+            f"<div class='b-huge fit'>{_net:+.1f}</div>"
+            f"<div class='b-line'>{_esc(_vl)}</div>"))
+        return beats
+
+    if kind == "moves":
+        beats.append(_ws_head(s, title))
+        if s.get("blocks"):
+            beats.append(_ws_beat("fade", _ws_blocks_html(s["blocks"])))
+        _bm = s.get("bestmove")
+        if _bm:
+            beats.append(_ws_beat(
+                "slide-l",
+                "<div class='b-eyebrow'>Best Move</div>"
+                f"<h2 class='b-head sm'>{_esc(str(_bm.get('name') or ''))}</h2>"
+                f"<div class='b-line'>{_safe_float(_bm.get('pts')):.1f} "
+                f"points for {_esc(str(_bm.get('team') or ''))} · "
+                f"{_bm.get('starts')} starts · Week {_bm.get('week')}</div>"))
+        if s.get("plaques"):
+            beats.append(_ws_beat("fade", _ws_plaques_html(s["plaques"])))
+        return beats
+
+    if kind == "yourseason":
+        _ys = s.get("ys") or {}
+        beats.append(_ws_head(s, title or str(_ys.get("team") or "")))
+        _boxes = []
+        if _ys.get("finish"):
+            _boxes.append({"text": _wrapped_ordinal(int(_ys["finish"])),
+                           "label": "Finish"})
+        if _ys.get("record"):
+            _boxes.append({"text": str(_ys["record"]), "label": "Record"})
+        if _ys.get("pf"):
+            _boxes.append({"num": f"{_safe_float(_ys['pf']):.1f}",
+                           "label": "Points For"})
+        if _ys.get("pf_rank"):
+            _boxes.append({"text": f"No. {_ys['pf_rank']}",
+                           "label": "Scoring Rank"})
+        if _boxes:
+            beats.append(_ws_beat("count", _ws_boxes_html(_boxes)))
+        _lines = ""
+        if _ys.get("best_week"):
+            _bw = _ys["best_week"]
+            _lines += _ws_sline(
+                "Best Week",
+                f"Week {_bw['week']} · {_safe_float(_bw['pts']):.1f}")
+        if _ys.get("mvp"):
+            _lines += _ws_sline(
+                "Roster MVP",
+                f"{_ys['mvp'].get('name') or ''} · "
+                f"{_safe_float(_ys['mvp'].get('pts')):.1f}")
+        if _ys.get("h2h"):
+            _hh = _ys["h2h"]
+            _lines += _ws_sline(
+                f"vs {_hh.get('opp') or ''}",
+                f"{_hh.get('wins')}-{_hh.get('losses')} · last met "
+                f"Week {_hh.get('last_week')}")
+        if _lines:
+            beats.append(_ws_beat(
+                "fade", f"<div class='story-lines'>{_lines}</div>"))
+        if sub:
+            beats.append(_ws_beat(
+                "fade", f"<div class='b-line dim'>{_esc(sub)}</div>"))
+        return beats
+
+    if kind == "finalstandings":
+        beats.append(_ws_head(s, "Final Standings"))
+        _rows = ""
+        for _r in s.get("srows") or []:
+            _meta = " · ".join(
+                x for x in [f"No. {_r.get('seed')}" if _r.get("seed") else "",
+                            str(_r.get("mgr") or ""),
+                            str(_r.get("record") or ""),
+                            "Champion" if _r.get("champ") else ""] if x)
+            _rows += _ws_trow(str(_r.get("team") or ""), _meta,
+                              f"{_safe_float(_r.get('pf')):.1f}")
+        if _rows:
+            beats.append(_ws_beat("wipe", f"<div>{_rows}</div>"))
+        if s.get("cut_after"):
+            beats.append(_ws_beat(
+                "fade",
+                f"<div class='b-line dim'>The playoff cut fell after "
+                f"No. {s['cut_after']}</div>"))
+        return beats
+
+    if kind == "headline":
+        beats.append(_ws_beat(
+            "track",
+            f"<div class='b-eyebrow'>{_esc(str(s.get('eyebrow') or ''))}</div>"
+            f"<h2 class='b-head sm'>{_esc(str(s.get('text') or ''))}</h2>"))
+        _rows = "".join(_ws_trow(str(_st.get("t") or ""),
+                                  str(_st.get("x") or ""))
+                        for _st in (s.get("stories") or []))
+        if _rows:
+            beats.append(_ws_beat("fade", f"<div>{_rows}</div>"))
+        return beats
+
+    if kind == "scoreboard":
+        beats.append(_ws_head(s, title or "Scoreboard"))
+        _rows = ""
+        for _g in s.get("games") or []:
+            _meta = (f"{_g.get('loser') or ''} · "
+                     f"{_safe_float(_g.get('loser_pts')):.1f}")
+            if _g.get("badge"):
+                _meta += f" · {_g['badge']}"
+            _rows += _ws_trow(
+                f"{_g.get('winner') or ''} · "
+                f"{_safe_float(_g.get('winner_pts')):.1f}",
+                _meta, f"{_safe_float(_g.get('margin')):.1f}")
+        if _rows:
+            beats.append(_ws_beat("wipe", f"<div>{_rows}</div>"))
+        return beats
+
+    if kind == "standings":
+        beats.append(_ws_head(s, title, str(s.get("lede") or sub)))
+        if s.get("rows"):
+            beats.append(_ws_beat("wipe",
+                                  f"<div>{_ws_rows_html(s['rows'])}</div>"))
+        return beats
+
+    if kind == "playoffs":
+        beats.append(_ws_head(s, title, str(s.get("lede") or "")))
+        if s.get("counts"):
+            beats.append(_ws_beat("count", _ws_boxes_html(
+                [{"num": str(_c.get("num") or 0),
+                  "label": _c.get("label") or ""}
+                 for _c in s["counts"]])))
+        beats += _ws_section_beats(s.get("sections"))
+        if s.get("alive"):
+            beats.append(_ws_beat(
+                "fade",
+                f"<div class='b-line dim'>Still alive · "
+                f"{_esc(' · '.join(str(_a) for _a in s['alive']))}</div>"))
+        if sub:
+            beats.append(_ws_beat(
+                "fade", f"<div class='b-line dim'>{_esc(sub)}</div>"))
+        return beats
+
+    if kind == "coaching":
+        beats.append(_ws_head(s, title))
+        beats += _ws_section_beats(s.get("sections"))
+        return beats
+
+    if kind == "gotw":
+        beats.append(_ws_head(s, str(s.get("big") or title)))
+        _teams = [str(_t) for _t in (s.get("preview_teams") or [])[:2]]
+        _metas = [str(_t) for _t in (s.get("duel_meta") or [])[:2]]
+        _form = {str(_f.get("team") or ""): _f for _f in (s.get("form") or [])}
+        _wpa = s.get("win_prob_a")
+        _rows = ""
+        for _i, _t in enumerate(_teams):
+            _meta = _metas[_i] if _i < len(_metas) else ""
+            _f = _form.get(_t) or {}
+            if _f:
+                _fl = (f"L{_f.get('n')} avg "
+                       f"{_safe_float(_f.get('avg')):.1f} · "
+                       f"{_f.get('streak')}")
+                _meta = " · ".join(x for x in [_meta, _fl] if x)
+            _pts = ""
+            if isinstance(_wpa, (int, float)):
+                _wi = int(round(_wpa))
+                _pts = f"{_wi if _i == 0 else 100 - _wi}%"
+            _rows += _ws_trow(_t, _meta, _pts)
+        if _rows:
+            beats.append(_ws_beat("wipe", f"<div>{_rows}</div>"))
+        if s.get("stakes"):
+            beats.append(_ws_beat(
+                "fade",
+                "<div class='b-eyebrow'>What's at Stake</div><div>"
+                + "".join(_ws_trow(str(_a), str(_b))
+                          for _a, _b in s["stakes"]) + "</div>"))
+        _w = s.get("watch") or {}
+        if _w.get("text"):
+            beats.append(_ws_beat(
+                "fade",
+                f"<div class='b-line'>{_esc(str(_w.get('lead') or ''))}: "
+                f"{_esc(str(_w['text']))}</div>"))
+        if s.get("series"):
+            beats.append(_ws_beat(
+                "fade",
+                f"<div class='b-line dim'>Season series: "
+                f"{_esc(str(s['series']))}</div>"))
+        if s.get("why"):
+            beats.append(_ws_beat(
+                "fade", f"<div class='b-line'>{_esc(str(s['why']))}</div>"))
+        if sub:
+            beats.append(_ws_beat(
+                "fade", f"<div class='b-line dim'>{_esc(sub)}</div>"))
+        return beats
+
+    if kind == "coulda_swap":
+        beats.append(_ws_head(s, title))
+        if s.get("boxes"):
+            beats.append(_ws_beat("count", _ws_boxes_html(s["boxes"])))
+        if s.get("blocks"):
+            beats.append(_ws_beat("fade", _ws_blocks_html(s["blocks"])))
+        if sub:
+            beats.append(_ws_beat(
+                "fade", f"<div class='b-line'>{_esc(sub)}</div>"))
+        return beats
+
+    if kind == "mschamp":
+        beats.append(_ws_head(s, str(s.get("big") or "")))
+        if s.get("boxes"):
+            beats.append(_ws_beat("count", _ws_boxes_html(s["boxes"])))
+        if sub:
+            beats.append(_ws_beat(
+                "fade", f"<div class='b-line'>{_esc(sub)}</div>"))
+        return beats
+
+    if kind == "mspostseason":
+        beats.append(_ws_head(s, title))
+        _lines = "".join(
+            _ws_sline(str(_r.get("label") or ""),
+                      f"{_r.get('num')} {str(_r.get('suffix') or '')}".strip())
+            for _r in (s.get("post_rows") or []))
+        if _lines:
+            beats.append(_ws_beat(
+                "count", f"<div class='story-lines'>{_lines}</div>"))
+        if sub:
+            beats.append(_ws_beat(
+                "fade", f"<div class='b-line dim'>{_esc(sub)}</div>"))
+        return beats
+
+    if kind == "msforget":
+        return [_ws_beat(
+            "fade",
+            f"<div class='b-eyebrow'>{_esc(str(s.get('eyebrow') or ''))}</div>"
+            f"<h2 class='b-head sm'>{_esc(str(s.get('big') or ''))}</h2>"
+            + (f"<div class='b-line'>{_esc(sub)}</div>" if sub else ""))]
+
+    # Generic numeric hero (msplayoff / msrecord / mstitle / msverdict
+    # and any other big-number slide) and a plain title fallback.
+    if s.get("big") or s.get("num"):
+        return [_ws_big(s)]
+    if title or sub:
+        beats.append(_ws_head(s, title))
+        if sub:
+            beats.append(_ws_beat(
+                "fade", f"<div class='b-line'>{_esc(sub)}</div>"))
+    return beats
+
+
+def _ws_merge(slides, groups) -> list:
+    """Group raw slides into story slides per a merge map.
+
+    Each group is {kind, label, match: [(kind, eyebrow-substring|None)],
+    wm, dense}. A raw slide joins the first group that matches it;
+    groups gather their members wherever they sit in the deck (the
+    merged slide takes its first member's position), and slides in no
+    group pass through untouched, in place. Grounds rotate through the
+    story palette by story-slide position."""
+    def _matches(s, kind, sub):
+        return str(s.get("kind") or "") == kind and (
+            sub is None or sub in str(s.get("eyebrow") or ""))
+
+    _group_of = {}
+    for _gi, _g in enumerate(groups):
+        for _si, _s in enumerate(slides):
+            if _si in _group_of:
+                continue
+            if any(_matches(_s, _k, _sub) for _k, _sub in _g["match"]):
+                _group_of[_si] = _gi
+    out = []
+    _emitted = set()
+    for _si, _s in enumerate(slides):
+        _gi = _group_of.get(_si)
+        if _gi is None:
+            out.append(_s)
+            continue
+        if _gi in _emitted:
+            continue
+        _emitted.add(_gi)
+        _g = groups[_gi]
+        _members = [_m for _i, _m in enumerate(slides)
+                    if _group_of.get(_i) == _gi]
+        _beats = []
+        for _m in _members:
+            _beats += _ws_beats_for_slide(_m)
+        if not _beats:
+            out.extend(_members)
+            continue
+        _rows_n = sum(_b["html"].count("class='trow'") for _b in _beats)
+        out.append({
+            "kind": _g["kind"], "eyebrow": _g["label"], "num": False,
+            "big": "", "dp": 0, "suffix": "", "label": "", "sub": "",
+            "story": True, "ground": "navy", "story_label": _g["label"],
+            "beats": _beats,
+            "dense": bool(_g.get("dense")) or len(_beats) > 5
+                     or _rows_n > 9,
+            "wm": _g.get("wm", ""),
+        })
+    _pi = 0
+    for _s in out:
+        if _s.get("story"):
+            _s["ground"] = _WS_PALETTE[_pi % len(_WS_PALETTE)]
+            _pi += 1
+    return out
+
+
+# Season League: the 15 raw slides as seven core story arcs (plus the
+# per-viewer Your Season and the History Books when their data ships).
+_SEASON_LEAGUE_GROUPS = [
+    {"kind": "cover", "label": "Season Wrapped",
+     "match": [("cover", None)]},
+    {"kind": "crown", "label": "The Crown", "wm": "TITLE",
+     "match": [("champion", None), ("road", None)]},
+    {"kind": "yearstory", "label": "The Year in Story", "wm": "STORY",
+     "match": [("timeline", None), ("records", None)]},
+    {"kind": "stars", "label": "The Stars", "wm": "MVP",
+     "match": [("mvp", None), ("playerawards", None), ("performers", None)]},
+    {"kind": "hardware", "label": "The Hardware", "wm": "AWARDS",
+     "match": [("hardware", None)]},
+    {"kind": "moves", "label": "The Moves", "wm": "MOVES",
+     "match": [("besttrade", None), ("waivers", None), ("moves", None)]},
+    {"kind": "yourseason", "label": "Your Season", "wm": "YOURS",
+     "match": [("yourseason", None)]},
+    {"kind": "history", "label": "The History Books", "wm": "HISTORY",
+     "match": [("history", None)]},
+    {"kind": "finalstandings", "label": "Final Standings",
+     "wm": "STANDINGS", "match": [("finalstandings", None)]},
+]
+
+# Weekly League: seven story arcs; the bracket slide is in no group
+# and keeps its own bracket motion between The Picture and Next Up.
+_WEEKLY_LEAGUE_GROUPS = [
+    {"kind": "cover", "label": "The Week",
+     "match": [("cover", None), ("headline", None)]},
+    {"kind": "scoreboard", "label": "Scoreboard", "wm": "SCORES",
+     "match": [("scoreboard", None)]},
+    {"kind": "stars", "label": "The Stars", "wm": "STARS",
+     "match": [("performers", None)]},
+    {"kind": "calls", "label": "The Calls", "wm": "COACHING",
+     "match": [("coaching", None)]},
+    {"kind": "picture", "label": "The Picture", "wm": "PICTURE",
+     "match": [("standings", None), ("playoffs", None)]},
+    {"kind": "gotw", "label": "Next Up", "wm": "SHOWDOWN",
+     "match": [("gotw", None)]},
+    {"kind": "ohmy", "label": "Oh My", "wm": "OH MY",
+     "match": [("ohmy", None)]},
+]
+
+# Weekly Personal: the same arcs, first person; the One Swap rides
+# The Calls, as the Coaching Report's consequence.
+_WEEKLY_PERSONAL_GROUPS = [
+    {"kind": "cover", "label": "Your Week",
+     "match": [("cover", None), ("headline", None)]},
+    {"kind": "scoreboard", "label": "Scoreboard", "wm": "SCORES",
+     "match": [("scoreboard", None)]},
+    {"kind": "stars", "label": "Your Stars", "wm": "STARS",
+     "match": [("performers", None)]},
+    {"kind": "calls", "label": "The Calls", "wm": "COACHING",
+     "match": [("coaching", None), ("coulda_swap", None)]},
+    {"kind": "picture", "label": "The Picture", "wm": "PICTURE",
+     "match": [("standings", None), ("playoffs", None)]},
+    {"kind": "gotw", "label": "Next Up", "wm": "SHOWDOWN",
+     "match": [("gotw", None)]},
+    {"kind": "ohmy", "label": "Oh My", "wm": "OH MY",
+     "match": [("ohmy", None)]},
+]
+
+# My Season: the portfolio deck as seven arcs. Repeated raw kinds are
+# told apart by eyebrow (the two mvp slides, the three standings
+# slides). The Verdict closes, as it did raw.
+_MY_SEASON_GROUPS = [
+    {"kind": "cover", "label": "My Season",
+     "match": [("cover", None)]},
+    {"kind": "portfolio", "label": "The Portfolio", "wm": "FIELD",
+     "match": [("msplayoff", None), ("msrecord", None)]},
+    {"kind": "titlerace", "label": "The Title Race", "wm": "TITLE",
+     "match": [("mstitle", None), ("standings", "TITLE ODDS"),
+               ("mschamp", None)]},
+    {"kind": "yourguys", "label": "Your Guys", "wm": "YOURS",
+     "match": [("mvp", "BIGGEST STEAL"), ("performers", None),
+               ("mvp", "BIGGEST BUST")]},
+    {"kind": "leagues", "label": "Your Leagues", "wm": "LEAGUES",
+     "match": [("standings", "BEST TEAMS"), ("yourseason", None),
+               ("standings", "LEAGUE BY LEAGUE"), ("msforget", None)]},
+    {"kind": "postseason", "label": "The Postseason", "wm": "BRACKET",
+     "match": [("mspostseason", None)]},
+    {"kind": "verdict", "label": "The Verdict", "wm": "VERDICT",
+     "match": [("msverdict", None)]},
+]
+
+
+def _story_merge_season_league(slides) -> list:
+    return _ws_merge(slides, _SEASON_LEAGUE_GROUPS)
+
+
+def _story_merge_weekly(slides, personal: bool = False) -> list:
+    return _ws_merge(slides, _WEEKLY_PERSONAL_GROUPS if personal
+                     else _WEEKLY_LEAGUE_GROUPS)
+
+
+def _story_merge_my_season(slides) -> list:
+    return _ws_merge(slides, _MY_SEASON_GROUPS)
+
+
 def _wrapped_overlay_markup(slides: list, share_data: dict | None = None,
                             season=None, ns: str = "wrapped",
                             footer_label: str | None = None,
@@ -5452,11 +6538,20 @@ def _wrapped_overlay_markup(slides: list, share_data: dict | None = None,
             if _contents:
                 _s_render = dict(s)
                 _s_render["cover_contents"] = _contents
-        _timo_body = _wrapped_timo_body(
-            _s_render, scope=scope, weekly=(ns == "weekly-wrapped"),
-            season=season_txt, league_name=str(league_name_hint),
-            team_name=str(team or ""))
-        if _timo_body is not None:
+        _story_body = None
+        if s.get("story"):
+            _story_body = _wrapped_story_body(
+                s, team_name=str(team or league_name_hint),
+                idx=_si, total=len(slides))
+        _timo_body = None
+        if _story_body is None:
+            _timo_body = _wrapped_timo_body(
+                _s_render, scope=scope, weekly=(ns == "weekly-wrapped"),
+                season=season_txt, league_name=str(league_name_hint),
+                team_name=str(team or ""))
+        if _story_body is not None:
+            body = _story_body
+        elif _timo_body is not None:
             body = _timo_body
         elif kind == "intro":
             _intro_word = s.get("intro_word") or "SEASON<br>WRAPPED"
@@ -6138,14 +7233,22 @@ def _wrapped_overlay_markup(slides: list, share_data: dict | None = None,
             # A slide may pin its own ground (My Season rotates grounds
             # by position, and several of its slides share one kind).
             _theme = str(s["theme"])
+        _is_story = _story_body is not None
+        if _is_story:
+            _theme = _WS_GROUND_THEME.get(str(s.get("ground") or "navy"),
+                                          "navy")
         _acc = _TIMO_THEME_ACC.get(_theme, "#38bdf8")
         _light = " wrapped-timo-light" if _theme in _TIMO_LIGHT_THEMES else ""
         _head = str(s["head"]) if s.get("head") else _TIMO_HEAD_BY_KIND.get(kind)
         if kind in ("cover", "intro", "recap"):
             _head = (f"Weekly Wrapped" if ns == "weekly-wrapped"
                      else f"Wrapped \u00b7 {season_txt}".strip())
-        _foot = "" if _timo_body is not None else foot
-        if _timo_body is not None:
+        if _is_story:
+            _head = str(s.get("story_label") or "")
+        _lava_key = (str(s.get("ground") or "navy") if _is_story
+                     else _WS_THEME_LAVA.get(_theme, "navy"))
+        _foot = "" if (_timo_body is not None or _is_story) else foot
+        if _timo_body is not None and not _is_story:
             _foot_left = ("SAVE THIS ONE" if kind == "recap"
                           else str(team or "").upper() if scope == "personal"
                           else league_name_hint.upper())
@@ -6167,17 +7270,18 @@ def _wrapped_overlay_markup(slides: list, share_data: dict | None = None,
             _foot = ""
         _density_cls = (f" tw-density-{int(s.get('density') or 0)}"
                         if kind == "playoffs" and s.get("density") else "")
+        # No background play layer on any deck: My Season's 20-second
+        # chalk plays were removed outright (Kaedon, 2026-12-31) -- the
+        # lava ground is the only background, on every slide.
         _play = ""
-        if ns == "myseason":
-            # One shared chalk play per slide, identical in every slide
-            # and started at the same instant, so the crossfade deck
-            # reads as one fixed layer that never moves with the page.
-            _play = _ms_play_svg(dense=kind in ("standings", "performers"))
+        _story_cls = (f" ws-story ws-g-{_esc(str(s.get('ground') or 'navy'))}"
+                      if _is_story else "")
         slide_html.append(
             f"<section class='wrapped-slide wrapped-timo timo-t-{_theme}{_light}"
-            f"{' wrapped-mvp' if s.get('mvp') else ''}{' wrapped-compact' if s.get('compact') else ''}{_density_cls}'"
+            f"{' wrapped-mvp' if s.get('mvp') else ''}{' wrapped-compact' if s.get('compact') else ''}{_density_cls}{_story_cls}'"
             f" style='--tacc:{_acc}'"
-            f" data-kind='{kind}' data-head='{_esc(_head or '', quote=True)}'{_bgw}>{_play}{body}{_foot}</section>"
+            f" data-kind='{kind}' data-head='{_esc(_head or '', quote=True)}'"
+            f" data-lava='{_esc(_lava_key)}'{_bgw}>{_play}{body}{_foot}</section>"
         )
 
     share_json = json.dumps(share_data or {}).replace("</", "<\\/")
@@ -6338,6 +7442,9 @@ def render_history_wrapped_overlay(history_ctx: dict, selected_history_season,
         slides = _build_wrapped_slides(history_ctx, summary, league_name,
                                        selected_history_season, viewer=viewer)
         share_data = _wrapped_share_data(slides, summary, league_name, selected_history_season)
+        # Story merge (Kaedon, 2026-12-31): the league deck plays as
+        # story arcs; share data above was computed from the raw list.
+        slides = _story_merge_season_league(slides)
         _scope, _team_out = "league", ""
     # Finale: the shareable recap card as a slide in the deck itself, so the deck
     # ends on the same one-card summary you get from the Share button.
@@ -6370,6 +7477,10 @@ def render_my_season_wrapped_overlay(agg: dict, season,
     if len(slides) < 3:
         return ""
     share_data = my_season_share_data(agg, season, display_name)
+    # Story merge (Kaedon, 2026-12-31): My Season plays as story arcs
+    # with lava + wipes + beat staging like every other deck; the
+    # chalk-play background layer is gone entirely.
+    slides = _story_merge_my_season(slides)
     return _wrapped_overlay_markup(
         slides, share_data, season=season, ns="myseason", scope="portfolio",
         footer_label="MY SEASON")
@@ -8470,6 +9581,11 @@ def render_weekly_wrapped_overlay(ctx: dict, week, show_pro_cta: bool = False,
                 },
             })
         slides.append(_recap_slide)
+    # Story merge (Kaedon, 2026-12-31): both weekly decks play as
+    # story arcs. The recap finale and the bracket slide are in no
+    # merge group and pass through in place; the outro above already
+    # read the raw playoff/headline slides it summarizes.
+    slides = _story_merge_weekly(slides, personal=(_scope == "personal"))
     return _wrapped_overlay_markup(slides, share_data, ns="weekly-wrapped",
                                    footer_label=f"WEEK {week} WRAPPED",
                                    show_pro_cta=show_pro_cta,
@@ -9048,6 +10164,292 @@ _WRAPPED_BOOTSTRAP_JS = r"""
     return c;
   }
 
+  // ══ Wrapped Story engine (approved story cut, 2026-12-31) ════════
+  // Ported from the approved mock: staged beats on every slide, a
+  // lava-flow aurora background, full-slide wipe transitions, and
+  // settled revisits. Shared by every deck; state lives on window so
+  // the several namespaced bootstrap copies on a page share one rAF.
+  var WS_BEAT_MS = 1200;   // time between beat starts
+  var WS_TAIL_MS = 1100;   // hold after the last beat before advancing
+  var WS_WIPE_MS = 560;    // full-slide wipe duration
+  var WS_DIRS = ["left", "up", "right", "down"];
+  var WS_VEC = {
+    left:  { out: [-100, 0], inn: [100, 0] },
+    right: { out: [100, 0],  inn: [-100, 0] },
+    up:    { out: [0, -100], inn: [0, 100] },
+    down:  { out: [0, 100],  inn: [0, -100] }
+  };
+  var WS_REV = { left: "right", right: "left", up: "down", down: "up" };
+  function wsDirFor(from, to) {
+    if (to > from) return WS_DIRS[from % WS_DIRS.length];
+    if (to < from) return WS_REV[WS_DIRS[to % WS_DIRS.length]];
+    return "left";
+  }
+  var WS_REDUCE = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  /* Lava mass colors per ground family (the ground stays dominant;
+     lime's yellow wash runs strongest). */
+  var WS_LAVA_COLORS = {
+    blue:  ["#7c6cff", "#00c8ff", "#5e8cff"],
+    royal: ["#8a7cff", "#5e6bff", "#00a8ff"],
+    yellow:["#ff7a1a", "#ff9a2e", "#e85d04"],
+    lime:  ["#eef000", "#ffe81a", "#c8e600"],
+    maroon:["#ff5a4d", "#ff7a5c", "#ff3d2e"],
+    black: ["#ff6b1a", "#ff8a2e", "#ff4d00"],
+    green: ["#a8ff3e", "#4dff88", "#d0ff4d"],
+    cream: ["#e8a317", "#ffbe2e", "#d48806"],
+    navy:  ["#00c8ff", "#38bdf8", "#00e5ff"],
+    gold:  ["#ff6b1a", "#ff8a2e", "#e85d04"],
+    slate: ["#38bdf8", "#60a5fa", "#00c8ff"]
+  };
+  if (!window.__wsLava) window.__wsLava = { fields: [], visible: new Set(), io: null, start: null, running: false };
+  var WS_LAVA = window.__wsLava;
+  function wsHexA(hex, a) {
+    var n = parseInt(hex.slice(1), 16);
+    return "rgba(" + ((n >> 16) & 255) + "," + ((n >> 8) & 255) + "," + (n & 255) + "," + a + ")";
+  }
+  function wsWatchLava(wrap) {
+    WS_LAVA.visible.add(wrap);   // assume visible until the observer says otherwise
+    if (!("IntersectionObserver" in window)) return;
+    if (!WS_LAVA.io) {
+      WS_LAVA.io = new IntersectionObserver(function (entries) {
+        entries.forEach(function (e) {
+          if (e.isIntersecting) WS_LAVA.visible.add(e.target);
+          else WS_LAVA.visible.delete(e.target);
+        });
+      }, { rootMargin: "120px" });
+    }
+    WS_LAVA.io.observe(wrap);
+  }
+  function wsBuildLava(groundKey, seedIdx) {
+    var colors = WS_LAVA_COLORS[groundKey] || WS_LAVA_COLORS.navy;
+    var seed = (typeof seedIdx === "number" && isFinite(seedIdx)) ? Math.abs(Math.floor(seedIdx)) : 0;
+    var wrap = document.createElement("div");
+    wrap.className = "ws-lava" + (groundKey === "lime" ? " ws-strong" : "");
+    wrap.setAttribute("aria-hidden", "true");
+    var flip = seed % 2 === 1;
+    /* Six elongated masses on directional currents. Positions are
+       layer % (the layer is overscanned at inset -35%, so the visible
+       window is roughly 20.6%..79.4% of it): a traverse whose center
+       runs from 94 + h/2 to 6 - h/2 starts and ends fully outside the
+       visible window, so the loop wrap is never seen. The last two
+       defs are the split pair: one lane, one current, one phase; only
+       the split offset separates them, so they neck apart and rejoin. */
+    var defs = [
+      { w: 60, h: 25, l: -30, t: 6,   ci: 0, mode: "rise",  lane: 30, per: 16,   phase: 0.06 },
+      { w: 55, h: 22, l: 14,  t: 20,  ci: 1, mode: "sink",  lane: 66, per: 19,   phase: 0.36, dense: true },
+      { w: 63, h: 27, l: -34, t: 44,  ci: 2, mode: "rise",  lane: 60, per: 14.5, phase: 0.60 },
+      { w: 49, h: 20, l: 22,  t: 66,  ci: 0, mode: "cross", lane: 0,  per: 22,   phase: 0.18, dense: true },
+      { w: 45, h: 20, l: 0,   t: 36,  ci: 1, mode: "sink",  lane: 42, per: 17,   phase: 0.48, splitLX: 11, splitLY: -5, splitPer: 9 },
+      { w: 41, h: 18, l: 4,   t: 40,  ci: 1, mode: "sink",  lane: 42, per: 17,   phase: 0.48, splitLX: -10, splitLY: 6, splitPer: 9 }
+    ];
+    var layer = document.createElement("div");
+    layer.className = "ws-fields";
+    wrap.appendChild(layer);
+    defs.forEach(function (d, i) {
+      var col = colors[d.ci % colors.length];
+      var grad = d.dense
+        ? "radial-gradient(ellipse at center, " + wsHexA(col, 1.0) + " 0%, " + wsHexA(col, 0.92) + " 50%, " + wsHexA(col, 0) + " 84%)"
+        : "radial-gradient(ellipse at center, " + wsHexA(col, 1.0) + " 0%, " + wsHexA(col, 0.66) + " 42%, " + wsHexA(col, 0) + " 78%)";
+      var o = document.createElement("div");
+      o.className = "ws-field";
+      o.style.cssText = "width:" + d.w + "%;height:" + d.h + "%;left:" + d.l + "%;top:" + d.t + "%;background:" + grad + ";";
+      layer.appendChild(o);
+      var yBot = 94 + d.h / 2, yTop = 6 - d.h / 2;
+      var xFrom = 2 - d.w / 2, xTo = 98 + d.w / 2;
+      var isCross = d.mode === "cross";
+      var j = d.splitPer ? 4 : i;   // split pair shares one jitter slot
+      WS_LAVA.fields.push({
+        el: o, seed: seed * 1.7 + j * 2.3, wrap: wrap,
+        mode: d.mode, lane: d.lane + ((seed + j) % 3 - 1) * 3,
+        w: d.w, h: d.h, baseL: d.l, baseT: d.t,
+        per: d.per * (1 + ((seed + j) % 3 - 1) * 0.07),
+        phase: (d.phase + (seed % 5) * 0.06) % 1,
+        yTop: yTop, yBot: yBot, spanY: yBot - yTop,
+        xFrom: xFrom, xTo: xTo, spanX: xTo - xFrom, xDir: (isCross && flip) ? -1 : 1,
+        rot: isCross ? (flip ? 44 : -44) + ((seed + i) % 3 - 1) * 4 : (flip ? 20 : -24) + ((seed + i) % 3 - 1) * 5,
+        rotAmp: 6 + (i % 3) * 2,
+        brPer: d.per * 0.55 + 4, growAmp: 0.20 + (i % 3) * 0.05,
+        baseSX: isCross ? 1.22 : 0.94, baseSY: isCross ? 0.92 : 1.22,
+        swayAmp: 2.2 + (i % 3) * 0.7, swayPer: 6.5 + (i % 4) * 1.3,
+        splitLX: d.splitLX || 0, splitLY: d.splitLY || 0, splitPer: d.splitPer || 0, splitPhase: seed * 0.9 + 1.3
+      });
+    });
+    wsWatchLava(wrap);
+    return wrap;
+  }
+  function wsPruneLava() {
+    WS_LAVA.fields = WS_LAVA.fields.filter(function (o) { return document.body.contains(o.wrap); });
+    WS_LAVA.visible.forEach(function (w) {
+      if (!document.body.contains(w)) {
+        if (WS_LAVA.io) WS_LAVA.io.unobserve(w);
+        WS_LAVA.visible.delete(w);
+      }
+    });
+  }
+  function wsLavaFrame(now) {
+    if (WS_LAVA.start === null) WS_LAVA.start = now;
+    var t = (now - WS_LAVA.start) / 1000;
+    for (var k = 0; k < WS_LAVA.fields.length; k++) {
+      var o = WS_LAVA.fields[k];
+      if (!o.el.isConnected) continue;
+      if (!WS_LAVA.visible.has(o.wrap)) continue;   // off-screen deck: paused
+      /* Only the slide on stage animates; stacked siblings wait. */
+      var sl = o.wrap.parentElement;
+      if (sl && sl.classList && sl.classList.contains('wrapped-slide') && !sl.classList.contains('active')) continue;
+      /* DIRECTIONAL FLOW: position along the current is LINEAR in
+         time; the wrap happens out in the overscan, never on screen. */
+      var cyc = ((t / o.per) + o.phase) % 1;
+      if (cyc < 0) cyc += 1;
+      var cx, cy;
+      if (o.mode === "rise") { cx = o.lane; cy = o.yBot - cyc * o.spanY; }
+      else if (o.mode === "sink") { cx = o.lane; cy = o.yTop + cyc * o.spanY; }
+      else {
+        cx = o.xDir > 0 ? o.xFrom + cyc * o.spanX : o.xTo - cyc * o.spanX;
+        cy = o.yBot - cyc * o.spanY;
+      }
+      var sway = o.swayAmp * Math.sin((Math.PI * 2) * (t / o.swayPer) + o.seed);
+      if (o.mode === "cross") cy += sway; else cx += sway;
+      var splitAmt = 0;
+      if (o.splitPer) {
+        splitAmt = (1 - Math.cos((Math.PI * 2) * (t / o.splitPer) + o.splitPhase)) / 2;
+        splitAmt = splitAmt * splitAmt * (3 - 2 * splitAmt);
+        cx += o.splitLX * splitAmt;
+        cy += o.splitLY * splitAmt;
+      }
+      var breathe = 1 + o.growAmp * Math.sin((Math.PI * 2) * (t / o.brPer) + o.seed * 1.7);
+      if (o.splitPer) breathe *= 1.26 - 0.32 * splitAmt;
+      var sx = breathe * o.baseSX;
+      var sy = breathe * o.baseSY;
+      var rot = o.rot + o.rotAmp * Math.sin(t * 0.14 + o.seed) + (o.splitPer ? splitAmt * (o.splitLX > 0 ? 9 : -9) : 0);
+      var dx = (cx - o.w / 2 - o.baseL) / o.w * 100;
+      var dy = (cy - o.h / 2 - o.baseT) / o.h * 100;
+      o.el.style.transform = "translate(" + dx + "%," + dy + "%) rotate(" + rot + "deg) scale(" + sx + "," + sy + ")";
+    }
+    requestAnimationFrame(wsLavaFrame);
+  }
+  if (!WS_REDUCE && !WS_LAVA.running) {
+    WS_LAVA.running = true;
+    requestAnimationFrame(wsLavaFrame);
+    setInterval(wsPruneLava, 4000);
+  }
+  /* headlines: split into letter spans so they stagger in (word-grouped
+     in nowrap boxes so lines only break between words) */
+  function wsSplitLetters(beat) {
+    if (!beat.classList.contains("anim-track")) return;
+    beat.querySelectorAll(".b-head").forEach(function (h) {
+      if (h.dataset.split) return;
+      h.dataset.split = "1";
+      var idx = 0;
+      Array.prototype.slice.call(h.childNodes).forEach(function (node) {
+        if (node.nodeType !== 3) return;
+        var frag = document.createDocumentFragment();
+        node.textContent.split(" ").forEach(function (word, wi, words) {
+          if (wi > 0) frag.appendChild(document.createTextNode(" "));
+          if (!word) return;
+          var w = document.createElement("span");
+          w.className = "wrd";
+          word.split("").forEach(function (ch) {
+            var s = document.createElement("span");
+            s.className = "ltr";
+            s.style.setProperty("--i", idx++);
+            s.textContent = ch;
+            w.appendChild(s);
+          });
+          frag.appendChild(w);
+        });
+        h.replaceChild(frag, node);
+      });
+    });
+  }
+  /* drought: wrap the week-range numbers so they tick alight one by one */
+  function wsPrepTicks(beat) {
+    if (!beat.classList.contains("anim-drop")) return;
+    beat.querySelectorAll(".b-line").forEach(function (line) {
+      if (line.dataset.ticked) return;
+      var m = line.textContent.match(/^(.*?Weeks?\s+)(\d+)(\s+to\s+)(\d+)(.*)$/);
+      if (!m) return;
+      line.dataset.ticked = "1";
+      line.innerHTML = "";
+      line.appendChild(document.createTextNode(m[1]));
+      [m[2], m[4]].forEach(function (num, i) {
+        if (i === 1) line.appendChild(document.createTextNode(m[3]));
+        var s = document.createElement("span");
+        s.className = "tick-num";
+        s.textContent = num;
+        line.appendChild(s);
+      });
+      line.appendChild(document.createTextNode(m[5]));
+    });
+  }
+  function wsRunTicks(el) {
+    var nums = el.querySelectorAll(".tick-num");
+    if (!nums.length || WS_REDUCE) { nums.forEach(function (n) { n.classList.add("lit", "done"); }); return; }
+    nums.forEach(function (n, i) {
+      setTimeout(function () { n.classList.add("lit"); }, 200 + i * 380);
+      setTimeout(function () { n.classList.add("done"); }, 520 + i * 380);
+    });
+  }
+  /* numbers: slot-roll count with an overshoot, then the final value
+     punches as it lands. Percentages never overshoot (a share rolling
+     past its value reads as a different stat), so they ease out
+     monotonically and land exactly on the figure. */
+  function wsRunCount(el) {
+    if (el.dataset.counted) return;
+    el.dataset.counted = "1";
+    var nodes = el.querySelectorAll(".b-huge, .statgrid .v, .b-verdict");
+    nodes.forEach(function (n) {
+      var text = n.textContent;
+      var m = text.match(/^(\D*?)(\d[\d,]*\.?\d*)(.*)$/);
+      if (!m || text.indexOf("-") !== -1 || WS_REDUCE) return;
+      var target = parseFloat(m[2].replace(/,/g, ""));
+      if (!isFinite(target) || target === 0) return;
+      var dec = m[2].indexOf(".") !== -1 ? 1 : 0;
+      var comma = m[2].indexOf(",") !== -1;
+      var t0 = null;
+      function step(ts) {
+        if (t0 === null) t0 = ts;
+        var p = Math.min(1, (ts - t0) / 680);
+        var c1 = 1.35, c3 = c1 + 1;
+        var eased = m[3].indexOf("%") !== -1
+          ? 1 - Math.pow(1 - p, 3)
+          : 1 + c3 * Math.pow(p - 1, 3) + c1 * Math.pow(p - 1, 2);
+        var val = target * Math.max(0, eased);
+        var str = dec ? val.toFixed(1) : String(Math.round(val));
+        if (comma) str = Number(str).toLocaleString("en-US", { minimumFractionDigits: dec, maximumFractionDigits: dec });
+        n.textContent = m[1] + str + m[3];
+        if (p < 1) requestAnimationFrame(step);
+        else {
+          n.textContent = text;
+          n.classList.remove("landed");
+          void n.offsetWidth;
+          n.classList.add("landed");
+        }
+      }
+      requestAnimationFrame(step);
+    });
+  }
+  /* headline auto-fit: shrink a .fit headline until it fits its line */
+  function wsFitText(slide) {
+    slide.querySelectorAll(".fit").forEach(function (n) {
+      n.style.fontSize = "";
+      var size = parseFloat(getComputedStyle(n).fontSize);
+      var guard = 0;
+      while (n.scrollWidth > n.clientWidth + 1 && size > 18 && guard < 60) {
+        size *= 0.94;
+        n.style.fontSize = size + "px";
+        guard++;
+      }
+    });
+  }
+  /* entrance type for a legacy (Timo) slide block, chosen by meaning */
+  function wsClassifyTimo(kid, kind, i) {
+    if (kid.querySelector && kid.querySelector('[data-w-count]')) return "anim-count";
+    if (kid.classList && kid.classList.contains('tw-headline')) return "anim-track";
+    if (kid.classList && kid.classList.contains('tw-deal')) return "anim-wipe";
+    if (kind === 'drought' && i > 0) return "anim-drop";
+    return "anim-fade";
+  }
+
   // Wire up nav/keyboard/touch on a freshly-injected overlay once, and expose
   // its open() on the element so repeat clicks just reopen it.
   function bindOverlay() {
@@ -9131,6 +10533,46 @@ _WRAPPED_BOOTSTRAP_JS = r"""
       });
     })();
 
+    // ── Wrapped Story prep: lava on every slide of every deck, and
+    // beats staged per slide. Story slides arrive with server-rendered
+    // .ws-beat blocks; legacy Timo slides get their .tw-body blocks
+    // wrapped into beats here (choreographed slides — bracket, recap —
+    // keep their own motion and take the lava and wipes only). My
+    // Season is a story deck like every other: no namespace exemption.
+    slides.forEach(function (slide, si) {
+      try { slide.insertBefore(wsBuildLava(slide.getAttribute('data-lava') || 'navy', si), slide.firstChild); } catch (e) {}
+      var kind = slide.getAttribute('data-kind') || '';
+      var beats = [];
+      if (slide.classList.contains('ws-story')) {
+        beats = Array.prototype.slice.call(slide.querySelectorAll('.ws-beat'));
+      } else if (kind !== 'bracket' && kind !== 'recap' && kind !== 'pro-cta') {
+        var tbody = slide.querySelector('.tw-body');
+        if (tbody && !tbody.querySelector('[data-pb-anim-match]') &&
+            !/(tw-body-mschamp|tw-body-playoffs|tw-body-recap)/.test(tbody.className)) {
+          var kids = Array.prototype.slice.call(tbody.children);
+          if (kids.length > 1) {
+            kids.forEach(function (kid, ki) {
+              var w = document.createElement('div');
+              w.className = 'ws-beat ' + wsClassifyTimo(kid, kind, ki);
+              tbody.insertBefore(w, kid);
+              w.appendChild(kid);
+              beats.push(w);
+            });
+          }
+        }
+      }
+      beats.forEach(function (b) { wsSplitLetters(b); wsPrepTicks(b); });
+      slide.__wsBeats = beats;
+      slide.__wsSettled = false;
+    });
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(function () {
+        slides.forEach(function (s) {
+          if (s.classList.contains('ws-story')) { try { wsFitText(s); } catch (e) {} }
+        });
+      });
+    }
+
     var idx = 0, timer = null, DUR = 7000;   // every slide's base slot: 7s
     // A slide carrying a playoff bracket animation gets a longer slot:
     // +3.3s per animated game past the first, counted from the slide's
@@ -9142,16 +10584,59 @@ _WRAPPED_BOOTSTRAP_JS = r"""
       var el = slides[n];
       if (!el) return DUR;
       var games = el.querySelectorAll('[data-pb-anim-match]').length;
-      return games > 1 ? DUR + BRACKET_STEP * (games - 1) : DUR;
+      var base = games > 1 ? DUR + BRACKET_STEP * (games - 1) : DUR;
+      // A beat-staged slide holds for its beats plus a tail.
+      var beats = el.__wsBeats ? el.__wsBeats.length : 0;
+      return beats > 1 ? Math.max(base, beats * WS_BEAT_MS + WS_TAIL_MS) : base;
     }
     var paused = false, slideStart = 0, pausedAt = 0;   // pause/resume state
     var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    // Beat staging state: slides that played to completion land SETTLED
+    // on revisit (every beat shown, no replay); beat timers freeze with
+    // the slide clock on pause/hold and restage from the elapsed offset.
+    var visited = {}, beatTimers = [], wsWiping = false;
+    function clearBeatTimers() { beatTimers.forEach(clearTimeout); beatTimers = []; }
+    function wsTurnBeatOn(beat, instant) {
+      if (!beat || beat.classList.contains('on')) return;
+      beat.classList.add('on');
+      if (instant) {
+        beat.querySelectorAll('.tick-num').forEach(function (tk) { tk.classList.add('lit', 'done'); });
+      } else {
+        wsRunCount(beat);
+        wsRunTicks(beat);
+        beat.querySelectorAll('[data-w-count]').forEach(function (num) {
+          (window.brCountUp || wrappedCountUp)(num, { to: parseFloat(num.getAttribute('data-w-count')),
+            dp: parseInt(num.getAttribute('data-w-dp') || '0', 10),
+            suffix: num.getAttribute('data-w-suffix') || '', dur: 1100 });
+        });
+      }
+      var sl = beat.closest ? beat.closest('.wrapped-slide') : null;
+      if (sl && sl.classList.contains('ws-story') && beat.querySelector('.b-huge')) {
+        sl.classList.add('ws-wm-grow');
+      }
+    }
+    function wsStageBeats(slide, fromElapsed) {
+      clearBeatTimers();
+      var beats = slide.__wsBeats || [];
+      if (!beats.length) return;
+      if (slide.__wsSettled || reduce) {
+        beats.forEach(function (b) { wsTurnBeatOn(b, true); });
+        return;
+      }
+      var base = fromElapsed || 0;
+      beats.forEach(function (b, i) {
+        var at = i * WS_BEAT_MS - base;
+        if (at <= 0) wsTurnBeatOn(b, false);
+        else beatTimers.push(setTimeout(function () { wsTurnBeatOn(b, false); }, at));
+      });
+    }
 
     function clearTimer() { if (timer) { clearTimeout(timer); timer = null; } }
     function scheduleNext(n) {
       clearTimer();
       if (n >= slides.length - 1) return;   // the finale (champion) holds
-      timer = setTimeout(function () { go(n + 1); }, slideDur(n));
+      timer = setTimeout(function () { visited[n] = true; go(n + 1); }, slideDur(n));
     }
     // Pause/resume: freezing holds the progress tick where it was; resuming
     // restarts the current slide's clock with only its remaining time left.
@@ -9172,13 +10657,14 @@ _WRAPPED_BOOTSTRAP_JS = r"""
       paintPauseBtn();
       if (paused) {
         clearTimer();
+        clearBeatTimers();   // beats freeze with the slide clock
         freezeBar();   // hold the tick where it was
         pausedAt = Date.now();
         return;
       }
       if (!overlay || overlay.hidden) return;
       var n = idx;
-      if (n >= slides.length - 1) { setBars(n); return; }   // the finale holds
+      if (n >= slides.length - 1) { setBars(n); wsStageBeats(slides[n], Date.now() - slideStart); return; }   // the finale holds
       var remain = Math.max(0, slideDur(n) - (pausedAt ? pausedAt - slideStart : 0));
       var fill = bars[n] && bars[n].firstElementChild;
       if (fill && remain > 0) {
@@ -9193,6 +10679,7 @@ _WRAPPED_BOOTSTRAP_JS = r"""
       clearTimer();
       slideStart = Date.now() - (slideDur(n) - remain);   // keep later pauses honest
       timer = setTimeout(function () { go(n + 1); }, remain);
+      wsStageBeats(slides[n], Date.now() - slideStart);   // restage beats from the same offset
     }
     // Story-style ticks, driven from JS so they always mirror navigation:
     // skipping ahead snaps the skipped bar full and restarts the next from 0,
@@ -9237,6 +10724,7 @@ _WRAPPED_BOOTSTRAP_JS = r"""
       if (paused) return;   // explicit pause already froze the clock
       holdRemain = Math.max(0, slideDur(idx) - (Date.now() - slideStart));
       clearTimer();
+      clearBeatTimers();   // beats freeze with the slide clock
       freezeBar();
     }
     function holdRelease() {
@@ -9246,7 +10734,7 @@ _WRAPPED_BOOTSTRAP_JS = r"""
       if (holdWasPaused || paused) return;
       if (!overlay || overlay.hidden) return;
       var n = idx;
-      if (n >= slides.length - 1) { setBars(n); return; }   // the finale holds
+      if (n >= slides.length - 1) { setBars(n); wsStageBeats(slides[n], Date.now() - slideStart); return; }   // the finale holds
       var remain = holdRemain;
       var fill = bars[n] && bars[n].firstElementChild;
       if (fill && remain > 0) {
@@ -9261,6 +10749,7 @@ _WRAPPED_BOOTSTRAP_JS = r"""
       clearTimer();
       slideStart = Date.now() - (slideDur(n) - remain);
       timer = setTimeout(function () { go(n + 1); }, remain);
+      wsStageBeats(slides[n], Date.now() - slideStart);   // restage beats from the same offset
     }
     function holdEnd() {
       if (holdT) { clearTimeout(holdT); holdT = null; }
@@ -9302,23 +10791,87 @@ _WRAPPED_BOOTSTRAP_JS = r"""
       if (!el) return;
       // Tint the current progress tick with the active slide's accent.
       try { overlay.style.setProperty('--wa', getComputedStyle(el).getPropertyValue('--wa')); } catch (e) {}
+      // A slide that already played to completion lands SETTLED: every
+      // beat shown, final values in place, no replay.
+      var settled = !!visited[n];
+      el.__wsSettled = settled;
+      el.classList.toggle('ws-settled', settled);
+      var beatNums = [];
+      (el.__wsBeats || []).forEach(function (b) {
+        Array.prototype.forEach.call(b.querySelectorAll('[data-w-count]'), function (x) { beatNums.push(x); });
+      });
       var nums = el.querySelectorAll('[data-w-count]');
       nums.forEach(function (num) {
+        if (settled) return;   // server-rendered text is already the final value
+        if (beatNums.indexOf(num) !== -1) return;   // fires when its beat lands
         (window.brCountUp || wrappedCountUp)(num, { to: parseFloat(num.getAttribute('data-w-count')),
           dp: parseInt(num.getAttribute('data-w-dp') || '0', 10),
           suffix: num.getAttribute('data-w-suffix') || '', dur: 1100 });
       });
+      if (el.classList.contains('ws-story')) { try { wsFitText(el); } catch (e) {} }
       if (el.getAttribute('data-kind') === 'champion' && window.brConfetti) {
         setTimeout(function () { window.brConfetti(el, { palette: ['#f5c451','#e0a828','#fff1c2','#ffffff'], y: el.clientHeight * 0.4, count: 120 }); }, 350);
       }
       scheduleNext(n);
       slideStart = Date.now();   // anchor the pause/resume clock to this slide
+      if (!wsWiping) wsStageBeats(el, 0);   // during a wipe, beats wait for the sheet to land
     }
     function go(n) {
       if (n < 0) return;
       if (n >= slides.length) { close(); return; }
       if (paused) { paused = false; paintPauseBtn(); }   // manual nav drops the frozen clock
+      var from = idx;
+      if (!reduce && !wsWiping && from !== n && slides[from] && !overlay.hidden) {
+        wsWipeTo(n, from);
+        return;
+      }
       idx = n; playSlide(idx);
+    }
+    // Full-slide wipe: the outgoing slide is cloned as one surface
+    // (ground, text, footer, watermark together) and pushed off while
+    // the next ground wipes in from the opposite side. Directions cycle
+    // left/up/right/down; back navigation reverses the step. Beats on
+    // the incoming slide start only once the wipe lands.
+    function wsWipeTo(n, from) {
+      wsWiping = true;
+      clearTimer();
+      clearBeatTimers();
+      var dir = wsDirFor(from, n);
+      var v = WS_VEC[dir];
+      var ghost = null;
+      try {
+        ghost = slides[from].cloneNode(true);
+        ghost.classList.add('ws-ghost');
+        ghost.removeAttribute('id');
+        ghost.querySelectorAll('[id]').forEach(function (x) { x.removeAttribute('id'); });
+        stage.appendChild(ghost);
+      } catch (e) { ghost = null; }
+      idx = n; playSlide(idx);
+      var inc = slides[n];
+      var ease = 'cubic-bezier(.22,.8,.3,1)';
+      var aIn = null, aOut = null;
+      try {
+        if (inc && inc.animate) aIn = inc.animate([
+          { transform: 'translate(' + v.inn[0] + '%,' + v.inn[1] + '%)' },
+          { transform: 'translate(0%,0%)' }
+        ], { duration: WS_WIPE_MS, easing: ease, fill: 'both' });
+        if (ghost && ghost.animate) aOut = ghost.animate([
+          { transform: 'translate(0%,0%)' },
+          { transform: 'translate(' + v.out[0] + '%,' + v.out[1] + '%)' }
+        ], { duration: WS_WIPE_MS, easing: ease, fill: 'both' });
+      } catch (e) {}
+      var done = false;
+      function fin() {
+        if (done) return;
+        done = true;
+        if (aIn) { try { aIn.cancel(); } catch (e) {} }
+        if (aOut) { try { aOut.cancel(); } catch (e) {} }
+        if (ghost) ghost.remove();
+        wsWiping = false;
+        wsStageBeats(inc, 0);
+      }
+      if (aIn && aIn.finished && aIn.finished.then) aIn.finished.then(fin, fin);
+      setTimeout(fin, WS_WIPE_MS + 160);
     }
     function open() {
       overlay.hidden = false; overlay.setAttribute('aria-hidden', 'false');
@@ -9328,6 +10881,7 @@ _WRAPPED_BOOTSTRAP_JS = r"""
     }
     function close() {
       clearTimer();
+      clearBeatTimers();
       overlay.hidden = true; overlay.setAttribute('aria-hidden', 'true');
       document.documentElement.style.overflow = '';
     }

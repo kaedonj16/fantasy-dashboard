@@ -1,12 +1,13 @@
 """Timo-style Wrapped restyle + League | Personal decks (2026-12).
 
 Covers: the per-slide Timo palette/mono-head/scope-bar markup the
-renderer stamps on every deck, the Personal Season deck built from real
-per-team data (archetype, position mix, heatmap, Team MVP, drought,
-best/lost/never trade variants, league-ranked best claim, draft
-revisited, final standing), the Personal Weekly deck (their game
-badged, their performers/coaching/standings), fine-text removal, and
-the share label naming the team for personal decks.
+renderer stamps on every deck, the Personal Season STORY deck (the
+approved 2026-12-31 story cut: cover / season arc / signature player /
+transactions / draft revisited / how it ended / final card, all points
+as totals while rostered, plus the combined Build / Coulda / Hardware /
+Head-to-Head returns), the Personal Weekly deck (their game badged,
+their performers/coaching/standings), fine-text removal, and the share
+label naming the team for personal decks.
 
 Season fixtures reuse the expansion suite's 4-team league (Alpha
 champion, Beta runner-up, Delta winless in the regular season).
@@ -67,82 +68,88 @@ def _by_kind(slides, kind):
 
 # ── Personal Season deck ─────────────────────────────────────────────
 
+def _beats_html(slide):
+    return " ".join(b["html"] for b in slide.get("beats") or [])
+
+
 def test_personal_season_deck_shape_for_champion():
     slides = _personal("Alpha", 1)
+    # The approved story cut plus the combined returns (Kaedon's
+    # follow-up ruling, 2026-12-31): The Build and Your Hardware ride
+    # between Draft Revisited and How It Ended. What Coulda Been and
+    # Head to Head gate on data this fixture does not carry.
     assert _kinds(slides) == [
-        "cover", "archetype", "posmix", "pheat", "mvp", "bestweek",
-        "drought", "hardware", "besttrade", "waivers", "playerawards",
-        "pstanding",
+        "cover", "arc", "mvp", "transactions", "draft", "build",
+        "trophies", "ended", "finalcard",
+    ]
+    assert all(s.get("story") and s.get("beats") for s in slides)
+    assert [s["ground"] for s in slides] == [
+        "blue", "black", "green", "lime", "blue", "royal", "gold",
+        "cream", "navy",
     ]
     cover = slides[0]
     assert cover["big"] == "Alpha"
-    assert {b["label"] for b in cover["boxes"]} >= {"Record", "Points for"}
+    assert cover["story_label"] == "Personal Wrapped"
 
 
-def test_personal_archetype_from_real_facts():
-    arch = _by_kind(_personal("Alpha", 1), "archetype")
-    # Alpha scored the most points in the fixture league.
-    assert arch["title"] == "THE JUGGERNAUT"
-    assert "TOP SCORER" in [b["k"] for b in arch["blocks"]]
-
-
-def test_personal_position_mix_and_heatmap_are_real():
-    slides = _personal("Alpha", 1)
-    mix = _by_kind(slides, "posmix")
-    assert {m["pos"] for m in mix["mix"]} == {"RB", "WR"}
-    assert {m["best"] for m in mix["mix"]} == {"Alpha Back", "Wire Star"}
-    assert sum(m["pts"] for m in mix["mix"]) > 0
-    heat = _by_kind(slides, "pheat")
-    assert len(heat["cells"]) == 6  # Weeks 1-6
-    best = [c for c in heat["cells"] if c["best"]]
-    assert len(best) == 1 and best[0]["pts"] == 135.0
+def test_personal_arc_best_week_drought_and_record():
+    arc = _by_kind(_personal("Alpha", 1), "arc")
+    html = _beats_html(arc)
+    assert "135.0" in html and "Week 6" in html  # the high
+    assert "quietest week" in html  # Alpha has no drought: the low
+    assert "3-1" in html  # and still: the record
+    # Delta lost Weeks 1-4 straight: the drought is the turning point.
+    delta_arc = _by_kind(_personal("Delta", 4), "arc")
+    dhtml = _beats_html(delta_arc)
+    assert "4 Games Without a Win" in dhtml
+    assert "Weeks 1 to 4" in dhtml
 
 
 def test_personal_team_mvp_is_their_top_starter():
     mvp = _by_kind(_personal("Alpha", 1), "mvp")
     assert mvp["hero"]["name"] == "Alpha Back"
-    assert mvp["label"] == "Alpha Back"
+    html = _beats_html(mvp)
+    assert "Alpha Back" in html
+    # Signature share is starter-based by definition.
+    assert "35%" in html and "of your starter points" in html
 
 
-def test_personal_drought_variants():
-    # Delta lost Weeks 1-4 straight: a real drought slide.
-    delta = _personal("Delta", 4)
-    drought = _by_kind(delta, "drought")
-    assert drought["big"] == "4"
-    assert "without a win" in str(drought.get("label") or "")
-    # Alpha only lost Week 1: no drought, quietest week instead.
-    alpha_drought = _by_kind(_personal("Alpha", 1), "drought")
-    assert "quietest week" in str(alpha_drought.get("label") or "")
-
-
-def test_personal_trade_won_lost_and_never_dealt():
-    won = _by_kind(_personal("Alpha", 1), "besttrade")
-    assert "PAID" in won["title"]
-    assert won["trade"]["net"] > 0
-    lost = _by_kind(_personal("Beta", 2), "besttrade")
-    assert "COST" in lost["title"]
-    assert lost["trade"]["net"] < 0
-    never = [s for s in _personal("Delta", 4)
-             if s.get("label") == "Never dealt"]
-    assert never and never[0]["big"] == "Delta"
+def test_personal_trade_won_lost_and_stood_pat():
+    won = _by_kind(_personal("Alpha", 1), "transactions")
+    whtml = _beats_html(won)
+    assert "You made 1 trade this season" in whtml
+    assert "+46.0" in whtml and "You won the deal." in whtml
+    lost = _by_kind(_personal("Beta", 2), "transactions")
+    lhtml = _beats_html(lost)
+    assert "-46.0" in lhtml and "That one cost you." in lhtml
+    # Delta made no deals and no claims that stuck: stood pat, and the
+    # slide still ships (with no trade rows staged).
+    pat = _by_kind(_personal("Delta", 4), "transactions")
+    phtml = _beats_html(pat)
+    assert "You stood pat" in phtml
+    assert "trow" not in phtml
 
 
 def test_personal_best_claim_ranked_league_wide():
-    claim = _by_kind(_personal("Alpha", 1), "waivers")
-    assert claim["rows"][0][1] == "Wire Star"
-    assert "No. 1 claim in the league" in claim["sub"]
+    tx = _by_kind(_personal("Alpha", 1), "transactions")
+    html = _beats_html(tx)
+    assert "Wire Star" in html
+    assert "89.0 points while rostered" in html
+    assert "No. 1 claim in the league" in html
 
 
 def test_personal_draft_revisited_and_final_standing():
     slides = _personal("Alpha", 1)
-    draft = _by_kind(slides, "playerawards")
-    assert draft["title"] == "THE DRAFT, REVISITED"
-    assert draft["plaques"][0]["award"] == "BEST PICK"
-    assert draft["plaques"][0]["team"] == "Alpha Back"
-    # Alpha's only first-rounder IS the best pick: no worst plaque.
-    assert len(draft["plaques"]) == 1
-    standing = _by_kind(slides, "pstanding")
-    assert standing["big"] == "#1"  # champion
+    draft = _by_kind(slides, "draft")
+    dhtml = _beats_html(draft)
+    assert "Best Pick" in dhtml and "Alpha Back" in dhtml
+    assert "165.0 points while rostered" in dhtml
+    # Alpha's only first-rounder IS the best pick: no worst beat.
+    assert "Worst First-Rounder" not in dhtml
+    card = _by_kind(slides, "finalcard")
+    assert card["big"] == "#1"  # champion
+    chtml = _beats_html(card)
+    assert "Champion" in chtml and "Final Place" in chtml
 
 
 def test_personal_share_data_names_team():

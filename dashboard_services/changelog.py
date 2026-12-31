@@ -73,6 +73,13 @@ CHANGELOG = [
         "link": "/dashboard"
     },
     {
+        "date": "2026-12-31",
+        "tag": "feature",
+        "title": "Wrapped, retold as a story",
+        "text": "Every Wrapped deck is now a flowing story: each deck plays out in story slides with animated lava grounds and full-slide wipes, and every points number counts everything a player scored while rostered, bench points included, so trade, draft and waiver verdicts finally match the real totals.",
+        "link": "/history"
+    },
+    {
         "date": "2026-12-30",
         "tag": "update",
         "title": "My Leagues: smaller cards, honest banners",

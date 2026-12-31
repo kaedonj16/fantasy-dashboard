@@ -219,7 +219,11 @@ def test_rendered_overlay_chrome_and_namespace():
     assert 'id="myseasonOverlay"' in html
     assert 'id="myseasonShare"' in html
     assert 'id="myseasonPause"' in html
-    assert html.count("wrapped-slide") >= 14
+    # Story form (Kaedon, 2026-12-31): the portfolio deck merges into
+    # story slides with lava grounds and beat staging (six here: this
+    # fixture's raw deck has no postseason slide).
+    assert html.count("<section class='wrapped-slide") == 6
+    assert html.count("ws-story") >= 6
     assert "My Season" in html
 
 
@@ -227,29 +231,32 @@ def test_rendered_ladder_is_editorial_rows_not_a_panel():
     html = _render()
     assert "Who can win it" in html
     assert "52.3%" in html and "3.2%" in html
-    # The shared standings row system (hairline rows), no panel classes.
-    assert "tw-standings" in html
+    # The ladder rides The Title Race story slide as shared story
+    # rows (hairline trows), no panel classes.
+    assert "data-kind='titlerace'" in html
+    assert "class='trow'" in html
+    assert "tw-standings" not in html
     assert "teamlist" not in html
 
 
-def test_rendered_play_layer_five_linemen_no_arrowheads():
+def test_rendered_story_layer_has_no_chalk_plays():
+    # Kaedon's ruling (2026-12-31): the 20-second chalk-play scenes
+    # are gone entirely; My Season gets lava + wipes + beat staging
+    # like every other deck.
     html = _render()
-    # Five offensive linemen: circles on the line (cy=640, r=8).
-    n_plays = html.count("<div class='ms-play")
-    assert n_plays >= 14
-    assert html.count("cy='640' r='8'") == 5 * n_plays
-    assert "ms-route-primary" in html
+    assert "ms-play" not in html
+    assert "animateMotion" not in html
     assert "marker-end" not in html and "markerEnd" not in html
-    # QB dropback + ball flight ride SMIL on the shared 20s cycle.
-    assert "animateMotion" in html
-    assert "M215,690 Q345,455 216,388" in html
+    assert "data-lava=" in html
+    assert "ws-beat" in html
 
 
 def test_rendered_championship_preview_has_tbd_slots():
     html = _render()
-    assert "data-kind='mschamp'" in html
+    # The championship card rides The Title Race story slide.
+    assert "data-kind='titlerace'" in html
     assert html.count("TBD") >= 2
-    assert "PREVIEW · CHAMPIONSHIP CARD" in html
+    assert "CHAMPIONSHIP CARD" in html
 
 
 def test_launcher_uses_myseason_namespace():
