@@ -209,7 +209,12 @@ def test_matchup_hides_stale_was_box_score_before_kickoff(monkeypatch):
         players={},
         teams={},
         team_game_lookup={"WSH": _scheduled_wsh_game(), "LAC": {
-            "home": "LAC", "away": "ARI", "gameDate": "20260913",
+            "home": "LAC", "away": "ARI",
+            # Future date, same clock-proofing as _scheduled_wsh_game:
+            # a fixed past date reads "post" under the stale-scheduled
+            # expiry (a >1-day-old Scheduled row is a played game), so
+            # this pre-kickoff fixture must not carry one.
+            "gameDate": (datetime.now(timezone.utc) + timedelta(days=7)).strftime("%Y%m%d"),
             "gameTime": "4:25p", "gameStatusCode": "0",
         }},
     )

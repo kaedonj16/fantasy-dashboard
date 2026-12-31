@@ -64,6 +64,15 @@ def test_status_for_week_expires_stale_live_rows(monkeypatch):
 
 
 def test_status_for_week_live_current_week_stays_in_progress(monkeypatch):
+    # Pin the module clock to NOW: build_status_for_week reads the real
+    # clock, so an unpinned "1h ago" kickoff silently aged past the 3h
+    # window and this test went red on wall-clock time alone (it failed
+    # on pristine main at 19:45 UTC, hours after it passed CI).
+    class _FixedDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW if tz is None else NOW.astimezone(tz)
+    monkeypatch.setattr(gs, "datetime", _FixedDatetime)
     recent = int((NOW - timedelta(hours=1)).timestamp())
     games = [
         {"gameID": "20261231_KC@DEN", "home": "DEN", "away": "KC",

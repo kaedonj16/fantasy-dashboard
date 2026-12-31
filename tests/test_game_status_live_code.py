@@ -129,6 +129,43 @@ def test_live_code_inside_window_stays_in():
     assert normalize_game_status_from_scoreboard(game, now=LATER) == "in"
 
 
+def test_stale_scheduled_tbd_row_with_old_date_is_post():
+    # The exact prod shape (Week 16, web container, 2026-12-31): a
+    # placeholder row written before kickoff times were set -- status
+    # still "Scheduled", gameTime "TBD", no epoch at all, gameDate four
+    # days past. No window math can flip it; the date expiry must.
+    game = {
+        "gameStatusCode": "0",
+        "gameStatus": "Scheduled",
+        "gameTime": "TBD",
+        "gameDate": "20261227",
+    }
+    assert normalize_game_status_from_scoreboard(game, now=LATER) == "post"
+
+
+def test_scheduled_row_with_future_date_stays_pre():
+    game = {
+        "gameStatusCode": "0",
+        "gameStatus": "Scheduled",
+        "gameTime": "TBD",
+        "gameDate": "20270103",
+    }
+    assert normalize_game_status_from_scoreboard(game, now=LATER) == "pre"
+
+
+def test_scheduled_row_from_yesterday_stays_pre():
+    # Inside the same >1-day grace the live guard uses: a game dated
+    # yesterday may have been flexed late; do not flip it on date alone.
+    game = {"gameStatusCode": "0", "gameStatus": "Scheduled",
+            "gameDate": "20261230"}
+    assert normalize_game_status_from_scoreboard(game, now=LATER) == "pre"
+
+
+def test_scheduled_row_with_no_date_stays_pre():
+    game = {"gameStatusCode": "0", "gameStatus": "Scheduled"}
+    assert normalize_game_status_from_scoreboard(game, now=LATER) == "pre"
+
+
 def test_live_code_late_game_yesterday_stays_in():
     # A late game that kicked off yesterday evening local and is inside
     # the window must not be killed by the date guard.
