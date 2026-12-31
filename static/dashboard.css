@@ -3579,7 +3579,19 @@ svg.settings-opening-icon {
     margin-right: 0;
 }
 
-.nav-search-input {
+/* Scoped under the wrapper on purpose: the site-wide
+   input[type="text"] base rule (0,1,1) outranks a lone class (0,1,0),
+   so an unscoped rule loses its border reset and never declares
+   padding at all. That left this collapsed input physically 22px
+   wide (10px side padding + 1px border each side, content floored
+   at 0) despite width: 0, invisible only via opacity: 0. Harmless
+   while the icon was absolutely centred, but the in-flow glide
+   layout shares the 36px box with it: 18px icon + 22px phantom
+   input overflowed the box, the icon's auto margins collapsed to
+   zero and the icon pinned to the left edge. Padding 0 + the
+   winning border reset make the collapsed input truly zero-width,
+   so the icon centres at rest and still glides on expansion. */
+.nav-search-wrapper .nav-search-input {
     background: none;
     border: none;
     outline: none;
@@ -3587,6 +3599,7 @@ svg.settings-opening-icon {
     font-size: 13px;
     width: 0;
     min-width: 0;
+    padding: 0;
     opacity: 0;
     transition: opacity 0.15s ease;
     pointer-events: none;
@@ -65417,7 +65430,7 @@ button, a, [role="button"], input, select, textarea, label, summary {
     }
 
     .br-asst-input,
-    .nav-search-input,
+    .nav-search-wrapper .nav-search-input,
     .pm-wl-note-input,
     .league-switcher {
         font-size: 16px;
