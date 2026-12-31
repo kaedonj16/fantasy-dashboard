@@ -78,6 +78,17 @@ def normalize_game_status_from_scoreboard(game: dict, now: datetime | None = Non
     if now is None:
         now = datetime.now(timezone.utc)
 
+    # Parse kickoff time (needed by both the verdict checks below and the
+    # window math further down).
+    kickoff = None
+    try:
+        raw = game.get("gameTime_epoch")
+        if raw not in (None, ""):
+            kickoff_ts = float(raw)
+            kickoff = datetime.fromtimestamp(kickoff_ts, tz=timezone.utc)
+    except Exception:
+        kickoff = None
+
     # An explicit live/final verdict beats the kickoff window. The epoch is
     # only a scheduled kickoff: a flexed or mis-parsed one can sit hours in
     # the future while the game is already being played, and the window
@@ -92,17 +103,27 @@ def normalize_game_status_from_scoreboard(game: dict, now: datetime | None = Non
     if _code == "2" or "final" in _status_txt or "completed" in _status_txt:
         return "post"
     if _code == "1" or "in progress" in _status_txt or "live" in _status_txt:
+        # A live verdict EXPIRES (2026-12-31, Week 16 hub stuck LIVE): the
+        # on-disk week schedule is fetched once and never refreshed, so a
+        # row captured mid-game keeps code "1" forever unless something
+        # outranks it. A kickoff more than the game window in the past, or
+        # a game date more than a day old, cannot be a game in progress --
+        # the flexed-kickoff case above only ever puts the epoch in the
+        # FUTURE, so a long-past epoch is safe to trust here. Without
+        # this, every starter of a finished week read in_progress and the
+        # hub painted LIVE badges / pills / counts for a final week.
+        if kickoff is not None and (now - kickoff).total_seconds() > IN_WINDOW:
+            return "post"
+        _gdate = str(game.get("gameDate") or "")[:8]
+        if len(_gdate) == 8 and _gdate.isdigit():
+            try:
+                from datetime import timedelta as _td
+                _stale_before = (now.astimezone().date() - _td(days=1)).strftime("%Y%m%d")
+                if _gdate < _stale_before:
+                    return "post"
+            except Exception:
+                pass
         return "in"
-
-    # Parse kickoff time
-    kickoff = None
-    try:
-        raw = game.get("gameTime_epoch")
-        if raw not in (None, ""):
-            kickoff_ts = float(raw)
-            kickoff = datetime.fromtimestamp(kickoff_ts, tz=timezone.utc)
-    except Exception:
-        kickoff = None
 
     if kickoff is not None:
         delta = (now - kickoff).total_seconds()

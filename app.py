@@ -1117,81 +1117,6 @@ def _title_tile_from_cache(odds_rows, viewer_roster_id, champ_rows, *,
     return "Title odds", _fmt_playoff_pct_display(title_raw), sub
 
 
-def _hero_staged_tile_from_cache(odds_rows, viewer_roster_id, champ_rows,
-                                 stage, *, current_week=0,
-                                 playoff_week_start=None):
-    """The dashboard hero tile under the staged odds progression.
-
-    ``stage`` is the bracket-confirmed state from
-    utils.standings.hero_odds_stage (or None). Returns a dict --
-    ``{"hide": True}`` when the team positively missed the playoffs,
-    else ``{"label", "pct", "sub"}`` for the staged tile -- or None
-    when no stage applies, in which case the caller keeps the existing
-    Playoff Odds / Title Odds behaviour exactly as before. The
-    semifinal stage reads the championship sim's own ``semis_pct``
-    for this roster (Semifinal Odds big, Title Odds underneath); a
-    missing sim row or value falls back (None), never an invented
-    number. An eliminated team's 0% needs no sim: the bracket itself
-    confirms the run is over, so the title odds are exactly 0.
-    """
-    if not stage or not viewer_roster_id:
-        return None
-    if not _playoffs_started(
-            odds_rows, current_week=current_week,
-            playoff_week_start=playoff_week_start):
-        return None
-    name = stage.get("stage") if isinstance(stage, dict) else None
-    if name == "missed":
-        return {"hide": True}
-    if name == "eliminated":
-        return {"label": "Title odds", "pct": "0", "sub": "Eliminated"}
-    if name not in ("semifinal_chase", "title"):
-        return None
-    rid = str(viewer_roster_id)
-    crow = next(
-        (c for c in (champ_rows or [])
-         if str((c or {}).get("roster_id")) == rid),
-        None,
-    )
-    if crow is None:
-        return None
-    try:
-        title_raw = float(crow.get("title_pct"))
-    except (TypeError, ValueError):
-        return None
-    if name == "title":
-        tile = _title_tile_from_cache(
-            odds_rows, viewer_roster_id, champ_rows,
-            current_week=current_week,
-            playoff_week_start=playoff_week_start)
-        if tile is None:
-            return None
-        return {"label": tile[0], "pct": tile[1], "sub": tile[2]}
-    # semifinal_chase: Semifinal Odds are the big number, Title Odds
-    # the smaller line underneath.
-    if crow.get("semis_pct") is None:
-        return None
-    try:
-        semis_raw = float(crow.get("semis_pct"))
-    except (TypeError, ValueError):
-        return None
-    if title_raw <= 0 or semis_raw <= 0:
-        # The sim has this team out; defer to the title tile's
-        # eliminated read instead of a 0% semifinal headline.
-        tile = _title_tile_from_cache(
-            odds_rows, viewer_roster_id, champ_rows,
-            current_week=current_week,
-            playoff_week_start=playoff_week_start)
-        if tile is None:
-            return None
-        return {"label": tile[0], "pct": tile[1], "sub": tile[2]}
-    return {
-        "label": "Semifinal odds",
-        "pct": _fmt_playoff_pct_display(semis_raw),
-        "sub": f"Title odds {_fmt_playoff_pct_display(title_raw)}%",
-    }
-
-
 def _playoff_tile_from_cache(odds_rows, viewer_roster_id, *, projected=False,
                              title_pct=None):
     """Fill a hub playoff tile from a warm sim cache so first paint is not '-'.
@@ -32965,11 +32890,24 @@ def api_weekly_week():
         "viewer_resolved": bool(_api_vid),
         "viewer_has_matchup": _hub_viewer_has_matchup,
     }
+    # Live flag for the DISPLAYED week (same rule the hub body bakes for
+    # the initial week): any starter's game in progress, or a game
+    # scheduled today in this week. The hub's header badge and 20s poll
+    # follow this flag, so a final/future week never renders LIVE and a
+    # week that goes final mid-poll turns its own live UI off.
+    try:
+        from utils.data_cache import STATUS_IN_PROGRESS as _STATUS_IN_PROGRESS
+        _api_week_live = any(
+            v == _STATUS_IN_PROGRESS for v in status_by_pid.values()
+        ) or bool(_games_scheduled_today(season, week))
+    except Exception:
+        _api_week_live = False
     payload = {
         "ok": True,
         "top_html": top_html,
         "highlights_html": highlights_html,
         "matchups_html": matchups_html,
+        "week_live": _api_week_live,
         "league_scores": {"matchups": _api_ls_payload, "week": week,
                           "highlights": _api_ls_highlights},
         "week_has_scores": bool(_api_wrapped_url),
@@ -48187,73 +48125,8 @@ def api_playoff_odds():
                 logger.debug("[playoff-odds] outcome freeze skipped",
                              exc_info=True)
 
-        # Hero staged progression (dashboard hero tile only): each
-        # roster's bracket-confirmed stage, computed from the real
-        # brackets so the hero's client fill stages identically to
-        # the server tile. Fail-closed: any gap (no bracket, partial
-        # bracket, unknown field size) leaves a roster out of the map
-        # and the client keeps its existing Playoff/Title behaviour.
-        hero_stage: dict = {}
-        try:
-            if _playoffs_started(
-                    odds, current_week=current_week,
-                    playoff_week_start=playoff_week_start):
-                from dashboard_services.platform_api import (
-                    get_bracket as _get_bracket_hs,
-                )
-                from dashboard_services.service import (
-                    playoff_round_for_week as _prfw_hs,
-                    playoff_round_week_spans as _prws_hs,
-                )
-                from data_building.simulate_playoff_bracket import (
-                    bracket_format as _bf_hs,
-                )
-                from utils.standings import hero_odds_stage as _hos_hs
-                _wb_hs = _get_bracket_hs(
-                    platform, str(league_id), "winners", season) or []
-                _lb_hs = _get_bracket_hs(
-                    platform, str(league_id), "losers", season) or []
-                _rounds_hs = sorted({
-                    int(b.get("r")) for b in _wb_hs
-                    if isinstance(b, dict)
-                    and str(b.get("r") or "").isdigit()
-                })
-                if _rounds_hs:
-                    _spans_hs = _prws_hs(
-                        playoff_week_start, _rounds_hs, settings)
-                    _ri_hs = _prfw_hs(
-                        playoff_week_start, _rounds_hs, settings,
-                        current_week)
-                    _cur_hs = _ri_hs["round"] if _ri_hs else _rounds_hs[0]
-                    _fmt_hs = _bf_hs(ctx, platform) or {}
-                    _asof_hs = None
-                    try:
-                        _df_hs = ctx.get("df_weekly")
-                        if _df_hs is not None and not _df_hs.empty \
-                                and "finalized" in _df_hs.columns:
-                            _fin_hs = _df_hs[_df_hs["finalized"] == True]
-                            if not _fin_hs.empty:
-                                _asof_hs = int(_fin_hs["week"].max())
-                    except Exception:
-                        _asof_hs = None
-                    for _r_hs in odds:
-                        _st_hs = _hos_hs(
-                            _wb_hs, _lb_hs,
-                            (_r_hs or {}).get("roster_id"), _cur_hs,
-                            field_size=_fmt_hs.get("playoff_teams"),
-                            round_weeks=_spans_hs,
-                            as_of_week=_asof_hs)
-                        if _st_hs:
-                            hero_stage[str((_r_hs or {}).get("roster_id"))] = \
-                                _st_hs["stage"]
-        except Exception:
-            logger.debug("[playoff-odds] hero stage skipped",
-                         exc_info=True)
-            hero_stage = {}
-
         return jsonify({
             "odds": odds_out,
-            "hero_stage": hero_stage,
             "movement": movement,
             "season": season,
             "current_week": current_week,
@@ -56280,77 +56153,44 @@ def build_portfolio_body(
         )
 
     def _lg_tools(is_favorite=False, *extra, is_default=False,
-                  plat="", lid="", card_season=0, ap_href=""):
-        # Kebab ONLY on the card's top row (Kaedon, 2026-12-31): the
-        # favorite star button and the default checkbox are gone from
-        # the header so nothing crowds or overlaps the team name.
-        # Favorite and default are plain-text items inside the kebab
-        # menu (no On/Off tags); Remove league (the unlink action,
-        # passed in via extra) lives in the same menu. Favorite state
-        # shows as the gold corner fold and default state as the navy
-        # corner fold (see _lg_folds), never as header controls.
+                  plat="", lid="", card_season=0):
+        # Favorite star plus a kebab menu on the same top row. The remove
+        # (unlink) action lives inside the menu, not as a bare x on the
+        # header (Direction A redesign, 2026-10-29). The default checkbox
+        # sits before the star: the same control the league picker uses,
+        # so the default can be changed or cleared off the picker too.
         bits = "".join(x for x in extra if x)
-        items = ""
-        if lid:
-            _dp = html.escape(str(plat), quote=True)
-            _dl = html.escape(str(lid), quote=True)
-            _ds = int(card_season or 0)
-            items = (
-                f"<button type='button' class='pf-lg-menu-item pf-lg-menu-fav' "
-                f"data-platform='{_dp}' data-league-id='{_dl}' data-season='{_ds}'>"
-                f"{'Remove favorite' if is_favorite else 'Set favorite'}</button>"
-                f"<button type='button' class='pf-lg-menu-item pf-lg-menu-def' "
-                f"data-platform='{_dp}' data-league-id='{_dl}' data-season='{_ds}'>"
-                f"{'Remove default' if is_default else 'Set as default'}</button>"
-            )
-            if ap_href:
-                # Autopilot settings (Kaedon, 2026-12-31): the item
-                # exists ONLY on leagues that actually have Autopilot
-                # settings -- the caller passes the league's Autopilot
-                # href only when the league passed the existing
-                # autopilot_access gate in this same render (its
-                # _ap_entry was built). No locked/disabled placeholder
-                # on any other league.
-                items += (
-                    f"<a class='pf-lg-menu-item pf-lg-menu-ap' "
-                    f"href='{html.escape(str(ap_href), quote=True)}'>"
-                    f"Autopilot settings</a>"
-                )
         menu = ""
-        if items or bits:
+        if bits:
             menu = (
                 "<span class='pf-lg-menuwrap'>"
                 "<button type='button' class='pf-lg-menu-btn' aria-label='League actions' "
                 "aria-haspopup='true' aria-expanded='false'>&vellip;</button>"
-                f"<span class='pf-lg-menu' hidden>{items}{bits}</span></span>"
+                f"<span class='pf-lg-menu' hidden>{bits}</span></span>"
             )
-        return f"<div class='pf-lg-tools'>{menu}</div>"
-
-    def _lg_folds():
-        # Corner folds (Kaedon, 2026-12-31): a favorite league carries
-        # a small gold fold with a white star in the card's TOP LEFT
-        # corner; the default league carries a small navy fold with a
-        # white check in the TOP RIGHT corner. Both spans always render;
-        # the card's is-favorite / is-default classes show or hide them.
-        # They are absolutely positioned overlays (pointer-events:none),
-        # so toggling either state never shifts the team name or any
-        # other text, and they stack above the postseason banner strip.
+        check = ""
+        if lid:
+            check = (
+                f"<button type='button' class='pf-lg-default{' on' if is_default else ''}' "
+                f"data-platform='{html.escape(str(plat), quote=True)}' "
+                f"data-league-id='{html.escape(str(lid), quote=True)}' "
+                f"data-season='{int(card_season or 0)}' "
+                f"aria-label='Set as default' "
+                f"aria-pressed='{'true' if is_default else 'false'}' "
+                "title='Open this league by default'>"
+                "<span class='pf-lg-default-box'>"
+                "<svg width='9' height='9' viewBox='0 0 12 12' aria-hidden='true'>"
+                "<path d='M2 6.5L4.8 9L10 3' fill='none' stroke='currentColor' "
+                "stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/></svg>"
+                "</span></button>"
+            )
         return (
-            "<span class='pf-fold pf-fold-fav' aria-hidden='true'>"
-            "<svg viewBox='0 0 12 12'><path d='M6 1.2l1.5 3.1 3.4.5-2.5 2.4.6 3.4L6 9.1l-3 1.5.6-3.4L1.1 4.8l3.4-.5z' "
-            "fill='#fff'/></svg></span>"
-            "<span class='pf-fold pf-fold-def' aria-hidden='true'>"
-            "<svg viewBox='0 0 12 12'><path d='M2 6.5L4.8 9L10 3' fill='none' stroke='#fff' "
-            "stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/></svg></span>"
+            "<div class='pf-lg-tools'>"
+            f"{check}"
+            f"<button type='button' class='pf-lg-fav{' on' if is_favorite else ''}' aria-label='Favorite league' "
+            f"aria-pressed='{'true' if is_favorite else 'false'}' title='Favorite'>&#9733;</button>"
+            f"{menu}</div>"
         )
-
-    def _fold_cls(_lg):
-        cls = ""
-        if _lg.get("is_favorite"):
-            cls += " is-favorite"
-        if _lg.get("is_default"):
-            cls += " is-default"
-        return cls
 
     _PLAT_LABELS = {
         "sleeper": "Sleeper",
@@ -56454,9 +56294,8 @@ def build_portfolio_body(
         if lg.get("loading"):
             _lg_season_shell = lg.get("season") or season
             league_rows += (
-                f"<div class='pf-lg-card{_fold_cls(lg)}' data-summary-card data-lg-key='{plat}:{lid}' data-favorite='{'true' if lg.get('is_favorite') else 'false'}' "
+                f"<div class='pf-lg-card' data-summary-card data-lg-key='{plat}:{lid}' data-favorite='{'true' if lg.get('is_favorite') else 'false'}' "
                 f"data-platform='{html.escape(str(plat), quote=True)}' data-league-id='{html.escape(str(lid), quote=True)}' data-season='{card_season}'>"
-                f"{_lg_folds()}"
                 f"{_lg_header(name_link, _lg_tools(bool(lg.get('is_favorite')), _unlink_btn(plat, lid, card_season), is_default=bool(lg.get('is_default')), plat=plat, lid=lid, card_season=card_season), plat, posture_html=_POSTURE_PH)}"
                 f"<div class='pf-lg-live' aria-busy='true' data-lg-live data-platform='{html.escape(str(plat), quote=True)}' "
                 f"data-league-id='{html.escape(str(lid), quote=True)}' data-season='{html.escape(str(_lg_season_shell), quote=True)}'>"
@@ -56529,8 +56368,7 @@ def build_portfolio_body(
                     f"onclick=\"linkMyTeam('{_js_plat}','{_js_lid}','{_js_season}')\">Link my team →</button>"
                 )
             league_rows += (
-                f"<div class='{_card_pending_cls}{_fold_cls(lg)}' data-lg-key='{plat}:{lid}' data-favorite='{'true' if lg.get('is_favorite') else 'false'}'>"
-                f"{_lg_folds()}"
+                f"<div class='{_card_pending_cls}' data-lg-key='{plat}:{lid}' data-favorite='{'true' if lg.get('is_favorite') else 'false'}'>"
                 f"{_lg_header(name_link, _lg_tools(bool(lg.get('is_favorite')), _unlink_btn(plat, lid, card_season), is_default=bool(lg.get('is_default')), plat=plat, lid=lid, card_season=card_season), plat)}"
                 f"{countdown}"
                 f"<div class='pf-lg-pending-row'>"
@@ -56550,8 +56388,7 @@ def build_portfolio_body(
                 # one league by hand. (It used to render as a dead
                 # "couldn't load" bar with no way to act on it.)
                 league_rows += (
-                    f"<div class='pf-lg-card{_fold_cls(lg)}' data-summary-card data-lg-key='{plat}:{lid}' data-favorite='{'true' if lg.get('is_favorite') else 'false'}' data-platform='{html.escape(str(plat), quote=True)}' data-league-id='{html.escape(str(lid), quote=True)}' data-season='{card_season}'>"
-                    f"{_lg_folds()}"
+                    f"<div class='pf-lg-card' data-summary-card data-lg-key='{plat}:{lid}' data-favorite='{'true' if lg.get('is_favorite') else 'false'}' data-platform='{html.escape(str(plat), quote=True)}' data-league-id='{html.escape(str(lid), quote=True)}' data-season='{card_season}'>"
                     f"{_lg_header(name_muted, _lg_tools(bool(lg.get('is_favorite')), _unlink_btn(plat, lid, card_season), is_default=bool(lg.get('is_default')), plat=plat, lid=lid, card_season=card_season), plat)}"
                     f"<div class='pf-lg-stats' data-summary-stats><span class='pf-lg-l'>couldn’t load</span></div>"
                     f"<button type='button' class='pf-lg-retry' data-summary-retry>Retry</button>"
@@ -56559,8 +56396,7 @@ def build_portfolio_body(
                 )
                 continue
             league_rows += (
-                f"<div class='pf-lg-card{_fold_cls(lg)}' data-lg-key='{plat}:{lid}' data-favorite='{'true' if lg.get('is_favorite') else 'false'}' data-platform='{html.escape(str(plat), quote=True)}' data-league-id='{html.escape(str(lid), quote=True)}' data-season='{card_season}'>"
-                f"{_lg_folds()}"
+                f"<div class='pf-lg-card' data-lg-key='{plat}:{lid}' data-favorite='{'true' if lg.get('is_favorite') else 'false'}' data-platform='{html.escape(str(plat), quote=True)}' data-league-id='{html.escape(str(lid), quote=True)}' data-season='{card_season}'>"
                 f"{_lg_header(name_muted, _lg_tools(bool(lg.get('is_favorite')), _unlink_btn(plat, lid, card_season), is_default=bool(lg.get('is_default')), plat=plat, lid=lid, card_season=card_season), plat)}"
                 f"<div class='pf-lg-err'>couldn’t load</div>"
                 f"</div>"
@@ -56947,10 +56783,9 @@ def build_portfolio_body(
         if _po_bye and not _po_place and _po_kind == "winners":
             _po_card_cls += " pf-lg-po-bye"
         league_rows += (
-            f"<div class='pf-lg-card{_po_card_cls}{_fold_cls(lg)}' data-summary-card data-lg-key='{plat}:{lid}' data-href='{html.escape(str(href), quote=True)}' data-rank='{_rank_i if _rank_i else 999}' data-favorite='{'true' if lg.get('is_favorite') else 'false'}' data-default='{'true' if lg.get('is_default') else 'false'}' data-platform='{html.escape(str(plat), quote=True)}' data-league-id='{html.escape(str(lid), quote=True)}' data-season='{card_season}' data-wins='{wins}' data-losses='{losses}' data-ties='{ties}'{_lw_attr}{_po_attr}>"
-            f"{_lg_folds()}"
+            f"<div class='pf-lg-card{_po_card_cls}' data-summary-card data-lg-key='{plat}:{lid}' data-href='{html.escape(str(href), quote=True)}' data-rank='{_rank_i if _rank_i else 999}' data-favorite='{'true' if lg.get('is_favorite') else 'false'}' data-platform='{html.escape(str(plat), quote=True)}' data-league-id='{html.escape(str(lid), quote=True)}' data-season='{card_season}' data-wins='{wins}' data-losses='{losses}' data-ties='{ties}'{_lw_attr}{_po_attr}>"
             f"{_po_strip}"
-            f"{_lg_header(_headline, _lg_tools(bool(lg.get('is_favorite')), _unlink_btn(plat, lid, card_season), is_default=bool(lg.get('is_default')), plat=plat, lid=lid, card_season=card_season, ap_href=(_ap_entry or {}).get('href', '')), plat, league_name=_meta_league, posture_html=posture_html, extra=off_note)}"
+            f"{_lg_header(_headline, _lg_tools(bool(lg.get('is_favorite')), _unlink_btn(plat, lid, card_season), is_default=bool(lg.get('is_default')), plat=plat, lid=lid, card_season=card_season), plat, league_name=_meta_league, posture_html=posture_html, extra=off_note)}"
             f"{_ap_line}"
             f"<div class='pf-lg-stats' data-summary-stats>"
             f"<span class='pf-lg-band-main'>"
@@ -57034,7 +56869,7 @@ def build_portfolio_body(
         "<style>"
         ".pf-lg-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin-top:10px;}"
         "@media(max-width:1180px){.pf-lg-grid{grid-template-columns:repeat(2,minmax(0,1fr));}}"
-        ".pf-lg-card{position:relative;background:var(--card);border:1px solid var(--border);border-radius:12px;"
+        ".pf-lg-card{background:var(--card);border:1px solid var(--border);border-radius:12px;"
         "padding:8px 9px;display:flex;flex-direction:column;gap:5px;min-width:0;max-width:100%;"
         "overflow:hidden;box-sizing:border-box;box-shadow:0 1px 3px rgba(18,45,75,.07);}"
         # Dark: step the card off the near-identical page navy with shadow.
@@ -57048,7 +56883,7 @@ def build_portfolio_body(
         # strength text, clearly above the eliminated dim), toilet
         # champion drab brown-gray.
         ".pf-lg-po-strip{display:flex;align-items:center;gap:6px;margin:-8px -9px 1px;"
-        "padding:5px 34px;background:#122d4b;color:#fff;font-size:10px;font-weight:800;"
+        "padding:5px 9px;background:#122d4b;color:#fff;font-size:10px;font-weight:800;"
         "letter-spacing:.07em;text-transform:uppercase;}"
         ".pf-lg-po-strip .pf-lg-po-dot{width:7px;height:7px;border-radius:50%;background:#38bdf8;flex:0 0 auto;}"
         ".pf-lg-po-strip .pf-lg-po-wk{margin-left:auto;font-weight:800;letter-spacing:.07em;}"
@@ -57136,7 +56971,7 @@ def build_portfolio_body(
         ".pf-lg-meta>*{flex:0 0 auto;}"
         ".pf-lg-sep{color:var(--text-subtle);}"
         # Tools: star + kebab on the top row; remove lives in the menu.
-        ".pf-lg-tools{display:flex;align-items:center;gap:4px;flex:0 0 auto;margin-right:22px;position:relative;z-index:30;}"
+        ".pf-lg-tools{display:flex;align-items:center;gap:4px;flex:0 0 auto;}"
         ".pf-lg-menuwrap{position:relative;display:inline-flex;}"
         ".pf-lg-menu-btn{width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;"
         "background:none;border:0;cursor:pointer;font-size:16px;line-height:1;margin:0;padding:0;"
@@ -57148,10 +56983,6 @@ def build_portfolio_body(
         ".pf-lg-menu[hidden]{display:none;}"
         ".pf-lg-menu .pf-unlink{margin:0;width:100%;text-align:left;font-size:13px;font-weight:700;"
         "padding:7px 9px;opacity:1;color:var(--text);border-radius:6px;}"
-        ".pf-lg-menu .pf-lg-menu-item{display:block;margin:0;width:100%;text-align:left;font:inherit;"
-        "font-size:13px;font-weight:700;padding:7px 9px;color:var(--text);background:none;border:0;"
-        "cursor:pointer;border-radius:6px;text-decoration:none;box-sizing:border-box;}"
-        ".pf-lg-menu .pf-lg-menu-item:hover{background:var(--grid);}"
         ".pf-lg-mid{display:flex;align-items:center;flex-wrap:wrap;gap:6px 14px;min-width:0;}"
         ".pf-lg-mid.pf-lg-draft{display:grid;grid-template-columns:1fr;}"
         ".pf-lg-stat{display:inline-flex;align-items:baseline;gap:4px;min-width:0;}"
@@ -57224,20 +57055,16 @@ def build_portfolio_body(
         ".pf-lg-pending-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;"
         "border-top:1px solid var(--grid);padding-top:6px;margin-top:0;}"
         ".pf-lg-err{font-size:13px;color:var(--text-subtle);}"
-        # Corner folds (2026-12-31): gold favorite fold top-left, navy
-        # default fold top-right. Absolute overlays at z-index 20, above
-        # the postseason banner strip (which paints in normal flow), so
-        # they render on banner cards too; hidden unless the card
-        # carries the state class. The navy fold gets a light diagonal
-        # edge so it reads over the navy banner.
-        ".pf-fold{position:absolute;top:0;width:30px;height:30px;z-index:20;pointer-events:none;display:none;}"
-        ".pf-fold svg{position:absolute;width:11px;height:11px;}"
-        ".pf-fold-fav{left:0;background:linear-gradient(to bottom right,var(--gold,#ca8a04) 49%,transparent 50%);}"
-        ".pf-fold-fav svg{top:3px;left:3px;}"
-        ".pf-fold-def{right:0;background:linear-gradient(to bottom left,#122d4b 49%,rgba(255,255,255,.55) 50%,transparent 52%);}"
-        ".pf-fold-def svg{top:3px;right:3px;}"
-        ".pf-lg-card.is-favorite .pf-fold-fav{display:block;}"
-        ".pf-lg-card.is-default .pf-fold-def{display:block;}"
+        ".pf-lg-fav{flex:0 0 auto;width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;"
+        "background:none;border:0;cursor:pointer;font-size:15px;line-height:1;margin:0;padding:0;"
+        "color:var(--text-subtle);opacity:.5;transition:opacity .12s,color .12s;}"
+        ".pf-lg-fav:hover{opacity:1;color:var(--gold,#ca8a04);}"
+        ".pf-lg-fav.on{opacity:1;color:var(--gold,#ca8a04);}"
+        ".pf-lg-default{flex:0 0 auto;width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;"
+        "background:none;border:0;cursor:pointer;margin:0;padding:0;}"
+        ".pf-lg-default-box{width:15px;height:15px;border:2px solid var(--border);border-radius:var(--radius-sm);"
+        "display:inline-flex;align-items:center;justify-content:center;color:transparent;}"
+        ".pf-lg-default.on .pf-lg-default-box{background:var(--accent);border-color:var(--accent);color:var(--on-accent);}"
         ".pf-lg-pager{display:flex;align-items:center;justify-content:center;gap:14px;margin-top:10px;}"
         ".pf-lg-pager button{border:1px solid var(--grid);background:var(--card);color:var(--text);"
         "border-radius:8px;padding:5px 12px;font-size:13px;font-weight:700;cursor:pointer;}"
@@ -57429,8 +57256,9 @@ def build_portfolio_body(
         "return a._ord-b._ord;});}"
         "function render(){var ord=ordered(),f=favs();"
         "ord.forEach(function(c){grid.appendChild(c);c.style.display='';"
-        "var on=f.indexOf(keyOf(c))>=0;if(c.classList)c.classList.toggle('is-favorite',on);"
-        "var mi=c.querySelector('.pf-lg-menu-fav');if(mi)mi.textContent=on?'Remove favorite':'Set favorite';});}"
+        "var s=c.querySelector('.pf-lg-fav');if(s){var on=f.indexOf(keyOf(c))>=0;"
+        "s.classList.toggle('on',on);s.setAttribute('aria-pressed',on?'true':'false');"
+        "s.setAttribute('title',on?'Remove favorite':'Favorite');}});}"
         "function queueAll(){if(!window.__pfQueueCard)return;ordered().forEach(function(c){"
         "var slot=c.querySelector('[data-lg-live]');"
         "var hydrated=c.dataset.summaryGood==='true'&&(!slot||slot.dataset.matchupGood==='true');"
@@ -57447,22 +57275,18 @@ def build_portfolio_body(
         "if(m&&!wasOpen){m.hidden=false;mb.setAttribute('aria-expanded','true');}return;}"
         "if(!e.target.closest('.pf-lg-menu')){grid.querySelectorAll('.pf-lg-menu').forEach(function(x){x.hidden=true;});"
         "grid.querySelectorAll('.pf-lg-menu-btn').forEach(function(x){x.setAttribute('aria-expanded','false');});}"
-        "var dc=e.target.closest('.pf-lg-menu-def');"
+        "var dc=e.target.closest('.pf-lg-default');"
         "if(dc){e.preventDefault();e.stopPropagation();"
-        "var dcard=dc.closest('.pf-lg-card');"
-        "var isDef=!!(dcard&&dcard.classList.contains('is-default'));"
+        "var isDef=dc.classList.contains('on');"
         "var dbody=isDef?{clear:true}:{platform:dc.getAttribute('data-platform'),league_id:dc.getAttribute('data-league-id'),season:parseInt(dc.getAttribute('data-season')||'0',10)||0};"
         "fetch('/api/default-league',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(dbody)})"
         ".then(function(r){if(!r.ok)throw new Error('default save failed');return r.json();})"
-        ".then(function(){grid.querySelectorAll('.pf-lg-card.is-default').forEach(function(x){x.classList.remove('is-default');x.setAttribute('data-default','false');"
-        "var xm=x.querySelector('.pf-lg-menu-def');if(xm)xm.textContent='Set as default';});"
-        "if(!isDef&&dcard){dcard.classList.add('is-default');dcard.setAttribute('data-default','true');dc.textContent='Remove default';}"
-        "grid.querySelectorAll('.pf-lg-menu').forEach(function(x){x.hidden=true;});"
+        ".then(function(){grid.querySelectorAll('.pf-lg-default').forEach(function(x){x.classList.remove('on');x.setAttribute('aria-pressed','false');});"
+        "if(!isDef){dc.classList.add('on');dc.setAttribute('aria-pressed','true');}"
         "if(window.brGetMyLeagues)window.brGetMyLeagues({force:true});})"
         ".catch(function(){});return;}"
-        "var s=e.target.closest('.pf-lg-menu-fav');"
+        "var s=e.target.closest('.pf-lg-fav');"
         "if(s){e.preventDefault();e.stopPropagation();var c=s.closest('.pf-lg-card');if(!c)return;"
-        "grid.querySelectorAll('.pf-lg-menu').forEach(function(x){x.hidden=true;});"
         "var k=keyOf(c);if(!k)return;var f=favs(),idx=f.indexOf(k);"
         "var on=idx<0;if(idx>=0)f.splice(idx,1);else f.unshift(k);"
         "c.setAttribute('data-favorite',on?'true':'false');if(!ACCOUNT)saveFavs(f);render();"

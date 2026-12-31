@@ -410,12 +410,20 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
     platform_js = json.dumps(platform)
     season_js = json.dumps(season)
     league_js = json.dumps(league_id)
-    # Live/ScoreZone elements (LIVE badge, ScoreZone CTA, auto-refresh) only apply
-    # when an actual game is scheduled for today. Check the current week's
-    # schedule file for a game dated today, gated to the active season (mirrors
-    # the ScoreZone page/nav, which is hidden in the offseason). Past seasons
-    # never match today's date, so they resolve to no live UI automatically.
-    games_today = (not offseason_mode) and _games_scheduled_today(season, current_week)
+    # Live elements (LIVE badge, auto-refresh) describe the DISPLAYED week,
+    # never the current week (2026-12-31: viewing final Week 16 while Week 17
+    # was the current week painted the header LIVE and armed the 20s poll for
+    # a finished week). The displayed week is live when any of its starters'
+    # games are in progress, or when it has a game scheduled today (game-day
+    # arming, so the poll is running before kickoff). A fully final week and
+    # a not-yet-started week both resolve to no live UI. The week-change
+    # payload re-stamps this per week (``week_live`` in /api/weekly-week);
+    # this bake covers the initial (default) week only.
+    from utils.data_cache import STATUS_IN_PROGRESS as _STATUS_IN_PROGRESS
+    _default_statuses = (statuses.get(default_week) or {}).get("statuses", {}) or {}
+    games_today = (not offseason_mode) and (
+        any(v == _STATUS_IN_PROGRESS for v in _default_statuses.values())
+        or _games_scheduled_today(season, default_week))
     games_today_js = json.dumps(bool(games_today))
 
     _scout_sign_in_hint = platform_sign_in_hint(platform)
@@ -945,6 +953,13 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
         // from the payload's per-request hub_tabs flags.
         if (data.hub_tabs && window.__hubApplyTabData) window.__hubApplyTabData(data.hub_tabs);
 
+        // Live UI follows the displayed week too: a final or future
+        // week carries week_live=false and loses the header badge /
+        // auto-refresh; the live week turns them back on.
+        if (typeof data.week_live === 'boolean' && window.__hubSetDisplayedLive) {{
+          window.__hubSetDisplayedLive(data.week_live);
+        }}
+
         lastGoodWeek = w;
         window.__hubWeekLoad = {{ seq: mySeq, ok: true, at: Date.now() }};
       }})
@@ -1062,23 +1077,36 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
   var sel = document.getElementById('hubWeek');
   if (!sel) return;
 
-  // Live only when the current week's schedule actually has a game dated today
-  // (computed server-side from the schedule file), not merely a typical NFL day.
-  function liveActive() {{ return {games_today_js}; }}
+  // Live state of the DISPLAYED week (baked server-side for the initial
+  // week; the week-change handler re-stamps it from the payload's
+  // week_live flag, so switching to a final or future week turns the
+  // badge and the poll off, and switching back to the live week turns
+  // them on again).
+  var _displayedLive = {games_today_js};
 
-  // Live badge next to "Weekly Hub" h2
-  if (liveActive()) {{
+  // Live badge next to "Weekly Hub" h2, synced to the displayed week.
+  function _syncLiveBadge() {{
     var h2 = document.querySelector('.card-header-row h1');
-    if (h2 && !h2.querySelector('.weekly-live-badge')) {{
-      var badge = document.createElement('span');
+    if (!h2) return;
+    var badge = h2.querySelector('.weekly-live-badge');
+    if (_displayedLive && !badge) {{
+      badge = document.createElement('span');
       badge.className = 'weekly-live-badge';
       badge.textContent = 'LIVE';
       h2.appendChild(badge);
+    }} else if (!_displayedLive && badge) {{
+      badge.remove();
     }}
   }}
+  window.__hubSetDisplayedLive = function(on) {{
+    _displayedLive = !!on;
+    _syncLiveBadge();
+  }};
+  _syncLiveBadge();
 
-  // Auto-refresh the week every 20 s only when a game is happening today
-  if (!liveActive()) return;
+  // Auto-refresh the week every 20 s, but only while the displayed week
+  // is live: the interval stays armed so a week change can turn it back
+  // on, and each tick no-ops for a final / not-yet-started displayed week.
   var _autoRefreshSeq = 0;
   // Polls never read league_scores, so ls=0 skips building it server-side;
   // the response ETag is stored and sent back so an unchanged poll answers
@@ -1086,6 +1114,7 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
   var _autoWeek = '';
   var _autoEtag = null;
   setInterval(function() {{
+    if (!_displayedLive) return;
     var w = String(sel.value || '');
     if (!w) return;
     if (w !== _autoWeek) {{ _autoWeek = w; _autoEtag = null; }}
@@ -1135,6 +1164,10 @@ def build_weekly_hub_body(ctx: dict, generic: bool = False) -> str:
         else _applyMatchups();
       }}
       if (data.hub_tabs && window.__hubApplyTabData) window.__hubApplyTabData(data.hub_tabs);
+      // A week that goes final mid-poll turns its own badge/poll off.
+      if (typeof data.week_live === 'boolean' && window.__hubSetDisplayedLive) {{
+        window.__hubSetDisplayedLive(data.week_live);
+      }}
     }}).catch(function() {{}});
   }}, 20000);
 }})();

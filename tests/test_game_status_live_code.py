@@ -91,3 +91,50 @@ def test_no_epoch_falls_back_to_status_fields():
     assert normalize_game_status_from_scoreboard(
         {"gameStatusCode": "0"}, now=NOW) == "pre"
     assert normalize_game_status_from_scoreboard({}, now=NOW) == "pre"
+
+
+# ── Stale live verdicts expire (2026-12-31) ────────────────────────────────
+# The on-disk week schedule is fetched once and never refreshed, so a row
+# captured while its game was live keeps code "1" forever. Viewing that
+# week days later painted every starter in_progress (Weekly Hub Week 16
+# stuck LIVE: header badge, per-game pills, "5 live" count). A live
+# verdict must expire: a kickoff more than the 3h game window in the past,
+# or a game date more than a day old, is a finished game.
+
+LATER = datetime(2026, 12, 31, 17, 37, tzinfo=timezone.utc)  # Wed after Wk 16
+
+
+def test_stale_live_code_with_old_kickoff_is_post():
+    game = {
+        "gameStatusCode": "1",
+        "gameStatus": "In Progress",
+        "gameTime_epoch": _epoch(LATER - timedelta(days=9)),
+        "gameDate": "20261222",
+    }
+    assert normalize_game_status_from_scoreboard(game, now=LATER) == "post"
+
+
+def test_stale_live_text_with_old_date_and_no_epoch_is_post():
+    game = {"gameStatus": "Live", "gameDate": "20261222"}
+    assert normalize_game_status_from_scoreboard(game, now=LATER) == "post"
+
+
+def test_live_code_inside_window_stays_in():
+    game = {
+        "gameStatusCode": "1",
+        "gameStatus": "In Progress",
+        "gameTime_epoch": _epoch(LATER - timedelta(hours=1)),
+        "gameDate": "20261231",
+    }
+    assert normalize_game_status_from_scoreboard(game, now=LATER) == "in"
+
+
+def test_live_code_late_game_yesterday_stays_in():
+    # A late game that kicked off yesterday evening local and is inside
+    # the window must not be killed by the date guard.
+    game = {
+        "gameStatusCode": "1",
+        "gameTime_epoch": _epoch(LATER - timedelta(hours=2)),
+        "gameDate": "20261230",
+    }
+    assert normalize_game_status_from_scoreboard(game, now=LATER) == "in"
