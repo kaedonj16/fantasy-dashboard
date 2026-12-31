@@ -5763,6 +5763,7 @@ def _wrapped_story_body(s, *, team_name: str, idx: int, total: int):
         for b in beats if isinstance(b, dict))
     _dense = " dense" if s.get("dense") else ""
     return (
+        "<div class='ws-scrim' aria-hidden='true'></div>"
         f"{_wm}"
         "<div class='ws-top'><span>BR Fantasy</span>"
         f"<span>{_esc(str(s.get('story_label') or s.get('eyebrow') or ''))}</span></div>"
@@ -10440,6 +10441,45 @@ _WRAPPED_BOOTSTRAP_JS = r"""
         guard++;
       }
     });
+    /* Footer team name: shrink to fit its flex share of the footer
+       instead of ellipsis-truncating (same auto-fit rule as the
+       headlines, with a floor sized for the small footer type). */
+    var team = slide.querySelector(".ws-foot .team");
+    if (team) {
+      team.style.fontSize = "";
+      var tsize = parseFloat(getComputedStyle(team).fontSize);
+      var tguard = 0;
+      while (team.scrollWidth > team.clientWidth + 1 && tsize > 7 && tguard < 60) {
+        tsize *= 0.94;
+        team.style.fontSize = tsize + "px";
+        tguard++;
+      }
+    }
+    /* Dense slides: wrap the beats in one stack and scale the stack
+       to the body's content box, so the full beat stack fits above
+       the footer with clearance -- no half-rendered row clipped at
+       the body's edge, top or bottom. */
+    var body = slide.querySelector(".ws-body");
+    if (body) {
+      var stack = (body.firstElementChild &&
+                   body.firstElementChild.classList.contains("ws-stack"))
+        ? body.firstElementChild : null;
+      if (!stack) {
+        stack = document.createElement("div");
+        stack.className = "ws-stack";
+        while (body.firstChild) stack.appendChild(body.firstChild);
+        body.appendChild(stack);
+      }
+      stack.style.transform = "";
+      var bcs = getComputedStyle(body);
+      var avail = body.clientHeight - parseFloat(bcs.paddingTop)
+        - parseFloat(bcs.paddingBottom);
+      var total = stack.offsetHeight;
+      if (avail > 0 && total > avail) {
+        stack.style.transform =
+          "scale(" + Math.max(0.5, avail / total).toFixed(3) + ")";
+      }
+    }
   }
   /* entrance type for a legacy (Timo) slide block, chosen by meaning */
   function wsClassifyTimo(kid, kind, i) {
