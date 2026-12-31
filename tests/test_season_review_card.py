@@ -252,11 +252,29 @@ def test_no_banned_pill_radius():
     assert "border-radius:999px" not in CSS
 
 
-def test_mobile_flow_orders_front_office_review_standings():
-    # In the flattened <=1280px flow Front Office (order 8) leads the
-    # rail, and the card ties Standings at order 9 and precedes it in
-    # the DOM, so phones resolve Front Office, Season in Review,
-    # Standings too — not the order-20 last group.
+def test_mobile_flow_puts_season_review_at_top():
+    # Phones only (<=768px reorg block, Kaedon 2026-12-31): Season in
+    # Review moves to the top of the flattened stack -- order 2, tying
+    # the ScoreZone banner / Jump bar and preceding them in the DOM
+    # (left rail renders first), so it lands directly under the hero
+    # (order 1) and before the matchup (order 3). Front Office and
+    # Standings keep their normal mobile stack slots; the whole rail
+    # does NOT move up.
+    assert ".os-layout .cc-sr-card { order: 2; }" in CSS
+    assert ".os-layout #dash-sec-season-review { order: 2; }" in CSS
+    assert ".os-layout .os-hero-strip { order: 1; }" in CSS
+    assert ".os-layout .os-matchup-preview { order: 3; }" in CSS
     assert ".os-layout .cc-fo-card { order: 8; }" in CSS
-    assert ".os-layout .cc-sr-card { order: 9; }" in CSS
     assert ".os-layout .cc-st-card { order: 9; }" in CSS
+
+
+def test_desktop_left_rail_order_unchanged():
+    # Desktop keeps the settled rail order in the template DOM:
+    # Front Office Report, then Season in Review, then Standings.
+    page = (
+        Path(__file__).resolve().parents[1]
+        / "dashboard_services" / "pages" / "dashboard_page.py"
+    ).read_text(encoding="utf-8")
+    rail = page[page.index('class="os-left-col'):page.index('class="os-main-col"')]
+    assert rail.index("{gm_card_html}") < rail.index("{season_review_html}")
+    assert rail.index("{season_review_html}") < rail.index('id="dash-sec-standings"')

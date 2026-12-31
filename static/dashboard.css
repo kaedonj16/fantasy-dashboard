@@ -63824,22 +63824,29 @@ body.td-lock .br-asst-bubble {
   .os-layout .slv-wrap {
     order: 20;
   }
-  /* Approved mobile flow: hero first, ScoreZone banner right under it,
-     then Matchup, Next Steps, Injury Watch, Usage Movers (Risers and
-     Fallers in one merged card), Front Office, Season in Review,
-     Standings, League Activity, League Awards. Front Office leads the
-     left rail (order 8); Season in Review ties Standings at order 9
-     and precedes it in the DOM, so it lands directly above Standings
-     here too (Kaedon, 2026-12-30: Season in Review above Standings,
-     Front Office Report still at the top of the rail). */
+  /* Approved mobile flow: hero first, Season in Review right under
+     it, then ScoreZone banner, Matchup, Next Steps, Injury Watch,
+     Usage Movers (Risers and Fallers in one merged card), Front
+     Office, Standings, League Activity, League Awards. Season in
+     Review moves to the top on phones ONLY (Kaedon, 2026-12-31):
+     in the flattened stack it ties the ScoreZone banner / Jump bar
+     at order 2 and precedes them in the DOM (left rail renders
+     first), so it lands directly under the hero, before the
+     matchup -- no scrolling to the bottom of the stack to find it.
+     Desktop is untouched: the left rail still runs Front Office
+     Report, Season in Review, Standings in DOM order. The id rule
+     covers the shell-first review mount (a plain div carrying the
+     card's anchor id until the filled card swaps in), so the card
+     holds its top slot from first paint. */
   .os-layout .os-hero-strip { order: 1; }
+  .os-layout .cc-sr-card { order: 2; }
+  .os-layout #dash-sec-season-review { order: 2; }
   .os-layout .weekly-rz-cta { order: 2; }
   .os-layout .os-matchup-preview { order: 3; }
   .os-layout .os-action-queue { order: 4; }
   .os-layout .cc-inj-card { order: 5; }
   .os-layout .usage-movers-card { order: 6; }
   .os-layout .cc-fo-card { order: 8; }
-  .os-layout .cc-sr-card { order: 9; }
   .os-layout .cc-st-card { order: 9; }
   .os-layout .cc-act-card { order: 10; }
   .os-layout .cc-aw-card { order: 11; }
