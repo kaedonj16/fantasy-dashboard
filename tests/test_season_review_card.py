@@ -254,16 +254,20 @@ def test_no_banned_pill_radius():
 
 def test_mobile_flow_puts_season_review_at_top():
     # Phones only (<=768px reorg block, Kaedon 2026-12-31): Season in
-    # Review moves to the top of the flattened stack -- order 2, tying
-    # the ScoreZone banner / Jump bar and preceding them in the DOM
-    # (left rail renders first), so it lands directly under the hero
-    # (order 1) and before the matchup (order 3). Front Office and
-    # Standings keep their normal mobile stack slots; the whole rail
-    # does NOT move up.
-    assert ".os-layout .cc-sr-card { order: 2; }" in CSS
-    assert ".os-layout #dash-sec-season-review { order: 2; }" in CSS
+    # Review moves near the top of the flattened stack -- order 3,
+    # tying the ScoreZone banner / Jump bar and preceding them in the
+    # DOM (left rail renders first), so it lands directly under Your
+    # Recap. Your Recap (the matchup card in its recap state) stays
+    # above it at order 2, directly under the hero (order 1): the
+    # launcher card comes before the review it points at. Front
+    # Office and Standings keep their normal mobile stack slots; the
+    # whole rail does NOT move up.
+    assert ".os-layout .cc-sr-card { order: 3; }" in CSS
+    assert ".os-layout #dash-sec-season-review { order: 3; }" in CSS
     assert ".os-layout .os-hero-strip { order: 1; }" in CSS
-    assert ".os-layout .os-matchup-preview { order: 3; }" in CSS
+    assert ".os-layout .os-matchup-preview { order: 2; }" in CSS
+    assert ".os-layout .weekly-rz-cta { order: 3; }" in CSS
+    assert ".os-layout .dash-jump-nav { order: 3; }" in CSS
     assert ".os-layout .cc-fo-card { order: 8; }" in CSS
     assert ".os-layout .cc-st-card { order: 9; }" in CSS
 

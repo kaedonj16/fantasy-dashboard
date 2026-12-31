@@ -1,9 +1,10 @@
 """Mobile dashboard stack order (approved mock: mobile-dashboard-layout).
 
-Phone-only (<=768px): the flattened .os-layout stack runs hero, Season in
-Review (moved to the top on mobile only, Kaedon 2026-12-31), ScoreZone
-banner, Matchup, Next Steps, Injury Watch, Usage Movers, Front Office,
-Standings, League Activity, League Awards. The order lives in the CSS
+Phone-only (<=768px): the flattened .os-layout stack runs hero, Your
+Recap (the matchup card in its recap state), Season in Review (moved
+near the top on mobile only, right under Your Recap, Kaedon
+2026-12-31), ScoreZone banner, Next Steps, Injury Watch, Usage Movers,
+Front Office, Standings, League Activity, League Awards. The order lives in the CSS
 `order` values of the mobile reorg block. Usage Movers is ONE merged card
 (Risers section + Fallers section inside it, approved 2026-12-18) that
 renders the same on desktop and mobile: there is no separate Fallers
@@ -82,9 +83,9 @@ def test_mobile_stack_order():
     block = css[anchor:anchor + 2500]
     expected = [
         "os-hero-strip",       # hero stays on top
-        "cc-sr-card",          # Season in Review right under the hero (2026-12-31)
-        "weekly-rz-cta",       # banner under the hero / Season in Review
-        "os-matchup-preview",  # 1. Your Matchup
+        "os-matchup-preview",  # 1. Your Recap / Your Matchup, above the review
+        "cc-sr-card",          # Season in Review right under Your Recap (2026-12-31)
+        "weekly-rz-cta",       # ScoreZone banner under Season in Review
         "os-action-queue",     # 2. Next Steps
         "cc-inj-card",         # 3. Injury Watch
         "usage-movers-card",   # 4. Usage Movers (Risers + Fallers, one card)
@@ -95,9 +96,12 @@ def test_mobile_stack_order():
     ]
     orders = [_order(block, sel) for sel in expected]
     assert orders == sorted(orders), f"mobile stack order wrong: {orders}"
-    # Only tie allowed: Season in Review shares order 2 with the
+    # Your Recap (matchup card) sits alone at order 2, directly under
+    # the hero and above Season in Review.
+    assert orders[1] == 2, f"Your Recap order wrong: {orders}"
+    # Only tie allowed: Season in Review shares order 3 with the
     # ScoreZone banner and wins the tie on DOM order (the left rail
-    # renders before the main column), landing directly under the hero.
-    assert orders[1] == orders[2] == 2, f"Season in Review tie wrong: {orders}"
-    rest = orders[:1] + orders[3:]
+    # renders before the main column), landing directly under Your Recap.
+    assert orders[2] == orders[3] == 3, f"Season in Review tie wrong: {orders}"
+    rest = orders[:2] + orders[4:]
     assert len(set(rest)) == len(rest), f"duplicate order values: {orders}"
