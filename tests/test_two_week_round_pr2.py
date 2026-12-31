@@ -267,11 +267,11 @@ def _streak_df():
 
 
 def _streak(d, key, team):
-    """_awards_core streak entries are (teams, length) tuples."""
+    """_awards_core streak entries are (teams, length, spans) tuples."""
     entry = d.get(key)
     if not entry:
         return None
-    teams, length = entry
+    teams, length = entry[0], entry[1]
     return length if team in teams else None
 
 

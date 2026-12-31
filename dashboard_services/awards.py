@@ -92,15 +92,40 @@ def render_awards_section(awards: dict, alltime: bool = False,
         rows.append(arow("Lowest single week", team_html(t),
                          _week_detail(w, s), aval(f"{p:.1f}", "cc-dn")))
 
+    def _streak_detail(entry):
+        # entry is ([teams], length) or ([teams], length, spans) where
+        # spans maps team -> (start_week, end_week, season|None). The
+        # detail lines stack in the same order as the stacked team
+        # names so each tied team reads with its own week range.
+        if len(entry) < 3 or not entry[2]:
+            return ""
+        teams, spans = entry[0], entry[2]
+        lines = []
+        for t in teams:
+            sp = spans.get(t) or spans.get(str(t))
+            if not sp:
+                return ""
+            start, end, season = sp
+            if start == end:
+                txt = f"Week {start}"
+            else:
+                txt = f"Weeks {start}\u2013{end}"
+            if season is not None:
+                txt += f" \u00b7 {season}"
+            lines.append(txt)
+        return "<br>".join(lines)
+
     if awards.get("longest_win_streak"):
-        teams, L = awards["longest_win_streak"]
+        entry = awards["longest_win_streak"]
+        teams, L = entry[0], entry[1]
         rows.append(arow("Longest win streak", streak_winner(teams),
-                         "", aval(f"{L}", "cc-up")))
+                         _streak_detail(entry), aval(f"{L}", "cc-up")))
 
     if awards.get("longest_loss_streak"):
-        teams, L = awards["longest_loss_streak"]
+        entry = awards["longest_loss_streak"]
+        teams, L = entry[0], entry[1]
         rows.append(arow("Longest losing streak", streak_winner(teams),
-                         "", aval(f"{L}", "cc-dn")))
+                         _streak_detail(entry), aval(f"{L}", "cc-dn")))
 
     if awards.get("most_consistent"):
         t, sd, n = awards["most_consistent"]
@@ -278,14 +303,33 @@ def _awards_core(df_weekly: pd.DataFrame, mid_round_leg_weeks=None) -> dict:
         float(r_lo["points"]),
     ) + _season_of(r_lo)
 
-    # Per-team sequences for streaks
+    # Per-team sequences for streaks. Each entry is (kind, week,
+    # season|None); the longest run also reports the week span it
+    # covered so the card can show when the streak happened. A run
+    # never crosses a season boundary, and on a tie the earliest
+    # run stands.
     def longest_streak(arr, kind="+"):
-        best = cur = 0
-        for x in arr:
-            ok = (x == kind)
-            cur = cur + 1 if ok else 0
-            best = max(best, cur)
-        return best
+        best = 0
+        best_span = None
+        cur = 0
+        cur_start = None
+        prev_season = object()
+        for x, wk, season in arr:
+            if season != prev_season:
+                cur = 0
+                cur_start = None
+            prev_season = season
+            if x == kind:
+                if cur == 0:
+                    cur_start = (wk, season)
+                cur += 1
+                if cur > best:
+                    best = cur
+                    best_span = (cur_start[0], wk, cur_start[1])
+            else:
+                cur = 0
+                cur_start = None
+        return (best, best_span)
 
     # Build W/L array per team based on points
     sort_keys = ["season", "week"] if has_season else ["week"]
@@ -317,23 +361,25 @@ def _awards_core(df_weekly: pd.DataFrame, mid_round_leg_weeks=None) -> dict:
             # sequence either (PR1's settlement gate, applied here).
             if _is_unsettled(r):
                 continue
+            _season = int(r["season"]) if has_season else None
             if r["points"] > r["points_against"]:
-                seq.append("+")  # win
+                seq.append(("+", int(r["week"]), _season))  # win
             elif r["points"] < r["points_against"]:
-                seq.append("-")  # loss
+                seq.append(("-", int(r["week"]), _season))  # loss
             else:
-                seq.append("=")  # tie
+                seq.append(("=", int(r["week"]), _season))  # tie
         wl_map[t] = seq
 
     # Longest streaks — keep every team tied at the top, drop zero-length streaks,
     # and skip blank team names so the card never renders empty.
     def _top_streaks(streaks):
-        named = [(t, L) for t, L in streaks if t and str(t).strip()]
-        top = max((L for _, L in named), default=0)
+        named = [(t, res) for t, res in streaks if t and str(t).strip()]
+        top = max((res[0] for _, res in named), default=0)
         if top <= 0:
             return None
-        tied = sorted(str(t) for t, L in named if L == top)
-        return (tied, top)
+        tied = sorted(str(t) for t, res in named if res[0] == top)
+        spans = {str(t): res[1] for t, res in named if res[0] == top}
+        return (tied, top, spans)
 
     win_streaks = [(t, longest_streak(seq, "+")) for t, seq in wl_map.items()]
     loss_streaks = [(t, longest_streak(seq, "-")) for t, seq in wl_map.items()]
@@ -358,8 +404,8 @@ def compute_awards_season(df_weekly: pd.DataFrame, players_map: dict, league_id:
     display-friendly values.
       highest_single_week: (team, week, points)
       lowest_single_week:  (team, week, points)
-      longest_win_streak:  ([teams], length) — every team tied at the max, None if no positive streak
-      longest_loss_streak: ([teams], length) — every team tied at the max, None if no positive streak
+      longest_win_streak:  ([teams], length, {team: (start_week, end_week, season|None)}) — every team tied at the max, None if no positive streak
+      longest_loss_streak: ([teams], length, {team: (start_week, end_week, season|None)}) — every team tied at the max, None if no positive streak
       most_consistent:     (team, std_dev, games_played)
       highest_player:      (week, points, name, pos, team, owner, pid)
     Requires columns: owner, week, points, points_against
