@@ -693,6 +693,15 @@ def api_weekly_wrapped(platform: str, season: int, league_id: str, week: int):
             platform, season, league_id)
         scope = str(request.args.get("scope") or "league")
         team = str(request.args.get("team") or "")
+        # Weekly Personal default: the signed-in viewer's identity (the
+        # same session keys the Season Wrapped endpoint reads) lets a
+        # team-less Personal request resolve to the viewer's own team.
+        from flask import session as _session
+        viewer = {
+            "user_id": _session.get("viewer_user_id"),
+            "username": _session.get("viewer_username"),
+            "roster_id": _session.get("viewer_roster_id"),
+        }
         # Result cache (see the note at _WRAPPED_TTL_DONE): a finalized
         # week's deck is immutable and caches for 24h; the current week
         # gets a short TTL so a re-open during games stays fresh. The
@@ -703,13 +712,20 @@ def api_weekly_wrapped(platform: str, season: int, league_id: str, week: int):
         is_final = _wrapped_week_is_final(ctx, week)
         cache_key = (f"wrapped-weekly:{week}:s={scope}:t={team}:"
                      f"cta={1 if show_pro_cta else 0}:f={1 if is_final else 0}")
+        # A team-less Personal deck is built for the VIEWER's own team,
+        # so it is viewer-specific: fold the viewer digest into the key
+        # (the same helper the Season endpoint uses) or the first
+        # viewer's deck would be served to every other viewer.
+        if str(scope).lower() == "personal" and not team:
+            cache_key += f":v={_wrapped_viewer_digest(viewer)}"
         ttl = _WRAPPED_TTL_DONE if is_final else _WRAPPED_TTL_CURRENT
         cached = get_page_html_from_cache(platform, season, league_id,
                                           cache_key, ttl=ttl)
         if cached is not None:
             return jsonify({"html": cached})
         html = render_weekly_wrapped_overlay(
-            ctx, week, show_pro_cta=show_pro_cta, scope=scope, team=team)
+            ctx, week, show_pro_cta=show_pro_cta, scope=scope, team=team,
+            viewer=viewer)
         if html:
             store_page_html(platform, season, league_id, cache_key, html)
         return jsonify({"html": html})
