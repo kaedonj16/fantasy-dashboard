@@ -997,11 +997,6 @@ ul {
     font-size: 13px;
 }
 
-.m-team-col {
-    display: flex;
-    flex-direction: column;
-}
-
 .m-vs-col {
     text-align: center;
     color: var(--text-subtle);
@@ -4226,15 +4221,6 @@ svg.settings-opening-icon {
     box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
-/* League switcher: a custom tappable list on ALL breakpoints. The native
-   <select> popup looked out of place on desktop and mis-anchored inside the
-   sliding More sheet, so the styled list replaces it everywhere; the <select>
-   stays in the DOM (JS reads its data-* and it's a no-JS fallback) but hidden. */
-.ls-list {
-    display: flex;
-    flex-direction: column;
-}
-
 .league-switcher-wrapper .league-switcher {
     display: none;
 }
@@ -5539,10 +5525,6 @@ button:hover {
 }
 
 @media (max-width: 640px) {
-    .standings-table {
-        font-size: 13px;
-    }
-
     .standings-table td,
     .standings-table th {
         padding: 6px 4px;
@@ -5550,10 +5532,6 @@ button:hover {
 
     .standings-table tr {
         height: auto;
-    }
-
-    .standings-table td.team {
-        width: 45%;
     }
 
     /* Mobile standings: Sleeper-style readability. The team name wraps to two
@@ -5665,10 +5643,7 @@ button:hover {
         -webkit-overflow-scrolling: touch;
     }
 
-    .po-table {
-        min-width: 420px;
     }
-}
 
 /* Mobile standings scoreboard (direction C): at phone widths the ordinary
    standings table reads as two-line scoreboard rows: seed + team name + the
@@ -6029,13 +6004,6 @@ td.pp-status-out .pp-sdot {
     background: color-mix(in srgb, var(--warning) 6%, transparent);
 }
 
-.standings-table tr.pp-out td {
-    /* Kept for back-compat; contrast-safe muting lives with division styles below
-       and in the shared override that replaces opacity crushing. */
-    opacity: 1;
-    color: var(--text-muted);
-}
-
 .pp-tag {
     font-size: 11px;
     font-weight: 800;
@@ -6266,12 +6234,6 @@ td.pp-status-out .pp-sdot {
 
     .standings-table td.team {
         width: 50%;
-    }
-
-    /* Hide Players (col 4) on dynasty table - too many columns at this width */
-    .standings-table.dynasty-table th:nth-child(4),
-    .standings-table.dynasty-table td:nth-child(4) {
-        display: none;
     }
 
     /* Hide Draft Capital on value rankings dynasty table */
@@ -9127,10 +9089,6 @@ strong + .player-badge,
         margin-bottom: 8px;
     }
 
-    .otc-rt-side {
-        padding: 8px 10px;
-    }
-
     .otc-rt-label {
         font-size: 11px;
         margin-bottom: 4px;
@@ -9179,12 +9137,6 @@ strong + .player-badge,
 
     #otcStrategyImpact > .otc-strategy-impact-row:nth-child(odd) {
         border-right: none;
-    }
-
-    /* Impact table: shrink badges so name has room */
-    .otc-strategy-impact-badge {
-        font-size: 11px;
-        padding: 2px 5px;
     }
 
     /* Footer badges wrap earlier */
@@ -15765,10 +15717,6 @@ button.compare-roles-comp:hover .compare-roles-comp-name { text-decoration: unde
     color: #fecaca;
 }
 
-/* ── Paste-your-league-URL ─────────────────────────────────────────── */
-.url-paste-row {
-    margin-bottom: 6px;
-}
 .url-paste-row label {
     display: block;
     font-size: 13px;
@@ -15799,19 +15747,6 @@ button.compare-roles-comp:hover .compare-roles-comp-name { text-decoration: unde
     box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.22);
     background: rgba(255, 255, 255, 0.09);
 }
-.url-paste-row input[type="text"].url-paste-valid {
-    border-color: var(--win);
-}
-.url-paste-row input[type="text"].url-paste-invalid {
-    border-color: #f87171;
-}
-.url-paste-error {
-    margin: 6px 0 0;
-    font-size: 13px;
-    line-height: 1.45;
-    color: #fecaca;
-}
-
 .m-av {
     box-shadow: none;
 }
@@ -17658,15 +17593,6 @@ a.signed-home-league:hover {
     grid-column: 1 / -1;
 }
 
-.home-brand {
-    margin: 0;
-    font-size: 13px;
-    font-weight: 800;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
-    color: var(--brand-blue);
-}
-
 .home-subtitle {
     font-size: 18px;
     color: var(--text-muted);
@@ -17738,50 +17664,6 @@ a.signed-home-league:hover {
     border-radius: var(--radius);
     background: color-mix(in srgb, var(--text-muted) 16%, transparent);
     color: var(--text-muted);
-}
-
-.home-testimonials {
-    padding: 48px 20px;
-    background: var(--bg-soft, #f8fafc);
-}
-.home-testimonials-inner {
-    max-width: none;
-    margin: 0;
-}
-.home-testimonials-title {
-    font-size: 21px;
-    font-weight: 800;
-    letter-spacing: -0.02em;
-    text-align: left;
-    margin: 0 0 24px;
-}
-.home-testimonials-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-    gap: 16px;
-}
-.home-testimonial {
-    margin: 0;
-    padding: 20px;
-    background: var(--card);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-}
-.home-testimonial blockquote {
-    margin: 0 0 12px;
-    font-size: 16px;
-    font-weight: 700;
-    line-height: 1.4;
-    letter-spacing: -0.1px;
-}
-.home-testimonial figcaption {
-    font-size: 13px;
-    color: var(--text-muted);
-}
-.home-testimonial figcaption strong {
-    font-weight: 700;
-    margin-right: 6px;
-    color: var(--text);
 }
 
 .home-pro {
@@ -21076,10 +20958,6 @@ h2.static-section-title:first-child {
     flex: 1;
 }
 
-.team-strength-card .card-body {
-    min-width: 0;
-}
-
 .team-strength-card .pos-table-wrap {
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
@@ -21476,30 +21354,9 @@ img, svg, canvas {
     height: auto;
 }
 
-/* ============================================
-   MEDIA QUERIES & RESPONSIVE
-   ============================================ */
-@media (max-width: 1280px) {
-    :root {
-        --page-scale: 0.94;
-    }
-}
-
-@media (max-width: 1280px) {
-    :root {
-        --page-scale: 0.88;
-    }
-}
-
 @media (max-width: 1280px) {
     :root {
         --page-scale: 0.82;
-    }
-}
-
-@media (max-width: 1024px) {
-    :root {
-        --page-scale: 0.76;
     }
 }
 
@@ -21521,10 +21378,6 @@ img, svg, canvas {
     .overview-main.overview-main-two-col {
         grid-template-columns: 1fr;
         display: grid;
-    }
-
-    .overview-layout {
-        gap: 12px;
     }
 
     .overview-sidebar,
@@ -21645,12 +21498,6 @@ img, svg, canvas {
 }
 
 @media (max-width: 1024px) {
-    .podium {
-        grid-template-columns: 1fr;
-    }
-}
-
-@media (max-width: 1024px) {
     .teams-grid {
         grid-template-columns: 1fr;
     }
@@ -21714,14 +21561,6 @@ img, svg, canvas {
         padding: 8px;
     }
 
-    .m-head {
-        padding: 8px 10px;
-    }
-
-    .m-head-row {
-        gap: 8px;
-    }
-
     .m-av {
         width: 28px;
         height: 28px;
@@ -21730,10 +21569,6 @@ img, svg, canvas {
 
     .m-scoreboard {
         gap: 6px;
-    }
-
-    .m-scoreboard .num {
-        font-size: 22px;
     }
 
     .m-scoreboard .proj {
@@ -22331,12 +22166,6 @@ img, svg, canvas {
 }
 
 @media (max-width: 640px) {
-    .adsbygoogle {
-        margin: 15px auto;
-    }
-}
-
-@media (max-width: 640px) {
     .overview-layout {
         margin: 4px;
     }
@@ -22350,83 +22179,6 @@ img, svg, canvas {
 
     .adsbygoogle {
         margin: 10px auto;
-    }
-
-    .otc-shell {
-        padding: 10px;
-        border-radius: var(--radius);
-    }
-
-    .otc-page-title {
-        font-size: 22px;
-    }
-
-    .otc-viewer-toggle {
-        font-size: 13px;
-        padding: 7px 10px;
-    }
-
-    .otc-info-btn {
-        font-size: 15px;
-        width: 28px;
-        height: 28px;
-    }
-
-    .otc-team-card {
-        padding: 10px;
-    }
-
-    .otc-team-title {
-        font-size: 15px;
-    }
-
-    .otc-search-input {
-        font-size: 13px;
-        padding: 7px 9px;
-    }
-
-    .otc-side-panel {
-        padding: 10px;
-    }
-
-    .otc-side-title {
-        font-size: 15px;
-    }
-
-    .otc-mini-title {
-        font-size: 13px;
-    }
-
-    .otc-values-item {
-        padding: 7px 9px;
-        font-size: 13px;
-    }
-
-    .otc-summary-card, .otc-ai-card {
-        padding: 10px;
-    }
-
-    .otc-summary-title, .otc-ai-title {
-        font-size: 15px;
-    }
-
-    .otc-stat-label {
-        font-size: 11px;
-    }
-
-    .otc-stat-value {
-        font-size: 15px;
-    }
-
-    .chip {
-        padding: 3px 7px;
-        font-size: 11px;
-    }
-
-    .chip-remove {
-        width: 14px;
-        height: 14px;
-        font-size: 11px;
     }
 
     .otc-search-dropdown {
@@ -22455,39 +22207,6 @@ img, svg, canvas {
         font-size: 13px;
     }
 
-    /* Trade calc: tighten slot area and player chips */
-    .otc-slot {
-        padding: 10px 10px 12px;
-        min-height: 0;
-    }
-
-    /* Restructure chip: name + [value ×] on top row, meta on bottom row */
-    .otc-chip {
-        padding: 7px 10px;
-        column-gap: 0;
-        row-gap: 2px;
-        grid-template-columns: minmax(0, 1fr) auto auto;
-        grid-template-rows: auto auto;
-        align-items: start;
-    }
-
-    .otc-chip-main {
-        grid-column: 1;
-        grid-row: 1 / 3;
-        display: flex;
-        flex-direction: column;
-        gap: 2px;
-        min-width: 0;
-    }
-
-    .otc-chip-value-wrap {
-        grid-column: 2;
-        grid-row: 1;
-        align-self: center;
-        gap: 4px;
-        padding-left: 8px;
-    }
-
     .otc-chip-remove {
         grid-column: 3;
         grid-row: 1;
@@ -22503,31 +22222,9 @@ img, svg, canvas {
         text-overflow: ellipsis;
     }
 
-    .otc-chip-meta {
-        font-size: 11px;
-        white-space: normal;
-        line-height: 1.4;
-    }
-
-    .otc-tier-badge {
-        font-size: 11px;
-        padding: 1px 4px;
-        vertical-align: middle;
-    }
-
-    .otc-chip-value {
-        font-size: 13px;
-    }
-
     .otc-chip-delta {
         font-size: 11px;
         padding: 2px 4px;
-    }
-
-    .player-chip-list,
-    .otc-selected-list {
-        margin-top: 8px;
-        gap: 6px;
     }
 
     /* Dashboard team pills: keep every manager visible in a horizontal scroll
@@ -22752,37 +22449,6 @@ img, svg, canvas {
 }
 
 @media (max-width: 640px) {
-    body {
-        font-size: 15px;
-    }
-
-    .nav-pill {
-        font-size: 0.8rem;
-        padding: 6px 8px;
-        min-height: 32px;
-    }
-
-    .otc-info-tooltip {
-        left: auto;
-        right: 0;
-        max-width: calc(100vw - 32px);
-        width: 300px;
-    }
-
-    .card {
-        padding: 8px;
-        border-radius: var(--radius);
-        margin-bottom: 8px;
-    }
-
-    .card h2 {
-        font-size: 1rem;
-    }
-
-    .card h3 {
-        font-size: 0.9rem;
-    }
-
     .trend-meta,
     .trend-delta,
     .trend-panel-header span {
@@ -22800,99 +22466,9 @@ img, svg, canvas {
         gap: 8px;
     }
 
-    .chip {
-        font-size: 11px;
-        padding: 1px 4px;
-    }
-
-    .badge {
-        font-size: 11px;
-        padding: 1px 6px;
-    }
-
     .button {
         font-size: 13px;
         padding: 6px 10px;
-    }
-
-    .search,
-    select,
-    input[type="text"],
-    input[type="password"],
-    input[type="number"],
-    input[type="email"] {
-        padding: 6px 8px;
-        font-size: 15px;
-    }
-
-    .site-logo {
-        width: 180px;
-    }
-
-    .top-nav {
-        padding: 6px 12px;
-        padding-top: max(6px, env(safe-area-inset-top)); /* clear PWA status bar */
-    }
-
-    .toolbar {
-        gap: 8px;
-        margin: 8px 0 12px;
-    }
-
-
-    .teams-grid {
-        gap: 12px;
-    }
-
-    .card.teams-card {
-        padding: 12px;
-        max-width: 100%;
-        width: 100% !important;
-    }
-
-    .team-header {
-        gap: 8px;
-        margin-bottom: 8px;
-    }
-
-    .team-section {
-        margin-bottom: 12px;
-    }
-
-    .team-section-title {
-        font-size: 13px;
-        margin-bottom: 4px;
-    }
-
-    .player-row {
-        padding: 4px 8px;
-        font-size: 13px;
-    }
-
-    .team-meta {
-        font-size: 13px;
-    }
-
-    .manager-pill {
-        padding: 4px 8px;
-        font-size: 13px;
-    }
-
-    .team-name {
-        font-size: 13px;
-    }
-
-    .team-score {
-        font-size: 13px;
-    }
-
-    .pos-strength-table {
-        font-size: 13px;
-    }
-
-    .pos-strength-table th,
-    .pos-strength-table td {
-        padding: 3px;
     }
 
     .team-strength-card .card-header-row {
@@ -22924,188 +22500,6 @@ img, svg, canvas {
         font-size: 11px;
     }
 
-    .activity-card {
-        padding: 8px;
-    }
-
-    .activity-card h2 {
-        font-size: 1rem;
-        margin-bottom: 8px;
-    }
-
-    .scroll-box {
-        max-height: 350px;
-        padding: 6px 8px;
-    }
-
-    .tx {
-        padding: 8px;
-        border-radius: var(--radius);
-        margin-bottom: 8px;
-    }
-
-    .tx .meta {
-        font-size: 11px;
-        margin-bottom: 6px;
-    }
-
-    .trade-card .teams {
-        gap: 8px;
-    }
-
-    .team-col {
-        padding: 8px;
-        border-radius: var(--radius);
-    }
-
-    .team-col header {
-        gap: 8px;
-        margin-bottom: 6px;
-    }
-
-    .team-name {
-        font-size: 13px;
-    }
-
-    .avatar {
-        width: 32px;
-        height: 32px;
-    }
-
-    .player-activity {
-        padding: 4px 6px;
-        font-size: 13px;
-        gap: 8px;
-    }
-
-    .player-activity .io {
-        width: 16px;
-        height: 16px;
-        font-size: 11px;
-    }
-
-    .player-trade-value {
-        font-size: 11px;
-        margin-right: 8px;
-    }
-
-    .bract-total-row {
-        margin-top: 6px;
-    }
-
-    .bract-total-head {
-        font-size: 13px;
-        margin-bottom: 3px;
-    }
-
-    .bract-verdict {
-        font-size: 11px;
-        padding: 3px 6px;
-    }
-
-    .activity-pill {
-        font-size: 11px;
-        padding: 2px 6px;
-    }
-
-
-    .otc-layout {
-        gap: 12px;
-    }
-
-    .otc-builder-grid {
-        gap: 12px;
-    }
-
-    .otc-team-card {
-        padding: 12px;
-    }
-
-    .otc-team-head {
-        gap: 8px;
-        margin-bottom: 8px;
-    }
-
-    .otc-team-title {
-        font-size: 15px;
-    }
-
-    .otc-team-pill {
-        font-size: 11px;
-        padding: 4px 8px;
-    }
-
-    .otc-slot-empty-title {
-        font-size: 13px;
-    }
-
-    .otc-slot-empty-sub {
-        font-size: 11px;
-    }
-
-    .otc-search-input {
-        font-size: 15px;
-        padding: 8px 10px;
-    }
-
-    .otc-summary-card {
-        padding: 12px;
-    }
-
-    .otc-summary-title {
-        font-size: 15px;
-    }
-
-    .otc-stat-box {
-        padding: 8px;
-    }
-
-    .otc-stat-label {
-        font-size: 11px;
-    }
-
-    .otc-stat-value {
-        font-size: 18px;
-    }
-
-    .trade-summary-card .trade-total {
-        min-width: 120px;
-    }
-
-    .trade-summary-card .trade-total .label {
-        font-size: 11px;
-    }
-
-    .trade-summary-card .trade-total .value {
-        font-size: 18px;
-    }
-
-    .trade-bar-track {
-        height: 18px;
-    }
-
-    .trade-bar-indicator {
-        width: 10px;
-        top: -2px;
-    }
-
-    .trade-bar-scale {
-        font-size: 11px;
-    }
-
-    .otc-slot {
-        padding: 12px 12px 14px;
-        min-height: 0;
-    }
-
-    .otc-chip {
-        padding: 8px 12px;
-        column-gap: 0;
-        row-gap: 2px;
-        grid-template-rows: auto auto;
-        align-items: start;
-    }
-
     .otc-chip-main {
         grid-column: 1;
         grid-row: 1 / 3;
@@ -23130,20 +22524,10 @@ img, svg, canvas {
         padding-left: 6px;
     }
 
-    .otc-chip-meta {
-        font-size: 13px;
-        white-space: normal;
-        line-height: 1.4;
-    }
-
     .otc-tier-badge {
         font-size: 11px;
         padding: 1px 4px;
         vertical-align: middle;
-    }
-
-    .otc-chip-value {
-        font-size: 15px;
     }
 
     .player-chip-list,
@@ -23152,180 +22536,14 @@ img, svg, canvas {
         gap: 6px;
     }
 
-    .os-waiver-row {
-        padding: 10px 12px;
     }
-
-    .os-waiver-name {
-        font-size: 15px;
-    }
-
-    .os-waiver-sub {
-        font-size: 11px;
-        margin-top: 3px;
-    }
-
-    .os-waiver-value {
-        min-width: 48px;
-        font-size: 13px;
-    }
-}
 
 @media (max-width: 640px) {
     body {
         font-size: 15px;
     }
 
-    .nav-pill {
-        font-size: 0.75rem;
-        padding: 4px 6px;
-        min-height: 28px;
     }
-
-    .card {
-        padding: 6px;
-        border-radius: var(--radius);
-        margin-bottom: 6px;
-    }
-
-    .card h2 {
-        font-size: 0.9rem;
-    }
-
-    .card h3 {
-        font-size: 0.8rem;
-    }
-
-    .chip {
-        font-size: 11px;
-        padding: 1px 3px;
-    }
-
-    .badge {
-        font-size: 11px;
-        padding: 1px 4px;
-    }
-
-    .search,
-    select,
-    input[type="text"],
-    input[type="password"],
-    input[type="number"],
-    input[type="email"] {
-        padding: 4px 6px;
-        font-size: 13px;
-    }
-
-    .site-logo {
-        width: 160px;
-    }
-
-    .top-nav {
-        padding: 4px 8px;
-        padding-top: max(4px, env(safe-area-inset-top)); /* clear PWA status bar */
-    }
-
-    .toolbar {
-        gap: 6px;
-        margin: 6px 0 8px;
-    }
-
-    .avatar {
-        width: 32px;
-        height: 32px;
-    }
-
-    .avatar.sm {
-        width: 20px;
-        height: 20px;
-    }
-
-    .team-avatar {
-        width: 24px;
-        height: 24px;
-    }
-
-    .pos-badge {
-        height: 20px;
-        width: 30px;
-        font-size: 11px;
-        padding: 1px 4px;
-    }
-
-    .player-row {
-        padding: 4px 6px;
-        font-size: 13px;
-    }
-
-    .mini-label {
-        font-size: 11px;
-    }
-
-    .activity-list li {
-        padding: 6px 0;
-    }
-
-    .activity-list .time {
-        font-size: 11px;
-        min-width: 80px;
-    }
-
-
-    .teams-grid {
-        gap: 12px;
-    }
-
-    .card.teams-card {
-        padding: 12px;
-        max-width: 100%;
-        width: 100% !important;
-    }
-
-    .team-header {
-        gap: 8px;
-        margin-bottom: 8px;
-    }
-
-    .team-section {
-        margin-bottom: 12px;
-    }
-
-    .team-section-title {
-        font-size: 13px;
-        margin-bottom: 4px;
-    }
-
-    .player-row {
-        padding: 4px 8px;
-        font-size: 13px;
-    }
-
-    .team-meta {
-        font-size: 13px;
-    }
-
-    .manager-pill {
-        padding: 4px 8px;
-        font-size: 13px;
-    }
-
-    .team-name {
-        font-size: 13px;
-    }
-
-    .team-score {
-        font-size: 13px;
-    }
-
-    .pos-strength-table {
-        font-size: 13px;
-    }
-
-    .pos-strength-table th,
-    .pos-strength-table td {
-        padding: 3px;
-    }
-}
 
 @media (max-width: 640px) {
     .nav-pill {
@@ -23347,11 +22565,6 @@ img, svg, canvas {
 
     .card h3 {
         font-size: 0.8rem;
-    }
-
-    .chip {
-        font-size: 11px;
-        padding: 1px 3px;
     }
 
     .badge {
@@ -23388,11 +22601,6 @@ img, svg, canvas {
         margin: 6px 0 8px;
     }
 
-    .avatar {
-        width: 32px;
-        height: 32px;
-    }
-
     .avatar.sm {
         width: 20px;
         height: 20px;
@@ -23408,11 +22616,6 @@ img, svg, canvas {
         width: 30px;
         font-size: 11px;
         padding: 1px 4px;
-    }
-
-    .player-row {
-        padding: 4px 6px;
-        font-size: 13px;
     }
 
     .mini-label {
@@ -23465,10 +22668,6 @@ img, svg, canvas {
     .manager-pill {
         padding: 3px 6px;
         font-size: 11px;
-    }
-
-    .team-name {
-        font-size: 13px;
     }
 
     .team-score {
@@ -23588,14 +22787,6 @@ img, svg, canvas {
         gap: 8px;
     }
 
-    .otc-builder-grid {
-        gap: 8px;
-    }
-
-    .otc-team-card {
-        padding: 8px;
-    }
-
     .otc-team-head {
         gap: 6px;
         margin-bottom: 6px;
@@ -23697,24 +22888,6 @@ img, svg, canvas {
 @media (max-width: 1024px) {
     .history-top-grid {
         grid-template-columns: 1fr;
-    }
-}
-
-@media (max-width: 768px) {
-    .history-header {
-        flex-direction: column;
-    }
-
-    .history-season-picker {
-        width: 100%;
-    }
-
-    .history-season-picker select {
-        width: 100%;
-    }
-
-    .history-title {
-        font-size: 1.45rem;
     }
 }
 
@@ -23868,12 +23041,6 @@ img, svg, canvas {
         border-radius: var(--radius);
     }
 
-    .otc-page-head {
-        flex-direction: column;
-        align-items: flex-start;
-        gap: 12px;
-    }
-
     .otc-page-title-wrap {
         width: 100%;
         /* Anchor for the mobile info tooltip (its wrapper is static). */
@@ -23901,10 +23068,6 @@ img, svg, canvas {
         font-size: 22px;
         flex: 0 1 auto;
         min-width: 0;
-    }
-
-    .otc-page-head-controls {
-        width: 100%;
     }
 
     .otc-settings-row {
@@ -24091,31 +23254,13 @@ img, svg, canvas {
         padding: 11px 12px;
     }
 
-    .os-hero-title {
-        font-size: 22px;
-        max-width: 100%;
-    }
-
     .os-hero-card {
         padding: 18px;
         max-width: 100%;
     }
 
-    .os-hero-copy {
-        max-width: 100%;
-    }
-
     .os-card, .os-card-soft {
         padding: 14px;
-        max-width: 100%;
-    }
-
-    .history-header {
-        padding: 16px 14px;
-        max-width: 100%;
-    }
-
-    .history-header > div {
         max-width: 100%;
     }
 
@@ -24152,17 +23297,7 @@ img, svg, canvas {
         max-height: 350px;
     }
 
-    .history-title {
-        font-size: 1.25rem;
     }
-
-    .history-subtitle {
-        font-size: 0.88rem;
-        max-width: 100%;
-        word-wrap: break-word;
-        overflow-wrap: break-word;
-    }
-}
 
 @media (max-width: 640px) {
     .history-header {
@@ -25447,12 +24582,6 @@ ins.adsbygoogle[data-ad-status="unfilled"] {
         max-width: 100% !important;
     }
 
-    /* Position buttons wrap naturally */
-    #prControls .pr-pos-btn {
-        padding: 6px 10px;
-        font-size: 13px;
-    }
-
     /* Player-rankings phone/tablet grid rules live ONLY in the page's own
        inline sheet (dashboard_services/pages/players_page.py). The stale
        copies that used to sit here fought that sheet (different track
@@ -25712,12 +24841,6 @@ ins.adsbygoogle[data-ad-status="unfilled"] {
     flex-direction: column !important;
     align-items: flex-start;
     gap: 2px;
-}
-
-@media (max-width: 768px) {
-    .player-modal-meta {
-        gap: 0px;
-    }
 }
 
 .player-modal-meta-item {
@@ -30655,10 +29778,6 @@ tr.team-clickable {
         font-size: 11px;
         padding: 5px 9px;
         white-space: nowrap;
-    }
-
-    .player-modal-body {
-        padding: 12px;
     }
 
     /* Chart card keeps the modal body padding like every sibling
@@ -40140,7 +39259,6 @@ button:disabled {
 @media (max-width: 768px) { .weekly-recap .recap-hero { margin-inline:-12px; } }
 .weekly-recap .rcx-label { font-size:10px; font-weight:800; letter-spacing:.12em; text-transform:uppercase; color:var(--accent); margin-bottom:5px; }
 .weekly-recap .rcx-label--miss { color:var(--loss); margin-top:20px; }
-.weekly-recap .rcx-card { padding:16px; }
 .weekly-recap .rcx-card-head { margin-bottom:12px; }
 .weekly-recap .rcx-card-head h3 { margin:0; font-size:16px; font-weight:800; letter-spacing:-.01em; color:var(--text); }
 .weekly-recap .rcx-card-note { font-size:11.5px; color:var(--muted); margin-top:12px; }
@@ -40162,13 +39280,9 @@ button:disabled {
 .weekly-recap .rcx-hs-bar { height:5px; border-radius:3px; background:rgba(255,255,255,.14); overflow:hidden; }
 .weekly-recap .rcx-hs-bar i { display:block; height:100%; background:#38bdf8; border-radius:3px; }
 .weekly-recap .rcx-hs-pts { font-size:13px; font-weight:800; text-align:right; color:#fff; font-variant-numeric:tabular-nums; }
-.weekly-recap .rcx-hs-dim .rcx-hs-name, .weekly-recap .rcx-hs-dim .rcx-hs-name a, .weekly-recap .rcx-hs-dim .rcx-hs-pts { color:rgba(255,255,255,.55); }
-.weekly-recap .rcx-hs-dim .rcx-hs-bar i { background:rgba(255,255,255,.35); }
-.weekly-recap .rcx-hstrip .recap-viewer-team .rcx-hs-name, .weekly-recap .rcx-hstrip .recap-viewer-team .rcx-hs-name a { color:#38bdf8; }
 /* Scoreboard game cards */
 .weekly-recap .rcx-scores { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; }
 .weekly-recap .rcx-score { background:var(--card); border:1px solid var(--border); border-radius:var(--radius); padding:14px 16px; }
-.weekly-recap .rcx-score--mine { border-color:var(--accent); }
 .weekly-recap .rcx-badge { display:inline-block; font-size:10px; font-weight:800; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); background:var(--surface-2, var(--card-bg)); border:1px solid var(--border); padding:3px 8px; border-radius:var(--radius-sm); margin:0 6px 8px 0; }
 .weekly-recap .rcx-badge--sky { color:#38bdf8; border-color:rgba(56,189,248,.45); }
 .weekly-recap .rcx-score-row { display:flex; align-items:baseline; justify-content:space-between; gap:10px; }
@@ -40180,11 +39294,9 @@ button:disabled {
 .weekly-recap .rcx-score-row--l .rcx-score-pts { font-size:14px; font-weight:700; color:var(--muted); }
 .weekly-recap .rcx-score-bars { display:flex; flex-direction:column; gap:4px; margin:9px 0; }
 .weekly-recap .rcx-score-bars i { display:block; height:5px; border-radius:3px; background:var(--accent); }
-.weekly-recap .rcx-score-bars i.rcx-bar-b { background:var(--muted); opacity:.45; }
 .weekly-recap .rcx-score-foot { display:flex; align-items:center; gap:8px; }
 .weekly-recap .rcx-score-foot small { font-size:11.5px; color:var(--muted); }
 .weekly-recap .rcx-mpill { font-size:11px; font-weight:800; padding:2px 8px; border-radius:var(--radius-sm); background:var(--surface-2, var(--card-bg)); color:var(--muted); font-variant-numeric:tabular-nums; flex-shrink:0; }
-.weekly-recap .rcx-mpill--hot { background:rgba(248,113,113,.16); color:var(--loss); }
 .weekly-recap .rcx-mpill--close { background:rgba(74,222,128,.14); color:var(--win); }
 .weekly-recap .rcx-totals { background:var(--hero-surface); color:#fff; border-radius:var(--radius); padding:14px 16px; }
 .weekly-recap .rcx-totals--1 { grid-column:span 1; }
@@ -40241,7 +39353,6 @@ button:disabled {
 .weekly-recap .rcx-prow .st-pfbar { display:block; height:4px; border-radius:2px; background:var(--surface-2, var(--card-bg)); overflow:hidden; }
 .weekly-recap .rcx-prow .st-pfbar i { display:block; height:100%; background:var(--accent); border-radius:2px; }
 .weekly-recap .rcx-prow .rcx-psub { font-size:11.5px; color:var(--muted); margin-top:1px; }
-.weekly-recap .rcx-prow .st-movement { text-align:right; }
 /* Bench gems + missed opportunities */
 .weekly-recap .rcx-vgem-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px 28px; }
 .weekly-recap .rcx-vgem { display:grid; grid-template-columns:20px minmax(0,1fr) auto; gap:10px; align-items:center; padding:8px 0; border-bottom:1px solid var(--border); }
@@ -40256,13 +39367,10 @@ button:disabled {
 .weekly-recap .rcx-vgem-pts { font-size:19px; font-weight:800; color:var(--text); font-variant-numeric:tabular-nums; }
 .weekly-recap .rcx-vmiss { padding:12px 0; border-bottom:1px solid var(--border); }
 .weekly-recap .rcx-vmiss-head { display:flex; align-items:center; gap:8px; margin-bottom:8px; }
-.weekly-recap .rcx-vmiss-mgr { font-size:13.5px; font-weight:800; }
 .weekly-recap .rcx-vmiss-mgr a { color:var(--text); text-decoration:none; }
 .weekly-recap .rcx-costpill { font-size:10px; font-weight:800; letter-spacing:.07em; text-transform:uppercase; color:#fff; background:var(--loss); padding:2px 8px; border-radius:var(--radius-sm); }
 .weekly-recap .rcx-vmiss-swap { display:grid; grid-template-columns:minmax(0,1fr) 22px minmax(0,1fr) 64px; align-items:center; gap:8px; }
 .weekly-recap .rcx-chip { display:flex; align-items:center; justify-content:space-between; gap:8px; border:1px solid var(--border); border-radius:var(--radius); padding:8px 12px; min-width:0; }
-.weekly-recap .rcx-chip--started { background:rgba(248,113,113,.07); }
-.weekly-recap .rcx-chip--benched { background:rgba(74,222,128,.07); }
 .weekly-recap .rcx-chip-main { display:flex; flex-direction:column; min-width:0; }
 .weekly-recap .rcx-chip-name { font-size:13px; font-weight:750; color:var(--text); }
 .weekly-recap .rcx-chip-sub { font-size:10.5px; font-weight:700; letter-spacing:.05em; text-transform:uppercase; color:var(--muted); }
@@ -40277,7 +39385,6 @@ button:disabled {
 .weekly-recap .rcx-form-name a { color:var(--text); text-decoration:none; }
 .weekly-recap .rcx-form-bars { display:flex; align-items:flex-end; gap:3px; height:26px; }
 .weekly-recap .rcx-form-bars i { flex:1; background:var(--accent); border-radius:2px 2px 0 0; min-height:4px; }
-.weekly-recap .rcx-form-bars i.rcx-cold { background:var(--muted); opacity:.5; }
 .weekly-recap .rcx-form-avg-wrap { display:flex; flex-direction:column; align-items:flex-end; gap:1px; }
 .weekly-recap .rcx-form-top { display:flex; align-items:baseline; gap:8px; }
 .weekly-recap .rcx-form-avg { font-size:17px; font-weight:800; color:var(--text); font-variant-numeric:tabular-nums; }
@@ -40291,7 +39398,6 @@ button:disabled {
 .weekly-recap .rcx-eff-bar { height:5px; border-radius:3px; background:var(--surface-2, var(--card-bg)); overflow:hidden; }
 .weekly-recap .rcx-eff-bar i { display:block; height:100%; background:var(--accent); border-radius:3px; }
 .weekly-recap .rcx-eff-pct { font-size:13px; font-weight:800; text-align:right; color:var(--text); font-variant-numeric:tabular-nums; }
-.weekly-recap .recap-efficiency .recap-viewer-team { background:rgba(96,165,250,.08); border-radius:var(--radius-sm); }
 /* Rail: activity */
 .weekly-recap .rcx-trade { padding:12px 0; border-bottom:1px solid var(--border); }
 .weekly-recap .rcx-trade-head { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:10px; }
@@ -40314,7 +39420,6 @@ button:disabled {
 .weekly-recap .rc-inj-row { align-items:center; }
 /* Top 3 rows (shared rc-pos template, flat tiles inside the one card) */
 .weekly-recap .rcx-top3 .rc-pos-head { display:flex; align-items:center; gap:7px; margin-bottom:4px; }
-.weekly-recap .rcx-top3 .rc-pos-title { font-size:11px; font-weight:700; color:var(--muted); }
 .weekly-recap .rcx-top3 .rc-pos-row { display:flex; align-items:center; gap:8px; min-width:0; padding:3px 0; }
 .weekly-recap .rcx-top3 .rc-pos-rank { font-size:11px; font-weight:800; color:var(--muted); width:12px; flex-shrink:0; }
 .weekly-recap .rcx-top3 .rc-pos-main { flex:1; min-width:0; }
@@ -40373,8 +39478,6 @@ button:disabled {
     .weekly-recap .rcx-vgem-grid { grid-template-columns:minmax(0,1fr); }
 }
 @media (max-width: 640px) {
-    .weekly-recap .rcx-scores { grid-template-columns:minmax(0,1fr); }
-    .weekly-recap .rcx-glance, .weekly-recap .rcx-tstats { grid-template-columns:minmax(0,1fr); }
     .weekly-recap .rcx-top3 .rc-pos-grid { grid-template-columns:minmax(0,1fr); }
     /* Phone standings: PA drops out so team names keep a readable
        column (PF and Status stay); names wrap at word boundaries. */
@@ -40382,8 +39485,6 @@ button:disabled {
     .weekly-recap .rcx-srow .st-pa-num, .weekly-recap .rcx-thead .rcx-th-pa { display:none; }
     .weekly-recap .rcx-srow .st-name, .weekly-recap .rcx-srow .recap-team-name { overflow-wrap:break-word; word-break:normal; }
     .weekly-recap .rcx-vmiss-swap { grid-template-columns:minmax(0,1fr) 18px minmax(0,1fr) 52px; gap:6px; }
-    .weekly-recap .rcx-form-row { grid-template-columns:minmax(0,1fr) 38px auto; }
-    .weekly-recap .rcx-hs-row { grid-template-columns:20px minmax(0,1fr) minmax(60px,1fr) 56px; }
     .weekly-recap .rcx-sec-note { display:none; }
 }
 /* ── Weekly recap — mock parity pass 2 (2026-12-23) ───────────────────
@@ -40462,7 +39563,6 @@ button:disabled {
 .weekly-recap .rcx-prow .st-pfbar { height:7px; border-radius:99px; }
 .weekly-recap .rcx-prow .st-pfbar i { border-radius:99px; }
 .weekly-recap .rcx-streak { font-size:9.5px; padding:2px 5px; border-radius:99px; margin-left:3px; }
-.weekly-recap .rc-status { font-size:10px; padding:3px 6px; border-radius:99px; min-width:0; }
 .weekly-recap .rcx-prow .st-movement { display:inline-block; min-width:46px; text-align:center; padding:4px 0; border-radius:99px; background:var(--surface-2, var(--card-bg)); color:var(--muted); font-size:11px; font-weight:900; }
 .weekly-recap .rcx-prow .st-movement.up { background:color-mix(in srgb, var(--win) 15%, transparent); color:var(--win); }
 .weekly-recap .rcx-prow .st-movement.down { background:color-mix(in srgb, var(--loss) 14%, transparent); color:var(--loss); }
@@ -40586,7 +39686,6 @@ button:disabled {
        second row. */
     .weekly-recap .rcx-prow .st-pfbar-cell { display:none; }
     .weekly-recap .rcx-thead.rcx-prow span:nth-child(3) { display:none; }
-    .weekly-recap .rcx-hs-row { grid-template-columns:88px minmax(0,1fr) 44px; gap:10px; }
     .weekly-recap .rcx-form-row { grid-template-columns:minmax(0,1fr) auto auto; }
 }
 @media (max-width: 560px) {
@@ -40656,7 +39755,6 @@ button:disabled {
 .weekly-recap .rc-hstat-value { font-size:15px; font-weight:800; font-variant-numeric:tabular-nums; color:#fff; }
 .weekly-recap .rc-hstat--mine .rc-hstat-value { color:#38bdf8; }
 @media (max-width: 640px) {
-    .weekly-recap .recap-hero { padding:12px 14px 10px; }
     .weekly-recap .recap-hero-headline { font-size:26px; }
     .weekly-recap .recap-hero-stats { display:grid; grid-template-columns:1fr 1fr; gap:10px 0; }
     .weekly-recap .rc-hstat { padding:0 12px; }
@@ -42391,33 +41489,6 @@ button:disabled {
         line-height: 1.4;
     }
 
-    .sched-th {
-        padding: 7px 8px;
-        font-size: 11px;
-    }
-
-    .sched-td {
-        padding: 6px 7px;
-    }
-
-    .sched-opp {
-        font-size: 13px;
-    }
-
-    .sched-pname {
-        font-size: 13px;
-    }
-
-    .sched-nfl {
-        font-size: 11px;
-    }
-
-    .sched-pos {
-        font-size: 11px;
-        padding: 1px 4px;
-        margin-right: 4px;
-    }
-
     .sched-remove {
         font-size: 15px;
         margin-right: 5px;
@@ -42449,11 +41520,6 @@ button:disabled {
 
     .sched-rank {
         font-size: 11px;
-    }
-
-    /* Narrow the sticky player column */
-    .sched-td-player {
-        max-width: 140px;
     }
 
     .sched-rank-player-cell {
@@ -50583,8 +49649,6 @@ a.rz-demo-link:hover {
     padding: 1px 0;
 }
 .rz-game-pill.is-live .rz-gp-status { color: var(--rz-live); }
-.rz-game-pill.is-final .rz-gp-abv,
-.rz-game-pill.is-final .rz-gp-score { color: var(--rz-muted); }
 /* Selected pill children sit on navy: names/scores go on-accent white, the
    team text label stays a quieter white, and the live status reads in the
    light green the dark nav uses (after the rules above so it wins ties). */
@@ -60774,7 +59838,6 @@ a, button, [role="button"], [role="tab"], summary, label,
   padding: 14px 16px; margin-bottom: 4px;
 }
 .for-hero-main { min-width: 0; }
-.for-hero-team { font-size: 22px; font-weight: 800; letter-spacing: -0.3px; }
 .for-hero-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .for-chip {
   font-size: 11px; font-weight: 700; color: var(--text);
@@ -64757,10 +63820,6 @@ body.td-lock .br-asst-bubble {
     font-size: 19px;
   }
 
-  /* Compact Next Steps: horizontal cards, inline CTA, tight rhythm. */
-  .ns-card .ns-list {
-    gap: 4px;
-  }
   .ns-card .ns-list .ns-item {
     min-height: 0;
     padding: 8px 10px;
@@ -66899,12 +65958,6 @@ html:not([data-theme="dark"]) .home-pro-inner { background: #f2f7fb; }
        panel padding, avatar column and gaps inside the rail only so
        full names fit; the wide-column page keeps the shared grid. */
     .wk-hub-three .wk-scorers-panel { padding: 4px 4px 10px; }
-    .wk-hub-three .wk-srow {
-        grid-template-columns: 16px 40px minmax(0, 1fr) 64px;
-        column-gap: 6px;
-    }
-    .wk-hub-three .wk-srow[data-top] .wk-nm { font-size: 14.5px; }
-
     /* Top Scorers compactness ported from the approved mock
        (Kaedon, 2026-12-30), tightened again in round 2 the same
        day: smaller avatars and shorter rows across every rail.
@@ -67188,8 +66241,6 @@ html:not([data-theme="dark"]) .home-pro-inner { background: #f2f7fb; }
     flex-shrink: 0;
 }
 .wk-srow[data-top] .wk-ava { width: 30px; height: 30px; font-size: 11px; }
-.wk-id { align-self: center; align-items: center; height: auto; }
-.wk-srow[data-top] .wk-id { height: auto; }
 .wk-hub-three .wk-id { width: 30px; height: auto; }
 .wk-hub-three .wk-srow[data-top] .wk-id { width: 30px; height: auto; }
 #weeklyLeftTabs .wk-tm {
@@ -70422,12 +69473,6 @@ html.br-scroll-locked {
     color: #f5f2ea;
 }
 
-@media (min-width: 769px) {
-    .wrapped-overlay .wrapped-stage .wrapped-slide.wrapped-timo {
-        padding-top: 92px;
-    }
-}
-
 .wrapped-overlay .wrapped-stage .wrapped-slide.timo-t-black { background: #101014; color: #f5f2ea; }
 .wrapped-overlay .wrapped-stage .wrapped-slide.timo-t-cream { background: linear-gradient(168deg, #fbf6ea, #f6efe1 60%, #eee2c8); color: #17130a; }
 .wrapped-overlay .wrapped-stage .wrapped-slide.timo-t-pink { background: linear-gradient(165deg, #fbc2d6, #f6a8c1 60%, #ef8fb4); color: #2b0a18; }
@@ -71884,12 +70929,6 @@ html.br-scroll-locked {
         font-size: clamp(12.5px, 3.7cqw, 15px);
         margin-top: 1.6cqw;
     }
-    .tw-body-recap .tw-translate {
-        font-size: clamp(13px, 3.9cqw, 16px);
-        line-height: 1.42;
-    }
-    .tw-body-recap .tw-huge-sm { font-size: min(11cqw, 14cqh); }
-    .tw-body-recap .tw-avatar { width: 38px; height: 38px; }
     .tw-body-recap .tw-final-grid { margin-top: 1.8cqw; }
     .tw-body-recap .tw-final-grid .tw-tg { padding: 1.3cqw 2.1cqw; }
     .tw-body-recap .tw-final-grid .tw-tg b { font-size: 18px; }
@@ -71910,7 +70949,6 @@ html.br-scroll-locked {
         padding-bottom: 10cqw;
     }
     .tw-body-recap .tw-avatar { width: 36px; height: 36px; }
-    .tw-body-recap .tw-tg span.tw-tg-n { line-height: 1.18; }
     .tw-body-recap .tw-tg span.tw-tg-k { line-height: 1.15; }
     .tw-body-playoffs .tw-row .tw-r-name { line-height: 1.18; }
     .tw-body-recap .tw-tg span { margin-top: .7cqw; }
@@ -71957,18 +70995,8 @@ html.br-scroll-locked {
     .tw-final-grid .tw-tg b.tw-tg-num { font-size: clamp(13px, 4.5cqw, 19px); }
     .tw-final-profile .tw-fp-name { font-size: clamp(18px, 5.9cqw, 26px); }
     .tw-body-recap .tw-huge-word { font-size: min(11.5cqw, 15.5cqh); }
-    .tw-body-recap .tw-huge-sm { font-size: min(10.5cqw, 13.5cqh, 40px); }
     .tw-body-recap .tw-tg span.tw-tg-n { font-size: 11.5px; }
     .tw-body-recap .tw-tg span.tw-tg-n-long { font-size: 10.5px; }
-    .tw-body-playoffs.tw-density-1 .tw-huge,
-    .tw-body-playoffs.tw-density-2 .tw-huge {
-        font-size: min(8.6cqw, 11cqh, 36px);
-    }
-    .tw-body-playoffs .tw-count b { font-size: clamp(15px, 4.4cqw, 18px); }
-    .tw-body-recap .tw-translate {
-        font-size: clamp(12.5px, 3.8cqw, 15px);
-        line-height: 1.4;
-    }
     .tw-final-grid .tw-tg span.tw-tg-k {
         font-size: clamp(8.5px, 2.2cqw, 10px);
         letter-spacing: .08em;
@@ -71981,10 +71009,7 @@ html.br-scroll-locked {
        picture still fits; names still never truncate. */
     .tw-body-playoffs.tw-density-1 .tw-huge,
     .tw-body-playoffs.tw-density-2 .tw-huge { font-size: min(8.6cqw, 11cqh); }
-    .tw-body-playoffs .tw-counts { margin-top: 1.6cqw; }
-    .tw-body-playoffs .tw-count { padding: .9cqw 1.8cqw; }
     .tw-body-playoffs .tw-count b { font-size: clamp(15px, 4.4cqw, 19px); }
-    .tw-body-playoffs .tw-sec { margin-top: 1.3cqw; }
     .tw-body-playoffs .tw-row,
     .tw-body-playoffs.tw-density-1 .tw-row,
     .tw-body-playoffs.tw-density-2 .tw-row { padding: .55cqw 0; }
@@ -71992,23 +71017,17 @@ html.br-scroll-locked {
     .tw-body-playoffs.tw-density-2 .tw-row .tw-r-name {
         font-size: clamp(11.5px, 3.3cqw, 13.5px);
     }
-    .tw-body-playoffs .tw-row .tw-r-pts { font-size: clamp(14px, 4.2cqw, 18px); }
     .tw-body-playoffs .tw-pill { margin-top: 1.6cqw; padding: 1.2cqw 2.4cqw; }
-    .tw-body-playoffs .tw-rows { margin-top: 1cqw; }
     .tw-body-playoffs .tw-counts { margin-top: 1.2cqw; }
     .tw-body-playoffs .tw-row .tw-r-pts { font-size: clamp(13px, 4cqw, 16px); }
     .tw-body-recap .tw-final-grid { margin-top: 1.6cqw; }
-    .tw-body-recap .tw-translate { line-height: 1.38; }
-    .tw-body-recap .tw-avatar { width: 36px; height: 36px; }
     .tw-body-recap .tw-final-grid .tw-tg { padding: 1.1cqw 1.9cqw; }
     .tw-body-recap .tw-final-grid .tw-tg b { font-size: 17px; }
     .tw-body-recap .tw-final-grid .tw-tg b.tw-tg-num { font-size: 16.5px; }
     .tw-body-recap .tw-final-profile .tw-fp-name {
         font-size: clamp(17px, 5.6cqw, 24px);
     }
-    .tw-body-playoffs .tw-kicker { margin-bottom: .8cqw; }
     .tw-body-playoffs .tw-rows { margin-top: .8cqw; }
-    .tw-body-playoffs .tw-sec { margin-top: 1.1cqw; }
     .wrapped-overlay .wrapped-stage .wrapped-slide.wrapped-timo .tw-body-playoffs {
         padding-bottom: 6cqw;
     }
@@ -72305,7 +71324,6 @@ html.br-scroll-locked {
 .it-name { display: block; font-weight: 700; font-size: 15px; line-height: 1.25; color: var(--m-ink); }
 .it-profile { display: block; font-size: 12.5px; color: var(--m-faint); margin-top: 1px; }
 .it-why-btn { appearance: none; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 14px; background: var(--m-surface); border: 1px solid var(--m-line); border-radius: var(--radius-pill); color: var(--m-navy); font: inherit; font-size: 13px; font-weight: 700; line-height: 1; white-space: nowrap; justify-self: start; transition: border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
-.it-why-btn:hover { border-color: var(--accent); }
 :root[data-theme="dark"] .it-why-btn { color: var(--m-ink); }
 .it-why-btn:hover { background: var(--m-sky-tint); border-color: var(--m-line); }
 .it-why-btn .it-why-chev { flex: none; color: var(--m-muted); transition: transform 0.18s ease; }
