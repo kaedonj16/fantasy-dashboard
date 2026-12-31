@@ -1017,7 +1017,8 @@ def _dashboard_matchup_state(ctx: dict, *, last_final_week: int) -> dict:
                                     "&scope=personal"
                                     f"&team={_quote_nm(str(viewer_roster_id), safe='')}")
                                 _nomatch_extra = (
-                                    '<div class="os-matchup-next">'
+                                    '<div class="os-matchup-next '
+                                    'os-recap-cta-row">'
                                     "Your Recap is ready. "
                                     + _launcher_nm(
                                         _wrapped_url_nm,

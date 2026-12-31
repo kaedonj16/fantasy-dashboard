@@ -12097,23 +12097,39 @@ select:focus {
     padding-bottom: 4px;
 }
 
-/* The eliminated card's Wrapped launcher is a real CTA under the
-   "Your Recap is ready." line (Kaedon, 2026-12-30: the stripped
-   13px text link read as a sentence, not an action): solid site
-   navy, white 14px/700 label, star icon visible, block-level so it
-   spans the card content width under the sentence. Scoped to
-   .os-matchup-next only -- History and other launchers keep the
-   gradient pill. The mount div stays empty until the deck is
-   fetched; the overlay itself is position:fixed, and the shared
-   .wrapped-launch-loading class still dims/spins it on click. */
+.os-recap-panel .sr-links {
+    padding-left: 0;
+    padding-right: 0;
+}
+
+/* The eliminated card's Wrapped launcher is a real CTA on the
+   SAME row as the "Your Recap is ready." sentence (Kaedon,
+   2026-12-30, approved mock view-your-recap-cta-mock): the row is
+   space-between flex, sentence left, button right -- NOT the
+   full-width block an earlier pass shipped. Button: solid site
+   navy, white 14px/700 label, the classic star icon as its only
+   icon, boxy corners (var(--radius-pill), the site's 8px token).
+   Scoped to .os-matchup-next only -- History and other launchers
+   keep the gradient pill. The mount div stays empty until the
+   deck is fetched; the overlay itself is position:fixed, and the
+   shared .wrapped-launch-loading class still dims/spins it on
+   click. */
+.os-matchup-next.os-recap-cta-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
 .os-matchup-next .wrapped-launch {
     display: flex;
     align-items: center;
     justify-content: center;
     gap: 7px;
-    width: 100%;
+    flex: 0 0 auto;
+    white-space: nowrap;
     box-sizing: border-box;
-    margin-top: 10px;
     background: #122d4b;
     border: 0;
     box-shadow: 0 6px 18px rgba(18, 45, 75, .28);
@@ -12122,7 +12138,7 @@ select:focus {
     font-weight: 700;
     letter-spacing: .01em;
     color: #fff;
-    border-radius: var(--radius);
+    border-radius: var(--radius-pill);
     cursor: pointer;
 }
 
