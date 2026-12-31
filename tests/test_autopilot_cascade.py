@@ -9,6 +9,7 @@ store functions are covered by test_autopilot_store.py's patterns
 against the same SQL the fake mirrors (unique gap per week).
 """
 import copy
+import logging
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -1172,3 +1173,259 @@ def test_page_filled_cascade_for_another_slot_keeps_the_gap(harness):
         _gap_plan_dict(), mode="auto")
     assert "Coverage gaps the next run cannot fill" in body
     assert "No TE available" in body
+
+
+# ── Drop order: keep-worth (2026-12-30) ────────────────────────────
+# Kaedon's ruling: the drop is the player worth the least to keep,
+# and it should just be logical. Keep-worth is served player value
+# (league format) split across the bench cover at his position, so
+# the Brown case, the only-backup-RB case, and the super-low-value
+# case below all fall out of the one comparison: no start-score
+# ordering, no protection classes, no thresholds.
+
+def _value_row(canon, position, **cols):
+    row = {"id": canon, "position": position, "value": None,
+           "sf_value": None, "redraft_value_1qb": None,
+           "redraft_value_sf": None}
+    row.update(cols)
+    return row
+
+
+def _patch_values(monkeypatch, rows):
+    monkeypatch.setattr(
+        "dashboard_services.player_value_history."
+        "load_current_values_from_db",
+        lambda: [dict(r) for r in rows])
+
+
+def _mark_out(h, *canons):
+    for canon in canons:
+        h["bundles"][canon]["injury_status"] = "Out"
+
+
+def _rename(payload, names):
+    for e in payload["teams"][0]["roster"]["entries"]:
+        if e["playerId"] in names:
+            e["playerPoolEntry"]["player"]["fullName"] = \
+                names[e["playerId"]]
+    return payload
+
+
+def _k_on_bench_slots():
+    # k1 rides the bench; wr5 holds the K slot in this fixture's
+    # world (same license as test_gap_starter_is_never_the_drop).
+    slots = dict(BASE_SLOTS)
+    slots[108] = 20
+    slots[115] = 17
+    return slots
+
+
+def test_brown_scenario_zero_start_score_rb_is_not_the_drop(
+        harness, monkeypatch):
+    # The Chase Brown shape (2026-12-30): three bench players price
+    # at exactly 0.0 start score under stale Out tags, rb3 among
+    # them and renamed to sort first alphabetically. Under the old
+    # start-score order the alphabet dropped the starting-caliber
+    # RB. Under keep-worth his 0.0 start score is irrelevant: his
+    # 300 splits across the two bench RBs (150), while the Out K's
+    # keep-worth is his full 5, the least on the bench, so the K
+    # is the drop.
+    _mark_out(harness, "rb3", "qb2", "k1")
+    _patch_values(monkeypatch, [
+        _value_row("rb3", "RB", redraft_value_1qb=300.0),
+        _value_row("qb2", "QB", redraft_value_1qb=40.0),
+        _value_row("k1", "K", redraft_value_1qb=5.0),
+        _value_row("wr4", "WR", redraft_value_1qb=60.0),
+        _value_row("rb4", "RB", redraft_value_1qb=25.0),
+        _value_row("te2", "TE", redraft_value_1qb=30.0),
+    ])
+    cascade = seed(harness, targets=TARGETS[1:2])
+    payload = _rename(make_payload(_k_on_bench_slots()), {
+        110: "Aaron Aardvark", 112: "Mike Middle", 108: "Zach Zulu"})
+    transport = FakeTransport(payload)
+    out = cascade_mod.place_current_target(
+        ACCOUNT, "espn", LEAGUE, SEASON, cascade["id"],
+        transport=transport, now=TUE_EVENING)
+    assert out["outcome"] == "placed"
+    assert transport.posts[0]["items"] == [
+        {"playerId": 202, "type": "ADD", "toTeamId": 2},
+        {"playerId": 108, "type": "DROP", "fromTeamId": 2},
+    ]
+
+
+def test_start_score_does_not_order_the_drop(harness, monkeypatch):
+    # Replaces test_distinct_start_scores_still_order_by_start_
+    # score, which pinned the doctrine Kaedon reversed on
+    # 2026-12-30. rb4 owns the lowest start score on the bench (5)
+    # AND the highest served value (999), and he stays; wr5, with a
+    # higher start score, is the drop because his served value is
+    # the lowest on the bench. (wr5's bundle is lowered to 6 only
+    # so the x1.05 bar against his start score still clears: the
+    # bar prices the pickup against the drop, it does not order
+    # the drop.)
+    harness["bundles"] = make_bundles({**SCORES, "wr5": 6})
+    _patch_values(monkeypatch, [
+        _value_row("rb4", "RB", redraft_value_1qb=999.0),
+        _value_row("wr5", "WR", redraft_value_1qb=1.0),
+    ])
+    cascade = seed(harness)
+    transport = FakeTransport(make_payload())
+    out = cascade_mod.place_current_target(
+        ACCOUNT, "espn", LEAGUE, SEASON, cascade["id"],
+        transport=transport, now=TUE_EVENING)
+    assert out["outcome"] == "filled"
+    assert transport.posts[0]["items"] == [
+        {"playerId": 115, "type": "DROP", "fromTeamId": 2}]
+
+
+def test_missing_value_falls_back_behind_valued(
+        harness, monkeypatch, caplog):
+    # The K carries NO served value at all. He must not read as a
+    # zero-value easiest drop: he sorts behind every valued
+    # candidate, the valuable RB stays, and the fallback is logged.
+    # The drop is the backup QB: his keep-worth is his full 40
+    # (sole bench QB), still below rb3's 300 split across the two
+    # bench RBs (150).
+    _mark_out(harness, "rb3", "qb2", "k1")
+    _patch_values(monkeypatch, [
+        _value_row("rb3", "RB", redraft_value_1qb=300.0),
+        _value_row("qb2", "QB", redraft_value_1qb=40.0),
+        # no k1 row: no served value
+    ])
+    cascade = seed(harness, targets=TARGETS[1:2])
+    payload = _rename(make_payload(_k_on_bench_slots()), {
+        110: "Aaron Aardvark", 112: "Mike Middle", 108: "Zach Zulu"})
+    transport = FakeTransport(payload)
+    with caplog.at_level(
+            logging.INFO,
+            logger="dashboard_services.autopilot_cascade"):
+        out = cascade_mod.place_current_target(
+            ACCOUNT, "espn", LEAGUE, SEASON, cascade["id"],
+            transport=transport, now=TUE_EVENING)
+    assert out["outcome"] == "placed"
+    assert transport.posts[0]["items"][1] == {
+        "playerId": 112, "type": "DROP", "fromTeamId": 2}
+    assert "no served value" in caplog.text
+    assert "Zach Zulu" in caplog.text
+
+
+def test_equal_value_breaks_on_positional_standing(
+        harness, monkeypatch):
+    # Equal served values, and each splits across one bench mate
+    # at his position, so the keep-worth ties at 50: the deeper
+    # positional standing is the more replaceable player. rb3
+    # stands RB3 of three in the table; wr4 stands WR1 of one.
+    # The RB goes, even though the alphabet ("Aaron Aardvark")
+    # favors dropping the WR.
+    _mark_out(harness, "rb3", "wr4")
+    _patch_values(monkeypatch, [
+        _value_row("rb1", "RB", redraft_value_1qb=500.0),
+        _value_row("rb2", "RB", redraft_value_1qb=400.0),
+        _value_row("rb3", "RB", redraft_value_1qb=100.0),
+        _value_row("wr4", "WR", redraft_value_1qb=100.0),
+    ])
+    cascade = seed(harness, targets=TARGETS[1:2])
+    payload = _rename(make_payload(), {
+        110: "Zach Zulu", 111: "Aaron Aardvark"})
+    transport = FakeTransport(payload)
+    out = cascade_mod.place_current_target(
+        ACCOUNT, "espn", LEAGUE, SEASON, cascade["id"],
+        transport=transport, now=TUE_EVENING)
+    assert out["outcome"] == "placed"
+    assert transport.posts[0]["items"][1] == {
+        "playerId": 110, "type": "DROP", "fromTeamId": 2}
+
+
+def test_drop_order_uses_superflex_values_in_sf_league(
+        harness, monkeypatch):
+    # Superflex league (OP slot in the payload): the SF columns
+    # price the backup QB like a starter (keep-worth 900), so the
+    # K (keep-worth 50) is the drop even though the QB's 1QB price
+    # is the lowest of the three.
+    _mark_out(harness, "rb3", "qb2", "k1")
+    _patch_values(monkeypatch, [
+        _value_row("rb3", "RB", redraft_value_1qb=300.0,
+                   redraft_value_sf=300.0),
+        _value_row("qb2", "QB", redraft_value_1qb=1.0,
+                   redraft_value_sf=900.0),
+        _value_row("k1", "K", redraft_value_1qb=50.0,
+                   redraft_value_sf=50.0),
+    ])
+    payload = make_payload(_k_on_bench_slots())
+    payload["settings"]["rosterSettings"]["lineupSlotCounts"] = {
+        **SLOT_COUNTS, "7": 1}
+    cascade = seed(harness, targets=TARGETS[1:2])
+    transport = FakeTransport(payload)
+    out = cascade_mod.place_current_target(
+        ACCOUNT, "espn", LEAGUE, SEASON, cascade["id"],
+        transport=transport, now=TUE_EVENING)
+    assert out["outcome"] == "placed"
+    assert transport.posts[0]["items"][1] == {
+        "playerId": 108, "type": "DROP", "fromTeamId": 2}
+
+
+def _rb4_to_ir_slots():
+    # rb4 rides the IR slot instead of the bench, so rb3 is the
+    # roster's ONLY bench RB.
+    slots = dict(BASE_SLOTS)
+    slots[113] = 21
+    return slots
+
+
+def test_only_backup_rb_is_not_the_drop_despite_zero_start_score(
+        harness, monkeypatch):
+    # Kaedon's case (2026-12-30): the roster's only backup RB is
+    # Out this week, so his start score is 0.0, and his served value
+    # (80) is slightly BELOW a bench WR's (90). Start score would
+    # drop him first; raw value would drop him too. Keep-worth
+    # saves him with no special case: as the only bench RB his 80
+    # is undiscounted, while the WR's 90 splits across the two
+    # bench WRs (45), so the deeper WR spot supplies the drop.
+    _mark_out(harness, "rb3")
+    _patch_values(monkeypatch, [
+        _value_row("rb3", "RB", redraft_value_1qb=80.0),
+        _value_row("wr4", "WR", redraft_value_1qb=90.0),
+        _value_row("qb2", "QB", redraft_value_1qb=200.0),
+        _value_row("te2", "TE", redraft_value_1qb=150.0),
+        _value_row("wr5", "WR", redraft_value_1qb=120.0),
+    ])
+    cascade = seed(harness, targets=TARGETS[1:2])
+    transport = FakeTransport(make_payload(_rb4_to_ir_slots()))
+    out = cascade_mod.place_current_target(
+        ACCOUNT, "espn", LEAGUE, SEASON, cascade["id"],
+        transport=transport, now=TUE_EVENING)
+    assert out["outcome"] == "placed"
+    assert transport.posts[0]["items"] == [
+        {"playerId": 202, "type": "ADD", "toTeamId": 2},
+        {"playerId": 111, "type": "DROP", "fromTeamId": 2},
+    ]
+
+
+def test_super_low_value_sole_backup_still_drops(
+        harness, monkeypatch):
+    # The other side of the same comparison (Kaedon, 2026-12-30):
+    # the only backup RB is worth 10 while every other candidate
+    # is worth 150 or more. No exception rule is needed: his
+    # keep-worth is his full 10 (sole bench RB, nothing to split
+    # across), and 10 is still the least keep-worth on the bench
+    # (the next lowest is wr4's 200 split across two bench WRs,
+    # 100), so he is the drop, even though his start score (10)
+    # is not the lowest on the bench either.
+    harness["bundles"] = make_bundles({**SCORES, "rb3": 10})
+    _patch_values(monkeypatch, [
+        _value_row("rb3", "RB", redraft_value_1qb=10.0),
+        _value_row("wr4", "WR", redraft_value_1qb=200.0),
+        _value_row("qb2", "QB", redraft_value_1qb=300.0),
+        _value_row("te2", "TE", redraft_value_1qb=150.0),
+        _value_row("wr5", "WR", redraft_value_1qb=250.0),
+    ])
+    cascade = seed(harness, targets=TARGETS[1:2])
+    transport = FakeTransport(make_payload(_rb4_to_ir_slots()))
+    out = cascade_mod.place_current_target(
+        ACCOUNT, "espn", LEAGUE, SEASON, cascade["id"],
+        transport=transport, now=TUE_EVENING)
+    assert out["outcome"] == "placed"
+    assert transport.posts[0]["items"] == [
+        {"playerId": 202, "type": "ADD", "toTeamId": 2},
+        {"playerId": 110, "type": "DROP", "fromTeamId": 2},
+    ]
