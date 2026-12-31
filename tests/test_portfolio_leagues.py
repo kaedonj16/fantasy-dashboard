@@ -108,24 +108,28 @@ def test_my_leagues_cards_have_no_footer():
     assert "data-portfolio-updated" in fn
 
 
-def test_my_leagues_tools_hold_star_and_kebab_menu():
-    """Direction A header: star + kebab on the top row, Remove league
-    inside the kebab menu, and the meta line is a full-width block
+def test_my_leagues_tools_hold_kebab_menu_only():
+    """Kebab-only header (2026-12-31): the top row carries just the
+    kebab; Set favorite / Set as default / Remove league are plain-text
+    items inside its menu, and the meta line is a full-width block
     below the top row so it can wrap underneath the tools."""
     fn = _portfolio_fn()
     assert "def _lg_tools(" in fn
     assert "class='pf-lg-tools'" in fn
-    assert ".pf-lg-tools{display:flex;align-items:center;gap:4px;flex:0 0 auto;}" in fn
+    assert ".pf-lg-tools{display:flex;align-items:center;gap:4px;flex:0 0 auto;" in fn
     assert "width:24px;height:24px;display:inline-flex" in fn
     assert "class='pf-lg-meta'" in fn
     assert "pf-lg-menu-btn" in fn
     assert "pf-lg-menu" in fn
     assert ">Remove league</button>" in fn
+    assert "Set favorite" in fn and "Set as default" in fn
+    # No star button or default checkbox anywhere in the card tools.
+    assert "pf-lg-fav'" not in fn
+    assert "pf-lg-default" not in fn
     # The archetype badge and its shape tag are gone from the card.
     assert "data-posture-shape" not in fn
     assert fn.count("_lg_tools(") >= 3
     assert "_lg_header(_headline" in fn
-    assert "pf-lg-fav' aria-label='Favorite league'" not in fn.split("def _lg_tools")[0]
 
 
 def test_my_leagues_favorites_are_server_backed_and_pinned_without_pager():
