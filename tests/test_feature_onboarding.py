@@ -165,7 +165,7 @@ def test_new_tours_registered_with_real_targets():
     for sel in (".otc-search-input", "#tradeVerdict", ".otc-side-title-link"):
         assert sel in fob, f"calc tour target missing: {sel}"
     # Portfolio / Teams / Rankings / Waivers targets.
-    for sel in (".pf-lg-card[data-href]", ".pf-lg-fav", ".pf-done-btn",
+    for sel in (".pf-lg-card[data-href]", ".pf-lg-menu-btn", ".pf-done-btn",
                 ".teams-mode-toggle", ".team-strength-card", ".teams-ptabs",
                 "#prSettingsBtn", ".pos-pill[data-pos=\"QB\"]", "#prSortHeader",
                 "#wvSectionWaivers .wv-cx-row", ".wv-horizon-btn[data-h=\"four_week\"]"):
@@ -250,7 +250,7 @@ def test_portfolio_and_modal_targets_exist_in_sources():
     app_py = (ROOT / "app.py").read_text()
     portfolio = app_py.split("def build_portfolio_body")[1].split("\ndef ")[0]
     assert "pf-lg-card" in portfolio and "data-href" in portfolio
-    assert "pf-lg-fav" in portfolio and "pf-lg-menu-btn" in portfolio
+    assert "pf-lg-menu-btn" in portfolio and "pf-fold-fav" in portfolio
     # Front Office Done buttons are rendered client-side into the moves card.
     assert "pf-done-btn" in APP_JS
     modal_js = (ROOT / "static" / "player_modal.js").read_text()

@@ -48895,8 +48895,8 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
     'portfolio': [
       { selector: '.pf-lg-card[data-href]',
         text: 'Tap a card to open that league. The whole card is the link, there is no button.' },
-      { selector: '.pf-lg-fav',
-        text: 'Star pins a league to the top. The menu beside it is where Remove league lives.' },
+      { selector: '.pf-lg-menu-btn',
+        text: 'League actions live in this menu: set a favorite or your default, or remove the league. A gold corner fold marks a favorite; a navy fold marks your default.' },
       { selector: '.pf-done-btn',
         text: 'Front Office moves: Done files an action under Show completed. Evidence shows why it was suggested.' }
     ],

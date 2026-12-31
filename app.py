@@ -56140,44 +56140,77 @@ def build_portfolio_body(
         )
 
     def _lg_tools(is_favorite=False, *extra, is_default=False,
-                  plat="", lid="", card_season=0):
-        # Favorite star plus a kebab menu on the same top row. The remove
-        # (unlink) action lives inside the menu, not as a bare x on the
-        # header (Direction A redesign, 2026-10-29). The default checkbox
-        # sits before the star: the same control the league picker uses,
-        # so the default can be changed or cleared off the picker too.
+                  plat="", lid="", card_season=0, ap_href=""):
+        # Kebab ONLY on the card's top row (Kaedon, 2026-12-31): the
+        # favorite star button and the default checkbox are gone from
+        # the header so nothing crowds or overlaps the team name.
+        # Favorite and default are plain-text items inside the kebab
+        # menu (no On/Off tags); Remove league (the unlink action,
+        # passed in via extra) lives in the same menu. Favorite state
+        # shows as the gold corner fold and default state as the navy
+        # corner fold (see _lg_folds), never as header controls.
         bits = "".join(x for x in extra if x)
+        items = ""
+        if lid:
+            _dp = html.escape(str(plat), quote=True)
+            _dl = html.escape(str(lid), quote=True)
+            _ds = int(card_season or 0)
+            items = (
+                f"<button type='button' class='pf-lg-menu-item pf-lg-menu-fav' "
+                f"data-platform='{_dp}' data-league-id='{_dl}' data-season='{_ds}'>"
+                f"{'Remove favorite' if is_favorite else 'Set favorite'}</button>"
+                f"<button type='button' class='pf-lg-menu-item pf-lg-menu-def' "
+                f"data-platform='{_dp}' data-league-id='{_dl}' data-season='{_ds}'>"
+                f"{'Remove default' if is_default else 'Set as default'}</button>"
+            )
+            if ap_href:
+                # Autopilot settings (Kaedon, 2026-12-31): the item
+                # exists ONLY on leagues that actually have Autopilot
+                # settings -- the caller passes the league's Autopilot
+                # href only when the league passed the existing
+                # autopilot_access gate in this same render (its
+                # _ap_entry was built). No locked/disabled placeholder
+                # on any other league.
+                items += (
+                    f"<a class='pf-lg-menu-item pf-lg-menu-ap' "
+                    f"href='{html.escape(str(ap_href), quote=True)}'>"
+                    f"Autopilot settings</a>"
+                )
         menu = ""
-        if bits:
+        if items or bits:
             menu = (
                 "<span class='pf-lg-menuwrap'>"
                 "<button type='button' class='pf-lg-menu-btn' aria-label='League actions' "
                 "aria-haspopup='true' aria-expanded='false'>&vellip;</button>"
-                f"<span class='pf-lg-menu' hidden>{bits}</span></span>"
+                f"<span class='pf-lg-menu' hidden>{items}{bits}</span></span>"
             )
-        check = ""
-        if lid:
-            check = (
-                f"<button type='button' class='pf-lg-default{' on' if is_default else ''}' "
-                f"data-platform='{html.escape(str(plat), quote=True)}' "
-                f"data-league-id='{html.escape(str(lid), quote=True)}' "
-                f"data-season='{int(card_season or 0)}' "
-                f"aria-label='Set as default' "
-                f"aria-pressed='{'true' if is_default else 'false'}' "
-                "title='Open this league by default'>"
-                "<span class='pf-lg-default-box'>"
-                "<svg width='9' height='9' viewBox='0 0 12 12' aria-hidden='true'>"
-                "<path d='M2 6.5L4.8 9L10 3' fill='none' stroke='currentColor' "
-                "stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/></svg>"
-                "</span></button>"
-            )
+        return f"<div class='pf-lg-tools'>{menu}</div>"
+
+    def _lg_folds():
+        # Corner folds (Kaedon, 2026-12-31): a favorite league carries
+        # a small gold fold with a white star in the card's TOP LEFT
+        # corner; the default league carries a small navy fold with a
+        # white check in the TOP RIGHT corner. Both spans always render;
+        # the card's is-favorite / is-default classes show or hide them.
+        # They are absolutely positioned overlays (pointer-events:none),
+        # so toggling either state never shifts the team name or any
+        # other text, and they stack above the postseason banner strip.
         return (
-            "<div class='pf-lg-tools'>"
-            f"{check}"
-            f"<button type='button' class='pf-lg-fav{' on' if is_favorite else ''}' aria-label='Favorite league' "
-            f"aria-pressed='{'true' if is_favorite else 'false'}' title='Favorite'>&#9733;</button>"
-            f"{menu}</div>"
+            "<span class='pf-fold pf-fold-fav' aria-hidden='true'>"
+            "<svg viewBox='0 0 12 12'><path d='M6 1.2l1.5 3.1 3.4.5-2.5 2.4.6 3.4L6 9.1l-3 1.5.6-3.4L1.1 4.8l3.4-.5z' "
+            "fill='#fff'/></svg></span>"
+            "<span class='pf-fold pf-fold-def' aria-hidden='true'>"
+            "<svg viewBox='0 0 12 12'><path d='M2 6.5L4.8 9L10 3' fill='none' stroke='#fff' "
+            "stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/></svg></span>"
         )
+
+    def _fold_cls(_lg):
+        cls = ""
+        if _lg.get("is_favorite"):
+            cls += " is-favorite"
+        if _lg.get("is_default"):
+            cls += " is-default"
+        return cls
 
     _PLAT_LABELS = {
         "sleeper": "Sleeper",
@@ -56281,8 +56314,9 @@ def build_portfolio_body(
         if lg.get("loading"):
             _lg_season_shell = lg.get("season") or season
             league_rows += (
-                f"<div class='pf-lg-card' data-summary-card data-lg-key='{plat}:{lid}' data-favorite='{'true' if lg.get('is_favorite') else 'false'}' "
+                f"<div class='pf-lg-card{_fold_cls(lg)}' data-summary-card data-lg-key='{plat}:{lid}' data-favorite='{'true' if lg.get('is_favorite') else 'false'}' "
                 f"data-platform='{html.escape(str(plat), quote=True)}' data-league-id='{html.escape(str(lid), quote=True)}' data-season='{card_season}'>"
+                f"{_lg_folds()}"
                 f"{_lg_header(name_link, _lg_tools(bool(lg.get('is_favorite')), _unlink_btn(plat, lid, card_season), is_default=bool(lg.get('is_default')), plat=plat, lid=lid, card_season=card_season), plat, posture_html=_POSTURE_PH)}"
                 f"<div class='pf-lg-live' aria-busy='true' data-lg-live data-platform='{html.escape(str(plat), quote=True)}' "
                 f"data-league-id='{html.escape(str(lid), quote=True)}' data-season='{html.escape(str(_lg_season_shell), quote=True)}'>"
@@ -56355,7 +56389,8 @@ def build_portfolio_body(
                     f"onclick=\"linkMyTeam('{_js_plat}','{_js_lid}','{_js_season}')\">Link my team →</button>"
                 )
             league_rows += (
-                f"<div class='{_card_pending_cls}' data-lg-key='{plat}:{lid}' data-favorite='{'true' if lg.get('is_favorite') else 'false'}'>"
+                f"<div class='{_card_pending_cls}{_fold_cls(lg)}' data-lg-key='{plat}:{lid}' data-favorite='{'true' if lg.get('is_favorite') else 'false'}'>"
+                f"{_lg_folds()}"
                 f"{_lg_header(name_link, _lg_tools(bool(lg.get('is_favorite')), _unlink_btn(plat, lid, card_season), is_default=bool(lg.get('is_default')), plat=plat, lid=lid, card_season=card_season), plat)}"
                 f"{countdown}"
                 f"<div class='pf-lg-pending-row'>"
@@ -56375,7 +56410,8 @@ def build_portfolio_body(
                 # one league by hand. (It used to render as a dead
                 # "couldn't load" bar with no way to act on it.)
                 league_rows += (
-                    f"<div class='pf-lg-card' data-summary-card data-lg-key='{plat}:{lid}' data-favorite='{'true' if lg.get('is_favorite') else 'false'}' data-platform='{html.escape(str(plat), quote=True)}' data-league-id='{html.escape(str(lid), quote=True)}' data-season='{card_season}'>"
+                    f"<div class='pf-lg-card{_fold_cls(lg)}' data-summary-card data-lg-key='{plat}:{lid}' data-favorite='{'true' if lg.get('is_favorite') else 'false'}' data-platform='{html.escape(str(plat), quote=True)}' data-league-id='{html.escape(str(lid), quote=True)}' data-season='{card_season}'>"
+                    f"{_lg_folds()}"
                     f"{_lg_header(name_muted, _lg_tools(bool(lg.get('is_favorite')), _unlink_btn(plat, lid, card_season), is_default=bool(lg.get('is_default')), plat=plat, lid=lid, card_season=card_season), plat)}"
                     f"<div class='pf-lg-stats' data-summary-stats><span class='pf-lg-l'>couldn’t load</span></div>"
                     f"<button type='button' class='pf-lg-retry' data-summary-retry>Retry</button>"
@@ -56383,7 +56419,8 @@ def build_portfolio_body(
                 )
                 continue
             league_rows += (
-                f"<div class='pf-lg-card' data-lg-key='{plat}:{lid}' data-favorite='{'true' if lg.get('is_favorite') else 'false'}' data-platform='{html.escape(str(plat), quote=True)}' data-league-id='{html.escape(str(lid), quote=True)}' data-season='{card_season}'>"
+                f"<div class='pf-lg-card{_fold_cls(lg)}' data-lg-key='{plat}:{lid}' data-favorite='{'true' if lg.get('is_favorite') else 'false'}' data-platform='{html.escape(str(plat), quote=True)}' data-league-id='{html.escape(str(lid), quote=True)}' data-season='{card_season}'>"
+                f"{_lg_folds()}"
                 f"{_lg_header(name_muted, _lg_tools(bool(lg.get('is_favorite')), _unlink_btn(plat, lid, card_season), is_default=bool(lg.get('is_default')), plat=plat, lid=lid, card_season=card_season), plat)}"
                 f"<div class='pf-lg-err'>couldn’t load</div>"
                 f"</div>"
@@ -56770,9 +56807,10 @@ def build_portfolio_body(
         if _po_bye and not _po_place and _po_kind == "winners":
             _po_card_cls += " pf-lg-po-bye"
         league_rows += (
-            f"<div class='pf-lg-card{_po_card_cls}' data-summary-card data-lg-key='{plat}:{lid}' data-href='{html.escape(str(href), quote=True)}' data-rank='{_rank_i if _rank_i else 999}' data-favorite='{'true' if lg.get('is_favorite') else 'false'}' data-platform='{html.escape(str(plat), quote=True)}' data-league-id='{html.escape(str(lid), quote=True)}' data-season='{card_season}' data-wins='{wins}' data-losses='{losses}' data-ties='{ties}'{_lw_attr}{_po_attr}>"
+            f"<div class='pf-lg-card{_po_card_cls}{_fold_cls(lg)}' data-summary-card data-lg-key='{plat}:{lid}' data-href='{html.escape(str(href), quote=True)}' data-rank='{_rank_i if _rank_i else 999}' data-favorite='{'true' if lg.get('is_favorite') else 'false'}' data-default='{'true' if lg.get('is_default') else 'false'}' data-platform='{html.escape(str(plat), quote=True)}' data-league-id='{html.escape(str(lid), quote=True)}' data-season='{card_season}' data-wins='{wins}' data-losses='{losses}' data-ties='{ties}'{_lw_attr}{_po_attr}>"
+            f"{_lg_folds()}"
             f"{_po_strip}"
-            f"{_lg_header(_headline, _lg_tools(bool(lg.get('is_favorite')), _unlink_btn(plat, lid, card_season), is_default=bool(lg.get('is_default')), plat=plat, lid=lid, card_season=card_season), plat, league_name=_meta_league, posture_html=posture_html, extra=off_note)}"
+            f"{_lg_header(_headline, _lg_tools(bool(lg.get('is_favorite')), _unlink_btn(plat, lid, card_season), is_default=bool(lg.get('is_default')), plat=plat, lid=lid, card_season=card_season, ap_href=(_ap_entry or {}).get('href', '')), plat, league_name=_meta_league, posture_html=posture_html, extra=off_note)}"
             f"{_ap_line}"
             f"<div class='pf-lg-stats' data-summary-stats>"
             f"<span class='pf-lg-band-main'>"
@@ -56856,7 +56894,7 @@ def build_portfolio_body(
         "<style>"
         ".pf-lg-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin-top:10px;}"
         "@media(max-width:1180px){.pf-lg-grid{grid-template-columns:repeat(2,minmax(0,1fr));}}"
-        ".pf-lg-card{background:var(--card);border:1px solid var(--border);border-radius:12px;"
+        ".pf-lg-card{position:relative;background:var(--card);border:1px solid var(--border);border-radius:12px;"
         "padding:8px 9px;display:flex;flex-direction:column;gap:5px;min-width:0;max-width:100%;"
         "overflow:hidden;box-sizing:border-box;box-shadow:0 1px 3px rgba(18,45,75,.07);}"
         # Dark: step the card off the near-identical page navy with shadow.
@@ -56870,7 +56908,7 @@ def build_portfolio_body(
         # strength text, clearly above the eliminated dim), toilet
         # champion drab brown-gray.
         ".pf-lg-po-strip{display:flex;align-items:center;gap:6px;margin:-8px -9px 1px;"
-        "padding:5px 9px;background:#122d4b;color:#fff;font-size:10px;font-weight:800;"
+        "padding:5px 34px;background:#122d4b;color:#fff;font-size:10px;font-weight:800;"
         "letter-spacing:.07em;text-transform:uppercase;}"
         ".pf-lg-po-strip .pf-lg-po-dot{width:7px;height:7px;border-radius:50%;background:#38bdf8;flex:0 0 auto;}"
         ".pf-lg-po-strip .pf-lg-po-wk{margin-left:auto;font-weight:800;letter-spacing:.07em;}"
@@ -56958,7 +56996,7 @@ def build_portfolio_body(
         ".pf-lg-meta>*{flex:0 0 auto;}"
         ".pf-lg-sep{color:var(--text-subtle);}"
         # Tools: star + kebab on the top row; remove lives in the menu.
-        ".pf-lg-tools{display:flex;align-items:center;gap:4px;flex:0 0 auto;}"
+        ".pf-lg-tools{display:flex;align-items:center;gap:4px;flex:0 0 auto;margin-right:22px;position:relative;z-index:30;}"
         ".pf-lg-menuwrap{position:relative;display:inline-flex;}"
         ".pf-lg-menu-btn{width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;"
         "background:none;border:0;cursor:pointer;font-size:16px;line-height:1;margin:0;padding:0;"
@@ -56970,6 +57008,10 @@ def build_portfolio_body(
         ".pf-lg-menu[hidden]{display:none;}"
         ".pf-lg-menu .pf-unlink{margin:0;width:100%;text-align:left;font-size:13px;font-weight:700;"
         "padding:7px 9px;opacity:1;color:var(--text);border-radius:6px;}"
+        ".pf-lg-menu .pf-lg-menu-item{display:block;margin:0;width:100%;text-align:left;font:inherit;"
+        "font-size:13px;font-weight:700;padding:7px 9px;color:var(--text);background:none;border:0;"
+        "cursor:pointer;border-radius:6px;text-decoration:none;box-sizing:border-box;}"
+        ".pf-lg-menu .pf-lg-menu-item:hover{background:var(--grid);}"
         ".pf-lg-mid{display:flex;align-items:center;flex-wrap:wrap;gap:6px 14px;min-width:0;}"
         ".pf-lg-mid.pf-lg-draft{display:grid;grid-template-columns:1fr;}"
         ".pf-lg-stat{display:inline-flex;align-items:baseline;gap:4px;min-width:0;}"
@@ -57042,16 +57084,20 @@ def build_portfolio_body(
         ".pf-lg-pending-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;"
         "border-top:1px solid var(--grid);padding-top:6px;margin-top:0;}"
         ".pf-lg-err{font-size:13px;color:var(--text-subtle);}"
-        ".pf-lg-fav{flex:0 0 auto;width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;"
-        "background:none;border:0;cursor:pointer;font-size:15px;line-height:1;margin:0;padding:0;"
-        "color:var(--text-subtle);opacity:.5;transition:opacity .12s,color .12s;}"
-        ".pf-lg-fav:hover{opacity:1;color:var(--gold,#ca8a04);}"
-        ".pf-lg-fav.on{opacity:1;color:var(--gold,#ca8a04);}"
-        ".pf-lg-default{flex:0 0 auto;width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;"
-        "background:none;border:0;cursor:pointer;margin:0;padding:0;}"
-        ".pf-lg-default-box{width:15px;height:15px;border:2px solid var(--border);border-radius:var(--radius-sm);"
-        "display:inline-flex;align-items:center;justify-content:center;color:transparent;}"
-        ".pf-lg-default.on .pf-lg-default-box{background:var(--accent);border-color:var(--accent);color:var(--on-accent);}"
+        # Corner folds (2026-12-31): gold favorite fold top-left, navy
+        # default fold top-right. Absolute overlays at z-index 20, above
+        # the postseason banner strip (which paints in normal flow), so
+        # they render on banner cards too; hidden unless the card
+        # carries the state class. The navy fold gets a light diagonal
+        # edge so it reads over the navy banner.
+        ".pf-fold{position:absolute;top:0;width:30px;height:30px;z-index:20;pointer-events:none;display:none;}"
+        ".pf-fold svg{position:absolute;width:11px;height:11px;}"
+        ".pf-fold-fav{left:0;background:linear-gradient(to bottom right,var(--gold,#ca8a04) 49%,transparent 50%);}"
+        ".pf-fold-fav svg{top:3px;left:3px;}"
+        ".pf-fold-def{right:0;background:linear-gradient(to bottom left,#122d4b 49%,rgba(255,255,255,.55) 50%,transparent 52%);}"
+        ".pf-fold-def svg{top:3px;right:3px;}"
+        ".pf-lg-card.is-favorite .pf-fold-fav{display:block;}"
+        ".pf-lg-card.is-default .pf-fold-def{display:block;}"
         ".pf-lg-pager{display:flex;align-items:center;justify-content:center;gap:14px;margin-top:10px;}"
         ".pf-lg-pager button{border:1px solid var(--grid);background:var(--card);color:var(--text);"
         "border-radius:8px;padding:5px 12px;font-size:13px;font-weight:700;cursor:pointer;}"
@@ -57243,9 +57289,8 @@ def build_portfolio_body(
         "return a._ord-b._ord;});}"
         "function render(){var ord=ordered(),f=favs();"
         "ord.forEach(function(c){grid.appendChild(c);c.style.display='';"
-        "var s=c.querySelector('.pf-lg-fav');if(s){var on=f.indexOf(keyOf(c))>=0;"
-        "s.classList.toggle('on',on);s.setAttribute('aria-pressed',on?'true':'false');"
-        "s.setAttribute('title',on?'Remove favorite':'Favorite');}});}"
+        "var on=f.indexOf(keyOf(c))>=0;if(c.classList)c.classList.toggle('is-favorite',on);"
+        "var mi=c.querySelector('.pf-lg-menu-fav');if(mi)mi.textContent=on?'Remove favorite':'Set favorite';});}"
         "function queueAll(){if(!window.__pfQueueCard)return;ordered().forEach(function(c){"
         "var slot=c.querySelector('[data-lg-live]');"
         "var hydrated=c.dataset.summaryGood==='true'&&(!slot||slot.dataset.matchupGood==='true');"
@@ -57262,18 +57307,22 @@ def build_portfolio_body(
         "if(m&&!wasOpen){m.hidden=false;mb.setAttribute('aria-expanded','true');}return;}"
         "if(!e.target.closest('.pf-lg-menu')){grid.querySelectorAll('.pf-lg-menu').forEach(function(x){x.hidden=true;});"
         "grid.querySelectorAll('.pf-lg-menu-btn').forEach(function(x){x.setAttribute('aria-expanded','false');});}"
-        "var dc=e.target.closest('.pf-lg-default');"
+        "var dc=e.target.closest('.pf-lg-menu-def');"
         "if(dc){e.preventDefault();e.stopPropagation();"
-        "var isDef=dc.classList.contains('on');"
+        "var dcard=dc.closest('.pf-lg-card');"
+        "var isDef=!!(dcard&&dcard.classList.contains('is-default'));"
         "var dbody=isDef?{clear:true}:{platform:dc.getAttribute('data-platform'),league_id:dc.getAttribute('data-league-id'),season:parseInt(dc.getAttribute('data-season')||'0',10)||0};"
         "fetch('/api/default-league',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(dbody)})"
         ".then(function(r){if(!r.ok)throw new Error('default save failed');return r.json();})"
-        ".then(function(){grid.querySelectorAll('.pf-lg-default').forEach(function(x){x.classList.remove('on');x.setAttribute('aria-pressed','false');});"
-        "if(!isDef){dc.classList.add('on');dc.setAttribute('aria-pressed','true');}"
+        ".then(function(){grid.querySelectorAll('.pf-lg-card.is-default').forEach(function(x){x.classList.remove('is-default');x.setAttribute('data-default','false');"
+        "var xm=x.querySelector('.pf-lg-menu-def');if(xm)xm.textContent='Set as default';});"
+        "if(!isDef&&dcard){dcard.classList.add('is-default');dcard.setAttribute('data-default','true');dc.textContent='Remove default';}"
+        "grid.querySelectorAll('.pf-lg-menu').forEach(function(x){x.hidden=true;});"
         "if(window.brGetMyLeagues)window.brGetMyLeagues({force:true});})"
         ".catch(function(){});return;}"
-        "var s=e.target.closest('.pf-lg-fav');"
+        "var s=e.target.closest('.pf-lg-menu-fav');"
         "if(s){e.preventDefault();e.stopPropagation();var c=s.closest('.pf-lg-card');if(!c)return;"
+        "grid.querySelectorAll('.pf-lg-menu').forEach(function(x){x.hidden=true;});"
         "var k=keyOf(c);if(!k)return;var f=favs(),idx=f.indexOf(k);"
         "var on=idx<0;if(idx>=0)f.splice(idx,1);else f.unshift(k);"
         "c.setAttribute('data-favorite',on?'true':'false');if(!ACCOUNT)saveFavs(f);render();"

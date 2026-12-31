@@ -72,11 +72,16 @@ def test_header_team_headline_and_meta_contents():
     assert "data-posture-shape" not in card
 
 
-def test_header_star_and_kebab_with_remove_in_menu():
+def test_header_kebab_only_with_actions_in_menu():
     card = _card(_render([_league()], account=True))
-    assert "pf-lg-fav" in card
+    # Kebab only on the top row (2026-12-31): no star button and no
+    # default checkbox in the header; favorite / default / remove are
+    # plain-text items inside the kebab menu.
     assert "pf-lg-menu-btn" in card
-    assert "pf-lg-menu" in card
+    assert "pf-lg-fav" not in card
+    assert "pf-lg-default" not in card
+    assert ">Set favorite</button>" in card
+    assert ">Set as default</button>" in card
     assert ">Remove league</button>" in card
     # The remove action is not a bare x on the header anymore.
     assert "pf-lg-crest" not in card
