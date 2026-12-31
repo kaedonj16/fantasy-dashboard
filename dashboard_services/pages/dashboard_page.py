@@ -1904,6 +1904,7 @@ def _dashboard_hero(ctx, *, mp_state, last_final_week, div_info,
         _championship_flags,
         _championship_sim_cached,
         _fmt_playoff_pct_display,
+        _hero_staged_tile_from_cache,
         _playoff_sim_cached,
         _playoff_tile_from_cache,
         _title_tile_from_cache,
@@ -2084,6 +2085,7 @@ def _dashboard_hero(ctx, *, mp_state, last_final_week, div_info,
     # cold, kick it off in the background and let the client fill the tile.
     _po_val, _po_sub, _po_loaded = "-", "Simulating&hellip;", ""
     _po_label = "Playoff odds"
+    _po_hide = False
     if viewer_roster_id:
         try:
             _warm = _playoff_sim_cached(ctx, platform, block=False) or []
@@ -2112,6 +2114,70 @@ def _dashboard_hero(ctx, *, mp_state, last_final_week, div_info,
                 except Exception:
                     logger.debug("dashboard championship prefill failed",
                                  exc_info=True)
+            # Staged progression (hero tile only): the bracket's own
+            # confirmed stage for this team -- chasing the semis in
+            # the first playoff round, title-only from the semis on,
+            # hidden on a confirmed miss, 0% on a confirmed
+            # elimination. Fail-closed: no confirmed stage (partial
+            # bracket, unknown field) leaves _staged None and the
+            # existing Playoff/Title behaviour below runs unchanged.
+            # The current round is span-derived, so a two-week round
+            # never progresses mid-round.
+            _stage_info = None
+            if _dash_playoff_week:
+                try:
+                    from dashboard_services.platform_api import (
+                        get_bracket as _get_bracket_stage,
+                    )
+                    from dashboard_services.service import (
+                        playoff_round_for_week as _prfw_stage,
+                        playoff_round_week_spans as _prws_stage,
+                    )
+                    from data_building.simulate_playoff_bracket import (
+                        bracket_format as _bf_stage,
+                    )
+                    from utils.standings import (
+                        hero_odds_stage as _hos_stage,
+                    )
+                    _wb_stage = _get_bracket_stage(
+                        platform, str(league_id), "winners",
+                        int(season)) or []
+                    _lb_stage = _get_bracket_stage(
+                        platform, str(league_id), "losers",
+                        int(season)) or []
+                    _rounds_stage = sorted({
+                        int(b.get("r")) for b in _wb_stage
+                        if isinstance(b, dict)
+                        and str(b.get("r") or "").isdigit()
+                    })
+                    if _rounds_stage:
+                        _settings_stage = ctx.get("league_settings") or {}
+                        _pws_stage = _settings_stage.get(
+                            "playoff_week_start")
+                        _spans_stage = _prws_stage(
+                            _pws_stage, _rounds_stage, _settings_stage)
+                        _ri_stage = _prfw_stage(
+                            _pws_stage, _rounds_stage, _settings_stage,
+                            int(matchup_week or current_week))
+                        _cur_stage = _ri_stage["round"] if _ri_stage \
+                            else _rounds_stage[0]
+                        _fmt_stage = _bf_stage(ctx, platform) or {}
+                        _stage_info = _hos_stage(
+                            _wb_stage, _lb_stage, viewer_roster_id,
+                            _cur_stage,
+                            field_size=_fmt_stage.get("playoff_teams"),
+                            round_weeks=_spans_stage,
+                            as_of_week=(int(last_final_week or 0) or None))
+                except Exception:
+                    logger.debug("dashboard hero odds stage failed",
+                                 exc_info=True)
+                    _stage_info = None
+            _staged = _hero_staged_tile_from_cache(
+                _warm, viewer_roster_id, _champ_rows, _stage_info,
+                current_week=int(ctx.get("current_week") or 0),
+                playoff_week_start=(ctx.get("league_settings") or {}).get(
+                    "playoff_week_start"),
+            )
             # Playoffs under way: the headline stat switches to Title
             # Odds when the championship sim has this team; otherwise the
             # tile keeps Playoff Odds exactly as before.
@@ -2156,10 +2222,29 @@ def _dashboard_hero(ctx, *, mp_state, last_final_week, div_info,
                     logger.debug("dashboard championship tile failed",
                                  exc_info=True)
                     _champ_game = None
-            if _champ_game:
+            if _staged and _staged.get("hide"):
+                # Confirmed miss: the tile is not rendered at all
+                # (both inserts below are gated on _po_hide).
+                _po_hide = True
+            elif _staged and _stage_info \
+                    and _stage_info.get("stage") == "eliminated":
+                _po_label = _staged["label"]
+                _po_val = f"{_staged['pct']}%"
+                _po_sub = html.escape(_staged["sub"])
+                _po_loaded = " is-loaded"
+            elif _champ_game:
                 _po_label = _champ_game[0]
                 _po_val = _champ_game[1]
                 _po_sub = html.escape(_champ_game[2])
+                _po_loaded = " is-loaded"
+            elif _staged:
+                # Semifinal stage: Semifinal Odds big, Title Odds as
+                # the sub underneath. Title stage: Title Odds only.
+                # (The #3666 funnel sub stays on the unstaged fallback
+                # path below, untouched.)
+                _po_label = _staged["label"]
+                _po_val = f"{_staged['pct']}%"
+                _po_sub = html.escape(_staged["sub"])
                 _po_loaded = " is-loaded"
             elif _title_filled:
                 _po_label = _title_filled[0]
@@ -2196,7 +2281,8 @@ def _dashboard_hero(ctx, *, mp_state, last_final_week, div_info,
                     _po_loaded = " is-loaded"
         except Exception:
             logger.debug("dashboard playoff prefetch failed", exc_info=True)
-        _playoff_tile_html = f"""<div class="os-stat-card os-stat-playoff{_po_loaded}" id="dash-playoff-tile"
+        if not _po_hide:
+            _playoff_tile_html = f"""<div class="os-stat-card os-stat-playoff{_po_loaded}" id="dash-playoff-tile"
               data-platform="{html.escape(str(platform))}"
               data-league="{html.escape(str(league_id))}"
               data-season="{html.escape(str(season))}"
@@ -2205,8 +2291,8 @@ def _dashboard_hero(ctx, *, mp_state, last_final_week, div_info,
               <div class="os-stat-value" id="dash-playoff-val">{_po_val}</div>
               <div class="os-stat-sub" id="dash-playoff-sub">{_po_sub}</div>
             </div>"""
-        # Slot right after the first (record) tile so it reads prominently.
-        _hero_tiles.insert(1, _playoff_tile_html)
+            # Slot right after the first (record) tile so it reads prominently.
+            _hero_tiles.insert(1, _playoff_tile_html)
 
     _hero_stats_html = "".join(_hero_tiles)
 
@@ -2282,7 +2368,7 @@ def _dashboard_hero(ctx, *, mp_state, last_final_week, div_info,
             (html.escape(str(_sl)), html.escape(str(_sv)), html.escape(str(_ss)))
         )
     _po_strip_idx = None
-    if viewer_roster_id and len(_strip_stats) >= 1:
+    if viewer_roster_id and len(_strip_stats) >= 1 and not _po_hide:
         _strip_stats.insert(1, (_po_label, html.escape(str(_po_val)), _po_sub))
         _po_strip_idx = 1
     def _strip_stat_html(_l, _v, _s, _ids=False):
@@ -3196,6 +3282,44 @@ def build_dashboard_body(ctx: dict, defer_injury: bool = False,
           if (!row) {{
             if (valEl) valEl.textContent = '--';
             if (subEl) subEl.textContent = 'Odds unavailable';
+            el.classList.add('is-loaded');
+            return;
+          }}
+          // Staged progression (mirror of hero_odds_stage /
+          // _hero_staged_tile_from_cache): the API's bracket-confirmed
+          // stage for this roster, when it carries one. No stage in
+          // the map = fall through to the existing Playoff/Title
+          // behaviour below, unchanged.
+          var heroStage = (d.hero_stage || {{}})[String(rid)] || null;
+          if (heroStage === 'missed') {{
+            // Confirmed miss: hide the tile entirely.
+            if (el.parentNode) el.parentNode.removeChild(el);
+            return;
+          }}
+          var staged = null;
+          if (heroStage === 'eliminated') {{
+            staged = {{ label: 'Title odds', raw: 0, sub: 'Eliminated' }};
+          }} else if (heroStage === 'semifinal_chase' && row.semis_pct != null
+              && row.title_pct != null && Number(row.title_pct) > 0
+              && Number(row.semis_pct) > 0) {{
+            staged = {{ label: 'Semifinal odds', raw: Number(row.semis_pct),
+              sub: 'Title odds ' + poFmtPct(row.title_pct) + '%' }};
+          }} else if (heroStage === 'title' && row.title_pct != null) {{
+            staged = {{ label: 'Title odds', raw: Number(row.title_pct),
+              sub: Number(row.title_pct) <= 0 ? 'Eliminated'
+                : ((Number(row.bye_pct) || 0) >= 100
+                  ? 'Alive · First-round bye' : 'Alive in the playoffs') }};
+          }}
+          if (staged) {{
+            var sLabelEl = document.getElementById('dash-playoff-label');
+            if (sLabelEl) sLabelEl.textContent = staged.label;
+            var sPct = poFloorTenths(staged.raw);
+            var sSettled = staged.raw <= 0;
+            if (valEl) {{
+              if (window.brCountUp) window.brCountUp(valEl, {{ to: sPct, dp: sSettled ? 0 : 1, suffix: '%', dur: 800 }});
+              else valEl.textContent = poFmtPct(staged.raw) + '%';
+            }}
+            if (subEl) subEl.textContent = staged.sub;
             el.classList.add('is-loaded');
             return;
           }}
