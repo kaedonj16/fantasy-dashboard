@@ -122,6 +122,27 @@ def test_search_icon_glides_and_bar_is_anchored(css, appjs):
     assert "dropdown.classList.remove('br-sugg-in')" in appjs
 
 
+def test_collapsed_search_input_is_truly_zero_width(css):
+    # Regression (2026-12-30): the collapsed input must take no space
+    # next to the in-flow icon. The site-wide input[type="text"] base
+    # rule (specificity 0,1,1) outranks a lone .nav-search-input class
+    # (0,1,0), so the rule is scoped under the wrapper (0,2,0) and
+    # resets padding as well as border: with the global 10px side
+    # padding + 1px border surviving, width: 0 still rendered 22px
+    # wide and pinned the icon to the left edge of the 36px box.
+    import re
+
+    rule = re.search(r"\.nav-search-wrapper \.nav-search-input\s*\{([^}]*)\}", css)
+    assert rule, "wrapper-scoped .nav-search-input rule missing"
+    body = rule.group(1)
+    assert "width: 0;" in body
+    assert "padding: 0;" in body
+    assert "border: none;" in body
+    # The coarse-pointer 16px anti-zoom override is scoped the same
+    # way, so it still wins over the base rule on touch devices.
+    assert ".nav-search-wrapper .nav-search-input,\n    .pm-wl-note-input," in css
+
+
 # ── 6. Edge glow ─────────────────────────────────────────────────────────
 
 def test_edge_glow_only_on_real_work(css, appjs):
