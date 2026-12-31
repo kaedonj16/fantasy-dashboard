@@ -451,6 +451,10 @@ def build_series(
     live_clip = now_ts is not None and not is_final
     from dashboard_services import matchups as _m
 
+    # The deterministic-odds override in _prob belongs to the real
+    # model path: a caller-supplied win_prob_fn (the sweep-mechanics
+    # tests stub one in) owns its own numbers end to end.
+    _default_prob_fn = win_prob_fn is None
     if win_prob_fn is None:
         win_prob_fn = _m.compute_win_prob
     scoring = scoring_settings or {}
@@ -612,9 +616,18 @@ def build_series(
     def _status_frac(upto_idx: int):
         status: Dict[str, str] = {}
         fracs: Dict[str, float] = {}
+        # A FINAL rebuild at its last captured play: every starter's
+        # game is over, including a starter whose game produced no
+        # captured play for him (he never enters game_of_pid and would
+        # otherwise read not-started -- with his full projection still
+        # pending -- at the exact point the series must end at the
+        # official final: Kaedon, 2026-12-31).
+        _force_final = is_final and upto_idx >= len(placed) - 1
         for pid in starters:
             gid = game_of_pid.get(pid)
-            if gid is None or gid not in game_started:
+            if _force_final:
+                status[pid] = _m.STATUS_FINAL
+            elif gid is None or gid not in game_started:
                 status[pid] = _m.STATUS_NOT_STARTED
             elif games[gid]["last_idx"] <= upto_idx:
                 status[pid] = _m.STATUS_FINAL
@@ -627,7 +640,7 @@ def build_series(
     # processed, the player is in this set for every later recompute.
     out_pids: set = set()
 
-    def _prob(upto_idx: int) -> Optional[float]:
+    def _prob(upto_idx: int, baseline: bool = False) -> Optional[float]:
         status, fracs = _status_frac(upto_idx)
         extra = {}
         if out_pids:
@@ -643,9 +656,46 @@ def build_series(
             log.debug("win graph compute_win_prob failed", exc_info=True)
             return None
         try:
-            return float(prob) if prob is not None else None
+            prob = float(prob) if prob is not None else None
         except (TypeError, ValueError):
             return None
+        if prob is None:
+            return None
+        if baseline or not _default_prob_fn:
+            # The swing-attribution baseline prices a hypothetical
+            # (this step's state applied, its points not yet banked):
+            # a decided-looking state there is an artifact of the
+            # step itself, so the override must not touch it -- it
+            # would credit the play with the whole decided swing.
+            return prob
+        # Deterministic odds (Kaedon, 2026-12-31): once a side's every
+        # starter is final in the sweep and that side has already been
+        # outscored on BANKED points, the game is decided from this
+        # point on -- the trailing side is 0% (mirror: 100%) even while
+        # the other side still has players playing, and every later
+        # point stays pinned because banked points never decrease.
+        # A final-and-AHEAD side is not decided (the opponent can still
+        # score), so no other state is snapped here. This also covers
+        # both-sides-final: winner 1.0, loser 0.0, tie 0.5, exactly.
+        _lb = sum(banked[p] for p in starters if side_of[p] == "left")
+        _rb = sum(banked[p] for p in starters if side_of[p] == "right")
+        _l_done = any(side_of[p] == "left" for p in starters) and all(
+            status[p] == _m.STATUS_FINAL
+            for p in starters if side_of[p] == "left")
+        _r_done = any(side_of[p] == "right" for p in starters) and all(
+            status[p] == _m.STATUS_FINAL
+            for p in starters if side_of[p] == "right")
+        if _l_done and _lb < _rb:
+            return 0.0
+        if _r_done and _rb < _lb:
+            return 1.0
+        if _l_done and _r_done:
+            if _lb > _rb:
+                return 1.0
+            if _rb > _lb:
+                return 0.0
+            return 0.5
+        return prob
 
     points: List[dict] = []
     pre = _prob(-1)
@@ -805,7 +855,7 @@ def build_series(
         # BEFORE this play's points are banked. The point's swing is
         # measured from here, so state changes that merely coincide
         # with the play move the line without being credited to it.
-        prob_state = _prob(i)
+        prob_state = _prob(i, baseline=True)
         # Score this play: bank each starter row's line; the key-play
         # hero is the starter who scored the most on the play.
         hero = None

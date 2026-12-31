@@ -2485,6 +2485,22 @@ def compute_win_prob(
             return 0.0
         return 0.5
 
+    # Deterministic odds (Kaedon, 2026-12-31): a team whose score is
+    # FINAL -- no pending projection and no pending variance, i.e. no
+    # players left who can score -- and that has already been outscored
+    # by the other team's BANKED points cannot win, no matter how many
+    # players the other team still has left: fantasy scoring for the
+    # other team can only add. The model (and its 0.01-0.99 clamp) must
+    # never quote 1-3% for a game that is already decided. The mirror
+    # state (final and ahead) is NOT decided while the opponent still
+    # has players left, so it stays model-priced.
+    _l_done = l_pend == 0.0 and l_var < 1e-6
+    _r_done = r_pend == 0.0 and r_var < 1e-6
+    if _l_done and l_lock < r_lock:
+        return 0.0
+    if _r_done and r_lock < l_lock:
+        return 1.0
+
     z = (l_total - r_total) / (combined_var ** 0.5 * 2 ** 0.5)
     analytic = max(0.01, min(0.99, 0.5 * (1 + erf(z))))
 
@@ -4651,6 +4667,10 @@ def render_matchup_slide(
     # Win probability: only for live/projection weeks (skip completed weeks)
     win_bar_html = ""
     line_html = ""
+    # A final matchup's Win % Graph toggle: it rides the team-names
+    # row's centre slot (where the game line sits on live slides),
+    # never its own row (Kaedon, 2026-12-31, approved mock v3).
+    wpg_toggle_html = ""
     drama_html = ""
     # Per-side win percentages for the compact mobile header, where the
     # percentage rides on the projection line instead of beside the bar
@@ -4729,6 +4749,41 @@ def render_matchup_slide(
                     bar_html=win_bar_html,
                 )
             _wp_by_side = {"left": (lp, l_col), "right": (rp, r_col)}
+            # A matchup whose every starter is already final (the live
+            # week just ended, before the week rolls) is a FINAL game:
+            # it gets no win bar either (Kaedon, 2026-12-31) -- the
+            # head keeps only the graph toggle, exactly like a
+            # completed week's slide, and no percentage rides the
+            # projection line. The bar above is replaced whole.
+            def _wpg_final(_p):
+                _pid = (_p or {}).get("pid")
+                if _pid is None:
+                    return False
+                _st = _status_by_pid.get(_pid)
+                if _st is None:
+                    _st = _status_by_pid.get(str(_pid))
+                return _st == STATUS_FINAL
+            _all_final = all(
+                _wpg_final(_p)
+                for _side in ("left", "right")
+                for _p in ((m.get(_side) or {}).get("starters") or [])
+                if _p
+            ) and any(
+                _p
+                for _side in ("left", "right")
+                for _p in ((m.get(_side) or {}).get("starters") or [])
+            )
+            if _all_final and league_id and platform and not compact:
+                wpg_toggle_html = (
+                    f'<div class="m-wpg-toggle" data-wpg-toggle hidden>'
+                    f"{_WPG_HINT_HTML}</div>")
+                win_bar_html = _win_graph_component_html(
+                    platform=platform, league_id=league_id, season=season,
+                    week=w, left=m["left"], right=m["right"],
+                    bar_html="", final=True,
+                )
+                line_html = ""
+                _wp_by_side = {}
             # Sunday drama: while games are actually live, record this
             # poll's win probability as a snapshot for the Win % graph
             # series. No banner is rendered from it. Lazy import +
@@ -4801,20 +4856,23 @@ def render_matchup_slide(
 
     # Completed week: the win % graph replaces the old Turning Points
     # list (the graph's key-play markers are the turning points now). The
-    # head gets the graph component in its final form: a collapsed win bar
-    # the client fills from the rebuilt series' last point and reveals
-    # only when a graph actually exists for this matchup.
+    # head gets the graph component in its final form. A FINAL matchup
+    # renders NO win bar at all (Kaedon, 2026-12-31): the result is in
+    # the scores, so the collapsed head keeps only the affordance to
+    # open the graph -- the "Win % Graph" label + chevron toggle, which
+    # rides the team-names row's centre slot (approved mock v3: tight,
+    # centred between the two names, no separate row, no extra
+    # padding) -- and the client reveals the component and the toggle
+    # only when a graph actually exists for this matchup. The odds
+    # live inside the opened graph, whose series ends at exactly
+    # 100% / 0%.
     if (not proj) and league_id and platform and not compact:
-        _fin_bar = (
-            '<div class="m-win-bar" role="img" aria-label="Win probability graph">'
-            '<span class="m-wp-pct" data-wpg-pct-l></span>'
-            '<div class="m-wp-track" data-wpg-track></div>'
-            '<span class="m-wp-pct" data-wpg-pct-r style="text-align:right;"></span>'
-            f"{_WPG_HINT_HTML}</div>"
-        )
+        wpg_toggle_html = (
+            f'<div class="m-wpg-toggle" data-wpg-toggle hidden>'
+            f"{_WPG_HINT_HTML}</div>")
         win_bar_html = _win_graph_component_html(
             platform=platform, league_id=league_id, season=season, week=w,
-            left=m["left"], right=m["right"], bar_html=_fin_bar, final=True,
+            left=m["left"], right=m["right"], bar_html="", final=True,
         )
 
     # (scores are rendered by _espn_score_block in the return HTML below)
@@ -5029,7 +5087,7 @@ def render_matchup_slide(
         {win_bar_html}
         <div class="m-espn-teams">
           {_espn_team_info(m['left'], 'left')}
-          {line_html}
+          {line_html}{wpg_toggle_html}
           {_espn_team_info(m['right'], 'right')}
           {h2h_under_html}
         </div>
