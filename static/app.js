@@ -10372,15 +10372,28 @@ function initPlayoffPath(root = document) {
       ]).then(([oddsData, scen]) => {
         const finishPath = () => {
           if (panel._pathLiveTimer) { clearTimeout(panel._pathLiveTimer); panel._pathLiveTimer = null; }
+          const renderPathHtml = html => {
+            panel.innerHTML = html;
+            normalizeClickableAccessibility(panel);
+            fadeInCard(panel);
+          };
           // Playoff mode: the regular season is complete, so the
           // clinch / seeding path is replaced by the bracket path
           // (win-and-advance or the bye feeding game, plus the
           // championship sim's semis / final / title odds) when the
           // scenarios payload carries one.
           if (oddsData && oddsData.is_complete && scen && scen.bracket_path) {
-            panel.innerHTML = _renderBracketPath(scen.bracket_path);
-            normalizeClickableAccessibility(panel);
-            fadeInCard(panel);
+            // Content-ful personal path wins; an empty one falls
+            // back to the real bracket, then an honest one-liner.
+            renderPathHtml(_bracketPathHasContent(scen.bracket_path)
+              ? _renderBracketPath(scen.bracket_path)
+              : (scen.bracket_html
+                ? _renderBracketHtml(scen.bracket_html)
+                : _renderBracketUnavailable()));
+            return;
+          }
+          if (oddsData && oddsData.is_complete && scen && scen.bracket_html) {
+            renderPathHtml(_renderBracketHtml(scen.bracket_html));
             return;
           }
           if (!oddsData || oddsData.error || !oddsData.odds || !oddsData.odds.length
@@ -10879,6 +10892,38 @@ function _renderBracketPath(bp) {
     ? `<div class="path-hero-stats">${cells.map(c => `<div class="path-hstat"><span class="path-hstat-label">${c.label}</span><span class="path-hstat-value">${c.value}</span></div>`).join('')}</div>`
     : '';
   return `<div class="path-wrap"><p class="po-subtitle">Playoff bracket</p>${head ? `<p class="path-hero-sub">${head}</p>` : ''}${cellsHtml}</div>`;
+}
+
+// True when a bracket_path actually says something (next opponent,
+// feeder, bye game, Final berth, or a sim pct). bracket_next_step
+// returns an empty step for ANY bracket team, eliminated included,
+// so a non-null path alone proved nothing - the old modal rendered
+// only its subtitle for an eliminated viewer (live, 2026-12-30).
+function _bracketPathHasContent(bp) {
+  if (!bp) return false;
+  return !!(bp.is_bye || bp.next_opponent || bp.next_winner_of || bp.feeding
+    || bp.current_round_name === 'Final'
+    || bp.semis_pct != null || bp.final_pct != null || bp.title_pct != null);
+}
+
+// The league's REAL playoff bracket: the Playoff Picture tree,
+// server-rendered by service.playoff_bracket (winners + losers
+// trees, seeds, placement strip) and carried on the scenarios
+// payload as bracket_html. The Playoff Path fallback when the
+// viewer's personal path is over. Kaedon's ruling (2026-12-30): if
+// the modal uses the bracket, it uses the real bracket - the
+// round-1 bracket_state summary renderer is gone, and this wrapper
+// only adds the modal's subtitle around the bracket page's own HTML.
+function _renderBracketHtml(html) {
+  if (!html) return '';
+  return '<div class="path-wrap"><p class="po-subtitle">Playoff bracket</p>'
+    + html + '</div>';
+}
+
+// Honest one-liner when neither path nor bracket data exists.
+function _renderBracketUnavailable() {
+  return '<div class="path-wrap"><p class="po-subtitle">Playoff bracket</p>'
+    + '<p class="path-hero-sub">Bracket details are not available for this league yet.</p></div>';
 }
 
 function _renderPlayoffPath(data, scen) {
@@ -48296,37 +48341,31 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
     + '<div class="sk-card-row"><div class="skeleton sk-av"></div><div class="sk-lines"><div class="skeleton skeleton-line w-60"></div><div class="skeleton skeleton-line w-40"></div></div><div class="skeleton sk-chip"></div></div>'
     + '<div class="sk-card-row"><div class="skeleton sk-av"></div><div class="sk-lines"><div class="skeleton skeleton-line w-60"></div><div class="skeleton skeleton-line w-40"></div></div><div class="skeleton sk-chip"></div></div>'
     + '</div>';
-  var _LS_AVA_COLORS = ['#2563eb', '#22c55e', '#f59e0b', '#8b5cf6', '#c92c68', '#0ea5e9'];
-  function _lsInitials(name) {
-    var chars = [];
-    String(name || '').split(/\s+/).forEach(function (w) {
-      if (chars.length >= 2) return;
-      for (var i = 0; i < w.length; i++) {
-        if (/[A-Za-z0-9]/.test(w.charAt(i))) { chars.push(w.charAt(i).toUpperCase()); break; }
-      }
-    });
-    return chars.join('') || '?';
-  }
-  function _lsAvaColor(name) {
-    var h = 0, s = String(name || '');
-    for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
-    return _LS_AVA_COLORS[h % _LS_AVA_COLORS.length];
-  }
   function _lsHighlightsHtml(items) {
     if (!items || !items.length) return '';
+    // Highlights typography pass (Kaedon, 2026-12-30 live review):
+    // sky accent bar at the item's left (CSS), label small-caps
+    // muted with the value bold at the right, each team on its OWN
+    // line (name semibold, score right); two-team items stack, the
+    // margin is the value line - never a middot-joined one-liner.
     var rows = items.map(function (it) {
-      var main, val;
-      if (it.opp) {
-        main = '<b>' + escapeHtml(it.name || '') + '</b> ' + Number(it.wscore || 0).toFixed(1)
-          + ' · ' + escapeHtml(it.opp || '') + ' ' + Number(it.lscore || 0).toFixed(1);
-        val = Number(it.value || 0).toFixed(1) + ' pt';
-      } else {
-        main = escapeHtml(it.name || '');
-        val = Number(it.value || 0).toFixed(1) + (it.mode === 'proj' ? ' proj' : '');
+      var val, lines;
+      function teamLine(name, score) {
+        return '<div class="ls-hl-team"><span class="ls-hl-tname">' + escapeHtml(name || '')
+          + '</span>' + (score != null
+            ? '<span class="ls-hl-tscore">' + Number(score).toFixed(1) + '</span>' : '')
+          + '</div>';
       }
-      return '<div class="ls-hl-row"><span class="ls-hl-label">' + escapeHtml(it.label || '')
-        + '</span><span class="ls-hl-main">' + main + '</span>'
-        + '<span class="ls-hl-val">' + val + '</span></div>';
+      if (it.opp) {
+        val = Number(it.value || 0).toFixed(1) + ' pt';
+        lines = teamLine(it.name, it.wscore) + teamLine(it.opp, it.lscore);
+      } else {
+        val = Number(it.value || 0).toFixed(1) + (it.mode === 'proj' ? ' proj' : '');
+        lines = teamLine(it.name, null);
+      }
+      return '<div class="ls-hl-row"><div class="ls-hl-top"><span class="ls-hl-label">'
+        + escapeHtml(it.label || '') + '</span><span class="ls-hl-val">' + val
+        + '</span></div>' + lines + '</div>';
     }).join('');
     return '<div class="ls-block"><div class="ls-block-title">Highlights</div>' + rows + '</div>';
   }
@@ -48398,14 +48437,19 @@ window.brRzmOpenModal = function (payload, ctx) { return window.brRzm.openModal(
         if (t.record) meta = meta ? meta + ' · ' + escapeHtml(t.record) : escapeHtml(t.record);
         var big = pre ? Number(t.proj || 0) : Number(t.score || 0);
         var small = pre ? 'proj' : 'proj ' + Number(t.proj || 0).toFixed(1);
-        var ava = '<span class="ls-ava" style="--ls-ava:' + _lsAvaColor(t.name || '') + '" aria-hidden="true">'
-          + escapeHtml(_lsInitials(t.name || '')) + '</span>';
-        // The viewer's own team gets a small star by its name - no
-        // badge text anywhere (Kaedon, 2026-12-30 round 2). With a
-        // viewer rid the star is stamped from the roster id (the
-        // cached-payload path); without one it falls back to the
-        // payload's per-side flag (per-request API payloads).
-        var isYou = _vid ? String(t.roster_id || '') === _vid : !!t.is_you;
+        // Team pics or nothing (Kaedon, 2026-12-30 live review):
+        // the team's avatar image, or no element at all (no disc,
+        // no placeholder); a broken image removes itself.
+        var ava = t.avatar
+          ? '<img class="ls-ava-img" src="' + escapeHtml(t.avatar) + '" alt="" loading="lazy" decoding="async" onerror="this.remove()">'
+          : '';
+        // The star is stamped ONLY from window._viewerRid (the
+        // viewer's roster id resolved for THIS league by the shell).
+        // NO fallback to a payload is_you: a shared/cached payload
+        // flag can be stamped by another viewer's serve path, which
+        // is how a star landed on the wrong team on live (Week 17,
+        // 2026-12-30). No resolved rid, no star - fail closed.
+        var isYou = !!_vid && String(t.roster_id || '') === _vid;
         var star = isYou
           ? '<span class="ls-you-star" role="img" aria-label="Your team" title="Your team"><i class="fa-solid fa-star" aria-hidden="true"></i></span>'
           : '';

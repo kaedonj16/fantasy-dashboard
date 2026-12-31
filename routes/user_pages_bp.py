@@ -85,6 +85,10 @@ def get_league_ctx_from_cache(*args, **kwargs):
     from app import get_league_ctx_from_cache as _fn
     return _fn(*args, **kwargs)
 
+def get_viewer_session_for_league(*args, **kwargs):
+    from app import get_viewer_session_for_league as _fn
+    return _fn(*args, **kwargs)
+
 def ensure_weekly_bits(*args, **kwargs):
     from app import ensure_weekly_bits as _fn
     return _fn(*args, **kwargs)
@@ -7137,7 +7141,20 @@ def api_matchup_league_scores():
         except Exception:
             logger.debug("[league-scores] account viewer resolve failed", exc_info=True)
     if not viewer_rid:
-        viewer_rid = str((ctx.get("viewer") or {}).get("viewer_roster_id") or "")
+        # Per-request resolution for THIS league - never the shared
+        # ctx's "viewer" stamp, which belongs to whichever serve path
+        # last stamped the one mutable ctx and can name another
+        # viewer's (or another league's) roster. That fallback is how
+        # a League Scores payload could flag the wrong matchup is_you
+        # (live-review fix, 2026-12-30). Unresolved stays "" and the
+        # payload simply carries no viewer flag.
+        try:
+            _sv = get_viewer_session_for_league(
+                ctx.get("users") or [], ctx.get("rosters") or [],
+                platform, league_id, season)
+            viewer_rid = str((_sv or {}).get("viewer_roster_id") or "")
+        except Exception:
+            logger.debug("[league-scores] session viewer resolve failed", exc_info=True)
 
     resolved_league_id = ctx.get("resolved_league_id") or league_id
     try:

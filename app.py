@@ -3604,12 +3604,24 @@ from utils.viewer_resolve import (  # noqa: E402
 )
 
 
-def save_viewer_session(viewer: dict) -> None:
+def save_viewer_session(viewer: dict, platform: Optional[str] = None,
+                        league_id: Optional[str] = None,
+                        season: Optional[int] = None) -> None:
     session.permanent = True  # persist across browser restarts / notification taps (30-day lifetime)
     session["viewer_username"] = viewer.get("viewer_username")
     session["viewer_user_id"] = viewer.get("viewer_user_id")
     session["viewer_roster_id"] = viewer.get("viewer_roster_id")
     session["viewer_team_name"] = viewer.get("viewer_team_name")
+    # League tag for the roster slot (live-review fix, 2026-12-30):
+    # the session holds ONE viewer_roster_id across every league the
+    # user belongs to, so the slot is only meaningful alongside the
+    # league it was resolved for. A save that names its league stamps
+    # the tag; a save that cannot name one CLEARS it, so no consumer
+    # can mistake an untagged slot for a this-league resolution.
+    if platform and league_id and season:
+        session["viewer_league_key"] = f"{platform}:{league_id}:{season}"
+    else:
+        session.pop("viewer_league_key", None)
 
 
 def _session_signed_in() -> bool:
@@ -3665,7 +3677,7 @@ def get_viewer_session_for_league(users: List[Dict], rosters: List[Dict],
                 account_id, platform, league_id, season, users, rosters,
             )
             if account_viewer:
-                save_viewer_session(account_viewer)
+                save_viewer_session(account_viewer, platform, league_id, season)
                 return account_viewer
             # Never let a roster selected in another league or platform leak into
             # this account-scoped league.
@@ -3685,7 +3697,7 @@ def get_viewer_session_for_league(users: List[Dict], rosters: List[Dict],
     league_viewer = resolve_viewer_for_league(users, rosters, username, user_id=stored_user_id)
 
     if league_viewer:
-        save_viewer_session(league_viewer)
+        save_viewer_session(league_viewer, platform, league_id, season)
         return league_viewer
 
     logger.info(
@@ -9261,6 +9273,33 @@ def render_page(
     # Viewer context for client JS (player-modal roster context, etc.)
     viewer_roster_id = session.get("viewer_roster_id") or ""
     viewer_user_id = session.get("viewer_user_id") or ""
+    if league_id and platform and season:
+        # Root fix for the wrong-team star (live, 2026-12-30): the raw
+        # session slot above is a single cross-league value - it holds
+        # whatever roster the LAST resolution in ANY of the user's
+        # leagues saved (Kaedon is roster 1 in blackedraw but roster 5
+        # elsewhere, and the hub shell stamped 5, starring another
+        # team's row). The slot is only trusted when its league tag
+        # names THIS page's league; otherwise resolve for this league
+        # from its cached ctx, and fail closed (no roster stamp) when
+        # the ctx is not warm enough to resolve from. Signed-out and
+        # unresolved viewers get "", never another league's roster.
+        _want_viewer_key = f"{platform}:{league_id}:{season}"
+        if session.get("viewer_league_key") != _want_viewer_key:
+            _peeked = _peek_league_ctx(platform, league_id, season)
+            _p_users = _peeked.get("users") or []
+            _p_rosters = _peeked.get("rosters") or []
+            if _p_users or _p_rosters:
+                try:
+                    _league_viewer = get_viewer_session_for_league(
+                        _p_users, _p_rosters, platform, league_id, season)
+                except Exception:
+                    _league_viewer = {}
+                viewer_roster_id = (_league_viewer or {}).get("viewer_roster_id") or ""
+                if (_league_viewer or {}).get("viewer_user_id"):
+                    viewer_user_id = _league_viewer["viewer_user_id"]
+            else:
+                viewer_roster_id = ""
 
     # Identity marker for the service worker, stamped into the page head.
     # The SW caches page HTML by URL only, so a shell painted while this
@@ -32221,7 +32260,7 @@ def index():
             )
 
             if viewer:
-                save_viewer_session(viewer)
+                save_viewer_session(viewer, platform, league_id, season)
                 session["viewer_platform"] = platform
                 if platform == "sleeper" and viewer.get("viewer_user_id"):
                     _background_seed_user(viewer["viewer_user_id"], viewer.get("viewer_username"))
@@ -32826,6 +32865,31 @@ def api_weekly_week():
             logger.debug("[api_weekly_week] highlights summary failed", exc_info=True)
             _api_ls_highlights = []
 
+    # Hub tab availability for the DISPLAYED week (Kaedon's standing
+    # rule, 2026-12-30: "all tabs should hide in weeks where they have
+    # no data"). Lineup/Scout carry content only when the resolved
+    # viewer has a matchup this week; Scorers only when the week
+    # produced scorer rows (played games or a projection pool). An
+    # UNRESOLVED viewer keeps Lineup/Scout (fail open for tabs: never
+    # hide things from a signed-in user on a resolution failure); a
+    # resolved viewer with no game hides them. Playoff Path keeps its
+    # own availability windows and is not governed here. The payload is
+    # render-cached per (week, viewer rid), so these flags are as
+    # viewer-specific as the slides above them.
+    _hub_viewer_has_matchup = False
+    if _api_vid:
+        for _hm in matchups:
+            if _api_vid in (str((_hm.get("left") or {}).get("roster_id", "")),
+                            str((_hm.get("right") or {}).get("roster_id", ""))):
+                _hub_viewer_has_matchup = True
+                break
+    _hub_tabs = {
+        "scorers": "wk-srow" in (top_html or ""),
+        "lineup": (not _api_vid) or _hub_viewer_has_matchup,
+        "scout": (not _api_vid) or _hub_viewer_has_matchup,
+        "viewer_resolved": bool(_api_vid),
+        "viewer_has_matchup": _hub_viewer_has_matchup,
+    }
     payload = {
         "ok": True,
         "top_html": top_html,
@@ -32835,6 +32899,7 @@ def api_weekly_week():
                           "highlights": _api_ls_highlights},
         "week_has_scores": bool(_api_wrapped_url),
         "wrapped_url": _api_wrapped_url,
+        "hub_tabs": _hub_tabs,
     }
     # Content-hash ETag so an auto-refresh poll whose content has not moved
     # answers 304 with no body instead of re-downloading the full payload;
@@ -48110,6 +48175,33 @@ def api_playoff_scenarios():
         # warm championship cache. Fail-soft: any gap leaves it None
         # and the response is exactly as before.
         _bracket_path = None
+        # The REAL bracket rides along in playoff mode regardless of
+        # the viewer, for the Playoff Path modal's fallback: the site's
+        # own Playoff Picture tree (service.playoff_bracket via
+        # _ctx_playoff_bracket with the losers tree and placement strip
+        # the bracket page shows), server-rendered to HTML. A viewer
+        # whose personal path is over (eliminated, or their placement
+        # game decided) gets an empty bracket_path by design, and the
+        # modal rendered just its subtitle on live (Kaedon,
+        # 2026-12-30). Kaedon's ruling: if the modal uses the bracket
+        # it uses the real bracket - the round-1 bracket_state summary
+        # is gone. None when the provider serves no bracket, and the
+        # client then shows an honest one-line empty state, never a
+        # blank modal.
+        _bracket_html = None
+        try:
+            if _playoffs_started(
+                    None, current_week=current_week,
+                    playoff_week_start=settings.get("playoff_week_start")):
+                from dashboard_services.pages.history_page import (
+                    _ctx_playoff_bracket as _ctx_bracket,
+                )
+                _bracket_html = _ctx_bracket(
+                    ctx, include_losers=True).get("html") or None
+        except Exception:
+            logger.debug("[playoff-scenarios] bracket html failed",
+                         exc_info=True)
+            _bracket_html = None
         try:
             _viewer_rid_bp = request.args.get("roster_id")
             _pws_bp = settings.get("playoff_week_start")
@@ -48208,6 +48300,7 @@ def api_playoff_scenarios():
                 "exact": False, "reason": "not_in_season",
                 "current_week": current_week, "teams": [],
                 "bracket_path": _bracket_path,
+                "bracket_html": _bracket_html,
             })
 
         playoff_teams = int(state.get("playoff_teams") or 6)
@@ -48556,6 +48649,7 @@ def api_playoff_scenarios():
             "games_live": games_live,
             "games_live_pending": games_live_pending,
             "bracket_path": _bracket_path,
+            "bracket_html": _bracket_html,
         })
     except Exception as exc:
         logger.exception("[playoff-scenarios] %s", exc)

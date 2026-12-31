@@ -142,6 +142,7 @@ global.document = {
   body: makeEl('body'),
 };
 global.window = global;
+if (scenario.viewerRid != null) global._viewerRid = scenario.viewerRid;
 global.escapeHtml = (s) => String(s == null ? '' : s);
 global.fetch = (url) => {
   fetchCalls.push(url);
@@ -195,6 +196,7 @@ def _run_harness(scenario):
 def test_ls_tab_fetches_and_renders():
     out = _run_harness({
         "platform": "sleeper", "leagueId": "123", "season": "2026",
+        "viewerRid": "1",
         "apiBody": {
             "matchups": [
                 {"left": {"name": "You", "score": 100.5, "proj": 110.2,
@@ -315,6 +317,7 @@ def test_ls_uses_embedded_data_without_fetch():
     }
     out = _run_harness({
         "platform": "sleeper", "leagueId": "123", "season": "2026", "week": "3",
+        "viewerRid": "1",
         "embeddedData": embedded,
         "apiBody": {"matchups": [], "week": 3},  # must not be fetched
     })
@@ -335,3 +338,81 @@ def test_ls_embedded_data_week_mismatch_falls_back_to_fetch():
         "apiBody": {"matchups": [], "week": 3},
     })
     assert len(out["fetchCalls"]) == 1
+
+
+# ── Live-review regressions (Kaedon, 2026-12-30) ─────────────────────
+# Item 7: the star is stamped ONLY from the signed-in viewer's
+# resolved roster id for this league (window._viewerRid). A payload
+# is_you - which a shared/cached build can stamp for someone else -
+# must never produce a star on its own. Item 5: team pics or
+# nothing. Items 2/3: Highlights stack two-team items.
+
+_POISON_MATCHUPS = [
+    # As built/served for viewer A (roster 6): A's side is flagged.
+    {"left": {"name": "Make Kamaraca Great Again", "score": 140.0, "proj": 130.0,
+              "roster_id": "5", "is_you": False},
+     "right": {"name": "Viewer A Team", "score": 120.0, "proj": 125.0,
+               "roster_id": "6", "is_you": True},
+     "win_prob": 40.0, "status": "final", "is_you": True},
+    {"left": {"name": "Team C", "score": 110.0, "proj": 100.0, "roster_id": "3"},
+     "right": {"name": "Team D", "score": 105.0, "proj": 99.0, "roster_id": "4"},
+     "win_prob": 55.0, "status": "final", "is_you": False},
+]
+
+
+def test_star_never_comes_from_a_payload_flag_alone():
+    # Viewer B (roster 1) has NO game this week; the payload was
+    # stamped for viewer A. B must get no star anywhere - the exact
+    # live Week 17 failure (star on "Make Kamaraca Great Again").
+    out = _run_harness({
+        "platform": "sleeper", "leagueId": "123", "season": "2026",
+        "viewerRid": "1",
+        "apiBody": {"matchups": _POISON_MATCHUPS, "week": 17},
+    })
+    html = out["leagueHtml"]
+    assert "ls-you-star" not in html
+    assert "is-you" not in html
+
+
+def test_star_follows_the_resolved_rid_not_the_payload():
+    # Same poisoned payload, read by viewer A (roster 6): the star
+    # lands on A's team only, derived from the rid.
+    out = _run_harness({
+        "platform": "sleeper", "leagueId": "123", "season": "2026",
+        "viewerRid": "6",
+        "apiBody": {"matchups": _POISON_MATCHUPS, "week": 17},
+    })
+    html = out["leagueHtml"]
+    assert html.count("ls-you-star") == 1
+    star_at = html.index("ls-you-star")
+    assert "Viewer A Team" in html[:star_at]
+    assert "Make Kamaraca Great Again" in html[star_at:]
+
+
+def test_star_absent_when_viewer_unresolved():
+    # No _viewerRid at all (resolution failed / signed out): even a
+    # payload claiming is_you everywhere yields no star.
+    out = _run_harness({
+        "platform": "sleeper", "leagueId": "123", "season": "2026",
+        "apiBody": {"matchups": _POISON_MATCHUPS, "week": 17},
+    })
+    assert "ls-you-star" not in out["leagueHtml"]
+
+
+def test_ls_team_pics_or_nothing():
+    out = _run_harness({
+        "platform": "sleeper", "leagueId": "123", "season": "2026",
+        "apiBody": {"matchups": [
+            {"left": {"name": "Has Pic", "score": 10.0, "proj": 9.0,
+                      "roster_id": "1",
+                      "avatar": "https://sleepercdn.com/avatars/thumbs/abc"},
+             "right": {"name": "No Pic", "score": 9.0, "proj": 9.5,
+                       "roster_id": "2"},
+             "win_prob": 50.0, "status": "final", "is_you": False},
+        ], "week": 3},
+    })
+    html = out["leagueHtml"]
+    assert 'class="ls-ava-img" src="https://sleepercdn.com/avatars/thumbs/abc"' in html
+    # No initials disc, no placeholder for the team without a pic.
+    assert 'class="ls-ava"' not in html
+    assert html.count("ls-ava-img") == 1

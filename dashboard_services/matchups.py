@@ -5360,8 +5360,13 @@ def build_league_scores_list(matchups, viewer_rid, status_by_pid, proj_map, proj
         pids = [p.get("pid") for p in (left.get("starters") or []) if p]
         if right_side:
             pids += [p.get("pid") for p in (right.get("starters") or []) if p]
-        is_you = (str(left.get("roster_id") or "") == str(viewer_rid or "")
-                  or str(right.get("roster_id") or "") == str(viewer_rid or ""))
+        # Fail closed: an unresolved viewer (empty rid) matches
+        # NOTHING - the naive equality made "" == "" true for a side
+        # with a missing roster id, stamping a viewer's matchup where
+        # there was no viewer at all.
+        is_you = bool(viewer_rid) and (
+            str(left.get("roster_id") or "") == str(viewer_rid)
+            or str(right.get("roster_id") or "") == str(viewer_rid))
         # Card tags: bracket context from the matchup's own bracket
         # provenance, GOTW only from the caller's flags (the site's
         # actual pick, aligned with the input order), Div game only
