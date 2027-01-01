@@ -10670,7 +10670,7 @@ _WRAPPED_BOOTSTRAP_JS = r"""
         } catch (_) {}
         if (typeof close === 'function') close();
       });
-      // Like a normal finale, tapping anywhere else on the slide closes.
+      // The upsell keeps its own tap-to-dismiss.
       sec.addEventListener('click', function (e) {
         if (e.target && e.target.closest && e.target.closest('button')) return;
         if (typeof close === 'function') close();
@@ -10680,7 +10680,7 @@ _WRAPPED_BOOTSTRAP_JS = r"""
     // ── Wrapped Story prep: lava on every slide of every deck, and
     // beats staged per slide. Story slides arrive with server-rendered
     // .ws-beat blocks; legacy Timo slides get their .tw-body blocks
-    // wrapped into beats here (choreographed slides — bracket, recap —
+    // wrapped into beats here (choreographed slides -- bracket, recap --
     // keep their own motion and take the lava and wipes only). My
     // Season is a story deck like every other: no namespace exemption.
     slides.forEach(function (slide, si) {
@@ -10740,6 +10740,30 @@ _WRAPPED_BOOTSTRAP_JS = r"""
     // on revisit (every beat shown, no replay); beat timers freeze with
     // the slide clock on pause/hold and restage from the elapsed offset.
     var visited = {}, beatTimers = [], wsWiping = false;
+
+    // Finale resume memory (Kaedon, 2026-12-31): the last slide is the
+    // recap, so reaching it is remembered on the LAUNCH element keyed by
+    // deck identity -- launcher URL (league / week) + overlay scope +
+    // team. The launch element is used because it outlives the overlay:
+    // the overlay element and this closure are rebuilt on every scope
+    // swap, while the button (and anything hung on it) persists for the
+    // page. Reopening the SAME deck after the finale was reached lands
+    // back on the recap, settled; any other deck identity, or a close
+    // before the finale, still starts at the cover.
+    function finaleIdx() {
+      var last = slides.length - 1;
+      // A client-appended PRO upsell rides AFTER the recap for free
+      // viewers; the recap in front of it is still the finale.
+      if (last > 0 && slides[last].getAttribute('data-kind') === 'pro-cta') return last - 1;
+      return last;
+    }
+    function deckKey() {
+      // Split attribute name, like loadScope: the literal must never
+      // appear in the public share page's bootstrap.
+      return (launch ? (launch.getAttribute('data-' + 'wrapped-url') || '') : '')
+        + '|' + (overlay.getAttribute('data-scope') || '')
+        + '|' + (overlay.getAttribute('data-team') || '');
+    }
     function clearBeatTimers() { beatTimers.forEach(clearTimeout); beatTimers = []; }
     function wsTurnBeatOn(beat, instant) {
       if (!beat || beat.classList.contains('on')) return;
@@ -10956,13 +10980,21 @@ _WRAPPED_BOOTSTRAP_JS = r"""
       if (el.getAttribute('data-kind') === 'champion' && window.brConfetti) {
         setTimeout(function () { window.brConfetti(el, { palette: ['#f5c451','#e0a828','#fff1c2','#ffffff'], y: el.clientHeight * 0.4, count: 120 }); }, 350);
       }
+      // Reaching the recap arms the resume memory for this deck.
+      if (launch && n >= finaleIdx()) {
+        try { launch.__wrappedFinaleKey = deckKey(); } catch (e) {}
+      }
       scheduleNext(n);
       slideStart = Date.now();   // anchor the pause/resume clock to this slide
       if (!wsWiping) wsStageBeats(el, 0);   // during a wipe, beats wait for the sheet to land
     }
     function go(n) {
       if (n < 0) return;
-      if (n >= slides.length) { close(); return; }
+      // The last slide is the recap and STAYS OPEN (Kaedon, 2026-12-31):
+      // advancing past it -- Next tap zone, stage tap, ArrowRight/Space,
+      // swipe -- never dismisses the deck. Only the explicit close
+      // affordances (Close button, Esc) close it.
+      if (n >= slides.length) return;
       if (paused) { paused = false; paintPauseBtn(); }   // manual nav drops the frozen clock
       var from = idx;
       if (!reduce && !wsWiping && from !== n && slides[from] && !overlay.hidden) {
@@ -11021,7 +11053,18 @@ _WRAPPED_BOOTSTRAP_JS = r"""
       overlay.hidden = false; overlay.setAttribute('aria-hidden', 'false');
       document.documentElement.style.overflow = 'hidden';
       paused = false; paintPauseBtn();
-      idx = 0; requestAnimationFrame(function () { playSlide(0); });
+      var start = 0;
+      // Resume at the recap when this exact deck's finale was already
+      // reached: it lands settled (visited, so every beat is shown and
+      // nothing replays) and holds there like a fresh finale arrival.
+      if (launch && slides.length > 1 && launch.__wrappedFinaleKey
+          && launch.__wrappedFinaleKey === deckKey()) {
+        start = finaleIdx();
+        if (start > 0) visited[start] = true;
+        else start = 0;
+      }
+      idx = start;
+      requestAnimationFrame(function () { playSlide(start); });
     }
     function close() {
       clearTimer();

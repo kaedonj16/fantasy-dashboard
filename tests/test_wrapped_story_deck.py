@@ -511,3 +511,31 @@ def test_story_fit_stack_scrim_and_footer_autofit():
          "story_label": "The Build", "wm": ""},
         team_name="Reg Season Warriors", idx=5, total=12)
     assert "ws-scrim" in body
+
+
+def test_finale_stays_open_and_reopen_resumes_at_recap():
+    # Kaedon, 2026-12-31: the last slide is the recap, so the deck
+    # stays open on it and a reopen lands back on it. Pins the shared
+    # player (every namespace) rather than any one deck's markup.
+    for ns in ("wrapped", "weekly-wrapped", "myseason"):
+        js = H._wrapped_bootstrap_js(ns)
+        # Advancing past the end is a no-op, never a dismissal.
+        assert "if (n >= slides.length) return;" in js
+        assert "if (n >= slides.length) { close(); return; }" not in js
+        # Reaching the finale arms the resume memory, keyed by deck
+        # identity (launcher URL + scope + team) on the launch element.
+        assert "launch.__wrappedFinaleKey = deckKey()" in js
+        assert "data-' + 'wrapped-url'" in js and "data-scope" in js \
+            and "data-team" in js
+        # open() resumes at the finale (settled via visited) only when
+        # the stored key matches this deck's identity.
+        assert "launch.__wrappedFinaleKey === deckKey()" in js
+        assert "visited[start] = true" in js
+        # The PRO upsell appended after the recap is not the finale.
+        assert "data-kind') === 'pro-cta'" in js
+    # The public share variant still builds (its exact-string surgery
+    # on the preamble / launch handler must keep matching) and carries
+    # the same end behavior with launch == null.
+    pub = H._wrapped_public_bootstrap_js("wrapped")
+    assert "if (n >= slides.length) return;" in pub
+    assert "__wrappedFinaleKey" in pub
