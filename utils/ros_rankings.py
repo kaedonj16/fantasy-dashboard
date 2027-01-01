@@ -164,6 +164,7 @@ from __future__ import annotations
 import logging
 import math
 import os
+import threading
 from datetime import date
 from typing import Dict, List, Optional, Tuple
 
@@ -1722,6 +1723,15 @@ def compute_ros_vor_tier_thresholds(ros_by_pid: Dict[str, dict],
 
 _ROS_CACHE: dict = {"key": None, "payload": None}
 
+# Single-flight for the pool-wide build: after a signature change,
+# concurrent cold requests in one worker share ONE build instead of
+# each running the full pass until one of them writes the disk cache
+# (the stampede the Dec 28 cold-path diagnosis found). Mirrors the
+# build lock in dashboard_services.player_roles.get_role_labels:
+# caches are re-checked inside the lock, so a thread that waited
+# serves what the builder produced.
+_ROS_BUILD_LOCK = threading.Lock()
+
 # Last-good payload for the stale-serve fallback in load_ros_map: the
 # most recent payload with players for one (season, start_week, build
 # version) window. Deliberately keyed WITHOUT the file signature: its
@@ -1979,7 +1989,10 @@ def load_ros_map(season: Optional[int] = None) -> dict:
     Serves the precomputed payload (in-process signature cache, then the
     on-disk cache a previous build persisted under the same signature);
     the heavy pass runs at most once per data change across all workers,
-    and its result is persisted for the next cold read. When the build
+    and its result is persisted for the next cold read. Within a worker
+    the build is single-flighted under _ROS_BUILD_LOCK (caches re-checked
+    inside the lock), so concurrent cold requests share one build
+    instead of each running the full pass. When the build
     fails, the last good payload for the same window is served instead
     of the empty shape (never cached under the current signature, so
     the next read retries the build); the empty shape remains only for
@@ -2015,11 +2028,37 @@ def load_ros_map(season: Optional[int] = None) -> dict:
 
     disk = _read_ros_disk_cache(season, key)
     if disk is not None:
-        _ROS_CACHE["key"] = key
-        _ROS_CACHE["payload"] = disk
-        _record_ros_last_good(season, start_week, disk)
-        return disk
+        return _adopt_ros_disk_payload(season, start_week, key, disk)
 
+    # Single-flight the build under the lock, re-checking both caches
+    # inside it: a thread that waited while another built (or read the
+    # disk cache the builder's process wrote) serves that payload
+    # instead of running the pool-wide build a second time.
+    with _ROS_BUILD_LOCK:
+        if _ROS_CACHE.get("key") == key and _ROS_CACHE.get("payload") is not None:
+            return _ROS_CACHE["payload"]
+        disk = _read_ros_disk_cache(season, key)
+        if disk is not None:
+            return _adopt_ros_disk_payload(season, start_week, key, disk)
+        return _build_and_cache_ros_payload(season, start_week, key, updated)
+
+
+def _adopt_ros_disk_payload(season: int, start_week: int, key: tuple,
+                            disk: dict) -> dict:
+    """Serve a disk-cache payload: adopt it as this worker's in-process
+    cache entry and as the window's last-good payload."""
+    _ROS_CACHE["key"] = key
+    _ROS_CACHE["payload"] = disk
+    _record_ros_last_good(season, start_week, disk)
+    return disk
+
+
+def _build_and_cache_ros_payload(season: int, start_week: int, key: tuple,
+                                 updated: str) -> dict:
+    """Run the pool-wide build and cache its result. Called only under
+    _ROS_BUILD_LOCK (see load_ros_map). A failed or empty build serves
+    the window's last-good payload instead, uncached, so the next read
+    retries the build."""
     payload = _build_ros_map(season, start_week, updated)
     if payload is None or not payload.get("players"):
         # Build failed (None) or came back with no players: serve this
