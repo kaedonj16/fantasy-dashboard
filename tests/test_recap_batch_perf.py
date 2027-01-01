@@ -288,6 +288,155 @@ def test_season_wrapped_repeat_open_hits_cache(monkeypatch):
     assert renders["n"] == 1
 
 
+# ── Live season Wrapped cache tiers (perf, 2026-12-31) ─────────────
+# The live Personal deck's result cache used to be nearly useless:
+# a 300s TTL for everything, a priors-pending deck was never stored
+# at all, and even a hit paid the full league-ctx build first. Now:
+# the cache is consulted before the ctx loads, a completed season's
+# full deck parks in the long tier under an :f=1 key, and everything
+# else live (season running / priors pending) uses the :f=0 short
+# tier -- a pending deck can never be promoted into the long tier.
+
+def _live_wrapped_client(monkeypatch, league_status, priors_pending=False):
+    import app as appmod
+    import dashboard_services.pages.history_page as hp
+    import routes.history_bp as hb
+
+    store = _FakePageStore()
+    calls = {"renders": 0, "ctx_loads": 0}
+
+    def fake_render(ctx, season, show_pro_cta=False, viewer=None,
+                    scope="league", team="", live=False,
+                    confirmed_finish=None):
+        calls["renders"] += 1
+        return "<div class='wrapped-slide'>LIVE</div>"
+
+    ctx = {"league_id": "L1", "season": 2026,
+           "league": {"status": league_status}, "summary": {}}
+
+    def fake_ctx(platform, league_id, season, **kw):
+        if league_id != "L1":
+            return None  # prior-season ctxs stay cold
+        calls["ctx_loads"] += 1
+        return ctx
+
+    monkeypatch.setattr(appmod, "get_league_ctx_from_cache", fake_ctx)
+    monkeypatch.setattr(appmod, "get_page_html_from_cache", store.get)
+    monkeypatch.setattr(appmod, "store_page_html", store.store)
+    monkeypatch.setattr(
+        appmod, "build_league_history_map",
+        lambda *a, **k: ({2025: "L0"} if priors_pending else {}))
+    monkeypatch.setattr(hb, "resolve_league_id_for_season",
+                        lambda **k: "L1")
+    monkeypatch.setattr(hb, "_wrapped_request_has_premium",
+                        lambda *a, **k: True)
+    monkeypatch.setattr(hb, "_live_personal_wrapped_gate",
+                        lambda *a, **k: (True, 3))
+    monkeypatch.setattr(hp, "render_history_wrapped_overlay", fake_render)
+    url = ("/api/history/sleeper/2026/L1/wrapped"
+           "?scope=personal&team=Team+1&history_season=2026")
+    return _history_app(), store, calls, url
+
+
+def _stored_pages(store):
+    return [page for (_p, _s, _l, page) in store.data]
+
+
+def test_season_wrapped_live_completed_season_uses_final_tier(monkeypatch):
+    client, store, calls, url = _live_wrapped_client(
+        monkeypatch, "post_season")
+    assert "LIVE" in client.get(url).get_json()["html"]
+    assert "LIVE" in client.get(url).get_json()["html"]
+    # Second open served from the store -- no rebuild, and the cache
+    # hit did not even pay the league-ctx load.
+    assert calls == {"renders": 1, "ctx_loads": 1}
+    assert any(p.endswith(":f=1") for p in _stored_pages(store))
+
+
+def test_season_wrapped_live_running_season_uses_short_tier(monkeypatch):
+    client, store, calls, url = _live_wrapped_client(
+        monkeypatch, "in_season")
+    assert "LIVE" in client.get(url).get_json()["html"]
+    assert "LIVE" in client.get(url).get_json()["html"]
+    assert calls == {"renders": 1, "ctx_loads": 1}
+    pages = _stored_pages(store)
+    assert pages and all(p.endswith(":f=0") for p in pages)
+
+
+def test_season_wrapped_live_pending_priors_stay_short_tier(monkeypatch):
+    # Season complete BUT the deck was built without its priors: it
+    # may only ever sit in the short tier, never the long one.
+    client, store, calls, url = _live_wrapped_client(
+        monkeypatch, "post_season", priors_pending=True)
+    assert "LIVE" in client.get(url).get_json()["html"]
+    assert "LIVE" in client.get(url).get_json()["html"]
+    assert calls["renders"] == 1  # repeat open no longer rebuilds
+    pages = _stored_pages(store)
+    assert pages and all(p.endswith(":f=0") for p in pages)
+
+
+def test_personal_hardware_plaques_match_league_deck_filter(monkeypatch):
+    """Your Hardware used to build the whole league deck and filter
+    its plaques back out; it now computes them from the shared plaque
+    helpers. Pin the equivalence: for every team in the fixture
+    league, the personal trophies slide must carry exactly the
+    plaques the league-deck filter would have collected."""
+    import dashboard_services.pages.history_page as H
+    from test_season_wrapped_expansion import BOX, DRAFT_PICKS, _ctx, _summary
+
+    def _fake_matchups(platform, league_id, week, season=None):
+        return [{"roster_id": rid, "starters": list(pp.keys()),
+                 "players_points": dict(pp)}
+                for rid, pp in (BOX.get(int(week)) or {}).items()]
+
+    monkeypatch.setattr(
+        "dashboard_services.platform_api.get_matchups", _fake_matchups)
+    monkeypatch.setattr(
+        "dashboard_services.platform_api.get_draft_picks",
+        lambda platform, league_id, season, draft_id=None: list(DRAFT_PICKS))
+    monkeypatch.setattr(
+        "dashboard_services.season_efficiency.compute_league_season_efficiency",
+        lambda ctx: {"by_rid": {
+            1: {"actual": 500.0, "optimal": 520.0, "eff": 96.2},
+            2: {"actual": 400.0, "optimal": 460.0, "eff": 87.0},
+        }})
+    monkeypatch.setattr(H, "_wrapped_luck",
+                        lambda ctx: (("Alpha", 2.4), ("Gamma", -1.8)))
+    H._WRAPPED_PLAYER_CACHE.clear()
+    H._WRAPPED_ROSTER_WEEK_CACHE.clear()
+
+    ctx = _ctx()
+    summary = _summary()
+    league_raw = H._build_wrapped_slides(ctx, summary, "Expansion League",
+                                         2025, viewer=None)
+    rmap = ctx.get("roster_map") or {}
+    for rid, team in rmap.items():
+        team = str(team)
+        expected = []
+        for s in league_raw:
+            if s.get("kind") == "hardware":
+                expected += [p for p in (s.get("plaques") or [])
+                             if str(p.get("team") or "") == team]
+            elif s.get("kind") == "playerawards":
+                expected += [p for p in (s.get("plaques") or [])
+                             if team in str(p.get("mgr") or "")]
+            elif s.get("kind") == "moves":
+                for p in (s.get("plaques") or []):
+                    if str(p.get("team") or "") == team or \
+                            str(p.get("mgr") or "") == f"dropped by {team}":
+                        expected.append(p)
+        slides = H._build_season_personal_slides(
+            ctx, summary, "Expansion League", 2025, team, rid)
+        trophies = next(s for s in slides if s["kind"] == "trophies")
+        beats_html = " ".join(b["html"] for b in trophies.get("beats") or [])
+        if expected:
+            assert H._ws_plaques_html(expected[:6]) in beats_html
+        else:
+            assert "The shelf is empty" in beats_html
+    H._WRAPPED_PLAYER_CACHE.clear()
+    H._WRAPPED_ROSTER_WEEK_CACHE.clear()
+
+
 def test_my_season_wrapped_store_roundtrip(monkeypatch):
     from dashboard_services import my_season_wrapped_store as store
 

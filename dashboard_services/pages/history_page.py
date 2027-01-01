@@ -3120,14 +3120,34 @@ def _wrapped_your_season(history_ctx: dict, summary: dict, games: list, viewer):
             "pf_rank": pf_rank, "best_week": best_week, "mvp": mvp, "h2h": h2h}
 
 
+def _wrapped_regular_stats(history_ctx: dict, df_weekly, league) -> pd.DataFrame:
+    """build_regular_season_team_stats memoized on the ctx, keyed by
+    the df/league objects' identity. One Wrapped render derives this
+    exact frame up to three times (team picker, deck builder, personal
+    builder) at ~0.5s+ a pass; the builder is pure and every caller
+    sorts (which copies) before reading, so sharing the raw frame is
+    safe. The memo holds refs to the df/league so their ids can't be
+    recycled while the entry lives."""
+    memo = history_ctx.get("_wrapped_stats_memo")
+    if memo is None:
+        memo = history_ctx["_wrapped_stats_memo"] = {}
+    key = (id(df_weekly), id(league))
+    hit = memo.get(key)
+    if hit is not None and hit[0] is df_weekly and hit[1] is league:
+        return hit[2]
+    out = build_regular_season_team_stats(df_weekly, league)
+    memo[key] = (df_weekly, league, out)
+    return out
+
+
 def _wrapped_team_names(history_ctx: dict) -> list:
     """Every team name in the league, in final-standings order when the
     standings aggregation is available, else roster-map order. Drives
     the Wrapped scope switcher's team picker."""
     league = history_ctx.get("league") or {}
     try:
-        stats = sort_team_stats(build_regular_season_team_stats(
-            history_ctx.get("df_weekly", pd.DataFrame()), league))
+        stats = sort_team_stats(_wrapped_regular_stats(
+            history_ctx, history_ctx.get("df_weekly", pd.DataFrame()), league))
         if stats is not None and not stats.empty and "owner" in stats.columns:
             return [str(o) for o in stats["owner"]]
     except Exception:
@@ -3160,6 +3180,122 @@ def _wrapped_resolve_team(history_ctx: dict, team_param):
     except Exception:
         pass
     return None, None
+
+
+def _wrapped_hardware_plaques(history_ctx: dict, managers: dict, stats,
+                              include_players: bool = True) -> list:
+    """The Hardware slide's plaque list (Manager Awards, one winner
+    each), computed exactly as the league deck builds it. Shared with
+    the Personal deck's Your Hardware slide, which used to build the
+    ENTIRE league deck just to read these plaques back out of it."""
+    _plaques = []
+    if include_players:
+        _coach = _wrapped_best_coach(history_ctx)
+        if _coach:
+            _plaques.append({"award": "BEST COACH", "tone": "gold",
+                             "team": _coach["team"],
+                             "mgr": managers.get(_coach["team"], ""),
+                             "stat": f"{_coach['eff']:.1f}%",
+                             "stat_label": "of optimal points"})
+    _lucky, _unlucky = _wrapped_luck(history_ctx)
+    if _lucky and _lucky[1] >= 1.0:
+        _plaques.append({"award": "LUCKIEST", "tone": "green",
+                         "team": str(_lucky[0]),
+                         "mgr": managers.get(str(_lucky[0]), ""),
+                         "stat": f"{_lucky[1]:+.1f}",
+                         "stat_label": "wins over expected"})
+    if _unlucky and _unlucky[1] <= -1.0:
+        _plaques.append({"award": "UNLUCKIEST", "tone": "red",
+                         "team": str(_unlucky[0]),
+                         "mgr": managers.get(str(_unlucky[0]), ""),
+                         "stat": f"{_unlucky[1]:.1f}",
+                         "stat_label": "wins vs expected"})
+    # Expanded hardware (2026-12): consistency, schedule and dominance
+    # plaques from the regular-season standings the deck already built.
+    # Each gates on its own data: no spread in points against means the
+    # schedule/margin plaques would just restate the scoring title.
+    if stats is not None and not stats.empty and "STD" in stats.columns:
+        _cons = stats.loc[stats["STD"].idxmin()]
+        if _safe_float(_cons.get("STD")) > 0:
+            _plaques.append({"award": "MOST CONSISTENT", "tone": "gold",
+                             "team": str(_cons.get("owner")),
+                             "mgr": managers.get(str(_cons.get("owner")), ""),
+                             "stat": f"±{_safe_float(_cons.get('STD')):.1f}",
+                             "stat_label": "typical weekly swing"})
+        if "PA" in stats.columns and _safe_float(stats["PA"].max()) > _safe_float(stats["PA"].min()):
+            _tough = stats.loc[stats["PA"].idxmax()]
+            _plaques.append({"award": "TOUGHEST SCHEDULE", "tone": "red",
+                             "team": str(_tough.get("owner")),
+                             "mgr": managers.get(str(_tough.get("owner")), ""),
+                             "stat": f"{_safe_float(_tough.get('PA')):.0f}",
+                             "stat_label": "points faced, most in the league"})
+            _margins = (stats["PF"] - stats["PA"]) / (
+                stats["Wins"] + stats["Losses"] + stats["Ties"]).clip(lower=1)
+            _steam = stats.loc[_margins.idxmax()]
+            _plaques.append({"award": "STEAMROLLER", "tone": "green",
+                             "team": str(_steam.get("owner")),
+                             "mgr": managers.get(str(_steam.get("owner")), ""),
+                             "stat": f"+{_safe_float(_margins.max()):.1f}",
+                             "stat_label": "avg margin per game"})
+    return _plaques
+
+
+def _wrapped_front_office_plaques(history_ctx: dict, managers: dict,
+                                  rmap: dict, pmap: dict, team_of,
+                                  claims: list, best_trade) -> list:
+    """The Moves slide's Front Office plaque list (2026-12 expansion):
+    Draft Steal, Waiver King, One That Got Away, Biggest Fleecing.
+    Each gates on its own data (draft results / claim volume / drops
+    on the activity log / a scoreable trade). Shared with the Personal
+    deck's Your Hardware slide (see _wrapped_hardware_plaques)."""
+    _fo_plaques = []
+    _series = _wrapped_player_series(history_ctx)
+    _draft = _wrapped_draft_map(history_ctx)
+    if _draft and _series:
+        _n_teams = max(1, len(rmap))
+        _late = []
+        for _pid, _d in _draft.items():
+            _rnd = _d["round"] or (
+                (_d["pick_no"] - 1) // _n_teams + 1 if _d["pick_no"] else 0)
+            if _rnd >= 5 and _pid in _series and _series[_pid]["total"] > 0:
+                _late.append((_pid, _rnd))
+        if _late:
+            _pid, _rnd = max(_late, key=lambda x: _series[x[0]]["total"])
+            _pm = pmap.get(_pid) or {}
+            _fo_plaques.append({
+                "award": "DRAFT STEAL", "tone": "green",
+                "team": str(_pm.get("name") or _pm.get("full_name") or ""),
+                "mgr": team_of({"team_rid": _draft[_pid]["rid"]}),
+                "stat": f"{_series[_pid]['total']:.1f}",
+                "stat_label": f"pts · drafted round {_rnd}"})
+    if len(claims) >= 3:
+        _by_team: dict = {}
+        for _c in _wrapped_waiver_claims(history_ctx, limit=0):
+            _by_team[_c["team"]] = _by_team.get(_c["team"], 0.0) + _c["pts"]
+        if _by_team:
+            _wk_team, _wk_pts = max(_by_team.items(), key=lambda kv: kv[1])
+            _fo_plaques.append({
+                "award": "WAIVER KING", "tone": "gold",
+                "team": _wk_team, "mgr": managers.get(_wk_team, ""),
+                "stat": f"{_wk_pts:.1f}",
+                "stat_label": "waiver pts added all season"})
+    _away = _wrapped_one_that_got_away(history_ctx)
+    if _away and _away.get("name"):
+        _fo_plaques.append({
+            "award": "ONE THAT GOT AWAY", "tone": "red",
+            "team": _away["name"],
+            "mgr": f"dropped by {_away['team']}" if _away.get("team") else "",
+            "stat": f"{_away['pts']:.1f}",
+            "stat_label": "pts for other teams after the drop"})
+    if best_trade:
+        _fo_plaques.append({
+            "award": "BIGGEST FLEECING", "tone": "gold",
+            "team": best_trade["team"],
+            "mgr": (f"from {best_trade['partner']}"
+                    if best_trade.get("partner") else ""),
+            "stat": f"+{best_trade['net']:.1f}",
+            "stat_label": f"net pts in the Week {best_trade['week']} trade"})
+    return _fo_plaques
 
 
 def _build_wrapped_slides(history_ctx: dict, summary: dict, league_name: str, season,
@@ -3203,7 +3339,8 @@ def _build_wrapped_slides(history_ctx: dict, summary: dict, league_name: str, se
     # Regular-season standings drive the cover totals, the champion's
     # points, and the Final Standings slide (one aggregation, whole deck).
     try:
-        stats = sort_team_stats(build_regular_season_team_stats(df_weekly, league))
+        stats = sort_team_stats(_wrapped_regular_stats(
+            history_ctx, df_weekly, league))
     except Exception:
         stats = pd.DataFrame()
     total_pf = _safe_float(stats["PF"].sum()) if not stats.empty else 0.0
@@ -3428,55 +3565,8 @@ def _build_wrapped_slides(history_ctx: dict, summary: dict, league_name: str, se
                              rows=_perf_rows, faces=_perf_faces, bgword="STARS"))
 
     # ── 7. Manager Awards: The Hardware (plaques, one winner each) ────────
-    _plaques = []
-    if include_players:
-        _coach = _wrapped_best_coach(history_ctx)
-        if _coach:
-            _plaques.append({"award": "BEST COACH", "tone": "gold",
-                             "team": _coach["team"],
-                             "mgr": managers.get(_coach["team"], ""),
-                             "stat": f"{_coach['eff']:.1f}%",
-                             "stat_label": "of optimal points"})
-    _lucky, _unlucky = _wrapped_luck(history_ctx)
-    if _lucky and _lucky[1] >= 1.0:
-        _plaques.append({"award": "LUCKIEST", "tone": "green",
-                         "team": str(_lucky[0]),
-                         "mgr": managers.get(str(_lucky[0]), ""),
-                         "stat": f"{_lucky[1]:+.1f}",
-                         "stat_label": "wins over expected"})
-    if _unlucky and _unlucky[1] <= -1.0:
-        _plaques.append({"award": "UNLUCKIEST", "tone": "red",
-                         "team": str(_unlucky[0]),
-                         "mgr": managers.get(str(_unlucky[0]), ""),
-                         "stat": f"{_unlucky[1]:.1f}",
-                         "stat_label": "wins vs expected"})
-    # Expanded hardware (2026-12): consistency, schedule and dominance
-    # plaques from the regular-season standings the deck already built.
-    # Each gates on its own data: no spread in points against means the
-    # schedule/margin plaques would just restate the scoring title.
-    if not stats.empty and "STD" in stats.columns:
-        _cons = stats.loc[stats["STD"].idxmin()]
-        if _safe_float(_cons.get("STD")) > 0:
-            _plaques.append({"award": "MOST CONSISTENT", "tone": "gold",
-                             "team": str(_cons.get("owner")),
-                             "mgr": managers.get(str(_cons.get("owner")), ""),
-                             "stat": f"±{_safe_float(_cons.get('STD')):.1f}",
-                             "stat_label": "typical weekly swing"})
-        if "PA" in stats.columns and _safe_float(stats["PA"].max()) > _safe_float(stats["PA"].min()):
-            _tough = stats.loc[stats["PA"].idxmax()]
-            _plaques.append({"award": "TOUGHEST SCHEDULE", "tone": "red",
-                             "team": str(_tough.get("owner")),
-                             "mgr": managers.get(str(_tough.get("owner")), ""),
-                             "stat": f"{_safe_float(_tough.get('PA')):.0f}",
-                             "stat_label": "points faced, most in the league"})
-            _margins = (stats["PF"] - stats["PA"]) / (
-                stats["Wins"] + stats["Losses"] + stats["Ties"]).clip(lower=1)
-            _steam = stats.loc[_margins.idxmax()]
-            _plaques.append({"award": "STEAMROLLER", "tone": "green",
-                             "team": str(_steam.get("owner")),
-                             "mgr": managers.get(str(_steam.get("owner")), ""),
-                             "stat": f"+{_safe_float(_margins.max()):.1f}",
-                             "stat_label": "avg margin per game"})
+    _plaques = _wrapped_hardware_plaques(history_ctx, managers, stats,
+                                         include_players)
     if len(_plaques) >= 2:
         slides.append(_slide("hardware", "MANAGER AWARDS", title="THE HARDWARE",
                              sub=("Three awards, three winners"
@@ -3539,52 +3629,9 @@ def _build_wrapped_slides(history_ctx: dict, summary: dict, league_name: str, se
     # on the activity log / a scoreable trade).
     _fo_plaques = []
     if include_players:
-        _series = _wrapped_player_series(history_ctx)
-        _draft = _wrapped_draft_map(history_ctx)
-        if _draft and _series:
-            _n_teams = max(1, len(rmap))
-            _late = []
-            for _pid, _d in _draft.items():
-                _rnd = _d["round"] or (
-                    (_d["pick_no"] - 1) // _n_teams + 1 if _d["pick_no"] else 0)
-                if _rnd >= 5 and _pid in _series and _series[_pid]["total"] > 0:
-                    _late.append((_pid, _rnd))
-            if _late:
-                _pid, _rnd = max(_late, key=lambda x: _series[x[0]]["total"])
-                _pm = _pmap.get(_pid) or {}
-                _fo_plaques.append({
-                    "award": "DRAFT STEAL", "tone": "green",
-                    "team": str(_pm.get("name") or _pm.get("full_name") or ""),
-                    "mgr": _team_of({"team_rid": _draft[_pid]["rid"]}),
-                    "stat": f"{_series[_pid]['total']:.1f}",
-                    "stat_label": f"pts · drafted round {_rnd}"})
-        if len(_claims) >= 3:
-            _by_team: dict = {}
-            for _c in _wrapped_waiver_claims(history_ctx, limit=0):
-                _by_team[_c["team"]] = _by_team.get(_c["team"], 0.0) + _c["pts"]
-            if _by_team:
-                _wk_team, _wk_pts = max(_by_team.items(), key=lambda kv: kv[1])
-                _fo_plaques.append({
-                    "award": "WAIVER KING", "tone": "gold",
-                    "team": _wk_team, "mgr": managers.get(_wk_team, ""),
-                    "stat": f"{_wk_pts:.1f}",
-                    "stat_label": "waiver pts added all season"})
-        _away = _wrapped_one_that_got_away(history_ctx)
-        if _away and _away.get("name"):
-            _fo_plaques.append({
-                "award": "ONE THAT GOT AWAY", "tone": "red",
-                "team": _away["name"],
-                "mgr": f"dropped by {_away['team']}" if _away.get("team") else "",
-                "stat": f"{_away['pts']:.1f}",
-                "stat_label": "pts for other teams after the drop"})
-        if _best_trade:
-            _fo_plaques.append({
-                "award": "BIGGEST FLEECING", "tone": "gold",
-                "team": _best_trade["team"],
-                "mgr": (f"from {_best_trade['partner']}"
-                        if _best_trade.get("partner") else ""),
-                "stat": f"+{_best_trade['net']:.1f}",
-                "stat_label": f"net pts in the Week {_best_trade['week']} trade"})
+        _fo_plaques = _wrapped_front_office_plaques(
+            history_ctx, managers, rmap, _pmap, _team_of, _claims,
+            _best_trade)
     if _fo_plaques:
         # The points-based Front Office honors supersede the two count
         # blocks on this slide (Top Trader by count -> Biggest Fleecing
@@ -3824,8 +3871,8 @@ def _build_season_personal_slides(history_ctx: dict, summary: dict,
     mgr = managers.get(team, "")
     games = _wrapped_all_games(history_ctx.get("df_weekly", pd.DataFrame()))
     try:
-        stats = sort_team_stats(build_regular_season_team_stats(
-            history_ctx.get("df_weekly", pd.DataFrame()), league))
+        stats = sort_team_stats(_wrapped_regular_stats(
+            history_ctx, history_ctx.get("df_weekly", pd.DataFrame()), league))
     except Exception:
         stats = pd.DataFrame()
     if stats is None or stats.empty:
@@ -4333,21 +4380,56 @@ def _build_season_personal_slides(history_ctx: dict, summary: dict,
                              _coulda_beats, wm="COULDA", dense=True))
 
     # ── 5d. Your Hardware (the league plaques this team won) ──────────
+    # Computed from the shared plaque helpers directly. This used to
+    # build the ENTIRE league deck and read the plaques back out of
+    # three of its slides -- the single biggest sink in the Personal
+    # build. The gates below mirror the league deck's slide-existence
+    # rules (player awards and hardware slides ship only with >= 2
+    # plaques; the moves slide carries plaques only when the Front
+    # Office list is non-empty), and the per-kind filters and ordering
+    # (player awards, hardware, moves -- league deck order) are
+    # unchanged, so the plaques collected are identical.
     _won = []
     try:
-        _league_raw = _build_wrapped_slides(
-            history_ctx, summary, league_name, season, viewer=None)
+        _hw_managers = _wrapped_team_managers(history_ctx)
+        _hw_rmap = history_ctx.get("roster_map") or {}
+        _hw_pmap = (history_ctx.get("players_map")
+                    or history_ctx.get("players_index") or {})
+
+        def _hw_team_of(entry):
+            _hrid = str((entry or {}).get("team_rid") or "")
+            if not _hrid:
+                return ""
+            _hnm = _hw_rmap.get(_hrid)
+            if _hnm is None and _hrid.isdigit():
+                _hnm = _hw_rmap.get(int(_hrid))
+            return str(_hnm or "")
+
+        _hw_sources = []
+        _pa_plaques = _wrapped_player_awards(history_ctx, _hw_managers)
+        if len(_pa_plaques) >= 2:
+            _hw_sources.append(("playerawards", _pa_plaques))
+        _hw_plaques = _wrapped_hardware_plaques(
+            history_ctx, _hw_managers, stats, True)
+        if len(_hw_plaques) >= 2:
+            _hw_sources.append(("hardware", _hw_plaques))
+        _fo_plaques = _wrapped_front_office_plaques(
+            history_ctx, _hw_managers, _hw_rmap, _hw_pmap, _hw_team_of,
+            _wrapped_waiver_claims(history_ctx),
+            _wrapped_best_trade(history_ctx))
+        if _fo_plaques:
+            _hw_sources.append(("moves", _fo_plaques))
     except Exception:
-        _league_raw = []
-    for _ls in _league_raw:
-        if _ls.get("kind") == "hardware":
-            _won += [_p for _p in (_ls.get("plaques") or [])
+        _hw_sources = []
+    for _kind, _plaques in _hw_sources:
+        if _kind == "hardware":
+            _won += [_p for _p in _plaques
                      if str(_p.get("team") or "") == team]
-        elif _ls.get("kind") == "playerawards":
-            _won += [_p for _p in (_ls.get("plaques") or [])
+        elif _kind == "playerawards":
+            _won += [_p for _p in _plaques
                      if team in str(_p.get("mgr") or "")]
-        elif _ls.get("kind") == "moves":
-            for _p in (_ls.get("plaques") or []):
+        elif _kind == "moves":
+            for _p in _plaques:
                 if str(_p.get("team") or "") == team or \
                         str(_p.get("mgr") or "") == f"dropped by {team}":
                     _won.append(_p)
