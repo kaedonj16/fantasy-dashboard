@@ -4236,6 +4236,28 @@ def store_page_html(platform: str, season: int, league_id: str, page: str, html:
         logger.debug("suppressed exception", exc_info=True)
 
 
+def maybe_touch_page_html(platform: str, season: int, league_id: str, page: str,
+                          html: str, min_age: float = 86400.0) -> None:
+    """Renew a page-store entry's timestamp when it is older than
+    ``min_age`` seconds, so an entry that keeps being READ never ages
+    out on the plain TTL clock. Used for completed-season Wrapped
+    decks (immutable content): without the touch, a deck stored today
+    expires 7 days later even if its owner opens it every day, and the
+    next open pays the full cold build. The touch re-stores the exact
+    html the caller just read (already bust-validated by
+    get_page_html_from_cache), throttled to at most one rewrite per
+    entry per ``min_age`` across workers via the shared file mtime.
+    """
+    try:
+        path = _page_html_tmp_path(platform, season, league_id, page)
+        if os.path.exists(path) and \
+                time.time() - os.path.getmtime(path) < min_age:
+            return
+    except Exception:
+        logger.debug("suppressed exception", exc_info=True)
+    store_page_html(platform, season, league_id, page, html)
+
+
 def get_awards_agg_from_cache(platform: str, season: int, league_id: str):
     entry = DASHBOARD_CACHE.get(_cache_key(platform, season, league_id))
     if not entry:
@@ -9788,6 +9810,24 @@ def build_league_context(platform: str, league_id: str, season: int,
     def _get_state():
         return get_nfl_state() or {}
 
+    def _get_players():
+        # The players payload (~1.7s cold: the 12k-player Sleeper fetch)
+        # is league-independent and was fetched SERIALLY after this
+        # fan-out; starting it here overlaps it with the core fetches
+        # and build_tables instead of stacking it on the critical path.
+        try:
+            return get_players_global()
+        except Exception:
+            return None
+
+    def _get_scores():
+        # Today's scores body only depends on the date; it was fetched
+        # serially at the end of the build (~0.6s). Overlap it too.
+        try:
+            return get_nfl_scores_for_date(date.today().strftime("%Y%m%d"))
+        except Exception:
+            return None
+
     _tasks = {
         "league": _get_league,
         "users": _get_users,
@@ -9795,8 +9835,11 @@ def build_league_context(platform: str, league_id: str, season: int,
         "traded": _get_traded,
         "drafts": _get_drafts,
         "state": _get_state,
+        "players": _get_players,
+        "scores": _get_scores,
     }
-    _defaults = {"league": {}, "users": [], "rosters": [], "traded": [], "drafts": [], "state": {}}
+    _defaults = {"league": {}, "users": [], "rosters": [], "traded": [], "drafts": [], "state": {},
+                 "players": None, "scores": None}
     _results: dict = dict(_defaults)
     _core_provider_errors = (
         ProviderUnavailableError, ProviderAuthenticationError, LeagueNotFoundError,
@@ -9938,8 +9981,12 @@ def build_league_context(platform: str, league_id: str, season: int,
 
     weeks = max_week
 
-    # Global reference data
-    players = get_players_global()
+    # Global reference data (players overlapped with the core fan-out
+    # above; a failed overlapped fetch falls back to the direct call,
+    # which reproduces the old behavior exactly, raise included)
+    players = _results.get("players")
+    if players is None:
+        players = get_players_global()
     players_index = load_players_index()
     teams_index = load_teams_index()
     players_map = get_players_map(players)
@@ -10053,7 +10100,9 @@ def build_league_context(platform: str, league_id: str, season: int,
             draft_ended=_ctx_draft_ended,
         )
 
-    scores_body = get_nfl_scores_for_date(date.today().strftime("%Y%m%d"))
+    scores_body = _results.get("scores")
+    if scores_body is None:
+        scores_body = get_nfl_scores_for_date(date.today().strftime("%Y%m%d"))
     team_game_lookup = build_team_game_lookup(scores_body)
 
     model_value_table = list(get_model_value_table_cached() or [])

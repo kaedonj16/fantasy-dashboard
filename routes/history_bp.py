@@ -325,6 +325,7 @@ def api_history_wrapped(platform: str, season: int, league_id: str):
         # live (season running, or a priors-pending deck) at the short
         # current TTL. The archived key/TTL are unchanged.
         from app import get_page_html_from_cache, store_page_html
+        _hit_key = None
         if live:
             _key_base = (f"s={scope}:t={team}:"
                          f"cta={1 if show_pro_cta else 0}:"
@@ -337,6 +338,8 @@ def api_history_wrapped(platform: str, season: int, league_id: str):
             cached = get_page_html_from_cache(
                 platform, history_season, resolved_history_league_id,
                 final_key, ttl=_WRAPPED_TTL_SEASON)
+            if cached is not None:
+                _hit_key = final_key
             if cached is None:
                 cached = get_page_html_from_cache(
                     platform, history_season, resolved_history_league_id,
@@ -350,7 +353,23 @@ def api_history_wrapped(platform: str, season: int, league_id: str):
             cached = get_page_html_from_cache(
                 platform, history_season, resolved_history_league_id,
                 cache_key, ttl=cache_ttl)
+            if cached is not None:
+                _hit_key = cache_key
         if cached is not None:
+            if _hit_key is not None:
+                # Long-tier hit (archived season, or a live deck the
+                # provider calls complete): the content is immutable,
+                # so keep the entry evergreen while it is actively
+                # being opened -- a throttled timestamp touch instead
+                # of a hard 7-day expiry followed by a cold rebuild.
+                try:
+                    from app import maybe_touch_page_html
+                    maybe_touch_page_html(
+                        platform, history_season,
+                        resolved_history_league_id, _hit_key, cached)
+                except Exception:
+                    logger.debug("[api_history_wrapped] cache touch "
+                                 "skipped", exc_info=True)
             return jsonify({"html": cached})
 
         history_ctx = get_league_ctx_from_cache(platform, resolved_history_league_id, history_season)

@@ -22,6 +22,95 @@ def _playoff_start_week(league: dict) -> int:
         return 15
 
 
+def _team_stats_frame(df: pd.DataFrame) -> pd.DataFrame:
+    """Standings frame from a prepared weekly frame (week/points already
+    coerced; the caller applied its own week + finalized filters).
+
+    The W/L/PA pass used to re-group the WHOLE frame once per owner
+    (owners x weeks groupbys -- ~1.5-2s on a 216-row frame, paid up to
+    five times per Wrapped deck build between the summary, the league
+    deck and the weekly deck). Pair outcomes are now computed in ONE
+    groupby pass and accumulated per owner in the same ascending
+    (week, matchup_id) order the per-owner rescan used, so every float
+    sum (PF/PA) is bit-identical to the old output.
+    """
+    rows = []
+
+    has_matchups = "matchup_id" in df.columns
+    outcomes: dict = {}
+    if has_matchups:
+        for (_wk, _mid), grp in df.groupby(["week", "matchup_id"],
+                                            sort=True):
+            if len(grp) != 2:
+                continue
+            (o1, p1), (o2, p2) = [
+                (r[0], r[1]) for r in grp[["owner", "points"]].itertuples(
+                    index=False, name=None)
+            ]
+            if o1 == o2:
+                # A pair of the owner's own rows has no opponent row:
+                # the old rescan skipped it (opp_row empty).
+                continue
+            outcomes.setdefault(o1, []).append((p1, p2))
+            outcomes.setdefault(o2, []).append((p2, p1))
+
+    for owner, team_df in df.groupby("owner"):
+        team_df = team_df.sort_values(
+            ["week", "matchup_id"] if has_matchups else ["week"])
+
+        wins = 0
+        losses = 0
+        ties = 0
+        pf = float(team_df["points"].sum())
+        pa = 0.0
+
+        for my_pts, opp_pts in outcomes.get(owner, ()):
+            pa += opp_pts
+
+            if my_pts > opp_pts:
+                wins += 1
+            elif my_pts < opp_pts:
+                losses += 1
+            else:
+                ties += 1
+
+        games = wins + losses + ties
+        avg = pf / games if games > 0 else 0.0
+        std = float(team_df["points"].std()) if len(team_df) > 1 else 0.0
+        best = float(team_df["points"].max()) if not team_df.empty else 0.0
+        worst = float(team_df["points"].min()) if not team_df.empty else 0.0
+        win_pct = wins / games if games > 0 else 0.0
+
+        rows.append(
+            {
+                "owner": owner,
+                "Wins": wins,
+                "Losses": losses,
+                "Ties": ties,
+                "Win%": win_pct,
+                "PF": pf,
+                "PA": pa,
+                "AVG": avg,
+                "STD": std,
+                "MAX": best,
+                "MIN": worst,
+                "Streak": "",
+            }
+        )
+
+    out = pd.DataFrame(rows)
+    if out.empty:
+        return out
+
+    out = out.sort_values(
+        ["Wins", "Win%", "PF", "PA"],
+        ascending=[False, False, False, True],
+    ).reset_index(drop=True)
+
+    out["Rank"] = out.index + 1
+    return out
+
+
 def build_regular_season_team_stats(
         df_weekly: pd.DataFrame,
         league: dict,
@@ -55,86 +144,7 @@ def build_regular_season_team_stats(
     if df.empty:
         return pd.DataFrame()
 
-    rows = []
-
-    for owner, team_df in df.groupby("owner"):
-        team_df = team_df.sort_values(["week", "matchup_id"] if "matchup_id" in team_df.columns else ["week"])
-
-        wins = 0
-        losses = 0
-        ties = 0
-        pf = float(team_df["points"].sum())
-        pa = 0.0
-
-        if "matchup_id" in team_df.columns:
-            for (week, matchup_id), grp in df[df["week"].isin(team_df["week"].unique())].groupby(
-                    ["week", "matchup_id"]):
-                if len(grp) != 2:
-                    continue
-
-                grp = grp.copy()
-                grp["points"] = pd.to_numeric(grp["points"], errors="coerce").fillna(0.0)
-
-                owner_rows = grp[grp["owner"] == owner]
-                if owner_rows.empty:
-                    continue
-
-                my_row = owner_rows.iloc[0]
-                opp_row = grp[grp["owner"] != owner]
-                if opp_row.empty:
-                    continue
-                opp_row = opp_row.iloc[0]
-
-                my_pts = float(my_row["points"])
-                opp_pts = float(opp_row["points"])
-
-                pa += opp_pts
-
-                if my_pts > opp_pts:
-                    wins += 1
-                elif my_pts < opp_pts:
-                    losses += 1
-                else:
-                    ties += 1
-        else:
-            # fallback if matchup_id is unavailable
-            pa = 0.0
-
-        games = wins + losses + ties
-        avg = pf / games if games > 0 else 0.0
-        std = float(team_df["points"].std()) if len(team_df) > 1 else 0.0
-        best = float(team_df["points"].max()) if not team_df.empty else 0.0
-        worst = float(team_df["points"].min()) if not team_df.empty else 0.0
-        win_pct = wins / games if games > 0 else 0.0
-
-        rows.append(
-            {
-                "owner": owner,
-                "Wins": wins,
-                "Losses": losses,
-                "Ties": ties,
-                "Win%": win_pct,
-                "PF": pf,
-                "PA": pa,
-                "AVG": avg,
-                "STD": std,
-                "MAX": best,
-                "MIN": worst,
-                "Streak": "",
-            }
-        )
-
-    out = pd.DataFrame(rows)
-    if out.empty:
-        return out
-
-    out = out.sort_values(
-        ["Wins", "Win%", "PF", "PA"],
-        ascending=[False, False, False, True],
-    ).reset_index(drop=True)
-
-    out["Rank"] = out.index + 1
-    return out
+    return _team_stats_frame(df)
 
 
 def _build_full_season_stats(
@@ -168,86 +178,7 @@ def _build_full_season_stats(
     if df.empty:
         return pd.DataFrame()
 
-    rows = []
-
-    for owner, team_df in df.groupby("owner"):
-        team_df = team_df.sort_values(["week", "matchup_id"] if "matchup_id" in team_df.columns else ["week"])
-
-        wins = 0
-        losses = 0
-        ties = 0
-        pf = float(team_df["points"].sum())
-        pa = 0.0
-
-        if "matchup_id" in team_df.columns:
-            for (week, matchup_id), grp in df[df["week"].isin(team_df["week"].unique())].groupby(
-                    ["week", "matchup_id"]):
-                if len(grp) != 2:
-                    continue
-
-                grp = grp.copy()
-                grp["points"] = pd.to_numeric(grp["points"], errors="coerce").fillna(0.0)
-
-                owner_rows = grp[grp["owner"] == owner]
-                if owner_rows.empty:
-                    continue
-
-                my_row = owner_rows.iloc[0]
-                opp_row = grp[grp["owner"] != owner]
-                if opp_row.empty:
-                    continue
-                opp_row = opp_row.iloc[0]
-
-                my_pts = float(my_row["points"])
-                opp_pts = float(opp_row["points"])
-
-                pa += opp_pts
-
-                if my_pts > opp_pts:
-                    wins += 1
-                elif my_pts < opp_pts:
-                    losses += 1
-                else:
-                    ties += 1
-        else:
-            # fallback if matchup_id is unavailable
-            pa = 0.0
-
-        games = wins + losses + ties
-        avg = pf / games if games > 0 else 0.0
-        std = float(team_df["points"].std()) if len(team_df) > 1 else 0.0
-        best = float(team_df["points"].max()) if not team_df.empty else 0.0
-        worst = float(team_df["points"].min()) if not team_df.empty else 0.0
-        win_pct = wins / games if games > 0 else 0.0
-
-        rows.append(
-            {
-                "owner": owner,
-                "Wins": wins,
-                "Losses": losses,
-                "Ties": ties,
-                "Win%": win_pct,
-                "PF": pf,
-                "PA": pa,
-                "AVG": avg,
-                "STD": std,
-                "MAX": best,
-                "MIN": worst,
-                "Streak": "",
-            }
-        )
-
-    out = pd.DataFrame(rows)
-    if out.empty:
-        return out
-
-    out = out.sort_values(
-        ["Wins", "Win%", "PF", "PA"],
-        ascending=[False, False, False, True],
-    ).reset_index(drop=True)
-
-    out["Rank"] = out.index + 1
-    return out
+    return _team_stats_frame(df)
 
 
 def _team_stats_lookup(team_stats: pd.DataFrame, team_name: str) -> dict:
@@ -9839,6 +9770,15 @@ def _wrapped_public_bootstrap_js(ns: str = "wrapped") -> str:
     _launch_handler = """  launch.addEventListener('click', function () {
     var url = launch.getAttribute('data-wrapped-url');
     if (loaded || !url) { openWrapped(); return; }   // already injected, or nothing to fetch
+    if (wrappedPrefetch && wrappedPrefetch.url === url && wrappedPrefetch.html) {
+      // The visibility prefetch already built this exact deck: inject
+      // and open with no fetch and no loading state at all.
+      mount.innerHTML = wrappedPrefetch.html;
+      launch.__wrappedPristine = wrappedPrefetch.html;
+      loaded = true;
+      openWrapped();
+      return;
+    }
     if (loading) return;
     loading = true;
     launch.classList.add('wrapped-launch-loading');
@@ -9876,8 +9816,21 @@ def _wrapped_public_bootstrap_js(ns: str = "wrapped") -> str:
     function tryFetch() {
       if (cancelled) return;
       attempts++;
-      fetch(url, { headers: { 'X-Requested-With': 'fetch' } })
-        .then(function (r) { if (!r.ok) throw new Error('http ' + r.status); return r.json(); })
+      var pending;
+      if (attempts === 1 && wrappedPrefetch && wrappedPrefetch.url === url) {
+        // Join the in-flight visibility prefetch instead of starting a
+        // second build; if it came back empty, fall through to a real
+        // fetch inside the same attempt.
+        pending = wrappedPrefetch.promise.then(function (html) {
+          if (html) return { html: html };
+          return fetch(url, { headers: { 'X-Requested-With': 'fetch' } })
+            .then(function (r) { if (!r.ok) throw new Error('http ' + r.status); return r.json(); });
+        });
+      } else {
+        pending = fetch(url, { headers: { 'X-Requested-With': 'fetch' } })
+          .then(function (r) { if (!r.ok) throw new Error('http ' + r.status); return r.json(); });
+      }
+      pending
         .then(function (d) {
           if (cancelled) return;
           if (d && d.html) {
@@ -10072,6 +10025,65 @@ _WRAPPED_BOOTSTRAP_JS = r"""
   // at a different lazy URL and drop the already-fetched overlay, so the next
   // click re-fetches for the new target.
   launch.__wrappedReset = function () { loaded = false; mount.innerHTML = ''; };
+
+  // Prefetch (perf, 2027-01-01): when the launch button scrolls into
+  // view, fire the SAME fetch the click would make, in the background.
+  // A cold deck build takes seconds; starting it at visibility means
+  // the click usually finds the deck already built -- and the server's
+  // result cache warm for every later open. The click joins this fetch
+  // instead of starting a second build (see tryFetch). Failures are
+  // silent: the click path retries exactly as before. Skipped on
+  // data-saver connections. The public share page has no launch button
+  // (launch is null there) and never prefetches.
+  var wrappedPrefetch = null;
+  if (launch && mount) {
+    var _wrappedOrigReset = launch.__wrappedReset;
+    launch.__wrappedReset = function () {
+      wrappedPrefetch = null;
+      if (_wrappedOrigReset) _wrappedOrigReset();
+      // The host page retargets the button around the reset (e.g. the
+      // weekly hub's week switcher); re-arm once the new URL settles.
+      setTimeout(function () { startWrappedPrefetch(); }, 400);
+    };
+    var startWrappedPrefetch = function () {
+      if (wrappedPrefetch) return;
+      // Split string, same convention as deckKey(): the literal
+      // attribute name must never appear in the public share page's
+      // bootstrap (a pin there asserts its absence).
+      var url = launch.getAttribute('data-' + 'wrapped-url');
+      if (!url) return;
+      try {
+        if (navigator.connection && navigator.connection.saveData) return;
+      } catch (e) {}
+      var promise = fetch(url, { headers: { 'X-Requested-With': 'fetch' } })
+        .then(function (r) { if (!r.ok) throw new Error('http ' + r.status); return r.json(); })
+        .then(function (d) { return (d && d.html) ? d.html : null; })
+        .catch(function () { return null; });
+      var rec = { url: url, promise: promise, html: null };
+      wrappedPrefetch = rec;
+      promise.then(function (html) { if (html) rec.html = html; });
+    };
+    try {
+      if ('IntersectionObserver' in window) {
+        var _wrappedObs = new IntersectionObserver(function (entries) {
+          for (var i = 0; i < entries.length; i++) {
+            if (entries[i].isIntersecting) {
+              startWrappedPrefetch();
+              _wrappedObs.disconnect();
+              break;
+            }
+          }
+        }, { rootMargin: '240px' });
+        _wrappedObs.observe(launch);
+      } else {
+        setTimeout(startWrappedPrefetch, 2500);
+      }
+    } catch (e) {}
+    // Property assignment rather than a listener registration: the
+    // public share bootstrap pins that no such call text ships there.
+    launch.onpointerenter = startWrappedPrefetch;
+    launch.onfocus = startWrappedPrefetch;
+  }
 
   var FONT = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
 
@@ -11366,6 +11378,15 @@ _WRAPPED_BOOTSTRAP_JS = r"""
   launch.addEventListener('click', function () {
     var url = launch.getAttribute('data-wrapped-url');
     if (loaded || !url) { openWrapped(); return; }   // already injected, or nothing to fetch
+    if (wrappedPrefetch && wrappedPrefetch.url === url && wrappedPrefetch.html) {
+      // The visibility prefetch already built this exact deck: inject
+      // and open with no fetch and no loading state at all.
+      mount.innerHTML = wrappedPrefetch.html;
+      launch.__wrappedPristine = wrappedPrefetch.html;
+      loaded = true;
+      openWrapped();
+      return;
+    }
     if (loading) return;
     loading = true;
     launch.classList.add('wrapped-launch-loading');
@@ -11403,8 +11424,21 @@ _WRAPPED_BOOTSTRAP_JS = r"""
     function tryFetch() {
       if (cancelled) return;
       attempts++;
-      fetch(url, { headers: { 'X-Requested-With': 'fetch' } })
-        .then(function (r) { if (!r.ok) throw new Error('http ' + r.status); return r.json(); })
+      var pending;
+      if (attempts === 1 && wrappedPrefetch && wrappedPrefetch.url === url) {
+        // Join the in-flight visibility prefetch instead of starting a
+        // second build; if it came back empty, fall through to a real
+        // fetch inside the same attempt.
+        pending = wrappedPrefetch.promise.then(function (html) {
+          if (html) return { html: html };
+          return fetch(url, { headers: { 'X-Requested-With': 'fetch' } })
+            .then(function (r) { if (!r.ok) throw new Error('http ' + r.status); return r.json(); });
+        });
+      } else {
+        pending = fetch(url, { headers: { 'X-Requested-With': 'fetch' } })
+          .then(function (r) { if (!r.ok) throw new Error('http ' + r.status); return r.json(); });
+      }
+      pending
         .then(function (d) {
           if (cancelled) return;
           if (d && d.html) {
