@@ -241,6 +241,30 @@ def _load_model_value_table() -> None:
     get_model_value_table_cached()
 
 
+def _load_ros_map() -> None:
+    # The ROS rankings cold path (utils.ros_rankings.load_ros_map) is a
+    # pool-wide build behind a broad file-mtime signature: before this
+    # step, the first /rankings/rest-of-season hit on every fresh or
+    # recycled worker paid it (3.5-4s first hits in the Dec 28 / Jan 1
+    # measurements, the homepage's cold family too: the dashboard reads
+    # the same shared caches). Warming it here moves the build to the
+    # post_fork daemon thread; the build is single-flighted in-process,
+    # so a request racing the warm thread shares it instead of paying
+    # a second build.
+    from utils.ros_rankings import load_ros_map
+    load_ros_map(_current_season())
+
+
+def _load_role_labels() -> None:
+    # get_role_labels is the other pool-wide build the rankings pages
+    # (ROS included) read on every hit; its 15-minute TTL cache used to
+    # make whichever request landed on the expiry pay the rebuild.
+    # Warming it at boot starts the TTL clock at deploy time instead of
+    # at the first visitor.
+    from dashboard_services.player_roles import get_role_labels
+    get_role_labels(_current_season())
+
+
 def _kick_player_modal_warm() -> None:
     # The player modal's league-independent sub-caches (weekly points and
     # season rank rows under the default scoring signature, the Sleeper
@@ -355,6 +379,8 @@ def warm_shared_caches() -> None:
         ("season_projections", _season_projections),
         ("usage_trends", _usage_trends),
         ("model_value_table", _load_model_value_table),
+        ("ros_map", _load_ros_map),
+        ("role_labels", _load_role_labels),
         ("player_modal", _kick_player_modal_warm),
     ]
     if _WARM_LEAGUE_CONTEXTS:
