@@ -1,9 +1,10 @@
 """Mobile dashboard stack order (approved mock: mobile-dashboard-layout).
 
-Phone-only (<=768px): the flattened .os-layout stack runs hero, Your
-Recap (the matchup card in its recap state), Season in Review (moved
-near the top on mobile only, right under Your Recap, Kaedon
-2026-12-31), ScoreZone banner, Next Steps, Injury Watch, Usage Movers,
+Phone-only (<=768px): the flattened .os-layout stack runs hero, Jump
+to bar, ScoreZone alert banner (both always above the recap cards,
+Kaedon 2026-12-31), Your Recap (the matchup card in its recap state),
+Season in Review (moved near the top on mobile only, right under Your
+Recap), Next Steps, Injury Watch, Usage Movers,
 Front Office, Standings, League Activity, League Awards. The order lives in the CSS
 `order` values of the mobile reorg block. Usage Movers is ONE merged card
 (Risers section + Fallers section inside it, approved 2026-12-18) that
@@ -83,25 +84,25 @@ def test_mobile_stack_order():
     block = css[anchor:anchor + 2500]
     expected = [
         "os-hero-strip",       # hero stays on top
-        "os-matchup-preview",  # 1. Your Recap / Your Matchup, above the review
+        "dash-jump-nav",       # Jump to bar: always above the recap cards
+        "weekly-rz-cta",       # ScoreZone alert banner: always above them too
+        "os-matchup-preview",  # Your Recap / Your Matchup, above the review
         "cc-sr-card",          # Season in Review right under Your Recap (2026-12-31)
-        "weekly-rz-cta",       # ScoreZone banner under Season in Review
-        "os-action-queue",     # 2. Next Steps
-        "cc-inj-card",         # 3. Injury Watch
-        "usage-movers-card",   # 4. Usage Movers (Risers + Fallers, one card)
-        "cc-fo-card",          # 6. Front Office
-        "cc-st-card",          # 7. Standings
-        "cc-act-card",         # 8. League Activity
-        "cc-aw-card",          # 9. League Awards
+        "os-action-queue",     # Next Steps
+        "cc-inj-card",         # Injury Watch
+        "usage-movers-card",   # Usage Movers (Risers + Fallers, one card)
+        "cc-fo-card",          # Front Office
+        "cc-st-card",          # Standings
+        "cc-act-card",         # League Activity
+        "cc-aw-card",          # League Awards
     ]
     orders = [_order(block, sel) for sel in expected]
     assert orders == sorted(orders), f"mobile stack order wrong: {orders}"
-    # Your Recap (matchup card) sits alone at order 2, directly under
-    # the hero and above Season in Review.
-    assert orders[1] == 2, f"Your Recap order wrong: {orders}"
-    # Only tie allowed: Season in Review shares order 3 with the
-    # ScoreZone banner and wins the tie on DOM order (the left rail
-    # renders before the main column), landing directly under Your Recap.
-    assert orders[2] == orders[3] == 3, f"Season in Review tie wrong: {orders}"
-    rest = orders[:2] + orders[4:]
-    assert len(set(rest)) == len(rest), f"duplicate order values: {orders}"
+    # No ties in the top run: Jump (2) and the alert banner (3) sit
+    # above Your Recap (4) and Season in Review (5), always (Kaedon,
+    # 2026-12-31). Every value in the stack is distinct.
+    assert orders[1] == 2, f"Jump bar order wrong: {orders}"
+    assert orders[2] == 3, f"alert banner order wrong: {orders}"
+    assert orders[3] == 4, f"Your Recap order wrong: {orders}"
+    assert orders[4] == 5, f"Season in Review order wrong: {orders}"
+    assert len(set(orders)) == len(orders), f"duplicate order values: {orders}"

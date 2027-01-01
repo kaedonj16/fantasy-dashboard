@@ -17,6 +17,18 @@ def test_normalized_regular_phase_is_reg():
     # Sleeper's raw "regular" normalizes to "reg" (not kept verbatim).
     out = normalize_nfl_state({"season": 2026, "week": 3, "season_type": "regular"})
     assert out["season_type"] == "reg"
+    # The provider phase wins in January too: before the alias map, the
+    # raw "regular" missed VALID_PHASES and the calendar fallback
+    # flipped it to "post" on Jan 1 (the 2026 season is still playing
+    # its final weeks then). Pin a mid-January date so the mapping is
+    # exercised deterministically, not by the wall clock.
+    from datetime import date
+    out_jan = normalize_nfl_state(
+        {"season": 2026, "week": 18, "season_type": "regular"},
+        on_date=date(2027, 1, 15),
+    )
+    assert out_jan["season_type"] == "reg"
+    assert out_jan["freshness"]["classification"] == "live"
 
 
 def test_matchup_endpoint_gates_on_reg_not_regular():

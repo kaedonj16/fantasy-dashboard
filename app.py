@@ -13278,161 +13278,79 @@ def _losing_streak_trade_html(ctx: dict, viewer_roster_id) -> str:
 
 
 def _render_season_review_card(ctx: dict, viewer_roster_id, df_weekly, team_stats) -> str:
-    """Season-in-review card for the viewer's team: record, scoring, best/worst
-    week, longest win streak, and the luck read (all-play record, luck delta,
-    expected vs actual seed). Empty string until there are finalized weeks."""
-    if not viewer_roster_id:
-        return ""
-    try:
-        from utils.season_review import season_review
+    """Season-in-review card, LEAGUE-ONLY (Kaedon, 2026-12-31): the
+    viewer's personal season (record, PF, best/worst week, streak,
+    all-play, deserved seed, personal playoff finish) lives in the
+    Personal Wrapped deck the Your Recap card launches, so this card
+    no longer repeats it. What remains is the league as a whole:
+    regular-season scoring totals, the final playoff spot race, and
+    the bracket-confirmed championship pairing. Empty string until
+    there are finalized regular-season weeks.
 
+    Fail-closed throughout: the championship pairing renders only
+    from a positively identified winners-bracket final with both
+    finalists resolved, and NO champion/runner-up is ever stated
+    until that final is decided -- league metadata's
+    latest_league_winner_roster_id is not a champion source.
+    ``viewer_roster_id`` is accepted for signature compatibility with
+    the existing callers; the league-only card does not use it.
+    """
+    try:
         roster_map = ctx.get("roster_map") or {}
-        owner = str(roster_map.get(str(viewer_roster_id)) or (ctx.get("viewer") or {}).get("viewer_team_name") or "")
-        if not owner:
-            return ""
 
         if df_weekly is None or df_weekly.empty or "finalized" not in df_weekly.columns:
             return ""
-        fin = df_weekly[df_weekly["finalized"] == True]
-        mine = fin[fin["owner"] == owner]
-        if mine.empty:
+        fin = df_weekly[df_weekly["finalized"] == True]  # noqa: E712
+        if fin.empty:
             return ""
-        # The real df_weekly (build_tables) has NO "win" column: the
-        # weekly recap surfaces derive it as points vs points_against.
-        # Reading r["win"] raised KeyError on every real league, the
-        # outer except swallowed it, and the card never rendered --
-        # which left the dashboard's "View Your Recap" link pointing
-        # at a section that did not exist (Kaedon, 2026-12-29). Derive
-        # the same way; a stored "win" column, when present, still wins.
-        _has_win = "win" in fin.columns
 
-        def _win_of(_r):
-            if _has_win:
-                try:
-                    return float(_r["win"] or 0)
-                except (TypeError, ValueError):
-                    return 0.0
-            _p = float(_r["points"] or 0)
+        _settings = ctx.get("league_settings") or {}
+        # Playoff start, resolved the way the standings surfaces do:
+        # the serve-time league-rules record first, then settings
+        # under either spelling, then the shared default of 15.
+        _pws = 0
+        for _src in ((ctx.get("_league_rules") or {}), _settings,
+                     (ctx.get("league") or {}).get("settings") or {}):
             try:
-                _pa = float(_r.get("points_against"))
+                _pws = int(_src.get("playoff_week_start")
+                           or _src.get("playoff_start_week") or 0)
             except (TypeError, ValueError):
-                return 0.0
-            if _p > _pa:
-                return 1.0
-            if _p == _pa:
-                return 0.5
-            return 0.0
+                _pws = 0
+            if _pws:
+                break
+        if not _pws:
+            _pws = 15
 
-        weekly = [
-            {"week": int(r["week"]), "points": float(r["points"] or 0), "win": _win_of(r)}
-            for _, r in mine.iterrows()
-        ]
-
-        all_play = _all_play_from_df_weekly(df_weekly)
-        ap_entry = all_play.get(owner)
-
-        # Finish rank and PF rank from the standings frame.
-        finish_rank = pf_rank = num_teams = None
-        if team_stats is not None and not team_stats.empty and "owner" in team_stats.columns:
-            _ts = team_stats.copy()
-            num_teams = len(_ts)
-            _ord = _ts.sort_values(by=["Wins", "PF", "PA"], ascending=[False, False, True]).reset_index(drop=True)
-            _match = _ord.index[_ord["owner"] == owner].tolist()
-            if _match:
-                finish_rank = int(_match[0]) + 1
-            _pf = _ts.sort_values(by=["PF"], ascending=[False]).reset_index(drop=True)
-            _pfm = _pf.index[_pf["owner"] == owner].tolist()
-            if _pfm:
-                pf_rank = int(_pfm[0]) + 1
-
-        r = season_review(weekly, all_play_entry=ap_entry, finish_rank=finish_rank,
-                          num_teams=num_teams, pf_rank=pf_rank)
-        if not r:
+        # Regular season only for every total: weeks before the
+        # playoff start. (Sleeper's team_stats PF is regular-season
+        # too; deriving from the same weekly rows keeps the card's
+        # numbers internally consistent.)
+        reg = fin[pd.to_numeric(fin["week"], errors="coerce") < _pws]
+        if reg.empty:
             return ""
+        reg = reg.assign(
+            _pts=pd.to_numeric(reg["points"], errors="coerce"))
+        reg = reg[reg["_pts"].notna()]
+        if reg.empty:
+            return ""
+        _weeks = sorted({int(w) for w in reg["week"]})
+        _n_weeks = len(_weeks)
 
-        # ---- Playoffs (fail-closed): finish + deciding game come
-        # only from decided bracket matches, via the same helpers the
-        # live Wrapped deck gate uses. Anything unconfirmed simply
-        # omits its line; nothing is manufactured from standings.
-        _po_finish = None
-        _po_game = None
-        try:
-            from dashboard_services.platform_api import get_bracket
-            from utils.standings import (
-                confirmed_placement_finish,
-                confirmed_placement_game,
-            )
-
-            _sr_season = ctx.get("current_season") or ctx.get("season")
-            _winners = get_bracket(ctx.get("platform", "sleeper"),
-                                   str(ctx.get("league_id", "")),
-                                   "winners", int(_sr_season)) or []
-            _losers = get_bracket(ctx.get("platform", "sleeper"),
-                                  str(ctx.get("league_id", "")),
-                                  "losers", int(_sr_season)) or []
-            _po_finish = confirmed_placement_finish(
-                _winners, _losers, viewer_roster_id, num_teams)
-            _po_game = confirmed_placement_game(
-                _winners, _losers, viewer_roster_id, num_teams)
-        except Exception:
-            _po_finish = None
-            _po_game = None
-
-        # Deciding-game score line: aggregate the game's week(s) from
-        # the weekly table (two-week rounds sum both weeks, matching
-        # how the round itself is scored). Needs the league's playoff
-        # start + round shape; without them the game row is omitted.
-        _po_game_row = ""
-        if _po_game and _po_game.get("round"):
-            try:
-                _settings = ctx.get("league_settings") or {}
-                _pws = int(_settings.get("playoff_week_start") or 0)
-                _rtype = int(_settings.get("playoff_round_type") or 0)
-                _max_round = max(
-                    [int(b.get("r")) for b in _winners + _losers
-                     if isinstance(b, dict)
-                     and str(b.get("r") or "").isdigit()] or [0])
-                _target = int(_po_game["round"])
-
-                def _round_weeks(_rd):
-                    if _rtype == 1:
-                        return 2
-                    if _rtype == 2 and _rd == _max_round and _max_round > 1:
-                        return 2
-                    return 1
-
-                if _pws:
-                    _wk = _pws + sum(_round_weeks(_x)
-                                      for _x in range(1, _target))
-                    _game_weeks = list(range(_wk, _wk + _round_weeks(_target)))
-                    _mine_rows = [w for w in weekly
-                                  if w["week"] in _game_weeks]
-                    _opp_name = str(roster_map.get(
-                        str(_po_game.get("opponent_rid"))) or "")
-                    _opp_rows = []
-                    if _opp_name:
-                        _opp_fin = fin[fin["owner"] == _opp_name]
-                        _opp_rows = [
-                            float(_orow["points"] or 0)
-                            for _, _orow in _opp_fin.iterrows()
-                            if int(_orow["week"]) in _game_weeks
-                        ]
-                    if (len(_mine_rows) == len(_game_weeks)
-                            and len(_opp_rows) == len(_game_weeks)):
-                        _my_pts = sum(w["points"] for w in _mine_rows)
-                        _opp_pts = sum(_opp_rows)
-                        _po_game_row = (
-                            f"<div class='sr-row'>"
-                            f"<div><div class='sr-row-label'>"
-                            f"{html.escape(_po_game['label'])}</div>"
-                            f"<div class='sr-row-sub'>"
-                            f"{'Won' if _po_game['won'] else 'Lost'} to "
-                            f"{html.escape(_opp_name)}</div></div>"
-                            f"<div class='sr-row-value sr-row-score'>"
-                            f"{_my_pts:.2f} &ndash; {_opp_pts:.2f}</div>"
-                            f"</div>")
-            except Exception:
-                _po_game_row = ""
+        # ---- League scoring aggregates (all teams, regular season).
+        _week_totals = reg.groupby("week")["_pts"].sum()
+        _total_points = float(_week_totals.sum())
+        _team_weeks = int(len(reg))
+        _avg_score = _total_points / _team_weeks if _team_weeks else 0.0
+        _big_week = int(_week_totals.idxmax())
+        _big_week_total = float(_week_totals.max())
+        _team_pf = reg.groupby("owner")["_pts"].sum()
+        _pf_best = float(_team_pf.max())
+        _pf_worst = float(_team_pf.min())
+        _spread = _pf_best - _pf_worst
+        num_teams = int(_team_pf.shape[0])
+        if team_stats is not None and not getattr(team_stats, "empty", True) \
+                and "owner" in getattr(team_stats, "columns", []):
+            num_teams = int(len(team_stats)) or num_teams
 
         def _row(label, value, sub="", sub_cls=""):
             _cls = f" class='sr-row-sub {sub_cls}'" if sub_cls else " class='sr-row-sub'"
@@ -13443,115 +13361,227 @@ def _render_season_review_card(ctx: dict, viewer_roster_id, df_weekly, team_stat
                     f"<div class='sr-row-value'>{value}</div></div>")
 
         rows = []
-        _finish = f"{_ord_str(r['finish_rank'])}" + (f" of {r['num_teams']}" if r.get("num_teams") else "") if r.get(
-            "finish_rank") else ""
-        rows.append(_row("Record", html.escape(r["record"]), _finish, "sky"))
-        rows.append(_row("Points For", f"{r['points_for']:.0f}",
-                         (f"{_ord_str(r['pf_rank'])} in scoring" if r.get(
-                             "pf_rank") else f"{r['avg_points']:.1f}/wk"),
-                         "sky" if r.get("pf_rank") else "plain"))
-        rows.append(_row("Best Week", f"{r['best_week']['points']:.0f}",
-                         f"Week {r['best_week']['week']}", "plain"))
-        rows.append(_row("Worst Week", f"{r['worst_week']['points']:.0f}",
-                         f"Week {r['worst_week']['week']}", "plain"))
-        if r.get("longest_win_streak"):
-            rows.append(_row("Longest Streak", f"{r['longest_win_streak']}W",
-                             "Wins in a row", "plain"))
-        _luck_word = ""
-        if r.get("all_play_record"):
-            _ld = r.get("luck_delta")
-            _luck_sub = ""
-            if _ld is not None:
-                if _ld >= 1:
-                    _luck_word = "Lucky"
-                    _luck_sub = f"Lucky (+{_ld:.1f} wins)"
-                elif _ld <= -1:
-                    _luck_word = "Unlucky"
-                    _luck_sub = f"Unlucky ({_ld:.1f} wins)"
-                else:
-                    _luck_word = "About deserved"
-                    _luck_sub = "About deserved"
-            try:
-                _ap_parts = str(r["all_play_record"]).split("-")
-                _ap_w = float(_ap_parts[0])
-                _ap_l = float(_ap_parts[1])
-                _ap_t = float(_ap_parts[2]) if len(_ap_parts) > 2 else 0.0
-                _ap_pct = round(
-                    100.0 * (_ap_w + 0.5 * _ap_t)
-                    / max(1.0, _ap_w + _ap_l + _ap_t))
-                _pct_txt = f"won {_ap_pct:.0f}% of matchups"
-                _luck_sub = (f"{_luck_sub} &middot; {_pct_txt}"
-                             if _luck_sub else _pct_txt)
-            except (TypeError, ValueError, IndexError):
-                pass
-            rows.append(_row("All-Play", html.escape(r["all_play_record"]),
-                             _luck_sub, "plain"))
+        rows.append(_row(
+            "Total Points", f"{_total_points:,.0f}",
+            f"Weeks {_weeks[0]}&ndash;{_weeks[-1]} &middot; "
+            f"all {num_teams} teams", "plain"))
+        rows.append(_row(
+            "Avg Team Score", f"{_avg_score:.1f}",
+            "Per team, per week", "plain"))
+        rows.append(_row(
+            "Biggest Week", f"{_big_week_total:,.0f}",
+            f"Week {_big_week} &middot; league total", "plain"))
+        rows.append(_row(
+            "Scoring Spread", f"{_spread:,.0f}",
+            "Best to lowest team total", "plain"))
 
-        # Lead line: what the season was, in one line, before the
-        # numbers. Bold half from scoring rank + seed + the all-play
-        # read; plain half carries the confirmed playoff finish only.
-        _lead_parts = []
-        if r.get("pf_rank"):
-            _lead_parts.append(f"{_ord_str(r['pf_rank'])} in scoring")
-        if r.get("finish_rank"):
-            _lead_parts.append(f"{r['finish_rank']} seed")
-        if _luck_word == "About deserved":
-            _lead_parts.append("the all-play record backs it up")
-        elif _luck_word == "Lucky":
-            _lead_parts.append("the all-play record says the record flattered it")
-        elif _luck_word == "Unlucky":
-            _lead_parts.append("the all-play record says it deserved better")
-        _lead_html = ""
-        if _lead_parts:
-            if len(_lead_parts) > 2:
-                _bold = ", ".join(_lead_parts[:-1]) + f", and {_lead_parts[-1]}"
-            elif len(_lead_parts) == 2:
-                _bold = f"{_lead_parts[0]} and {_lead_parts[1]}"
+        # ---- Standings (for the final playoff spot): the standings
+        # frame when it carries Wins/PF, else derived from the weekly
+        # rows the same way the recap surfaces derive a win (a stored
+        # "win" column wins; else points vs points_against).
+        _standings = []
+        if team_stats is not None and not getattr(team_stats, "empty", True) \
+                and {"owner", "Wins", "PF"}.issubset(
+                    set(getattr(team_stats, "columns", []))):
+            for _, _r in team_stats.iterrows():
+                try:
+                    _standings.append({
+                        "owner": str(_r["owner"]),
+                        "wins": float(_r["Wins"] or 0),
+                        "losses": float(_r.get("Losses") or 0),
+                        "ties": float(_r.get("Ties") or 0),
+                        "pf": float(_r["PF"] or 0),
+                        "pa": float(_r.get("PA") or 0),
+                    })
+                except (TypeError, ValueError):
+                    continue
+        if not _standings:
+            _has_win = "win" in reg.columns
+            _by_owner = {}
+            for _, _r in reg.iterrows():
+                _o = str(_r["owner"])
+                _e = _by_owner.setdefault(
+                    _o, {"owner": _o, "wins": 0.0, "losses": 0.0,
+                         "ties": 0.0, "pf": 0.0, "pa": 0.0})
+                _e["pf"] += float(_r["_pts"])
+                try:
+                    _e["pa"] += float(_r.get("points_against") or 0)
+                except (TypeError, ValueError):
+                    pass
+                if _has_win:
+                    try:
+                        _w = float(_r["win"] or 0)
+                    except (TypeError, ValueError):
+                        _w = 0.0
+                else:
+                    try:
+                        _pa = float(_r.get("points_against"))
+                    except (TypeError, ValueError):
+                        _pa = None
+                    if _pa is None:
+                        continue
+                    _w = 1.0 if _r["_pts"] > _pa else (
+                        0.5 if _r["_pts"] == _pa else 0.0)
+                if _w >= 1:
+                    _e["wins"] += 1
+                elif _w > 0:
+                    _e["ties"] += 1
+                else:
+                    _e["losses"] += 1
+            _standings = list(_by_owner.values())
+        for _e in _standings:
+            _e["winpts"] = _e["wins"] + 0.5 * _e["ties"]
+            _e["record"] = (
+                f"{int(_e['wins'])}-{int(_e['losses'])}"
+                + (f"-{int(_e['ties'])}" if _e["ties"] else ""))
+        _standings.sort(key=lambda e: (-e["winpts"], -e["pf"], e["pa"]))
+
+        # ---- Playoffs block: final playoff spot + championship
+        # pairing, each independently fail-closed.
+        try:
+            _playoff_teams = int(
+                _settings.get("playoff_teams")
+                or ((ctx.get("league") or {}).get("settings") or {}
+                    ).get("playoff_teams") or 6)
+        except (TypeError, ValueError):
+            _playoff_teams = 6
+        _playoff_teams = max(1, min(_playoff_teams, len(_standings)))
+
+        _po_rows = ""
+        _tie_lead = ""
+        if _standings and len(_standings) >= 2:
+            _holder = _standings[_playoff_teams - 1]
+            _tied = [e for e in _standings
+                     if e["winpts"] == _holder["winpts"]]
+            if len(_tied) > 1:
+                _tied_sorted = sorted(_tied, key=lambda e: -e["pf"])
+                _tie_sub = " &middot; ".join(
+                    f"{html.escape(e['owner'])} {e['pf']:,.0f}"
+                    for e in _tied_sorted)
+                _tie_sub = (
+                    f"Tied on record: {_tie_sub} &mdash; "
+                    f"{html.escape(_holder['owner'])} took the "
+                    f"{_ord_str(_playoff_teams)} seed on points for")
+                _num_words = {2: "Two", 3: "Three", 4: "Four",
+                              5: "Five", 6: "Six", 7: "Seven",
+                              8: "Eight"}
+                _tie_lead = (
+                    f"{_num_words.get(len(_tied), str(len(_tied)))} teams "
+                    f"tied for the last playoff spot, and points for "
+                    f"settled it.")
             else:
-                _bold = _lead_parts[0]
-            _bold = _bold[0].upper() + _bold[1:] + "."
-            _rest = ""
-            if _po_game:
-                _lbl = _po_game["label"]
-                _lbl_low = ("the championship" if _lbl == "Championship"
-                            else "the " + _lbl.lower().replace(
-                                " place game", "-place game"))
-                if _po_game["won"]:
-                    _rest = (f" Won {_lbl_low} to finish "
-                             f"{_ord_str(_po_finish)}.")
-                else:
-                    _rest = (f" The run ended in {_lbl_low}, a "
-                             f"{_ord_str(_po_finish)} place finish.")
-            elif _po_finish:
-                _rest = f" Finished {_ord_str(_po_finish)}."
-            _lead_html = (f"<p class='cc-sr-lead'><strong>"
-                          f"{html.escape(_bold)}</strong>"
-                          f"{html.escape(_rest)}</p>")
+                _tie_sub = (
+                    f"{html.escape(_holder['owner'])} took the "
+                    f"{_ord_str(_playoff_teams)} seed")
+            _po_rows += _row("Final Playoff Spot",
+                             html.escape(_holder["record"]),
+                             _tie_sub, "plain")
 
-        # Playoffs block: confirmed finish + deciding game (above)
-        # and the Deserved Seed verdict row. Renders whenever any of
-        # the three exists; each line is independently fail-closed.
+        _champ_row = ""
+        try:
+            from dashboard_services.platform_api import get_bracket
+
+            _sr_season = ctx.get("current_season") or ctx.get("season")
+            _winners = get_bracket(ctx.get("platform", "sleeper"),
+                                   str(ctx.get("league_id", "")),
+                                   "winners", int(_sr_season)) or []
+            _matches = [b for b in _winners if isinstance(b, dict)]
+
+            def _place_of(b):
+                try:
+                    return int(b.get("p"))
+                except (TypeError, ValueError):
+                    return None
+
+            _final = None
+            _p1 = [b for b in _matches if _place_of(b) == 1]
+            if len(_p1) == 1:
+                _final = _p1[0]
+            else:
+                _main = [b for b in _matches
+                         if _place_of(b) is None or _place_of(b) == 1]
+                _rounds = []
+                for b in _main:
+                    try:
+                        _rounds.append(int(b.get("r")))
+                    except (TypeError, ValueError):
+                        pass
+                if _rounds:
+                    _last = max(_rounds)
+                    _lone = [b for b in _main
+                             if str(b.get("r")) == str(_last)]
+                    if len(_lone) == 1:
+                        _final = _lone[0]
+            if _final is not None:
+                _by_mid = {str(b.get("m")): b for b in _matches
+                           if b.get("m") is not None}
+
+                def _resolve_side(b, side):
+                    v = b.get(side)
+                    if v is not None:
+                        return str(v)
+                    spec = b.get(f"{side}_from")
+                    if isinstance(spec, dict):
+                        for key in ("w", "l"):
+                            if spec.get(key) is not None:
+                                feed = _by_mid.get(str(spec.get(key)))
+                                if feed is not None and feed.get(key) is not None:
+                                    return str(feed.get(key))
+                    return None
+
+                _t1 = _resolve_side(_final, "t1")
+                _t2 = _resolve_side(_final, "t2")
+                _n1 = str(roster_map.get(str(_t1)) or "") if _t1 else ""
+                _n2 = str(roster_map.get(str(_t2)) or "") if _t2 else ""
+                if _n1 and _n2:
+                    # Championship week from the round shape, the
+                    # same arithmetic the placement-game row used:
+                    # walk the rounds before the final's round from
+                    # the playoff start.
+                    _wk_txt = "Final"
+                    try:
+                        _rtype = int(_settings.get("playoff_round_type") or 0)
+                        _max_round = max(
+                            [int(b.get("r")) for b in _matches
+                             if str(b.get("r") or "").isdigit()] or [0])
+                        _target = int(_final.get("r"))
+
+                        def _round_weeks(_rd):
+                            if _rtype == 1:
+                                return 2
+                            if _rtype == 2 and _rd == _max_round and _max_round > 1:
+                                return 2
+                            return 1
+
+                        _wk = _pws + sum(_round_weeks(_x)
+                                         for _x in range(1, _target))
+                        _wk_txt = f"Week {_wk}"
+                    except (TypeError, ValueError):
+                        _wk_txt = "Final"
+                    _champ_row = _row(
+                        "Championship", html.escape(_wk_txt),
+                        f"{html.escape(_n1)} vs {html.escape(_n2)}",
+                        "plain")
+        except Exception:
+            _champ_row = ""
+        _po_rows += _champ_row
+
         _po_html = ""
-        if _po_finish or _po_game_row or (
-                r.get("expected_seed") and r.get("finish_rank")):
-            _po_rows = _po_game_row
-            if r.get("expected_seed") and r.get("finish_rank"):
-                if r["expected_seed"] == r["finish_rank"]:
-                    _ds_sub = (f"{r['finish_rank']} seed &middot; "
-                               f"matched your seed")
-                else:
-                    _ds_sub = (f"{r['finish_rank']} seed &middot; "
-                               f"all-play said "
-                               f"{_ord_str(r['expected_seed'])}")
-                _po_rows += _row("Deserved Seed",
-                                 _ord_str(r["expected_seed"]),
-                                 _ds_sub, "plain")
-            _finish_html = (
-                f"<span class='sr-po-finish'>Finished "
-                f"{_ord_str(_po_finish)}</span>" if _po_finish else "")
+        if _po_rows:
             _po_html = (f"<div class='sr-po'><div class='sr-po-head'>"
                         f"<span class='sr-po-title'>Playoffs</span>"
-                        f"{_finish_html}</div>{_po_rows}</div>")
+                        f"</div>{_po_rows}</div>")
+
+        # Lead line: the tie story when the final-spot race produced
+        # one; otherwise a plain league totals line. Nothing invented.
+        if _tie_lead:
+            _lead_html = (f"<p class='cc-sr-lead'><strong>"
+                          f"{html.escape(_tie_lead)}</strong></p>")
+        else:
+            _lead_html = (
+                f"<p class='cc-sr-lead'><strong>"
+                f"{_total_points:,.0f} total points</strong> "
+                f"across the whole league this season.</p>")
 
         _league_name = str(
             (ctx.get("league") or {}).get("name")
@@ -13579,7 +13609,7 @@ def _render_season_review_card(ctx: dict, viewer_roster_id, df_weekly, team_stat
             <div class="cc-sr-head-icon"><i class="fa-solid fa-trophy" aria-hidden="true"></i></div>
             <div>
               <h2 class="cc-sr-title">Season in Review</h2>
-              <div class="cc-sr-sub">{html.escape(owner)} &middot; through {len(weekly)} week{'s' if len(weekly) != 1 else ''}</div>
+              <div class="cc-sr-sub">League-wide</div>
             </div>
             {_meta}
           </div>
@@ -13593,7 +13623,6 @@ def _render_season_review_card(ctx: dict, viewer_roster_id, df_weekly, team_stat
     except Exception:
         logger.debug("season review card failed", exc_info=True)
         return ""
-
 
 def _bench_check_metrics(ctx: dict, viewer_roster_id, last_final_week: int):
     """Compute bench-check numbers for the last finalized week.
