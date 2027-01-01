@@ -93,6 +93,39 @@ def _val_color(value: float) -> str:
 
 # ── Dynasty Trade Value Chart ─────────────────────────────────────────────────
 
+def _dynasty_pos_nav_html(
+    position: str | None = None,
+    fmt: str = "1qb",
+    show_all: bool = False,
+    mark_active: bool = True,
+) -> str:
+    """The shared dynasty positional nav (All / QB / RB / WR / TE links to
+    the /rankings/dynasty* pages), rendered with the one .rnk-pos-nav /
+    .rnk-nav-btn component every rankings surface uses.
+
+    ``mark_active`` is False on surfaces that are not themselves a
+    rankings page (the trade value chart), where no item is current.
+    """
+    pos_filter = (position or "").upper() if position else None
+    qs = f"?format={fmt}" + ("&show=all" if show_all else "")
+    items = [
+        ("All",  "/rankings/dynasty" + qs),
+        ("QB",   "/rankings/dynasty-qb" + qs),
+        ("RB",   "/rankings/dynasty-rb" + qs),
+        ("WR",   "/rankings/dynasty-wr" + qs),
+        ("TE",   "/rankings/dynasty-te" + qs),
+    ]
+    active_path = (
+        (f"/rankings/dynasty-{pos_filter.lower()}" if pos_filter else "/rankings/dynasty") + qs
+        if mark_active else ""
+    )
+    links = "".join(
+        f'<a class="rnk-nav-btn{" rnk-nav-btn-active" if path == active_path else ""}" href="{path}">{label}</a>'
+        for label, path in items
+    )
+    return f'<div class="rnk-pos-nav">{links}</div>'
+
+
 def build_dynasty_value_chart_body(value_table: list[dict], as_of_date: str | None = None) -> str:
     """Full-page dynasty trade value chart table."""
     from dashboard_services.pages.player_page import slugify
@@ -181,6 +214,14 @@ def build_dynasty_value_chart_body(value_table: list[dict], as_of_date: str | No
 
     player_count = len(rows)
 
+    # Additive positional nav to the /rankings/dynasty* pages, the same
+    # shared component the rankings hub renders. The in-page position
+    # filter buttons in .dvt-controls below are unchanged; these links
+    # are the crawlable path to the per-position rankings pages, which
+    # the chart previously never linked. The chart is a 1QB surface, so
+    # the links carry the 1QB format like the hub's default view.
+    pos_nav_html = _dynasty_pos_nav_html(fmt="1qb", mark_active=False)
+
     return f"""
 <div class="dvt-page">
   <div class="dvt-hero">
@@ -191,6 +232,8 @@ def build_dynasty_value_chart_body(value_table: list[dict], as_of_date: str | No
       <span class="dvt-stat-pill">1QB &amp; Superflex</span>
     </div>
   </div>
+
+  {pos_nav_html}
 
   <div class="dvt-controls">
     <div class="otc-day-filters dvt-pos-filter">{pos_btns}</div>
@@ -1189,19 +1232,7 @@ def build_rankings_hub_body(
     else:
         title    = f"Dynasty Fantasy Football Rankings {datetime.now().year}"
 
-    qs = f"?format={fmt}" + ("&show=all" if show_all else "")
-    pos_nav_items = [
-        ("All",  "/rankings/dynasty" + qs),
-        ("QB",   "/rankings/dynasty-qb" + qs),
-        ("RB",   "/rankings/dynasty-rb" + qs),
-        ("WR",   "/rankings/dynasty-wr" + qs),
-        ("TE",   "/rankings/dynasty-te" + qs),
-    ]
-    active_path = (f"/rankings/dynasty-{pos_filter.lower()}" if pos_filter else "/rankings/dynasty") + qs
-    nav_html = "".join(
-        f'<a class="rnk-nav-btn{" rnk-nav-btn-active" if path == active_path else ""}" href="{path}">{label}</a>'
-        for label, path in pos_nav_items
-    )
+    pos_nav_html = _dynasty_pos_nav_html(pos_filter, fmt, show_all)
     _base_path = (f"/rankings/dynasty-{pos_filter.lower()}" if pos_filter else "/rankings/dynasty")
     _show_qs = "&show=all" if show_all else ""
     fmt_nav = (
@@ -1304,7 +1335,7 @@ def build_rankings_hub_body(
     <p class="rnk-subtitle">{html.escape(subtitle)}</p>
   </div>
 
-  <div class="rnk-pos-nav">{nav_html}</div>
+  {pos_nav_html}
   {fmt_nav}
 
   {_position_analysis_html(pos_filter)}
