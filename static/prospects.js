@@ -2373,10 +2373,14 @@
     }
     content.scrollTop = 0;
     rkRcSetupMini();
-    rkRcSetupRailFit();
 
     modal.style.display = 'flex';
     document.body.style.overflow = 'hidden';
+    // Rail fit must run AFTER the modal is laid out: measured while
+    // the modal is still display:none, clientHeight/offsetTop are 0
+    // and the fit pinned the rail to max-height:0, leaving the left
+    // rail empty on first paint until the first scroll recalculated.
+    rkRcSetupRailFit();
 
     // Auto-link to Sleeper ID silently in background (stored
     // prospects only; archive ids have no Sleeper link to make).
@@ -2546,6 +2550,9 @@
         rail.style.maxHeight = '';
         return;
       }
+      // Not laid out yet (modal hidden): leave the CSS cap in place
+      // instead of pinning the rail to a 0px max-height.
+      if (!content.clientHeight) return;
       var top = Math.max(44, rail.offsetTop - content.scrollTop);
       rail.style.maxHeight = Math.max(0, content.clientHeight - top) + 'px';
     };
