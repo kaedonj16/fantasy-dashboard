@@ -8310,7 +8310,7 @@
   // document.body (outside #rz-root) so board re-renders on every poll never
   // destroy an open sheet. One fetch per open against
   // /api/player-team-boxscore, which returns both teams; the toggle only swaps
-  // which side's tables render. Skill positions only (QB/RB/WR/TE).
+  // which side's tables render. Skill positions plus Kickers and Defense.
   var _boxSheet = null; // { gameId, team, data } | { gameId, error }
   var _boxSheetEls = null;
   // Poll/stream paints deferred while this sheet is open (set by the
@@ -8326,7 +8326,7 @@
   // fetch errors on reopen). Errors are never cached, so the sheet's retry
   // always refetches.
   var _boxCache = {}; // gameId -> data (status === 'final' payloads only)
-  var _BOX_SKILL_POS = { QB: 'Quarterbacks', RB: 'Running backs', WR: 'Wide receivers', TE: 'Tight ends' };
+  var _BOX_SKILL_POS = { QB: 'Quarterbacks', RB: 'Running backs', WR: 'Wide receivers', TE: 'Tight ends', K: 'Kickers', DEF: 'Defense' };
 
   function _boxStatusLine(d) {
     if (!d || d.started === false) return 'Not started';
@@ -8428,11 +8428,30 @@
     var groups = (t.groups || []).filter(function(gr) {
       return Object.prototype.hasOwnProperty.call(_BOX_SKILL_POS, gr.pos);
     });
-    // PPR fantasy points from a shaped box-score cell map. The sheet only
-    // renders skill positions (QB/RB/WR/TE), so no K/DEF math is needed.
-    function _boxFantasyPts(cells) {
+    // Fantasy points from a shaped box-score cell map, on the sheet's
+    // standard scoring. Offense is PPR as before. Kickers: 3 per made FG
+    // and 1 per made XP (the site's own kicking defaults; per-kick
+    // distances are not in the feed, only the long, so no distance
+    // tiers). Defense is ONE team-unit row per team (the shaping layer
+    // sums the defenders): sacks 1, INT 2, fumbles recovered 2,
+    // defensive TD 6 (the weights ScoreZone already uses for defensive
+    // plays); PA, YA, tackles, PD and FF are shown unscored. No
+    // points-allowed tiers: the site's SCORING_DEFAULTS carry no
+    // defensive PA tiers, so the team FP never invents them.
+    function _boxFantasyPts(cells, pos) {
       var num = function(v) { var x = parseFloat(v); return isFinite(x) ? x : 0; };
+      var made = function(v) {
+        var x = parseFloat(String(v === null || v === undefined ? '' : v).split('/')[0]);
+        return isFinite(x) ? x : 0;
+      };
       var c = cells || {};
+      if (pos === 'K') {
+        return made(c.fg) * 3 + made(c.xp)
+          + num(c.rush_td) * 6 + num(c.rec_td) * 6 + num(c.pass_td) * 4;
+      }
+      if (pos === 'DEF') {
+        return num(c.sacks) + num(c.def_int) * 2 + num(c.fr) * 2 + num(c.def_td) * 6;
+      }
       return num(c.pass_yds) / 25 + num(c.pass_td) * 4 - num(c.pass_int) * 2
         + num(c.rush_yds) / 10 + num(c.rush_td) * 6
         + num(c.rec) + num(c.rec_yds) / 10 + num(c.rec_td) * 6
@@ -8457,7 +8476,7 @@
       });
       var rows = (gr.players || [])
         .filter(function(p) { return _boxHasData(p, cols); })
-        .map(function(p) { return { p: p, fp: _boxFantasyPts(p.cells) }; })
+        .map(function(p) { return { p: p, fp: _boxFantasyPts(p.cells, gr.pos) }; })
         .sort(function(a, b) { return b.fp - a.fp; });
       return { gr: gr, cols: cols, rows: rows };
     }).filter(function(r) { return r.rows.length; });

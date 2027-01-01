@@ -748,9 +748,9 @@ def _stat_bundle(ps: dict) -> dict:
                     if fumbles is not None
                     else _block_num(ps, "fumblesLost", "fumLost"),
         "fgm": _block_num(kicking, "fgMade", "fgm", "fieldGoalsMade"),
-        "fga": _block_num(kicking, "fgAttempted", "fga", "fieldGoalsAttempted"),
+        "fga": _block_num(kicking, "fgAttempts", "fgAttempted", "fga", "fieldGoalsAttempted"),
         "xpm": _block_num(kicking, "xpMade", "xpm", "extraPointsMade"),
-        "xpa": _block_num(kicking, "xpAttempted", "xpa", "extraPointsAttempted"),
+        "xpa": _block_num(kicking, "xpAttempts", "xpAttempted", "xpa", "extraPointsAttempted"),
         "fg_long": _block_num(kicking, "fgLng", "fgLong", "fg_long", "longestFg"),
         "tackles": _block_num(defense, "totalTackles", "tackles", "tkl"),
         "sacks": _block_num(defense, "sacks", "totalSacks"),
@@ -807,15 +807,17 @@ def _group_columns(pos: str, players: list[dict]) -> list[dict]:
             {"key": "xp", "label": "XP", "kind": "xp"},
             {"key": "fg_long", "label": "Long"},
         ]
-    else:  # DEF / ST
+    else:  # DEF / ST: one team-unit row, counting stats first, then PA/YA.
         cols = [
-            {"key": "tackles", "label": "Tkl"},
             {"key": "sacks", "label": "Sacks"},
             {"key": "def_int", "label": "INT"},
-            {"key": "pd", "label": "PD"},
             {"key": "ff", "label": "FF"},
             {"key": "fr", "label": "FR"},
             {"key": "def_td", "label": "TD"},
+            {"key": "pts_allow", "label": "PA"},
+            {"key": "yds_allow", "label": "YA"},
+            {"key": "tackles", "label": "Tkl"},
+            {"key": "pd", "label": "PD"},
         ]
 
     # Preserve meaningful production outside the usual position (e.g. WR pass TD).
@@ -1117,6 +1119,49 @@ def shape_boxscore_payload(
                 "is_focus": False,
                 "stats": def_stats,
             })
+
+    # Team-unit defense: collapse every DEF entry for a team (individual
+    # defenders from the ESPN defensive category, or a feed DST row) into
+    # ONE row carrying the team's sums, so every renderer of this payload
+    # shows the unit the way Matchups shows a D/ST line, never an IDP list
+    # (Kaedon 2026-12-31). Points allowed is the opponent's score and yards
+    # allowed is the opponent's total yards from this same payload's
+    # teamStats; either stays None when the payload does not carry it,
+    # never a faked zero.
+    _DEF_SUM_KEYS = ("tackles", "sacks", "def_int", "pd", "ff", "fr", "def_td")
+    _raw_tstats = box.get("teamStats") if isinstance(box.get("teamStats"), dict) else {}
+    _tstats_by_abbr = {_canon(k): v for k, v in _raw_tstats.items() if isinstance(v, dict)}
+    for tabv, plist in list(by_team.items()):
+        def_entries = [p for p in plist if p.get("pos") == "DEF"]
+        if not def_entries:
+            continue
+        summed: dict = {}
+        for key in _DEF_SUM_KEYS:
+            vals = [(p.get("stats") or {}).get(key) for p in def_entries]
+            vals = [v for v in vals
+                    if isinstance(v, (int, float)) and not isinstance(v, bool)]
+            summed[key] = sum(vals) if vals else None
+        opp = away if tabv == home else (home if tabv == away else "")
+        pts_allow = (home_pts if opp == home else away_pts) if opp else None
+        opp_tstats = _tstats_by_abbr.get(opp) or {}
+        yds_allow = _team_stat_num("totalYards", opp_tstats.get("totalYards")) if opp else None
+        if yds_allow is not None and float(yds_allow).is_integer():
+            yds_allow = int(yds_allow)
+        unit_stats = {
+            "pass_cmp": None, "pass_att": None, "pass_yds": None, "pass_td": None, "pass_int": None,
+            "rush_att": None, "rush_yds": None, "rush_td": None,
+            "targets": None, "rec": None, "rec_yds": None, "rec_td": None, "fum_lost": None,
+            "fgm": None, "fga": None, "xpm": None, "xpa": None, "fg_long": None,
+            "pts_allow": pts_allow, "yds_allow": yds_allow,
+            **summed,
+        }
+        by_team[tabv] = [p for p in plist if p.get("pos") != "DEF"] + [{
+            "id": "",
+            "name": f"{tabv} Defense",
+            "pos": "DEF",
+            "is_focus": False,
+            "stats": unit_stats,
+        }]
 
     teams_out: dict = {}
     for tabv, plist in by_team.items():

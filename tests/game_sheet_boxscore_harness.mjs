@@ -47,6 +47,18 @@ gsSheet.box.data = {
       ], players: [
         { id: '1', name: 'J. Allen', cells: { pass_yds: 300, pass_td: 2 } },
       ] },
+      { pos: 'K', columns: [
+        { key: 'fg', label: 'FG' }, { key: 'xp', label: 'XP' }, { key: 'fg_long', label: 'Long' },
+      ], players: [
+        { id: '2', name: 'T. Bass', cells: { fg: '2/2', xp: '3/3', fg_long: 47 } },
+      ] },
+      { pos: 'DEF', columns: [
+        { key: 'sacks', label: 'Sacks' }, { key: 'def_int', label: 'INT' },
+        { key: 'fr', label: 'FR' }, { key: 'pts_allow', label: 'PA' },
+        { key: 'yds_allow', label: 'YA' },
+      ], players: [
+        { id: '', name: 'BUF Defense', cells: { sacks: 3, def_int: 1, fr: 1, pts_allow: 28, yds_allow: 356 } },
+      ] },
     ] },
     KC: { groups: [] },
   },
@@ -62,6 +74,13 @@ gsSheet.box.team = 'BUF';
 let html = gsBoxBodyHtml();
 assert.ok(html.includes('J. Allen'), 'player tables render for a team state');
 assert.ok(!html.includes('rz-bs-teamcmp'), 'no comparison in a team state');
+assert.ok(html.includes('T. Bass'), 'K group renders in the game sheet');
+assert.ok(html.includes('Kickers'), 'K group title renders');
+assert.ok(html.includes('9.0 FP'), 'K group total = 2 FG * 3 + 3 XP * 1 = 9.0 FP');
+assert.ok(html.includes('BUF Defense'), 'DEF team-unit row renders in the game sheet');
+assert.ok(!html.includes('M. Milano'), 'no individual defender rows in the DEF group');
+assert.ok(html.includes('Defense'), 'DEF group title renders');
+assert.ok(html.includes('7.0 FP'), 'DEF team FP = 3 sacks + 1 INT * 2 + 1 FR * 2 = 7.0 FP (PA/YA unscored)');
 
 // ── 2. TEAM state persists and swaps in the comparison ───────────────────
 gsSheet.box.team = 'TEAM';

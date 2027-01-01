@@ -42902,7 +42902,7 @@ window.__brSzLiveCache = (function () {
   // the section line is plain "Player stats" (Kaedon's ruling for this
   // sheet; ScoreZone's own sheet keeps its note, see the options parameter
   // on _boxSheetBodyHtml), and player rows carry headshots.
-  var GS_BOX_POS = { QB: 'Quarterbacks', RB: 'Running backs', WR: 'Wide receivers', TE: 'Tight ends' };
+  var GS_BOX_POS = { QB: 'Quarterbacks', RB: 'Running backs', WR: 'Wide receivers', TE: 'Tight ends', K: 'Kickers', DEF: 'Defense' };
   // Team-stats comparison for the toggle's TEAM state, ported from
   // scorezone.js _boxTeamStatsHtml: one shared .rz-bs-teamcmp table on a
   // fixed 40/20/40 grid, away value left, stat label centered, home value
@@ -42949,9 +42949,26 @@ window.__brSzLiveCache = (function () {
       + '<th scope="col" class="rz-bs-teamcmp-home">' + esc(home.team || '') + '</th></tr></thead>'
       + '<tbody>' + body + '</tbody></table></div>';
   }
-  function gsBoxFantasyPts(cells) {
+  // Same standard scoring as the ScoreZone builder in scorezone.js:
+  // offense PPR; Kickers 3 per made FG and 1 per made XP (no distance
+  // tiers, per-kick distances are not in the feed); Defense is ONE
+  // team-unit row per team (summed at the shaping layer) at sacks 1,
+  // INT 2, fumbles recovered 2, defensive TD 6, with PA, YA, tackles,
+  // PD and FF shown unscored (no PA tiers in the site's defaults).
+  function gsBoxFantasyPts(cells, pos) {
     var num = function (v) { var x = parseFloat(v); return isFinite(x) ? x : 0; };
+    var made = function (v) {
+      var x = parseFloat(String(v === null || v === undefined ? '' : v).split('/')[0]);
+      return isFinite(x) ? x : 0;
+    };
     var c = cells || {};
+    if (pos === 'K') {
+      return made(c.fg) * 3 + made(c.xp)
+        + num(c.rush_td) * 6 + num(c.rec_td) * 6 + num(c.pass_td) * 4;
+    }
+    if (pos === 'DEF') {
+      return num(c.sacks) + num(c.def_int) * 2 + num(c.fr) * 2 + num(c.def_td) * 6;
+    }
     return num(c.pass_yds) / 25 + num(c.pass_td) * 4 - num(c.pass_int) * 2
       + num(c.rush_yds) / 10 + num(c.rush_td) * 6
       + num(c.rec) + num(c.rec_yds) / 10 + num(c.rec_td) * 6
@@ -43028,7 +43045,7 @@ window.__brSzLiveCache = (function () {
       });
       var rows = (gr.players || [])
         .filter(function (p) { return gsBoxHasData(p, cols); })
-        .map(function (p) { return { p: p, fp: gsBoxFantasyPts(p.cells) }; })
+        .map(function (p) { return { p: p, fp: gsBoxFantasyPts(p.cells, gr.pos) }; })
         .sort(function (a, b) { return b.fp - a.fp; });
       return { gr: gr, cols: cols, rows: rows };
     }).filter(function (r) { return r.rows.length; });

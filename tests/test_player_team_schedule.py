@@ -121,6 +121,116 @@ def test_shape_boxscore_missing_vs_zero():
     assert qb["cells"]["rush_yds"] is None
 
 
+def test_shape_boxscore_kicker_and_defense_groups():
+    """K and DEF groups shape from the parser's real block shapes
+    (summary_to_legacy emits fgMade/fgAttempts/xpMade/xpAttempts/fgLong and
+    a Defense block keyed totalTackles/sacks/defensiveInterceptions/...).
+    The kicker's FG/XP cells must carry attempts, not a faked 0.
+
+    DEF is ONE team-unit row (Kaedon 2026-12-31): the individual defenders
+    are summed at shaping, so two defenders with 2 and 1 sacks, 1 INT and
+    1 FF between them render as a single "DET Defense" row with 3 Sacks,
+    1 INT, 1 FF. PA is the opponent's score and YA the opponent's total
+    yards from the same payload's teamStats."""
+    box = {
+        "home": "GB",
+        "away": "DET",
+        "homePts": "17",
+        "awayPts": "24",
+        "gameStatusCode": "2",
+        "teamStats": {
+            "GB": {"totalYards": {"display": "328", "value": 328}},
+            "DET": {"totalYards": {"display": "498", "value": 498}},
+        },
+        "playerStats": {
+            "10": {
+                "longName": "Jake Bates",
+                "teamAbv": "DET",
+                "pos": "PK",
+                "Kicking": {"fgMade": 2, "fgAttempts": 3,
+                            "xpMade": 4, "xpAttempts": 4, "fgLong": 52},
+            },
+            "11": {
+                "longName": "Aidan Hutchinson",
+                "teamAbv": "DET",
+                "pos": "DE",
+                "Defense": {"totalTackles": 7, "sacks": 2,
+                            "defensiveInterceptions": 0, "passesDefended": 2,
+                            "forcedFumbles": 1, "fumblesRecovered": 0,
+                            "defTD": 0},
+            },
+            "12": {
+                "longName": "Brian Branch",
+                "teamAbv": "DET",
+                "pos": "S",
+                "Defense": {"totalTackles": 5, "sacks": 1,
+                            "defensiveInterceptions": 1, "passesDefended": 1,
+                            "forcedFumbles": 0, "fumblesRecovered": 1,
+                            "defTD": 0},
+            },
+        },
+    }
+    payload = shape_boxscore_payload(
+        box, game_id="20240905_DET@GB", view_team="DET", players_index={},
+    )
+    groups = payload["teams"]["DET"]["groups"]
+    assert [g["pos"] for g in groups] == ["K", "DEF"]
+    kicker = groups[0]["players"][0]
+    assert kicker["name"] == "Jake Bates"
+    assert kicker["cells"]["fg"] == "2/3"
+    assert kicker["cells"]["xp"] == "4/4"
+    assert kicker["cells"]["fg_long"] == 52
+    def_rows = groups[1]["players"]
+    assert len(def_rows) == 1, "DEF group must be exactly one team row per team"
+    unit = def_rows[0]
+    assert unit["name"] == "DET Defense"
+    assert unit["cells"]["sacks"] == 3
+    assert unit["cells"]["def_int"] == 1
+    assert unit["cells"]["ff"] == 1
+    assert unit["cells"]["fr"] == 1
+    assert unit["cells"]["def_td"] == 0
+    assert unit["cells"]["tackles"] == 12
+    assert unit["cells"]["pd"] == 3
+    assert unit["cells"]["pts_allow"] == 17
+    assert unit["cells"]["yds_allow"] == 328
+    assert [c["key"] for c in groups[1]["columns"]] == [
+        "sacks", "def_int", "ff", "fr", "def_td",
+        "pts_allow", "yds_allow", "tackles", "pd",
+    ]
+
+
+def test_shape_boxscore_defense_pa_ya_none_when_payload_lacks_them():
+    """No teamStats and no scores in the payload: PA/YA stay None on the
+    team defense row rather than becoming faked zeros, while the summed
+    counting stats still render."""
+    box = {
+        "home": "GB",
+        "away": "DET",
+        "gameStatusCode": "2",
+        "playerStats": {
+            "11": {
+                "longName": "Aidan Hutchinson",
+                "teamAbv": "DET",
+                "pos": "DE",
+                "Defense": {"totalTackles": 7, "sacks": 2,
+                            "defensiveInterceptions": 0, "passesDefended": 0,
+                            "forcedFumbles": 0, "fumblesRecovered": 0,
+                            "defTD": 0},
+            },
+        },
+    }
+    payload = shape_boxscore_payload(
+        box, game_id="20240905_DET@GB", view_team="DET", players_index={},
+    )
+    groups = payload["teams"]["DET"]["groups"]
+    assert [g["pos"] for g in groups] == ["DEF"]
+    unit = groups[0]["players"][0]
+    assert unit["name"] == "DET Defense"
+    assert unit["cells"]["sacks"] == 2
+    assert unit["cells"]["pts_allow"] is None
+    assert unit["cells"]["yds_allow"] is None
+
+
 def test_shape_boxscore_team_stats_rows_pass_through():
     """Parsed teamStats become ordered comparison rows: display strings kept
     verbatim, numerics derived per stat shape, missing stats absent."""

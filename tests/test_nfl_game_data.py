@@ -280,6 +280,45 @@ def test_summary_parser_maps_real_espn_keys_not_just_labels():
     assert "receiving.tgts" in result["field_availability"]
 
 
+def test_summary_parser_maps_kicking_and_defensive_turnovers():
+    """Real ESPN kicking keys pair made/attempted into one column, and the
+    defensive category carries INT / FF / FR columns the box score's
+    Defense section reads. Both must survive the parser."""
+    summary = {"boxscore": {"players": [{
+        "team": {"abbreviation": "DET"}, "statistics": [
+            {"name": "kicking",
+             "keys": ["fieldGoalsMade-fieldGoalsAttempted",
+                      "extraPointsMade-extraPointsAttempted",
+                      "totalKickingPoints", "longestFieldGoalMade"],
+             "labels": ["FG", "XP", "PTS", "LNG"],
+             "athletes": [{
+                 "athlete": {"id": "55", "displayName": "Jake Bates",
+                             "position": {"abbreviation": "PK"}},
+                 "stats": ["2/3", "4/4", "10", "52"],
+             }]},
+            {"name": "defensive",
+             "keys": ["totalTackles", "sacks", "interceptions",
+                      "forcedFumbles", "fumblesRecovered"],
+             "labels": ["TOT", "SACKS", "INT", "FF", "FR"],
+             "athletes": [{
+                 "athlete": {"id": "56", "displayName": "Aidan Hutchinson",
+                             "position": {"abbreviation": "DE"}},
+                 "stats": ["7", "1.5", "1", "1", "1"],
+             }]},
+        ],
+    }]}}
+    result = nfl.summary_to_legacy(summary, {})
+    kicker = result["playerStats"]["55"]
+    assert kicker["Kicking"] == {"fgMade": 2, "fgAttempts": 3,
+                                  "xpMade": 4, "xpAttempts": 4, "fgLong": 52}
+    defender = result["playerStats"]["56"]
+    assert defender["Defense"]["totalTackles"] == 7
+    assert defender["Defense"]["sacks"] == 1.5
+    assert defender["Defense"]["defensiveInterceptions"] == 1
+    assert defender["Defense"]["forcedFumbles"] == 1
+    assert defender["Defense"]["fumblesRecovered"] == 1
+
+
 def test_summary_parser_still_works_with_labels_only():
     """Payloads without keys keep resolving through labels alone."""
     summary = {"boxscore": {"players": [{

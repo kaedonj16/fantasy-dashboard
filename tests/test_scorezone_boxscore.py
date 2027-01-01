@@ -2,7 +2,7 @@
 
 The button lives on the filtered-game NFL board (rendered only when the user
 is filtered to one NFL game) and opens a bottom sheet with that game's box
-score: a team toggle plus full skill-player (QB/RB/WR/TE) stat tables fetched
+score: a team toggle plus full player (QB/RB/WR/TE/K/DEF) stat tables fetched
 from /api/player-team-boxscore.
 """
 
@@ -151,14 +151,32 @@ def test_sheet_has_a_team_toggle():
     assert "_BOX_SKILL_POS" in SCOREZONE_JS
 
 
-def test_sheet_shows_skill_positions_only():
+def test_sheet_shows_skill_positions_plus_kickers_and_defense():
     m = re.search(r"var _BOX_SKILL_POS = \{([^}]*)\}", SCOREZONE_JS)
-    assert m, "skill position map missing"
+    assert m, "position map missing"
     body = m.group(1)
-    for pos in ("QB", "RB", "WR", "TE"):
+    for pos in ("QB", "RB", "WR", "TE", "K", "DEF"):
         assert pos in body
-    assert '"K"' not in body and "'K'" not in body
-    assert "DEF" not in body
+    assert "Kickers" in body and "Defense" in body
+    # The Matchups game-sheet port in app.js renders the same payload and
+    # must carry the same groups, or the two box scores disagree.
+    m2 = re.search(r"var GS_BOX_POS = \{([^}]*)\}", APP_JS)
+    assert m2, "game sheet position map missing"
+    for pos in ("QB", "RB", "WR", "TE", "K", "DEF"):
+        assert pos in m2.group(1)
+
+
+def test_boxscore_fp_scores_kickers_and_defense_from_cells():
+    # K: 3 per made FG + 1 per made XP parsed out of the made/attempted
+    # cell strings. DEF is the single team-unit row: sacks 1, INT 2, FR 2,
+    # defensive TD 6; PA / YA / tackles / PD / FF stay unscored and there
+    # are no points-allowed tiers in the site's scoring defaults.
+    for src, fn in ((SCOREZONE_JS, "_boxFantasyPts"), (APP_JS, "gsBoxFantasyPts")):
+        assert f"pos === 'K'" in src and f"pos === 'DEF'" in src
+        assert "made(c.fg) * 3 + made(c.xp)" in src
+        assert "num(c.sacks) + num(c.def_int) * 2 + num(c.fr) * 2 + num(c.def_td) * 6" in src
+        # The FP call sites pass the group position through.
+        assert f"{fn}(p.cells, gr.pos)" in src
 
 
 def test_sheet_tables_render_from_endpoint_columns():
