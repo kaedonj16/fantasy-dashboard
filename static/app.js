@@ -40477,10 +40477,19 @@ window._rzDeriveDrive = function(game, fp, plays) {
     td: !!(last.tdScore > 0 || (dir === 1 ? last.endAbs >= 100 : last.endAbs <= 0)),
     startAbs: startAbs,
     startLabel: window._rzSpotLabel(startAbs, away, home),
-    // On a TD the scoreboard spot still sits at the snap (or has already
-    // flipped to the kickoff), so the drive's net comes from the TD
-    // play's own goal-line end instead of fp.spot.
-    net: Math.round((((last.tdScore > 0) ? last.endAbs : fp.spot) - startAbs) * dir),
+    // One derivation for the whole summary: the net comes from the last
+    // drive play's own chained end spot, the same end the trail, count
+    // and rush/pass totals are built from. It must never come from
+    // fp.spot: the scoreboard spot and play-by-play update on different
+    // ticks, so a lagging scoreboard (still at the last play's snap,
+    // CIN 27 while the play ended at CIN 23, BAL@CIN 2026-12-31) printed
+    // "2 plays, 13 yds" over a "2 rush, 17 yds" split, and an ahead
+    // scoreboard credited movement no counted play made. The chained
+    // end already covers every case: a TD play's end is synthesised to
+    // the goal line above, a missing end falls back through the next
+    // snap to fp.spot in the chain, and the feed-lag correction rewrites
+    // a spot-sourced end to snap + the play's own yards.
+    net: Math.round((last.endAbs - startAbs) * dir),
     chip: chipText
   };
 };

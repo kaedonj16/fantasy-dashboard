@@ -879,6 +879,75 @@ console.log(JSON.stringify({{drive: drive, neg: neg, sack: sack, mixed: mixed, n
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not available")
+def test_live_drive_headline_yards_match_the_breakdown_when_scoreboard_lags():
+    """Regression, BAL@CIN 2026-12-31 (Kaedon screenshot): the drive
+    headline took its yards from the scoreboard spot while the play
+    count and rush/pass split came from play-by-play. The scoreboard
+    still sat at the last play's snap (CIN 27, 1st & 10) after J.Hill's
+    4-yard run to the CIN 23 was already in PBP, so the board printed
+    "2 plays, 13 yds" over "2 rush, 17 yds." One derivation now: the
+    net is the last drive play's chained end spot minus the drive
+    start, the same end the trail and totals are built from."""
+    app_js = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
+    helpers = app_js[app_js.index("window._rzNormalizeTeam") : app_js.index("// Build a player's modal log")]
+    script = f"""
+var window={{}};
+var document={{createElement:function(){{var o={{_t:''}};
+  Object.defineProperty(o,'textContent',{{set:function(v){{this._t=String(v);}}}});
+  Object.defineProperty(o,'innerHTML',{{get:function(){{return this._t.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}}}});
+  return o;}}}};
+{helpers}
+function row(playId, seq, team, yl, eyl, sl, extra) {{
+  return Object.assign({{play_id: playId, seq: seq, team: team, pid: 'x', name: 'J.Hill',
+    yard_line: yl, end_yard_line: eyl, play_text: '', play_state: 'VALID', stat_line: sl}}, extra || {{}});
+}}
+// Scoreboard (game.yard_line) lags one play: still CIN 27 / 1st & 10.
+var game = {{away: 'BAL', home: 'CIN', away_pts: 27, home_pts: 23, status: 'live',
+  possession: 'BAL', yard_line: 'CIN 27', field_position_reliable: true,
+  down: 1, distance: 10, game_quarter: 'Q4', game_clock: '9:13'}};
+var fp = window._rzFieldPosition(game);
+var plays = [
+  row('p1', 1, 'BAL', 'CIN 40', 'CIN 27', {{carries: 1, rush_yds: 13}}),
+  row('p2', 2, 'BAL', 'CIN 27', 'CIN 23', {{carries: 1, rush_yds: 4}},
+    {{play_text: 'J.Hill right tackle to CIN 23 for 4 yards'}})
+];
+var drive = window._rzDeriveDrive(game, fp, plays);
+// Same drive with the last play's end spot blank (chained to the
+// lagging scoreboard spot, then corrected to snap + its own yards).
+var blankEnd = window._rzDeriveDrive(game, fp, [
+  row('p1', 1, 'BAL', 'CIN 40', 'CIN 27', {{carries: 1, rush_yds: 13}}),
+  row('p2', 2, 'BAL', 'CIN 27', '', {{carries: 1, rush_yds: 4}})
+]);
+// TD finish: a 23-yard TD run from the CIN 23, end spot blank and the
+// scoreboard still on the snap. The net runs to the goal line (40).
+var td = window._rzDeriveDrive(game, fp, plays.concat([
+  row('p3', 3, 'BAL', 'CIN 23', '', {{carries: 1, rush_yds: 23, rush_td: 1}},
+    {{play_text: 'J.Hill up the middle for 23 yards, TOUCHDOWN.'}})
+]));
+// Sack: the breakdown carries no sack yards, but the net must still
+// back up (13 rush, sack for -7, ball at the CIN 34).
+var sack = window._rzDeriveDrive(game, fp, [
+  row('p1', 1, 'BAL', 'CIN 40', 'CIN 27', {{carries: 1, rush_yds: 13}}),
+  row('p2', 2, 'BAL', 'CIN 27', 'CIN 34', {{}}, {{play_text: 'QB sacked at CIN 34 for -7 yards'}}),
+  row('p2', 2, 'CIN', 'CIN 27', 'CIN 34', {{sacks: 1}})
+]);
+var fbHtml = window._rzRenderGameBoard(game, {{fieldBoard: true, pbpPlays: plays}});
+console.log(JSON.stringify({{drive: drive, blankEnd: blankEnd, td: td, sack: sack, fbHtml: fbHtml}}));
+"""
+    out = json.loads(subprocess.check_output(["node", "-e", script], text=True))
+    drive = out["drive"]
+    assert drive["count"] == 2 and drive["points"] == [73, 77]
+    assert drive["rush"] == {"n": 2, "yds": 17} and drive["net"] == 17
+    assert out["blankEnd"]["points"] == [73, 77] and out["blankEnd"]["net"] == 17
+    assert out["td"]["td"] is True and out["td"]["points"][-1] == 100
+    assert out["td"]["net"] == 40
+    assert out["sack"]["points"] == [73, 66] and out["sack"]["net"] == 6
+    fb = out["fbHtml"]
+    assert "2 plays, 17 yds" in fb and "2 rush, 17 yds." in fb
+    assert "13 yds" not in fb
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not available")
 def test_modal_scorezone_tab_renders_the_field_board():
     """The modal's ScoreZone (live) tab is a ScoreZone surface: its board is
     the field board (cue included) fed by the payload's own PBP rows, while
