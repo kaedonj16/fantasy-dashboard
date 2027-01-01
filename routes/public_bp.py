@@ -1659,10 +1659,23 @@ def guides_index(platform: Optional[str] = None, season: Optional[int] = None,
         return "guide-cat-" + category.lower().replace(" ", "-")
 
     # Latest strip: the 3 newest articles by published date; ties keep
-    # GUIDE_ORDER order so the strip is deterministic.
+    # GUIDE_ORDER order so the strip is deterministic. Weekly editions
+    # (a week number in the slug) expire out of the strip once their
+    # week has passed, so a last-week edition never leads in the new
+    # week; an expired weekly still renders in its category section
+    # below. The lead is simply the newest non-expired article.
+    _cur_season, _cur_week = _nfl_season_week()
+
+    def _latest_eligible(slug: str) -> bool:
+        edition = _guide_weekly_edition(slug)
+        if edition is None:
+            return True
+        return not _weekly_edition_expired(
+            edition[0], edition[1], _cur_season, _cur_week)
+
     latest_slugs = [
         slug for _i, slug in sorted(
-            enumerate(_GUIDE_ORDER),
+            ((i, s) for i, s in enumerate(_GUIDE_ORDER) if _latest_eligible(s)),
             key=lambda p: ((GUIDES[p[1]].get("published") or ""), -p[0]),
             reverse=True,
         )[:3]
@@ -1676,6 +1689,13 @@ def guides_index(platform: Optional[str] = None, season: Optional[int] = None,
     # gate asked only about the store's week, so the Week 16 board
     # vanished from this index the moment the store reached Week 17,
     # even though its article stayed live at its own URL.
+    #
+    # The board leads only while its week is the live NFL week: the
+    # store rolling ahead in data does not expire it (Sleeper's week
+    # is still the board's week then), but once the NFL week itself
+    # rolls past the board's week, the edition is last week's and
+    # leaves the strip; the article stays live at its own URL and
+    # the newest non-expired guide leads instead.
     panic_card = ""
     try:
         from dashboard_services import claims_history as _ch
@@ -1684,7 +1704,8 @@ def guides_index(platform: Optional[str] = None, season: Optional[int] = None,
         _pwk = _panic.current_board_week(_pseason) if _pseason else None
         _frozen_wk = (_ch.latest_panic_board_week(_pseason, _pwk)
                       if _pseason else None)
-        if _frozen_wk:
+        if _frozen_wk and not _weekly_edition_expired(
+                _pseason, _frozen_wk, _cur_season, _cur_week):
             _pg = _panic.guide_for_week(_pseason, _frozen_wk)
             if _pg:
                 panic_card = f"""
@@ -1924,6 +1945,67 @@ def _panic_season() -> Optional[int]:
         return int(season) if season else None
     except Exception:
         return None
+
+
+def _nfl_season_week() -> tuple[Optional[int], Optional[int]]:
+    """(season, week) from the live NFL state: the same Sleeper state
+    _panic_season reads for the season. (None, None) when the state
+    does not answer, so callers can fail open."""
+    try:
+        from app import get_nfl_state
+        state = get_nfl_state() or {}
+        season = state.get("season")
+        week = state.get("week")
+        return (
+            int(season) if season else None,
+            int(week) if week else None,
+        )
+    except Exception:
+        return (None, None)
+
+
+def _weekly_edition_expired(
+    edition_season: Optional[int],
+    edition_week: Optional[int],
+    current_season: Optional[int],
+    current_week: Optional[int],
+) -> bool:
+    """A weekly guide edition expires from the /guides Latest strip
+    once its week has passed: an edition from an older season is
+    always past; in the current season, any week before the live NFL
+    week is past. Unknown state never expires anything, so the index
+    keeps its previous behavior when Sleeper does not answer."""
+    if edition_week is None or current_season is None or current_week is None:
+        return False
+    if edition_season is not None:
+        if edition_season < current_season:
+            return True
+        if edition_season > current_season:
+            return False
+    return edition_week < current_week
+
+
+_WEEKLY_GUIDE_SLUG_RE = re.compile(r"-week-(\d+)$")
+
+
+def _guide_weekly_edition(slug: str) -> Optional[tuple[Optional[int], int]]:
+    """(season, week) for a weekly guide edition, else None.
+
+    Weekly editions carry their week in the slug (``...-week-9``). A
+    static guide's season is the season its published date belongs
+    to: the NFL season runs Sep-Feb, so a Jan/Feb date belongs to the
+    season that started the previous fall."""
+    m = _WEEKLY_GUIDE_SLUG_RE.search(slug or "")
+    if not m:
+        return None
+    published = (GUIDES.get(slug) or {}).get("published") or ""
+    season = None
+    try:
+        year, month = int(published[:4]), int(published[5:7])
+        season = year - 1 if month <= 2 else year
+    except (ValueError, IndexError):
+        season = None
+    return (season, int(m.group(1)))
 
 
 @public_bp.route("/guides/<slug>")
