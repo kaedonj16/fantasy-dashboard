@@ -200,3 +200,25 @@ class TestCoverageFallback:
         plays_teams = {p["team"] for (path, p) in fetch_env["requests"]
                        if path == "/plays"}
         assert plays_teams == {"State"}
+
+
+# ── No week-less /plays calls (2027-01-01) ──────────────────────────
+
+class TestNoSeasonLevelPlaysCall:
+    def test_finished_season_fetch_never_calls_plays_without_week(
+            self, fetch_env):
+        # CFBD's /plays endpoint requires a week parameter: a
+        # week-less season-level call 400s, and _cfbd_get records the
+        # 400 as a fetch failure (the production backfill's class
+        # guard then discards the whole class).  The finished-season
+        # fetch must go straight to per-week calls - this fixture's
+        # transport 400s (returns None) on any week-less call, so a
+        # regression would also show up as an empty result.
+        fetch_env["plays"] = _bare_incompletion_game()
+        fetch_env["box"] = _box({"Alpha Receiver": 4, "Beta Receiver": 1})
+        result = _fetch(fetch_env)
+        assert result["alpha receiver"][2023]["targets"] == 4
+        plays_params = [p for (path, p) in fetch_env["requests"]
+                        if path == "/plays"]
+        assert plays_params  # the fetch did call /plays
+        assert all("week" in p for p in plays_params)

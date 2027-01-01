@@ -5784,8 +5784,9 @@ def fetch_cfbd_targets_from_plays(
 
     - Current season: per-week /plays calls, capped at the estimated current
       week.  A week is marked only when EVERY game in it validates.
-    - Past seasons: one season-level /plays call per team (per-week fallback
-      if that yields nothing); plays are grouped and validated per game, and
+    - Past seasons: per-week /plays calls per team (CFBD's /plays
+      endpoint requires a week parameter - a week-less season-level
+      call 400s); plays are grouped and validated per game, and
       only weeks whose game passed validation are marked - games in
       already-tracked weeks are never re-added (no double counting).
 
@@ -6201,12 +6202,12 @@ def fetch_cfbd_targets_from_plays(
         # Distinct validated games this run has SEEN per team (folded
         # or skipped as already tracked), and whether that count
         # enumerates the team-season's validated games completely.
-        # The finished-season branch validates every game from one
-        # season-level payload before the tracked-week skip, so its
-        # count is complete; the current-season branch fetches only
-        # unmarked weeks, so its count is partial.  The zone/PBP
-        # overlap guard (_stored_overlap) decides on complete counts
-        # only.
+        # A count is complete only when the run fetched every
+        # candidate week of the team-season itself (the finished-
+        # season branch sets seen_complete on exactly that case);
+        # any already-tracked or missed week leaves it partial.  The
+        # zone/PBP overlap guard (_stored_overlap) decides on
+        # complete counts only.
         validated_seen: Dict[str, int] = {}
         seen_complete: Dict[str, bool] = {}
 
@@ -6253,12 +6254,13 @@ def fetch_cfbd_targets_from_plays(
             marks while the splits survived), so stored + fresh would
             count those games twice.  Decidable only when this run
             enumerated the team-season's validated games completely
-            (finished season, season-level payload): then stored
-            games + new games must equal the validated games seen,
-            and any excess is overlap.  When the guard fires, the
-            emit replaces the stored composition with the fresh fold
-            instead of summing onto it (the writers are already
-            replace-semantics; this merge is the only additive step).
+            (a finished season whose every candidate week fetched
+            cleanly): then stored games + new games must equal the
+            validated games seen, and any excess is overlap.  When
+            the guard fires, the emit replaces the stored composition
+            with the fresh fold instead of summing onto it (the
+            writers are already replace-semantics; this merge is the
+            only additive step).
             """
             if not adopt_stored or stored_games <= 0:
                 return False
@@ -6688,7 +6690,18 @@ def fetch_cfbd_targets_from_plays(
             continue
 
         if season_year < today.year:
-            # ── Finished season: ONE season-level /plays call per team ──
+            # ── Finished season: per-week /plays calls per team ──
+            # CFBD's /plays endpoint requires a week parameter: the
+            # week-less season-level call 400s on every team-season
+            # (verified live 2027-01-01), and _cfbd_get records each
+            # 400 as a fetch failure - which tripped the backfill's
+            # class guard even though the weekly payloads compose
+            # identically (the store holds weekly payloads only, so
+            # these calls are store hits in practice).  Finished
+            # seasons therefore fetch per week: every candidate week
+            # is enumerated (tracked weeks validate and count but
+            # never re-fold), same per-game validation, weeks marked
+            # only for validated games.
             for team in teams:
                 if _over_budget():
                     break
@@ -6699,30 +6712,35 @@ def fetch_cfbd_targets_from_plays(
                 if maps is None:
                     continue
                 by_jersey, by_name, roster_names = maps
-                games = _group_plays_by_game(_fetch_plays(season_year, team))
-                if games:
-                    # The season-level payload enumerates every game
-                    # of the team-season, so the validated games seen
-                    # below are a complete count (the zone/PBP overlap
-                    # guard's basis).  The per-week fallback enumerates
-                    # only unmarked weeks, so its count stays partial.
+                games = []
+                # EVERY candidate week is fetched, tracked weeks
+                # included: their games are validated and counted
+                # below but never re-folded (the game loop skips
+                # tracked weeks), so the validated-games count
+                # enumerates the team-season COMPLETELY - the
+                # zone/PBP overlap guard's basis, the same count the
+                # old season-level payload produced in one call.
+                # The count stays partial (seen_complete unset) when
+                # any fetch failed or the time budget cut the
+                # enumeration short.
+                complete = True
+                for wk in candidates:
+                    if _over_budget():
+                        complete = False
+                        break
+                    wk_rows = _fetch_plays(season_year, team, week=wk)
+                    if wk_rows is None:
+                        # Genuine weekly failure: the failure registry
+                        # already recorded it (the backfill guard
+                        # counts it), and the week stays unmarked.
+                        complete = False
+                        continue
+                    games.extend(
+                        (gid, gp, w or wk)
+                        for gid, gp, w in _group_plays_by_game(wk_rows))
+                    time.sleep(0.15)
+                if complete and games:
                     seen_complete[team] = True
-                if not games:
-                    # Season-level yielded nothing (endpoint may demand a
-                    # week): fall back to per-week calls for unprocessed
-                    # weeks only - same validation, just more calls.
-                    for wk in candidates:
-                        if wk in done:
-                            continue
-                        if _over_budget():
-                            break
-                        wk_rows = _fetch_plays(season_year, team, week=wk)
-                        if wk_rows is None:
-                            continue
-                        games.extend(
-                            (gid, gp, w or wk)
-                            for gid, gp, w in _group_plays_by_game(wk_rows))
-                        time.sleep(0.15)
                 team_total_new = 0
                 ok_weeks: Set[int] = set()
                 for gid, gplays, wk_hint in games:
