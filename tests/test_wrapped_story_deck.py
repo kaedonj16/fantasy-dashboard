@@ -168,6 +168,36 @@ def test_player_name_headlines_at_most_once_per_slide():
                 assert chip.strip() not in names
 
 
+# ── Position mix: the share is the POSITION's, the player is its top
+#    scorer (Kaedon, 2027-01-01) ───────────────────────────────────────
+
+def test_position_mix_rows_belong_to_the_position():
+    # The old row paired a bare player name with the POSITION's total
+    # and share, reading as "Walker scored 28% of my points". Now the
+    # row headlines the position group, the total + big % are the
+    # position's, and the player rides the meta line labeled as the
+    # position's top scorer with HIS OWN points.
+    build = _by_kind(_personal(_ctx(), "Alpha", 1), "build")
+    html = _beats_html(build)
+    rows = html.split("<div class='trow'>")[1:]
+    mix = [r for r in rows if "Top scorer:" in r]
+    assert len(mix) == 2
+    rb, wr = mix
+    # Headline is the position group; no player name in any headline.
+    assert "Running Backs" in rb and "Wide Receivers" in wr
+    for name in ("Alpha Back", "Wire Star"):
+        assert not any(name in m for m in
+                       re.findall(r"<span class='nm'>(.*?)</span>", html))
+    # Position totals + shares stay exactly as computed (Alpha fixture:
+    # RB 165.0 of 368.0 = 45%, WR 203.0 = 55%).
+    assert "165.0 points" in rb and "45%" in rb
+    assert "203.0 points" in wr and "55%" in wr
+    # The top scorer carries his own starter points, not the position
+    # total: Wire Star scored 89.0 of the WRs' 203.0.
+    assert "Top scorer: Alpha Back · 165.0 pts" in rb
+    assert "Top scorer: Wire Star · 89.0 pts" in wr
+
+
 # ── Final place: bracket first, standings fallback, live fail-closed ─
 
 def test_final_place_falls_back_to_standings():
