@@ -1,8 +1,10 @@
-"""Season Wrapped ends on a shareable recap card.
+"""Season Wrapped ends on its story finale, not an appended recap card.
 
-The deck's final slide mirrors the Share card: a champion block over the same
-highlight rows. Built from the same season summary as the rest of the deck, so
-it agrees with what the Share button draws.
+The deck used to append the shareable recap card as a second overview
+slide behind the story finale (Kaedon cut the duplicate, 2027-01-01).
+The share card itself still lives on the chrome Share button, painted
+from the same share_data the deck ships, so it still agrees with the
+deck; the Personal finale carries its own Save button for it.
 
 Skipped when Flask/pandas aren't installed; runs in CI with the full stack.
 """
@@ -12,7 +14,7 @@ pytest.importorskip("flask")
 pytest.importorskip("pandas")
 
 
-def test_wrapped_deck_ends_with_recap_card(offline_client):
+def test_wrapped_deck_ends_on_story_finale_not_recap_card(offline_client):
     import app
     from dashboard_services.pages import history_page as H
 
@@ -26,13 +28,17 @@ def test_wrapped_deck_ends_with_recap_card(offline_client):
     with app.app.test_request_context("/"):
         html = H.render_history_wrapped_overlay(ctx, 2025)
 
-    # The recap slide exists and is the finale (after the champion slide).
-    assert "data-kind='recap'" in html
-    assert html.rfind("data-kind='recap'") > html.rfind("data-kind='champion'")
-    # It carries the champion block and the same highlight rows the Share draws.
-    assert "tw-fp-name" in html and "Rebuild from Hell" in html
-    assert "11-3" in html  # champion record rides the Champion line
-    assert "TOP SCORER" in html
+    # No appended recap card anywhere in the season deck.
+    assert "data-kind='recap'" not in html
+    # The league deck ends on its Final Standings story slide, after
+    # The Crown.
+    assert html.rfind("data-kind='finalstandings'") > \
+        html.rfind("data-kind='crown'")
+    # The share card's data still ships with the deck (the ShareData
+    # payload the chrome Share button paints from): the champion and
+    # the same highlight rows the Share card draws.
+    assert "TOP SCORER" in html and "Rebuild from Hell" in html
+    assert "11-3" in html  # champion record rides the share payload
 
 
 def test_wrapped_player_leaders_sum_full_season_not_just_regular(offline_client):

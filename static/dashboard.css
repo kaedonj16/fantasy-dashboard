@@ -53789,6 +53789,14 @@ table.rz-bs-table tr[data-pid]:not([data-pid=""]) td.rz-bs-pname { cursor: point
     display: none;
 }
 
+/* Recap finale (Season Personal): the slide holds -- advancing past it
+   is already a no-op -- and it carries its own Save button, so the tap
+   zones stand down while it is active, same as the PRO finale. Swipe
+   and keyboard navigation still work. */
+.wrapped-overlay:has(.wrapped-slide[data-kind="finalcard"].active) .wrapped-tap {
+    display: none;
+}
+
 .wrapped-pro-title {
     font-family: "InterVariable", "Archivo", sans-serif;
     font-weight: 900;
@@ -71907,6 +71915,13 @@ html.br-scroll-locked {
 }
 .ws-story .ws-foot .team { white-space: nowrap; overflow: hidden; flex: 1 1 auto; min-width: 0; opacity: .95; }
 .ws-story .ws-foot .count { flex: none; font-variant-numeric: tabular-nums; letter-spacing: 0.18em; }
+/* The slide is a flex column at align-items:flex-start (the legacy
+   deck's default), so the story top line and footer must stretch
+   themselves across the content box: without this they shrink to
+   their text, the brand and the slide label collide at the left
+   ("BR FANTASYFINAL CARD") and the footer's rule + count stop
+   mid-slide instead of spreading the full width. */
+.ws-story .ws-top, .ws-story .ws-foot { align-self: stretch; }
 
 /* ---- story components ----
    Every text-bearing component is pinned to the ground's one ink
@@ -71977,7 +71992,18 @@ html.br-scroll-locked {
 }
 .ws-story .sline:last-child { border-bottom: 1px solid currentColor; }
 .ws-story .sline .sk { font-size: 2.8cqw; font-weight: 800; letter-spacing: .18em; text-transform: uppercase; opacity: .92; flex: none; }
-.ws-story .sline .sv { font-weight: 700; font-size: 4.1cqw; text-align: right; line-height: 1.2; }
+.ws-story .sline .sv { font-weight: 700; font-size: 4.1cqw; text-align: right; line-height: 1.2; text-wrap: balance; }
+/* The Recap finale's Save button: the share card's save action, on
+   the card itself. Ink-pinned like every story component; the tap
+   zones stand down on the finale (see the finalcard rule with the
+   PRO finale's) so the button takes its own clicks. */
+.ws-story .ws-beat .ws-save-btn {
+    font: inherit; font-size: 3.4cqw; font-weight: 800;
+    letter-spacing: .18em; text-transform: uppercase;
+    color: var(--ws-ink, #ffffff); background: transparent;
+    border: 1px solid currentColor; border-radius: var(--radius-sm);
+    padding: 2.4cqw 5cqw; margin-top: 3.4cqw; cursor: pointer;
+}
 .ws-story .ws-heat { display: flex; gap: 1.4cqw; margin-top: 1cqw; }
 .ws-story .ws-heat i { flex: 1 1 0; height: 7.5cqw; background: currentColor; border-radius: var(--radius-sm); }
 .ws-story .trow.crown .nm::before { content: ''; display: inline-block; width: 1.6cqw; height: 1.6cqw; margin-right: 1.6cqw; background: #d4a017; transform: rotate(45deg); vertical-align: 0.4cqw; }
@@ -72003,6 +72029,7 @@ html.br-scroll-locked {
 .ws-story .ws-body.dense .ws-beat.anim-track .b-head + .b-line { margin-top: 3cqw; }
 .ws-story .ws-body.dense .sline { padding: 1.35cqw 0; }
 .ws-story .ws-body.dense .sline .sv { font-size: 3.8cqw; }
+.ws-story .ws-body.dense .ws-save-btn { font-size: 3.1cqw; padding: 2cqw 4.4cqw; margin-top: 2.6cqw; }
 
 @media (prefers-reduced-motion: reduce) {
     .wrapped-slide .ws-beat, .wrapped-slide .ws-beat *,

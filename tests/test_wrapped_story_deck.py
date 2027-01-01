@@ -543,6 +543,55 @@ def test_story_fit_stack_scrim_and_footer_autofit():
     assert "ws-scrim" in body
 
 
+# ── Recap finale fixes (Kaedon, 2027-01-01) ────────────────────────
+# The appended share-card slide is gone from the season decks (the
+# Personal deck ends on its Recap slide; the card lives on the Share
+# button now, and the finale carries its own Save button). The
+# finale's eyebrow label is "Recap". The story top line and footer
+# stretch across the content box -- they used to shrink to their
+# text, so the brand and label collided ("BR FANTASYFINAL CARD")
+# and the footer rule + count stopped mid-slide. Story-line values
+# wrap balanced, never stranding a word ("points", "+48.8") alone.
+
+def test_final_card_is_labeled_recap_and_carries_save():
+    card = _by_kind(_personal(_ctx(), "Gamma", 3), "finalcard")
+    assert card["story_label"] == "Recap"
+    assert any("ws-save-btn" in b["html"] for b in card["beats"])
+    assert "Save this one" in _beats_html(card)
+
+
+def test_story_top_and_foot_stretch_full_width():
+    assert (".ws-story .ws-top, .ws-story .ws-foot "
+            "{ align-self: stretch; }") in _STORY_CSS_NC
+
+
+def test_story_line_values_wrap_balanced():
+    bodies = re.findall(r"\.ws-story \.sline \.sv \{([^}]*)\}",
+                        _STORY_CSS_NC)
+    assert any("text-wrap: balance" in b and "text-align: right" in b
+               for b in bodies)
+
+
+def test_save_button_delegation_and_tapzone_standoff():
+    js = H._wrapped_bootstrap_js("wrapped")
+    assert "closest('.ws-save-btn')" in js and "shareBtn.click()" in js
+    assert ('.wrapped-overlay:has(.wrapped-slide[data-kind="finalcard"]'
+            '.active) .wrapped-tap') in _CSS_ALL
+
+
+def test_personal_deck_ends_on_recap_slide():
+    ctx = _ctx()
+    ctx["summary"] = _summary()
+    html = H.render_history_wrapped_overlay(
+        ctx, 2025, scope="personal", team="Gamma")
+    # No appended recap card; the Recap slide is the finale.
+    assert "data-kind='recap'" not in html
+    assert html.rfind("data-kind='finalcard'") > \
+        html.rfind("data-kind='ended'")
+    tail = html.rsplit("data-kind='finalcard'", 1)[1]
+    assert ">Recap<" in tail and "ws-save-btn" in tail
+
+
 def test_finale_stays_open_and_reopen_resumes_at_recap():
     # Kaedon, 2026-12-31: the last slide is the recap, so the deck
     # stays open on it and a reopen lands back on it. Pins the shared
