@@ -2002,8 +2002,9 @@ def load_ros_map(season: Optional[int] = None) -> dict:
     start_week = (max(completed) + 1) if completed else 1
     updated = date.today().strftime("%B %d, %Y")
     if start_week > ROS_END_WEEK:
-        return {"players": {}, "window": {"start_week": start_week,
-                                          "end_week": ROS_END_WEEK},
+        return {"players": {}, "season": season,
+                "window": {"start_week": start_week,
+                           "end_week": ROS_END_WEEK},
                 "tier_thresholds_ros": {}, "tier_thresholds_ros_ppg": {},
                 "updated": updated}
 
@@ -2034,8 +2035,9 @@ def load_ros_map(season: Optional[int] = None) -> dict:
             # No last good anywhere (true cold start, feeds genuinely
             # not published yet): the honest empty shape, uncached so
             # the next request retries.
-            return {"players": {}, "window": {"start_week": start_week,
-                                              "end_week": ROS_END_WEEK},
+            return {"players": {}, "season": season,
+                    "window": {"start_week": start_week,
+                               "end_week": ROS_END_WEEK},
                     "tier_thresholds_ros": {}, "tier_thresholds_ros_ppg": {},
                     "updated": updated}
     _ROS_CACHE["key"] = key
@@ -2494,6 +2496,7 @@ def _build_ros_map(season: int, start_week: int, updated: str) -> Optional[dict]
                       if p in ROS_POSITIONS}
         return {
             "players": ros_by_pid,
+            "season": season,
             "window": {"start_week": start_week, "end_week": ROS_END_WEEK},
             "tier_thresholds_ros": compute_ros_tier_thresholds(_skill_ros, _skill_pos),
             "tier_thresholds_ros_ppg": compute_ros_ppg_tier_thresholds(_skill_ros, _skill_pos),

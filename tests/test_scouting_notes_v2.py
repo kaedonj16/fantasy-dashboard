@@ -536,8 +536,14 @@ class TestScoresUnchanged:
         (SMITH, 94.54), (GREEN, 77.24), (MESTEMAKER, 84.08),
     ])
     def test_panel_scores_byte_identical(self, fixture, expected):
+        # Pin the run calendar: the pins were recorded in-season
+        # (December 2026), and durability's in-progress denominator
+        # legitimately moves with the calendar in the unpinned path.
+        # This guard exists to prove the NOTES layer moves nothing,
+        # not to freeze the calendar.
+        from datetime import date as _date
         r = pm.score_prospect(copy.deepcopy(fixture), None,
-                              skip_sagarin=True)
+                              skip_sagarin=True, _today=_date(2026, 12, 15))
         assert r["prospect_score"] == expected
         assert "Projected pick" not in r["key_reasons"]
         assert "mock draft" not in r["key_reasons"]

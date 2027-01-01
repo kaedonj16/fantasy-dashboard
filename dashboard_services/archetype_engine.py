@@ -1768,7 +1768,15 @@ def _pick_send_candidates(
     pick_tbl: Dict[str, float] = {}
     try:
         from dashboard_services.picks import load_pick_value_table
-        pick_tbl = load_pick_value_table(league_teams=num_teams) or {}
+        # Price the table as of the LEAGUE's season, not the wall-clock
+        # year: the table builder treats current_year as the upcoming
+        # draft, so a January run for a 2026 league priced its 2026
+        # picks off the 2027 round average (271.4 vs the 2026 season's
+        # own 327.0) and distribute packages silently missed the band.
+        pick_tbl = load_pick_value_table(
+            league_teams=num_teams,
+            current_year=current_season or None,
+        ) or {}
     except Exception:
         pick_tbl = {}
 
