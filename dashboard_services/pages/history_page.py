@@ -3778,9 +3778,8 @@ def _build_season_personal_slides(history_ctx: dict, summary: dict,
     """The Personal Season Wrapped STORY deck for ONE specified team
     (Kaedon's approved story cut, 2026-12-31): seven story slides --
     Cover, Season Arc, Signature Player, Transactions, Draft Revisited,
-    How It Ended, Final Card -- each revealed in staged beats by the
-    overlay player, plus the Share Card finale the render function
-    appends. Slides gate on their own data (no draft data, no Draft
+    How It Ended, Recap -- each revealed in staged beats by the
+    overlay player. Slides gate on their own data (no draft data, no Draft
     Revisited; no signature player, no Signature slide).
 
     Every points figure rides the total-while-rostered metric (bench
@@ -3793,7 +3792,7 @@ def _build_season_personal_slides(history_ctx: dict, summary: dict,
     (the dashboard's at-elimination Your Recap). Placement is then
     fail-closed: the finish is ``confirmed_finish`` (a bracket-decided
     place from utils.standings.confirmed_placement_finish) or None.
-    A None finish drops the Final Card's place cell and outcome
+    A None finish drops the Recap slide's place cell and outcome
     headline; the record / points / scoring-rank facts still show."""
     def _slide(kind, label, ground, beats, **kw):
         s = {"kind": kind, "eyebrow": label, "num": False, "big": "",
@@ -4437,7 +4436,7 @@ def _build_season_personal_slides(history_ctx: dict, summary: dict,
     ]
     slides.append(_slide("ended", "Final Standing", "cream", _end_beats))
 
-    # ── 7. Final Card ─────────────────────────────────────────────────
+    # ── 7. Recap (the Final Card) ─────────────────────────────────────
     _settings = league.get("settings") or {}
     _playoff_teams = _safe_int(_settings.get("playoff_teams"), 0)
     _outcome = ""
@@ -4515,7 +4514,14 @@ def _build_season_personal_slides(history_ctx: dict, summary: dict,
             "fade",
             f"<div class='b-line' style='font-weight:700'>"
             f"{_esc(_closer)}</div>"))
-    slides.append(_slide("finalcard", "Final Card", "navy", _fc_beats,
+    # The finale carries its own Save button (Kaedon, 2027-01-01): the
+    # share card the deck used to append as a separate last slide now
+    # lives here -- the button fires the chrome Share flow (the same
+    # painted card) via the bootstrap's .ws-save-btn delegation.
+    _fc_beats.append(_beat(
+        "fade",
+        "<button type='button' class='ws-save-btn'>Save this one</button>"))
+    slides.append(_slide("finalcard", "Recap", "navy", _fc_beats,
                          dense=True,
                          big=(f"#{finish}" if finish is not None else "")))
     return slides
@@ -7483,16 +7489,12 @@ def render_history_wrapped_overlay(history_ctx: dict, selected_history_season,
         # story arcs; share data above was computed from the raw list.
         slides = _story_merge_season_league(slides)
         _scope, _team_out = "league", ""
-    # Finale: the shareable recap card as a slide in the deck itself, so the deck
-    # ends on the same one-card summary you get from the Share button.
-    if share_data.get("highlights") or share_data.get("champion"):
-        _season_txt = str(selected_history_season) if selected_history_season not in (None, "") else ""
-        slides.append({
-            "kind": "recap", "num": False, "big": "", "dp": 0, "suffix": "", "label": "",
-            "eyebrow": f"{_season_txt} RECAP".strip() or "SEASON RECAP",
-            "sub": "",
-            "recap": share_data,
-        })
+    # Finale (Kaedon, 2027-01-01): the season decks end on their story
+    # finales -- the Personal deck's Recap (finalcard) slide, the League
+    # deck's Final Standings. The shareable recap card is NO longer
+    # appended as a duplicate overview slide behind them; the card
+    # itself still lives on the chrome Share button (painted from
+    # share_data) and on the Personal finale's own Save button.
     return _wrapped_overlay_markup(slides, share_data, season=selected_history_season,
                                    show_pro_cta=show_pro_cta,
                                    scope=_scope, team=_team_out, teams=teams)
@@ -11280,6 +11282,17 @@ _WRAPPED_BOOTSTRAP_JS = r"""
         });
       });
     }
+    // The Recap finale's own Save button: the share card the season
+    // decks used to append as a separate last slide now lives on the
+    // Final Card itself, and its button fires the exact chrome Share
+    // flow above (same painted card, same share sheet). Delegated on
+    // the stage so it survives deck refetches; on public share pages
+    // the sanitizer strips in-slide buttons, so this simply never
+    // matches there (the chrome Share button remains).
+    stage.addEventListener('click', function (e) {
+      var b = e.target && e.target.closest ? e.target.closest('.ws-save-btn') : null;
+      if (b && shareBtn) { e.stopPropagation(); shareBtn.click(); }
+    });
     // Copy-link: mint a public shareable URL for this deck. The pristine
     // overlay HTML is snapshotted at inject time (before open() mutates it),
     // so the shared page always starts clean on slide one.
