@@ -2727,6 +2727,21 @@ def _score_from_db(
 
     print("[pipeline] ====== DB-ONLY SCORING: checking existing prospects ======")
 
+    # Declarations returner sweep (fail-soft, fail-closed): the
+    # DB-only path grades the same stored pool, so confirmed
+    # returners are moved out before the load below, exactly as in
+    # the staged run's Stage 5b (see declarations.py).
+    try:
+        from .declarations import run_declarations_stage
+        with get_conn_fn() as conn:
+            _draft_done = is_draft_complete(draft_year, conn)
+        with get_conn_fn() as conn:
+            run_declarations_stage(
+                draft_year, conn, draft_complete=_draft_done)
+    except Exception as exc:
+        print(f"[pipeline] Declarations sweep failed (non-fatal): "
+              f"{type(exc).__name__}: {exc}")
+
     # Stage 4: Scrape mock drafts (including PFN) even in DB-only mode
     print("[pipeline] ====== STAGE 4: Scrape Mock Drafts ======")
     with get_conn_fn() as conn:
@@ -3328,6 +3343,29 @@ def run_rookie_pipeline_staged(
         with get_conn() as conn:
             consensus_map = build_consensus_from_db_entries(draft_year, conn)
         print(f"[pipeline] Built consensus from {len(consensus_map)} actual draft picks")
+
+    # ──────────────────────────────────────────────────────────────────────────
+    print("[pipeline] ====== STAGE 5b: Draft Declarations (Returner Sweep) ======")
+
+    # PFN's declarations tracker names the underclassmen RETURNING
+    # to school; a confirmed returner is not draft-eligible this
+    # cycle and must leave the pool before Stage 6 loads and grades
+    # it (he is advanced one class instead — see declarations.py).
+    # Fail-closed and fail-soft: any page problem changes nothing
+    # and never breaks the run. Built from the 2027-01-01 manual
+    # sweep that moved 27 returners out of the 2027 class by hand.
+    if not draft_done:
+        try:
+            from .declarations import run_declarations_stage
+            with get_conn() as conn:
+                _decl_summary = run_declarations_stage(draft_year, conn)
+            print(f"[pipeline] STAGE 5b COMPLETE: {_decl_summary['status']} "
+                  f"- {_decl_summary['reason']}")
+        except Exception as exc:
+            print(f"[pipeline] STAGE 5b FAILED (non-fatal): "
+                  f"{type(exc).__name__}: {exc}")
+    else:
+        print(f"[pipeline] Draft complete for {draft_year} - skipping declarations sweep")
 
     # ──────────────────────────────────────────────────────────────────────────
     print("[pipeline] ====== STAGE 6: Calculate Rookie Values ======")
