@@ -114,8 +114,14 @@ def _apply_teams_to_index(
         # builder above all -- silently saw "" and the start/sit pool's
         # IR / Out / PUP / NFI exclusion never fired. Stamp the live
         # value ("" when Sleeper reports no designation) for every
-        # indexed player, not just team-changers.
+        # indexed player, not just team-changers. Practice participation
+        # rides along on the same stamp: it is the cross-check that
+        # tells a stale Out tag (the player has since practiced in full)
+        # from a real one, and Autopilot's planner reads it off the
+        # bundle before it lets an Out tag bench a cleared player.
         existing["injury_status"] = str(fresh.get("injury_status") or "")
+        existing["practice_participation"] = str(
+            fresh.get("practice_participation") or "")
 
         old_team = normalize_nfl_team(existing.get("team"))
         new_team_raw = fresh.get("team")
@@ -356,6 +362,8 @@ def _sleeper_index_entry(
     if bday:
         entry["bDay"] = bday
     entry["injury_status"] = str(rec.get("injury_status") or "")
+    entry["practice_participation"] = str(
+        rec.get("practice_participation") or "")
     return entry
 
 
@@ -368,8 +376,9 @@ def build_merged_players_index(
     """Merge the full Sleeper payload into the existing index.
 
     Existing entries keep every curated field verbatim; only team /
-    byeWeek / injury_status are re-stamped (via the same helper the team
-    refresh uses). New Sleeper players are appended identity-only.
+    byeWeek / injury_status / practice_participation are re-stamped
+    (via the same helper the team refresh uses). New Sleeper players
+    are appended identity-only.
     Returns (merged_index, {"existing", "added", "skipped", "total"}).
     """
     if bye_by_team is None:

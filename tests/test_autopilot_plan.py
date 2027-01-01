@@ -96,9 +96,10 @@ def make_payload(slots=None, *, locked=(), injuries=None):
     }
 
 
-def make_bundles(scores=None, *, statuses=None):
+def make_bundles(scores=None, *, statuses=None, practices=None):
     scores = dict(SCORES if scores is None else scores)
     statuses = statuses or {}
+    practices = practices or {}
     out = {}
     for canon, score in scores.items():
         out[canon] = {
@@ -106,6 +107,7 @@ def make_bundles(scores=None, *, statuses=None):
             "recent_ppg": float(score), "season_ppg": float(score),
             "last4_ppg": float(score), "played_games": 8,
             "on_bye": False, "injury_status": statuses.get(canon),
+            "practice_participation": practices.get(canon),
             "team": "KC", "opponent": "DEN",
         }
     return out
@@ -303,3 +305,92 @@ def test_small_gain_swap_still_blocked_for_locked_starter(harness):
     plan = out["plan"]
     assert all(i["player_id"] != 102 for i in plan["lineup_items"])
     assert plan["swaps"] == []
+
+
+# ── Stale Out cross-check (Dec 30, 2026 Brown benching) ─────────────
+# The bundle lags the player: Chase Brown's bundle still said Out a
+# day after he cleared with full practices, and the 0.0 that tag
+# produced benched him behind a 7.0 starter. The planner now judges
+# an Out tag stale when the same bundle shows a full practice, and
+# scores him as available. A genuinely out player (no full practice)
+# stays benched even when a stale positive projection rides along.
+
+def test_stale_out_starter_with_full_practice_is_not_benched(harness):
+    # Brown shape: rb2 starts at 12.7 with a stale Out tag and a full
+    # practice in his bundle; rb1 starts weak (7.0), rb3 (10.0) waits.
+    harness["bundles"] = make_bundles(
+        {**SCORES, "rb1": 7, "rb2": 12.7, "rb3": 10},
+        statuses={"rb2": "Out"}, practices={"rb2": "Full"})
+    out = build(harness, make_payload())
+    plan = out["plan"]
+    # rb2 is never moved: the only swap is rb3 in for the weak rb1.
+    assert all(i["player_id"] != 103 for i in plan["lineup_items"])
+    assert len(plan["swaps"]) == 1
+    swap = plan["swaps"][0]
+    assert [e["player_id"] for e in swap["in"]] == [110]   # rb3 in
+    assert [e["player_id"] for e in swap["out"]] == [102]  # rb1 out
+    # And the plan does not report him as an injury problem either.
+    assert "rb2" not in {i.get("pid") for i in plan["issues"]}
+
+
+def test_out_starter_without_full_practice_is_still_benched(harness):
+    # Same stale-looking line (12.7 projection) but he did not
+    # practice: genuinely out, the projection does not resurrect him.
+    harness["bundles"] = make_bundles(
+        {**SCORES, "rb1": 7, "rb2": 12.7, "rb3": 10},
+        statuses={"rb2": "Out"},
+        practices={"rb2": "Did Not Participate"})
+    out = build(harness, make_payload())
+    plan = out["plan"]
+    items = {(i["player_id"], i["from_slot"], i["to_slot"])
+             for i in plan["lineup_items"]}
+    assert (103, 2, 20) in items  # rb2 benched
+    assert "rb2" in {i.get("pid") for i in plan["issues"]}
+
+
+def _score_one(harness, canon="rb2", *, status=None, practice=None,
+               live_status=None, proj=12.7):
+    harness["bundles"] = make_bundles(
+        {canon: proj}, statuses={canon: status},
+        practices={canon: practice})
+    return plan_mod._player_score(canon, harness["bundles"], SEASON,
+                                  live_status)
+
+
+def test_score_stale_out_full_practice_scores_as_available(harness):
+    scored = _score_one(harness, status="Out", practice="Full")
+    assert scored["excluded"] is False
+    assert scored["stale_status"] is True
+    assert scored["score"] == pytest.approx(12.7)
+
+
+def test_score_stale_out_from_live_status_also_cross_checked(harness):
+    # The Out tag arriving via the live (ESPN) status is cross-checked
+    # against the bundle's practice signal the same way.
+    scored = _score_one(harness, status=None, practice="Full",
+                        live_status="Out")
+    assert scored["excluded"] is False
+    assert scored["stale_status"] is True
+
+
+@pytest.mark.parametrize("status,practice", [
+    ("Out", "Did Not Participate"),  # genuinely out, stale projection
+    ("Out", None),                   # no practice signal at all
+    ("Out", "Limited"),              # a limited practice is not cleared
+    ("IR", "Full"),                  # roster designations never override
+    ("PUP", "Full"),
+    ("NFI", "Full"),
+])
+def test_score_excluded_statuses_stay_excluded(harness, status, practice):
+    scored = _score_one(harness, status=status, practice=practice)
+    assert scored["excluded"] is True
+    assert scored["stale_status"] is False
+    assert scored["score"] == 0.0
+
+
+@pytest.mark.parametrize("practice", ["Limited", "Full", None])
+def test_score_questionable_behavior_unchanged(harness, practice):
+    scored = _score_one(harness, status="Questionable", practice=practice)
+    assert scored["excluded"] is False
+    assert scored["stale_status"] is False
+    assert scored["score"] == pytest.approx(12.7)

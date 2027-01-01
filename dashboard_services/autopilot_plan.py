@@ -26,6 +26,14 @@ Guardrails applied at plan time (re-checked again at execution):
   bundle does not call it a bye), his game was moved out of the week,
   so a starter scores 0.0 (the optimizer benches him) and a bench
   player is never promoted. A partial slate never triggers this.
+- Stale Out tags are cross-checked before they bench anyone: when a
+  player's Out designation is contradicted by a full practice in his
+  own start-score bundle, the tag is judged stale and he is scored as
+  available (the Dec 30, 2026 Brown benching: bundle still Out a day
+  after he cleared, 0.0 behind a 7.0 starter). A projection alone
+  never overrides the tag, a limited practice never does, and roster
+  designations (IR / PUP / NFI) never do; see
+  ``_stale_status_override``.
 - Protected players are never benched by a plan (Kaedon's Phase 1
   decision): a protected starter is pinned to his slot. A protected bench
   player may still be promoted; protection binds benching and drops only.
@@ -148,6 +156,55 @@ _IR_MOVE_STATUSES = {"Out", "IR", "PUP", "NFI"}
 MAX_GAP_TARGETS = 5
 
 
+def _is_out_designation(status) -> bool:
+    """True when an exclusion status is the weekly Out designation, as
+    opposed to a roster designation (IR / PUP / NFI). Only the weekly
+    designation can go stale on a player who has actually cleared: a
+    designated-to-return player can log full practices for weeks while
+    still ineligible to play, so roster designations are never
+    second-guessed by the stale-status cross-check below."""
+    s = str(status or "").upper()
+    return "OUT" in s and not any(k in s for k in ("IR", "PUP", "NFI"))
+
+
+def _bundle_full_practice(bundle: dict) -> bool:
+    """The bundle's own practice signal says he practiced in full.
+
+    Practice participation rides the same Sleeper refresh as the
+    bundle's injury_status (players index -> bundle), normalized with
+    the news-signals vocabulary. A full practice is the cleared
+    signal: a player the week's report cycle has actually ruled out
+    does not log one.
+    """
+    raw = bundle.get("practice_participation")
+    if not raw:
+        return False
+    try:
+        from dashboard_services.news_signals import normalize_practice
+
+        return normalize_practice(str(raw)) == "full"
+    except Exception:
+        return str(raw).strip().lower().startswith("full")
+
+
+def _stale_status_override(bundle: dict, status) -> bool:
+    """Cross-check an exclusion-driving Out tag against the fresher
+    evidence in the same bundle before the tag benches the player.
+
+    The Dec 30, 2026 Chase Brown benching: his bundle still said Out
+    a day after he cleared with full practices, carrying a 12.7
+    projection in the same bundle, and the 0.0 the stale tag produced
+    benched him behind a 7.0 starter (and, on the cascade side, priced
+    the drop that #4077's keep-worth reprice later fixed). The tag is
+    judged stale only on affirmative evidence he is playing: a full
+    practice in the same bundle. A projection alone never overrides
+    (a genuinely out player can carry a stale positive projection),
+    a limited practice never overrides, and roster designations
+    (IR / PUP / NFI) never override.
+    """
+    return _is_out_designation(status) and _bundle_full_practice(bundle)
+
+
 def _score_text(value) -> str:
     """One-decimal start score for human-facing copy (audit details),
     matching how the queue renders scores; the raw float never
@@ -203,7 +260,11 @@ def _player_score(canon_pid: str, bundles: Dict[str, dict], season: int,
     Returns {"score", "pos", "excluded"} or None when there is no bundle
     (no honest score exists). ``excluded`` marks the IR/Out/PUP/NFI pool
     exclusion; such a player scores 0.0 so the optimizer benches him, and
-    callers must never promote him from the bench.
+    callers must never promote him from the bench. One exception, flagged
+    as ``stale_status`` on the result: an Out designation the same
+    bundle's full-practice signal contradicts is judged stale (see
+    :func:`_stale_status_override`) and the player is scored as
+    available instead of priced 0.0 on the tag alone.
 
     The dict also carries the bundle's raw legs -- ``proj_pts`` (the
     site's projection for the week), ``recent_ppg`` (actual scoring
@@ -246,8 +307,22 @@ def _player_score(canon_pid: str, bundles: Dict[str, dict], season: int,
         "played_games": _leg("played_games"),
     }
     status = live_status or bundle.get("injury_status")
+    stale_status = False
     if start_sit_pool_excluded(status):
-        return {"score": 0.0, "pos": pos, "excluded": True, **legs}
+        if _stale_status_override(bundle, status):
+            # The tag is stale (see _stale_status_override): score him
+            # as carrying no exclusion designation instead of pricing
+            # him 0.0 on the tag alone. The result is flagged so the
+            # plan can name the cross-check rather than silently
+            # disagreeing with the feeds.
+            stale_status = True
+            logger.info(
+                "autopilot: stale %s tag overridden by full practice "
+                "for pid=%s; scoring him as available", status, canon_pid)
+            status = ""
+        else:
+            return {"score": 0.0, "pos": pos, "excluded": True,
+                    "stale_status": False, **legs}
 
     lead_pid = bundle.get("lead_pid")
     lead_bundle: Dict[str, Any] = {}
@@ -372,7 +447,7 @@ def _player_score(canon_pid: str, bundles: Dict[str, dict], season: int,
                 lead_status=tl_bundle.get("injury_status"),
                 lead_proj_pts=tl_bundle.get("proj_pts"))
     return {"score": float(score or 0.0), "pos": pos, "excluded": False,
-            **legs}
+            "stale_status": stale_status, **legs}
 
 
 def _league_globals_from_payload(payload: dict) -> Dict[str, Any]:
@@ -719,6 +794,13 @@ def build_plan(account_id, platform, league_id, season, *, transport=None,
         )
         scored = _player_score(canon, bundles, int(season), live_status) if canon else None
         bundle = bundles.get(str(canon)) if canon else None
+        # A status the scoring seam judged stale (Out tag contradicted
+        # by a full practice) is not the plan's effective status: the
+        # player is treated as available everywhere the plan reads the
+        # tag (issue detection, IR-move eligibility, upgrade copy),
+        # exactly as his score already treats him.
+        stale_status = bool((scored or {}).get("stale_status"))
+        raw_status = live_status or (bundle or {}).get("injury_status") or ""
         team_code = _entry_team_code(e, str((bundle or {}).get("team") or ""))
         # No game this week: the slate is complete, this team has no
         # kickoff in it, and the bundle does not call it a bye. That is
@@ -750,7 +832,8 @@ def build_plan(account_id, platform, league_id, season, *, transport=None,
             "no_game": no_game,
             "team": team_code,
             "sched_locked": bool(team_code) and team_code in sched_locked_teams,
-            "injury_status": live_status or (bundle or {}).get("injury_status") or "",
+            "injury_status": "" if stale_status else raw_status,
+            "stale_status": stale_status,
         }
 
     # --- Slot instances and the current assignment ----------------------
