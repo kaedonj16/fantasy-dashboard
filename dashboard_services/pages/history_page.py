@@ -3831,6 +3831,15 @@ def _story_trade_in_season(row_ts, week: int, season) -> bool:
     return week >= 2
 
 
+# Spelled-out position names for the Build slide's position-mix rows:
+# the row headlines the POSITION (its total, its share of team points),
+# so the headline names the position group, not a player.
+_POS_MIX_LABELS = {
+    "QB": "Quarterbacks", "RB": "Running Backs", "WR": "Wide Receivers",
+    "TE": "Tight Ends", "K": "Kickers", "DEF": "Defense",
+}
+
+
 def _build_season_personal_slides(history_ctx: dict, summary: dict,
                                   league_name: str, season, team: str,
                                   rid, live: bool = False,
@@ -4240,11 +4249,22 @@ def _build_season_personal_slides(history_ctx: dict, summary: dict,
             if _pts <= 0:
                 continue
             _best = (_bt.get("pos_best") or {}).get(_pos) or {}
+            # The row is the POSITION's: the headline names the
+            # position group, and the total + big share beside it are
+            # the position's. The player underneath is only the
+            # position's top scorer, labeled as such and carrying HIS
+            # OWN points -- pairing the position total/share with a
+            # bare player name read as the player scoring that share
+            # of the team's points (Kaedon, 2027-01-01).
+            _meta = f"{_pts:.1f} points"
+            if _best.get("name"):
+                _meta += (f" · Top scorer: {_esc(str(_best['name']))}"
+                          f" · {_safe_float(_best.get('pts')):.1f} pts")
             _mix_rows += (
                 f"<div class='trow'><span class='who'><span class='nm'>"
                 f"<span class='pos'>{_pos}</span>"
-                f"{_esc(str(_best.get('name') or _pos))}</span>"
-                f"<div class='meta'>{_pts:.1f} points</div></span>"
+                f"{_esc(_POS_MIX_LABELS.get(_pos, _pos))}</span>"
+                f"<div class='meta'>{_meta}</div></span>"
                 f"<span class='pts'>{_pts / _tot_mix * 100:.0f}%</span>"
                 f"</div>")
         if _mix_rows:
@@ -7063,7 +7083,7 @@ def _wrapped_overlay_markup(slides: list, share_data: dict | None = None,
                     "<div class='wrapped-posmix-main'>"
                     "<div class='wrapped-posmix-track'>"
                     f"<i style='width:{_share:.1f}%;background:{_col}'></i></div>"
-                    f"<div class='wrapped-posmix-meta'>{_esc(str(_r.get('best') or ''))}</div>"
+                    f"<div class='wrapped-posmix-meta'>{_esc('Top scorer: ' + str(_r.get('best')) if _r.get('best') else '')}</div>"
                     "</div>"
                     f"<span class='wrapped-posmix-v'>{_pts:.1f}</span>"
                     f"<span class='wrapped-posmix-share'>{_share:.0f}%</span>"
