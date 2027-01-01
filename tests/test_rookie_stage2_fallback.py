@@ -181,22 +181,21 @@ class TestTargetsTimeBudget:
 
     def test_budget_stops_the_sweep_mid_run(self, targets_env, capsys):
         # A finished season, two teams, transport that yields nothing:
-        # without a budget the first team burns a season-level call
-        # plus a per-week fallback call for every candidate week.
-        # The fake clock (+50s per read) passes the season and team
-        # checks (50s, 100s elapsed of the 100s budget), then blows
-        # the budget at the first per-week fallback check: the sweep
-        # must abandon the loop, never touch the second team (teams
-        # run in sorted order, so Michigan is first, Ohio State is
-        # the one left untouched), and still return (with nothing
-        # new validated).
+        # without a budget the first team burns a per-week /plays call
+        # for every candidate week.  The fake clock (+50s per read)
+        # passes the season and team checks (50s, 100s elapsed of the
+        # 100s budget), then blows the budget at the first per-week
+        # check inside Michigan's week loop: the sweep must abandon
+        # the loop before any /plays call, never touch the second
+        # team (teams run in sorted order, so Michigan is first, Ohio
+        # State is the one left untouched), and still return (with
+        # nothing new validated).
         result = ing.fetch_cfbd_targets_from_plays(
             2027, {2025: ["Ohio State", "Michigan"]}, time_budget_s=100)
         assert result == {}
-        teams_called = {p["team"] for (path, p) in targets_env["requests"]
-                        if path == "/plays"}
+        teams_called = {p["team"] for (path, p) in targets_env["requests"]}
         assert teams_called == {"Michigan"}
-        assert targets_env["plays_calls"] == 1  # season-level call only
+        assert targets_env["plays_calls"] == 0  # budget blew pre-fetch
         assert "TIME BUDGET EXCEEDED" in capsys.readouterr().out
 
     def test_no_budget_keeps_run_to_completion_shape(self, targets_env):

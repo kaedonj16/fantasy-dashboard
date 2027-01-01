@@ -388,7 +388,9 @@ def rush_fetch_env(monkeypatch):
     def fake_cfbd_get(path, params=None, retries=2):
         params = params or {}
         if path == "/plays":
-            return state["plays"]
+            # The real API returns only the requested week's plays.
+            return [p for p in state["plays"]
+                    if p.get("week") == params.get("week")]
         if path == "/games/players":
             return state["box"].get((params["year"], params["week"]), [])
         if path == "/roster":

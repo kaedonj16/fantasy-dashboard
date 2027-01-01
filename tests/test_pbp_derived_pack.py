@@ -554,7 +554,9 @@ class TestFetchComposition:
             if path == "/roster":
                 return roster
             if path == "/plays":
-                return plays_payload
+                # The real API returns only the requested week's plays.
+                return [p for p in plays_payload
+                        if p.get("week") == (params or {}).get("week")]
             if path == "/games/players":
                 return box_by_week.get((params or {}).get("week"))
             return None
@@ -675,7 +677,9 @@ class TestAdoptCompositionGuard:
             if path == "/roster":
                 return roster
             if path == "/plays":
-                return plays_payload
+                # The real API returns only the requested week's plays.
+                return [p for p in plays_payload
+                        if p.get("week") == (params or {}).get("week")]
             if path == "/games/players":
                 return box_by_week.get((params or {}).get("week"))
             return None

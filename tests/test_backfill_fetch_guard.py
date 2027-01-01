@@ -216,6 +216,83 @@ class TestBackfillClassGate:
         assert calls["gamelogs"] == 1 and calls["gamelog_targets"] == 1
 
 
+# ── Real fetch: a failed WEEKLY /plays call still trips the guard ──
+
+class _Resp400:
+    status_code = 400
+    reason = "Bad Request"
+    headers = {}
+
+    def raise_for_status(self):
+        raise requests.HTTPError(response=self)
+
+    def json(self):
+        return []
+
+
+class TestWeeklyFailureTripsGuard:
+    """The 2027-01-01 fix removed the week-less season-level /plays
+    attempt (CFBD requires a week; the 400s poisoned every class).
+    The guard itself is unchanged: a genuine WEEKLY fetch failure
+    through the real fetch still records in the registry, still
+    blocks the class, and still discards every buffered write."""
+
+    def test_weekly_plays_400_blocks_class(self, cfbd_env, monkeypatch):
+        import datetime as _dt
+
+        import dashboard_services.db as db
+
+        monkeypatch.setattr(ing, "_today", lambda: _dt.date(2027, 1, 1))
+        conn = _FakeConn()
+        monkeypatch.setattr(db, "get_conn", lambda *a, **k: conn)
+        calls = {"zones": [], "pbp": [], "rush": [], "gamelogs": 0,
+                 "gamelog_targets": 0}
+        monkeypatch.setattr(
+            ing, "_write_player_target_zones",
+            lambda *a: calls["zones"].append(a) or 1)
+        monkeypatch.setattr(
+            ing, "_write_player_pbp_derived",
+            lambda *a: calls["pbp"].append(a) or 1)
+        monkeypatch.setattr(
+            ing, "_write_player_rush_zones",
+            lambda *a: calls["rush"].append(a) or 1)
+        monkeypatch.setattr(
+            ing, "_persist_derived_game_logs",
+            lambda *a, **k: calls.__setitem__(
+                "gamelogs", calls["gamelogs"] + 1) or 0)
+        monkeypatch.setattr(
+            ing, "_persist_game_log_targets",
+            lambda *a, **k: calls.__setitem__(
+                "gamelog_targets", calls["gamelog_targets"] + 1) or 0)
+
+        plays_params = []
+
+        def fake_get(url, headers=None, params=None, timeout=None):
+            params = params or {}
+            if url.endswith("/plays"):
+                plays_params.append(dict(params))
+                return _Resp400()
+            if url.endswith("/roster"):
+                return _RespOK()
+            raise AssertionError(f"Unexpected URL in fake transport: {url}")
+
+        monkeypatch.setattr(ing.requests, "get", fake_get)
+
+        summary = ing.backfill_cfbd_targets_from_plays(2027)
+
+        # Every /plays call the real fetch issued was a weekly call
+        # (no week-less season-level attempt), one per candidate week
+        # of the finished 2025 season, and every one of them counted.
+        assert plays_params
+        assert all("week" in p for p in plays_params)
+        assert summary["fetch_failures"] == len(plays_params) == 17
+        assert summary["blocked"] == "fetch_failures"
+        assert summary["updated"] == 0
+        assert calls["zones"] == [] and calls["pbp"] == []
+        assert calls["rush"] == []
+        assert calls["gamelogs"] == 0 and calls["gamelog_targets"] == 0
+
+
 # ── Non-destructive writer guard ─────────────────────────────────
 
 class _CountCursor:

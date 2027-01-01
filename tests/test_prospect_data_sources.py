@@ -699,9 +699,9 @@ def plays_env(monkeypatch):
     """
     Fake DB + fake CFBD transport for fetch_cfbd_targets_from_plays, pinned
     to 2026-09-26 (estimated current week = 5, same as the other fixtures).
-    state["plays"] is keyed (year, team, week) with week=None for
-    season-level calls; state["box"] is keyed (year, week); state["roster"]
-    is keyed (year, team).  requests logs (path, params) for every call.
+    state["plays"] is keyed (year, team, week); state["box"] is keyed
+    (year, week); state["roster"] is keyed (year, team).  requests logs
+    (path, params) for every call.
     """
     state = {"source_rows": [], "target_rows": [], "weeks": set(),
              "team_totals": {}, "plays": {}, "box": {}, "roster": {}}
@@ -960,7 +960,7 @@ def _seed_2025_backfill(state, stored_pids):
     osu = "Ohio State"
     state["target_rows"] = [(pid, 2025, None, osu) for pid in stored_pids]
     state["roster"] = {(2025, osu): _OSU_ROSTER}
-    state["plays"] = {(2025, osu, None): [
+    state["plays"] = {(2025, osu, 3): [
         _play(1, 555, osu,
               "Shotgun #13 L.Fahey pass complete deep middle to #4 J.Smith "
               "caught at BallSt20, for 30 yards to the BallSt10", week=3),
@@ -996,10 +996,13 @@ class TestBackfillTargetsFromPlays:
         summary = ing.backfill_cfbd_targets_from_plays(2027)
 
         # The 2025 team set came from the stored source rows (nothing else
-        # supplies past seasons), fetched with one season-level /plays call.
+        # supplies past seasons), fetched with per-week /plays calls -
+        # CFBD requires a week parameter, so there is no season-level
+        # (week-less) call; the game lives in week 3, the other weeks
+        # return empty.
         plays_calls = [p for (path, p) in requests if path == "/plays"]
         assert [(p["year"], p["team"], p.get("week")) for p in plays_calls] == [
-            (2025, "Ohio State", None)]
+            (2025, "Ohio State", w) for w in range(1, 18)]
         # Validated totals written back to exactly the stored rows.
         assert summary["updated"] == 2
         assert summary["by_season"] == {2025: 2}
