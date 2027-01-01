@@ -55,6 +55,20 @@ _WRAPPED_TTL_SEASON = 7 * 86400.0
 _WRAPPED_TTL_CURRENT = 300.0
 
 
+def _wrapped_season_complete(history_ctx: dict) -> bool:
+    """True when the provider itself says this league's season is over
+    (Sleeper: post_season / complete). A live-path deck built for a
+    completed season is as immutable as an archived one, so it earns
+    the long cache tier; anything else (in-season, unknown status)
+    keeps the short live TTL."""
+    try:
+        status = str((history_ctx.get("league") or {}).get("status")
+                     or "").strip().lower()
+    except Exception:
+        return False
+    return status in ("post_season", "complete", "completed")
+
+
 def _wrapped_viewer_digest(viewer: dict) -> str:
     raw = "|".join(str((viewer or {}).get(k) or "") for k in
                    ("user_id", "username", "roster_id"))
@@ -287,10 +301,6 @@ def api_history_wrapped(platform: str, season: int, league_id: str):
             target_season=history_season,
         )
 
-        history_ctx = get_league_ctx_from_cache(platform, resolved_history_league_id, history_season)
-        if not history_ctx:
-            return jsonify({"html": ""})
-
         show_pro_cta = not _wrapped_request_has_premium(
             platform, season, resolved_history_league_id)
         # Your Season slide: resolve the signed-in viewer's team in this
@@ -304,26 +314,48 @@ def api_history_wrapped(platform: str, season: int, league_id: str):
         # Result cache (see the note at _WRAPPED_TTL_DONE): a completed
         # season's deck is immutable, so a repeat open serves the stored
         # overlay instead of paying the full-season sweeps again. The
-        # live deck is NOT immutable (games still landing), so it gets
-        # the short current TTL under a distinct key prefix that can
-        # never collide with the archived key for the same season.
+        # cache is consulted BEFORE the league ctx loads: a hit used to
+        # still pay the full ctx build (seconds of provider fetches on
+        # a cold worker) before the stored deck was even checked.
+        #
+        # Live decks split by finality, mirroring the weekly endpoint's
+        # f= key: f=1 is written only when the provider says the league
+        # season is complete (and the deck is full, priors included),
+        # and reads at the long season TTL; f=0 carries everything else
+        # live (season running, or a priors-pending deck) at the short
+        # current TTL. The archived key/TTL are unchanged.
         from app import get_page_html_from_cache, store_page_html
         if live:
-            cache_key = (f"wrapped-season-live:{history_season}:"
-                         f"s={scope}:t={team}:"
+            _key_base = (f"s={scope}:t={team}:"
                          f"cta={1 if show_pro_cta else 0}:"
                          f"v={_wrapped_viewer_digest(viewer)}")
+            final_key = (f"wrapped-season-live:{history_season}:"
+                         f"{_key_base}:f=1")
+            cache_key = (f"wrapped-season-live:{history_season}:"
+                         f"{_key_base}:f=0")
             cache_ttl = _WRAPPED_TTL_CURRENT
+            cached = get_page_html_from_cache(
+                platform, history_season, resolved_history_league_id,
+                final_key, ttl=_WRAPPED_TTL_SEASON)
+            if cached is None:
+                cached = get_page_html_from_cache(
+                    platform, history_season, resolved_history_league_id,
+                    cache_key, ttl=cache_ttl)
         else:
+            final_key = None
             cache_key = (f"wrapped-season:{history_season}:s={scope}:t={team}:"
                          f"cta={1 if show_pro_cta else 0}:"
                          f"v={_wrapped_viewer_digest(viewer)}")
             cache_ttl = _WRAPPED_TTL_SEASON
-        cached = get_page_html_from_cache(
-            platform, history_season, resolved_history_league_id,
-            cache_key, ttl=cache_ttl)
+            cached = get_page_html_from_cache(
+                platform, history_season, resolved_history_league_id,
+                cache_key, ttl=cache_ttl)
         if cached is not None:
             return jsonify({"html": cached})
+
+        history_ctx = get_league_ctx_from_cache(platform, resolved_history_league_id, history_season)
+        if not history_ctx:
+            return jsonify({"html": ""})
 
         live_finish = None
         if live:
@@ -333,8 +365,12 @@ def api_history_wrapped(platform: str, season: int, league_id: str):
             if not eligible:
                 return jsonify({"html": ""})
 
-        # Summary is cheap and the overlay builder needs it; cache it on the ctx.
-        history_ctx.setdefault("summary", _build_summary(history_ctx))
+        # Summary is cheap and the overlay builder needs it; cache it on
+        # the ctx. (Not setdefault: that evaluates _build_summary even
+        # when the ctx already carries one, and the fresh result was
+        # discarded -- a full summary build paid on every open.)
+        if "summary" not in history_ctx:
+            history_ctx["summary"] = _build_summary(history_ctx)
         # History teaser slide: prior-season summaries for the league
         # chain, cache-only (allow_build=False) so a cold prior season
         # never triggers a build from this endpoint; when nothing is
@@ -395,9 +431,25 @@ def api_history_wrapped(platform: str, season: int, league_id: str):
             team=team,
             live=live,
             confirmed_finish=live_finish)
-        if html and not _priors_pending:
-            store_page_html(platform, history_season,
-                            resolved_history_league_id, cache_key, html)
+        if html:
+            if live and not _priors_pending and \
+                    _wrapped_season_complete(history_ctx):
+                # Season over per the provider and the deck is full:
+                # park it in the long tier.
+                store_page_html(platform, history_season,
+                                resolved_history_league_id, final_key, html)
+            elif live:
+                # Season still running, or a priors-pending deck: the
+                # short tier. A pending deck used to never be stored at
+                # all, so every open repaid the full build while the
+                # priors stayed cold; the short TTL bounds how long the
+                # priors-less deck can be served (the full deck replaces
+                # it on the first open after the priors warm).
+                store_page_html(platform, history_season,
+                                resolved_history_league_id, cache_key, html)
+            elif not _priors_pending:
+                store_page_html(platform, history_season,
+                                resolved_history_league_id, cache_key, html)
         return jsonify({"html": html})
 
     except HTTPException:
