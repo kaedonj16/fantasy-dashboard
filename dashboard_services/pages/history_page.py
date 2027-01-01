@@ -238,18 +238,32 @@ def get_champion_and_runner_up(ctx: dict) -> tuple[str, str]:
     )
 
     if championship is None:
-        # Fallback: take the deepest round, then lowest placement number if present,
-        # then lowest match id.
-        completed = sorted(
-            completed,
-            key=lambda m: (
-                _safe_int(m.get("r"), 0),  # deepest round
-                -(_safe_int(m.get("p"), 999) or 999),  # prefer p=1 over p=3, etc.
-                -_safe_int(m.get("m"), 0),  # stable fallback
-            ),
-            reverse=True,
-        )
-        championship = completed[0]
+        # Fallback, fail-closed (2027-01-01): a placement game
+        # (Sleeper p >= 2 -- 3rd-place, 5th-place, ...) can never be
+        # the championship, and a round holding more than one
+        # candidate game is a semifinal round, not a final. Only a
+        # LONE completed game in the deepest round, carrying no
+        # placement mark (or p == 1), reads as an unmarked final.
+        # Anything else means the bracket does not confirm a
+        # champion, so there is none to name. The old sort preferred
+        # the largest placement number in the deepest round and
+        # crowned Blackedraw's 2026 fifth-place-game winner (Nunky
+        # Figgas) league champion while the one-week p == 1 final
+        # (Week 17) was still in progress, its w/l not yet set in
+        # the provider data. Once Sleeper settles that final it
+        # enters `completed` and the p == 1 path above crowns its
+        # actual winner; until then there is no champion to name.
+        _cands = [m for m in completed
+                  if _safe_int(m.get("p"), 0) in (0, 1)]
+        if _cands:
+            _deepest = max(_safe_int(m.get("r"), 0) for m in _cands)
+            _finals = [m for m in _cands
+                       if _safe_int(m.get("r"), 0) == _deepest]
+            if len(_finals) == 1:
+                championship = _finals[0]
+
+    if championship is None:
+        return "-", "-"
 
     winner_id = championship.get("w")
     loser_id = championship.get("l")
