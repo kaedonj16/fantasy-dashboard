@@ -13,6 +13,7 @@ Dependencies: dashboard_services.* / data_building.* only - no app.py internals.
 from __future__ import annotations
 
 import logging
+import threading
 
 from flask import Blueprint, jsonify, redirect, request
 
@@ -23,6 +24,12 @@ logger = logging.getLogger(__name__)
 misc_api_bp = Blueprint("misc_api", __name__)
 
 _TRADE_COUNT_CACHE: dict = {}
+# Single-flight for the cold COUNT(*) in get_trade_count_total (the
+# load_ros_map pattern: cache re-checked inside the lock), so a fresh
+# worker's first guest-home hits share one count instead of each
+# running their own scan of the 2.5M-row trades table. The count is
+# also warmed at startup (dashboard_services.startup_warmup).
+_TRADE_COUNT_LOCK = threading.Lock()
 
 
 @misc_api_bp.route("/api/changelog")
@@ -65,17 +72,24 @@ def get_trade_count_total():
     cached = _TRADE_COUNT_CACHE.get("v1")
     if cached and now - cached[0] < 3600:
         return cached[1]
-    try:
-        from dashboard_services.db import get_conn
+    with _TRADE_COUNT_LOCK:
+        # Re-check inside the lock: a concurrent cold hit may have
+        # run the count while this thread waited.
+        now = time.time()
+        cached = _TRADE_COUNT_CACHE.get("v1")
+        if cached and now - cached[0] < 3600:
+            return cached[1]
+        try:
+            from dashboard_services.db import get_conn
 
-        with get_conn() as conn:
-            cursor = conn.cursor()
-            cursor.execute("SELECT COUNT(*) AS n FROM trade_intel_trades")
-            count = cursor.fetchone()["n"]
-    except Exception:
-        return None
-    _TRADE_COUNT_CACHE["v1"] = (now, count)
-    return count
+            with get_conn() as conn:
+                cursor = conn.cursor()
+                cursor.execute("SELECT COUNT(*) AS n FROM trade_intel_trades")
+                count = cursor.fetchone()["n"]
+        except Exception:
+            return None
+        _TRADE_COUNT_CACHE["v1"] = (now, count)
+        return count
 
 
 @misc_api_bp.route("/api/trade-count")

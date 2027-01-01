@@ -255,6 +255,44 @@ def _load_ros_map() -> None:
     load_ros_map(_current_season())
 
 
+def _load_landing_demo() -> None:
+    # The guest homepage's demo payload (app._landing_demo_json) is a
+    # per-worker in-process cache whose cold build reads the current
+    # values from the DB (~0.4s in production); before this step, the
+    # first guest hit on every fresh or recycled worker paid it inline.
+    # The build is single-flighted in app.py, so a request racing the
+    # warm thread shares it instead of paying a second build.
+    # Deferred import: app.py is fully loaded by the time post_fork fires.
+    from app import _landing_demo_json
+    _landing_demo_json()
+
+
+def _load_trade_count() -> None:
+    # The guest hero's trade-count label reads a 1h in-process cache
+    # whose cold entry is a COUNT(*) over the 2.5M-row trades table
+    # (~0.2-0.7s in production); the first guest hit of every fresh
+    # worker used to pay it inline. Single-flighted at the source
+    # (routes.misc_api_bp.get_trade_count_total).
+    from routes.misc_api_bp import get_trade_count_total
+    get_trade_count_total()
+
+
+def _trip_memory_snapshot() -> None:
+    # The periodic [memory] snapshot (app._maybe_log_memory_snapshot,
+    # throttled to one per 600s per worker) deep-sizes every cache --
+    # measured ~0.6-0.7s in production -- and its throttle clock starts
+    # at boot, so the first real request on every fresh or recycled
+    # worker pays it inside _perf_record (it was the largest single
+    # piece of the guest homepage's cold first hit once the builders
+    # were warmed). Tripping it here, after the shared caches are
+    # warm, moves that first walk onto the warmup thread; the snapshot
+    # still logs, and the 600s cadence simply runs from boot instead
+    # of from the first visitor. Deferred import: app.py is fully
+    # loaded by the time post_fork fires.
+    from app import _maybe_log_memory_snapshot
+    _maybe_log_memory_snapshot()
+
+
 def _load_role_labels() -> None:
     # get_role_labels is the other pool-wide build the rankings pages
     # (ROS included) read on every hit; its 15-minute TTL cache used to
@@ -379,9 +417,12 @@ def warm_shared_caches() -> None:
         ("season_projections", _season_projections),
         ("usage_trends", _usage_trends),
         ("model_value_table", _load_model_value_table),
+        ("landing_demo", _load_landing_demo),
+        ("trade_count", _load_trade_count),
         ("ros_map", _load_ros_map),
         ("role_labels", _load_role_labels),
         ("player_modal", _kick_player_modal_warm),
+        ("memory_snapshot", _trip_memory_snapshot),
     ]
     if _WARM_LEAGUE_CONTEXTS:
         steps.append(("recent_leagues", _warm_recent_leagues))
