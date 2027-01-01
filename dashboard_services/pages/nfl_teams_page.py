@@ -1212,7 +1212,7 @@ function boxHTML(bx,abbr,wkRow,onlyAbbr){{
     var info=pair[0];
     var ab=info.team||"";
     if(onlyAbbr&&ab!==onlyAbbr)return;
-    var grp=((bx.teams&&bx.teams[ab]&&bx.teams[ab].groups)||[]).filter(function(g){{return g.pos!=="DEF"&&g.pos!=="ST";}});
+    var grp=((bx.teams&&bx.teams[ab]&&bx.teams[ab].groups)||[]).filter(function(g){{return g.pos!=="ST";}});
     if(!grp.length)return;
     h+='<div class="nt-boxscore-team"><b>'+esc(info.name||ab)+'</b><div class="nt-tscroll"><table class="nt-depth">';
     grp.forEach(function(g){{

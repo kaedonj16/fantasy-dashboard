@@ -2,7 +2,7 @@
 //
 // Exercises the REAL shipped sheet block (extracted by source, not
 // reimplemented): open -> fetch -> render, team toggle, pregame + error states,
-// and the skill-position filter (K/DEF excluded).
+// and the position groups (skill positions plus Kickers and Defense).
 //
 // Run: node tests/scorezone_boxscore_harness.mjs   (exit 0 = pass)
 
@@ -112,7 +112,10 @@ const LIVE = {
       group('QB', QB_COLS, [{ id: '1', name: 'J. Goff', cells: { cmp_att: '18/26', pass_yds: 214, pass_td: 2, pass_int: 0 } }]),
       group('RB', RB_COLS, DET_RB),
       group('K', [{ key: 'fg', label: 'FG' }], [{ id: '3', name: 'J. Bates', cells: { fg: '1/1' } }]),
-      group('DEF', [{ key: 'sacks', label: 'Sacks' }], [{ id: '', name: 'DET Defense', cells: { sacks: 2 } }]),
+      group('DEF', [
+        { key: 'sacks', label: 'Sacks' }, { key: 'def_int', label: 'INT' },
+        { key: 'pts_allow', label: 'PA' }, { key: 'yds_allow', label: 'YA' },
+      ], [{ id: '', name: 'DET Defense', cells: { sacks: 3, def_int: 1, pts_allow: 17, yds_allow: 328 } }]),
     ] },
     GB: { team: 'GB', groups: [
       group('QB', QB_COLS, [{ id: '4', name: 'J. Love', cells: { cmp_att: '16/24', pass_yds: 198, pass_td: 1, pass_int: 1 } }]),
@@ -131,7 +134,7 @@ const LIVE = {
 const ok = (data) => Promise.resolve({ ok: true, json: () => Promise.resolve(data) });
 const tick = () => new Promise((r) => setTimeout(r, 10));
 
-// ── 1. Live game: renders, defaults to view_team, skill positions only ───
+// ── 1. Live game: renders, defaults to view_team, all position groups ────
 fetchImpl = () => ok(LIVE);
 api._openBoxScore('20240905_DET@GB');
 await tick(); await tick();
@@ -145,8 +148,17 @@ assert.match(els.sub.textContent, /Q3/, 'status line shows quarter');
 let html = els.body.innerHTML;
 assert.match(html, /J\. Goff/, 'QB row rendered');
 assert.match(html, /J\. Gibbs/, 'RB row rendered');
-assert.ok(!html.includes('J. Bates'), 'K group excluded (skill players only)');
-assert.ok(!html.includes('DET Defense'), 'DEF group excluded');
+assert.ok(html.includes('J. Bates'), 'K group rendered');
+assert.ok(html.includes('Kickers'), 'K group title rendered');
+assert.ok(html.includes('DET Defense'), 'DEF group rendered');
+assert.ok(html.includes('Defense'), 'DEF group title rendered');
+// K FP: 1 made FG at 3 pts = 3.0, shown as the row FP and the group total.
+assert.ok(html.includes('3.0 FP'), 'K group header shows 3.0 FP (1 FG made)');
+// DEF FP: ONE team-unit row, 3 sacks at 1 pt + 1 INT at 2 pts = 5.0
+// group total; PA (17) and YA (328) render as cells but stay unscored.
+assert.ok(html.includes('5.0 FP'), 'DEF group header shows 5.0 FP (3 sacks + 1 INT)');
+assert.equal((html.match(/data-pname="DET Defense"/g) || []).length, 1, 'exactly one team defense row');
+assert.ok(html.includes('>328</td>'), 'DEF team row shows yards allowed');
 assert.ok(html.includes('data-box-team="DET"'), 'team toggle has DET');
 assert.ok(html.includes('data-box-team="GB"'), 'team toggle has GB');
 assert.match(html, /is-on[^>]*data-box-team="DET"|data-box-team="DET"[^>]*is-on/, 'DET toggle active');
@@ -163,8 +175,11 @@ assert.ok(html.includes('19.2 FP'), 'RB group header shows combined FP (16.2 + 3
 assert.ok(html.includes('rz-bs-fp is-lead'), 'group FP leader gets the lead class');
 assert.ok(!html.includes('>Fum</th>'), 'all-dash columns are dropped');
 
-// ── 1c. Shared stat-slot grid: DET's groups are both 4 columns wide ─────
-assert.ok(!html.includes('rz-bs-pad'), 'no pad slots when every group fills the grid');
+// ── 1c. Shared stat-slot grid: widest groups set the 4-slot grid ────────
+// QB/RB and the 4-column DEF team row fill all 4 slots; the 1-column K
+// group pads 3 slots (3 header pads + 3 body pads = 6 pad markers).
+assert.equal((html.match(/rz-bs-pad/g) || []).length, 6,
+  'narrow K group pads to the shared 4-slot grid');
 assert.ok(html.includes('min-width:384px'), 'table min-width uses the shared slot count (176 + 52*4)');
 
 // ── 2. Team toggle swaps tables ──────────────────────────────────────────
