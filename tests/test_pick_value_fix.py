@@ -434,6 +434,32 @@ def test_bucket_year_step_down_is_strict_and_cascades():
     assert tied["2027_5_early"] == 17.8
 
 
+def test_bucket_monotonicity_caps_cross_bucket():
+    # The WLS raw buckets invert early/mid in places (SF mid 1sts
+    # above early 1sts, a mid 4th above the early 4th). While the
+    # model_values override covered the forward year the served
+    # table hid it; once that year became the current year (Jan 1)
+    # the Draft Room forward bundle came out non-monotone across
+    # slots. The cross-bucket pass caps mid at early and late at
+    # mid within each (year, round), and the fixed-point loop keeps
+    # the cross-year step-down intact afterwards.
+    table = {
+        "2027_1_early": 256.4, "2027_1_mid": 271.0, "2027_1_late": 252.5,
+        "2027_4_early": 12.2, "2027_4_mid": 23.2, "2027_4_late": 0.9,
+        "2028_1_early": 263.0, "2028_1_mid": 260.0, "2028_1_late": 240.0,
+    }
+    out = picks._enforce_bucket_monotonicity(table)
+    assert out["2027_1_mid"] == 256.4
+    assert out["2027_1_late"] == 252.5
+    assert out["2027_4_mid"] == 12.2
+    # Cross-year still strictly steps down off the ADJUSTED 2027
+    # values: 2028's early 1st was above 2027's, and its mid 1st
+    # must now also sit below 2027's capped mid.
+    assert out["2028_1_early"] < out["2027_1_early"]
+    assert out["2028_1_mid"] < out["2027_1_mid"]
+    assert out["2028_1_early"] >= out["2028_1_mid"] >= out["2028_1_late"]
+
+
 def test_finalize_wls_axis_applies_bucket_monotonicity(monkeypatch,
                                                        tmp_path):
     # DATA_DIR on tmp_path: no FantasyCalc dump and no model_values

@@ -353,8 +353,10 @@ def test_season_review_card_real_df_shape_no_win_column(nav_env):
     # finalized and NO "win" column. The card read r["win"], raised
     # KeyError on every real league and rendered "" -- so the Season
     # in Review section never existed and the dashboard's "View Your
-    # Recap" anchor had no target. Win must be derived from
-    # points vs points_against, like the weekly recap surfaces do.
+    # Recap" anchor had no target. (2026-12-31: the card is league-only
+    # now, so the render check below pins its league totals instead of
+    # the viewer's old 1-1 record; the no-win-column shape must still
+    # render the card, not "".)
     import pandas as pd
 
     app = nav_env
@@ -380,7 +382,10 @@ def test_season_review_card_real_df_shape_no_win_column(nav_env):
         card = app._render_season_review_card(ctx, "1", df, ts)
     assert 'id="dash-sec-season-review"' in card
     assert "Season in Review" in card
-    assert "1-1" in card
+    # League-only totals from both teams' rows: 218.5 + 240 = 458.5,
+    # rendered as the card's Total Points / lead figures.
+    assert "Total Points" in card
+    assert "459" in card or "458" in card
 
 
 # ── 9. Matchup slide cross-links (removed 2026-12-17) ──────────────

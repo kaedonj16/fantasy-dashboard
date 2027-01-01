@@ -35002,12 +35002,17 @@ table.mid-table {
 /* Season in Review card: a character card in the rail family.
    Kaedon, 2026-12-30: it sat below Standings looking like a stray
    panel; it now leads the left rail above Standings. Header is the
-   rail cards' navy band (icon chip, white title, muted sub inside
-   the band, league meta at the right edge); the body uses the
-   League Awards row language (approved mock): a one-line lead, then
-   ONE shared row template -- small-caps label, context sub-line,
-   big right-aligned value, hairlines -- and a fail-closed Playoffs
-   block (confirmed finish / deciding game / Deserved Seed). */
+   SHARED rail-card band, identical to Front Office / Standings /
+   Injury / Activity (#0d2137, 18px 22px, translucent 32px icon
+   chip, white 800 title, rgba(255,255,255,0.6) sub) -- Kaedon,
+   2026-12-31: its old #122d4b band was slightly off the family.
+   The body uses the League Awards row language (approved mock):
+   a one-line lead, then ONE shared row template -- small-caps
+   label, context sub-line, big right-aligned value, hairlines --
+   and a fail-closed Playoffs block. Content is LEAGUE-ONLY
+   (Kaedon, 2026-12-31): league scoring totals, the final playoff
+   spot race, and the bracket-confirmed championship pairing; the
+   viewer's personal season lives in the Personal Wrapped deck. */
 .cc-sr-card {
     background: var(--card, #fff);
     border: 1px solid var(--border, #e8eef4);
@@ -35016,22 +35021,22 @@ table.mid-table {
     overflow: hidden;
 }
 .cc-sr-head {
-    background: #122d4b;
+    background: #0d2137;
     color: #fff;
-    padding: 14px 16px;
+    padding: 18px 22px;
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 12px;
 }
 .cc-sr-head > div:nth-child(2) {
     flex: 1;
     min-width: 0;
 }
 .cc-sr-head-icon {
-    width: 34px;
-    height: 34px;
-    border-radius: 9px;
-    background: #24466b;
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.12);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -35046,20 +35051,23 @@ table.mid-table {
 }
 .cc-sr-title {
     font-size: 16px;
-    font-weight: 700;
+    font-weight: 800;
     color: #fff;
     margin: 0;
+    white-space: nowrap;
 }
 .cc-sr-sub {
     font-size: 12px;
-    color: #9db4cc;
+    color: rgba(255, 255, 255, 0.6);
     margin-top: 2px;
+    white-space: nowrap;
 }
 .cc-sr-meta {
     margin-left: auto;
-    flex-shrink: 0;
-    font-size: 11.5px;
-    color: #9db4cc;
+    flex-shrink: 1;
+    min-width: 0;
+    font-size: 11px;
+    color: rgba(255, 255, 255, 0.6);
     text-align: right;
 }
 .cc-sr-body {
@@ -63601,13 +63609,15 @@ body.td-lock .br-asst-bubble {
   }
   .cc-fo-head,
   .cc-inj-head,
-  .cc-act-head {
+  .cc-act-head,
+  .cc-sr-head {
     padding: 14px 16px;
     gap: 10px;
   }
   .cc-fo-head-icon,
   .cc-inj-head-icon,
-  .cc-act-head-icon {
+  .cc-act-head-icon,
+  .cc-sr-head-icon {
     width: 28px;
     height: 28px;
     border-radius: 7px;
@@ -63615,12 +63625,14 @@ body.td-lock .br-asst-bubble {
   }
   .cc-fo-title,
   .cc-inj-title,
-  .cc-act-title {
+  .cc-act-title,
+  .cc-sr-title {
     font-size: 15px;
   }
   .cc-fo-sub,
   .cc-inj-sub,
-  .cc-act-sub {
+  .cc-act-sub,
+  .cc-sr-sub {
     font-size: 10px;
   }
   .cc-fo-btn {
@@ -63858,42 +63870,43 @@ body.td-lock .br-asst-bubble {
   .os-layout .slv-wrap {
     order: 20;
   }
-  /* Approved mobile flow: hero first, Your Recap (the matchup
+  /* Approved mobile flow: hero first, then the Jump to bar and
+     the ScoreZone alert banner -- those two sit above the recap
+     cards ALWAYS (Kaedon, 2026-12-31: "the jump to and alert
+     banner should be above that always"; the banner has sat
+     above the matchup preview since Oct 2026, and the Jump bar
+     is the stack's navigation). Then Your Recap (the matchup
      card in its recap state), Season in Review right under it,
-     then ScoreZone banner, Next Steps, Injury Watch, Usage Movers
-     (Risers and Fallers in one merged card), Front Office,
-     Standings, League Activity, League Awards. Season in Review
-     moves near the top on phones ONLY (Kaedon, 2026-12-31), but
-     Your Recap stays above it: the matchup card is the recap
-     launcher, so it takes order 2 directly under the hero, and
-     Season in Review ties the ScoreZone banner / Jump bar at
-     order 3 and precedes them in the DOM (left rail renders
-     first), landing immediately below Your Recap -- no scrolling
-     to the bottom of the stack to find it. Desktop is untouched:
-     the left rail still runs Front Office Report, Season in
-     Review, Standings in DOM order. The id rule covers the
-     shell-first review mount (a plain div carrying the card's
-     anchor id until the filled card swaps in), so the card holds
-     its slot from first paint. */
+     then Next Steps, Injury Watch, Usage Movers (Risers and
+     Fallers in one merged card), Front Office, Standings,
+     League Activity, League Awards. Season in Review moves near
+     the top on phones ONLY, but Your Recap stays above it: the
+     matchup card is the recap launcher, so it comes before the
+     review it points at. Every slot in this top run carries its
+     own order value -- no ties -- so the measured stack is
+     exactly the order below. Desktop is untouched: the left
+     rail still runs Front Office Report, Season in Review,
+     Standings in DOM order. The id rule covers the shell-first
+     review mount (a plain div carrying the card's anchor id
+     until the filled card swaps in), so the card holds its
+     slot from first paint. */
   .os-layout .os-hero-strip { order: 1; }
-  .os-layout .cc-sr-card { order: 3; }
-  .os-layout #dash-sec-season-review { order: 3; }
+  .os-layout .dash-jump-nav { order: 2; }
   .os-layout .weekly-rz-cta { order: 3; }
-  .os-layout .os-matchup-preview { order: 2; }
-  .os-layout .os-action-queue { order: 4; }
-  .os-layout .cc-inj-card { order: 5; }
-  .os-layout .usage-movers-card { order: 6; }
-  .os-layout .cc-fo-card { order: 8; }
-  .os-layout .cc-st-card { order: 9; }
-  .os-layout .cc-act-card { order: 10; }
-  .os-layout .cc-aw-card { order: 11; }
+  .os-layout .os-matchup-preview { order: 4; }
+  .os-layout .cc-sr-card { order: 5; }
+  .os-layout #dash-sec-season-review { order: 5; }
+  .os-layout .os-action-queue { order: 6; }
+  .os-layout .cc-inj-card { order: 7; }
+  .os-layout .usage-movers-card { order: 8; }
+  .os-layout .cc-fo-card { order: 9; }
+  .os-layout .cc-st-card { order: 10; }
+  .os-layout .cc-act-card { order: 11; }
+  .os-layout .cc-aw-card { order: 12; }
 
-  /* Hybrid flow: the Jump to bar ties the ScoreZone banner and
-     Season in Review at order 3 (after Your Recap at order 2) and
-     precedes the banner in the DOM, and the Tools grid follows
-     Next Steps (tying its order, later in the DOM). */
-  .os-layout .dash-jump-nav { order: 3; }
-  .os-layout .dash-tools-card { order: 4; }
+  /* Hybrid flow: the Tools grid follows Next Steps (tying its
+     order, later in the DOM). */
+  .os-layout .dash-tools-card { order: 6; }
 
   /* Jump to bar: a floating card like the rest of the dashboard, not a
      full-bleed strip. It sits in the same layout flow as the cards (so

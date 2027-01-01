@@ -210,7 +210,7 @@ def _year_step_down(prev: float) -> float:
 def _enforce_bucket_monotonicity(table: Dict[str, float]) -> Dict[str, float]:
     """Cap bucket pick values so the served table is monotone.
 
-    Two orderings, enforced on bucket entries only (numeric slot
+    Three orderings, enforced on bucket entries only (numeric slot
     picks keep their existing behavior exactly, including the
     FantasyCalc current-year override):
       - cross-year, per (round, bucket): a later year's pick prices
@@ -222,19 +222,30 @@ def _enforce_bucket_monotonicity(table: Dict[str, float]) -> Dict[str, float]:
         level, leaving flat spots -- 4th Mids at 12.3 across all
         three years, early 2nds tied at 123.6.)
       - cross-round, per (year, bucket): 1st > 2nd > 3rd > 4th > 5th.
+      - cross-bucket, per (year, round): early >= mid >= late. The
+        WLS raw buckets invert this in places (a mid 4th above the
+        early 4th, SF mid 1sts above early 1sts); it stayed hidden
+        while the model_values override -- which only replaces
+        FUTURE years' buckets, with monotone values -- covered the
+        forward year. On Jan 1 the forward year became the current
+        year, the override stopped covering it, and the Draft Room's
+        forward bundle (rounds 1-4 summed per slot) came out
+        non-monotone across slots.
 
     The WLS solve, the Dec-18 re-band/clamp and the model_values
     override each police only their own slice of the table, so the
     merged result carried inversions none of them could see (a 2029
     early 4th above every early 3rd, 5ths priced like 3rds, early
-    1sts inverted by year, early 2nds flat by year). The round pass
-    only ever lowers a value and copies the capping entry's value
-    verbatim, mirroring the slot pass in _finalize_wls_axis. The
-    year pass runs first: once every (round, bucket) chain is
-    year-ordered, the round pass (a running min down each year's
-    rounds, capped by entries that were already year-ordered)
-    preserves the year ordering on the served table; both
-    orderings are pinned by test on the built table.
+    1sts inverted by year, early 2nds flat by year). Every pass only
+    ever lowers a value (the round and bucket passes copy the
+    capping entry's value verbatim, mirroring the slot pass in
+    _finalize_wls_axis), but a cap in one ordering can disturb
+    another -- lowering one bucket can re-invert its year chain --
+    so the three passes repeat until the table is stable. Each pass
+    that changes anything lowers at least one entry by at least the
+    0.1 table precision and values never go below zero, so the loop
+    terminates; the iteration cap is only a belt-and-braces bound.
+    All three orderings are pinned by test on the built table.
     """
     parsed: Dict[str, tuple] = {}
     for key in table:
@@ -252,20 +263,33 @@ def _enforce_bucket_monotonicity(table: Dict[str, float]) -> Dict[str, float]:
     year_chains: Dict[tuple, list] = {}
     for key, (year, rnd, bkt) in parsed.items():
         year_chains.setdefault((rnd, bkt), []).append((year, key))
-    for chain in year_chains.values():
-        prev = None
-        for _year, key in sorted(chain):
-            if prev is not None and out[key] >= prev:
-                out[key] = _year_step_down(prev)
-            prev = out[key]
     round_chains: Dict[tuple, list] = {}
     for key, (year, rnd, bkt) in parsed.items():
         round_chains.setdefault((year, bkt), []).append((rnd, key))
-    for chain in round_chains.values():
-        run = float("inf")
-        for _rnd, key in sorted(chain):
-            run = min(run, out[key])
-            out[key] = run
+    bucket_chains: Dict[tuple, list] = {}
+    for key, (year, rnd, bkt) in parsed.items():
+        bucket_chains.setdefault((year, rnd), []).append(
+            (_BUCKET_NAMES.index(bkt), key))
+    for _pass in range(20):
+        before = dict(out)
+        for chain in bucket_chains.values():
+            run = float("inf")
+            for _bkt_idx, key in sorted(chain):
+                run = min(run, out[key])
+                out[key] = run
+        for chain in year_chains.values():
+            prev = None
+            for _year, key in sorted(chain):
+                if prev is not None and out[key] >= prev:
+                    out[key] = _year_step_down(prev)
+                prev = out[key]
+        for chain in round_chains.values():
+            run = float("inf")
+            for _rnd, key in sorted(chain):
+                run = min(run, out[key])
+                out[key] = run
+        if out == before:
+            break
     return out
 
 

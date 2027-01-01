@@ -252,6 +252,21 @@ from typing import Mapping
 
 VALID_PHASES = frozenset({"off", "pre", "reg", "post"})
 
+# Provider spellings that mean a canonical phase. Sleeper's raw state
+# says "regular" (not "reg"); without this map the raw value missed
+# VALID_PHASES and normalize_nfl_state silently substituted the
+# CALENDAR phase -- which happened to agree from September through
+# December and then flipped the regular season to "post" on Jan 1.
+_PHASE_ALIASES = {
+    "regular": "reg",
+    "preseason": "pre",
+    "pre_season": "pre",
+    "postseason": "post",
+    "post_season": "post",
+    "offseason": "off",
+    "off_season": "off",
+}
+
 
 def calendar_nfl_season(on_date: Optional[date] = None) -> int:
     """Return the NFL season containing *on_date* when provider state is absent."""
@@ -289,6 +304,7 @@ def normalize_nfl_state(
     except (TypeError, ValueError):
         week = 0
     phase = str(raw.get("season_type") or "").strip().lower()
+    phase = _PHASE_ALIASES.get(phase, phase)
     if phase not in VALID_PHASES:
         phase = _calendar_phase(day)
         fallback_reason = fallback_reason or "provider phase unavailable"

@@ -7806,8 +7806,16 @@ function showLoginGate(target, opts) {
     if (!ts) return false;
     if (Date.now() - ts < (allowLive ? LIVE_REFRESH_MS : AWAY_REFRESH_MS)) return false;  // snapshot younger than the gate (live floor when the bypass is armed): fresh enough already
     // Past seasons are frozen; only the current season's data still changes.
+    // The current NFL season is the calendar season containing today
+    // (mirrors the server's calendar_nfl_season): January and February
+    // still belong to the season that began the previous calendar
+    // year, so a plain getFullYear() comparison froze the live season
+    // every Jan 1 -- auto-revalidate stood down for its final weeks
+    // and the playoffs.
     var season = parseInt(root.dataset.season || '0', 10);
-    if (season && season < new Date().getFullYear()) return false;
+    var nowForSeason = new Date();
+    var currentSeasonYear = nowForSeason.getFullYear() - (nowForSeason.getMonth() < 2 ? 1 : 0);
+    if (season && season < currentSeasonYear) return false;
     if (document.visibilityState !== 'visible') return false;       // don't refresh a backgrounded tab
     return true;
   }
