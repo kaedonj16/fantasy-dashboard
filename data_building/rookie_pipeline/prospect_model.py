@@ -3995,7 +3995,15 @@ def calc_durability_score(seasons: List[Dict],
 
     from datetime import date as _d
     today = _today or _d.today()
-    current_year = today.year
+    # The in-progress season follows this module's run-calendar
+    # convention (active_season_year_for_run): Aug 25 to Dec 31 of Y
+    # is season Y, and Jan 1 to Jan 20 of Y is still season Y-1.
+    # Keying "current season" off today.year alone flipped the
+    # just-ended season to COMPLETED (with its missed-games penalty)
+    # at midnight on Jan 1, while every other leg still graded it
+    # in-season: a 3-game 2026 season's durability fell 61.11 to
+    # 20.69 overnight and moved the pinned panel grade 77.24 to 77.12.
+    current_year = active_season_year_for_run(today) or today.year
     season_start = _d(current_year, 8, 25)
     current_week = 1 if today < season_start else min((today - season_start).days // 7 + 1, 16)
 

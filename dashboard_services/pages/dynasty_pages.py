@@ -2032,7 +2032,14 @@ def build_ros_rankings_body(ros_payload: dict, value_table: list[dict],
     start_week = window.get("start_week")
     end_week = window.get("end_week") or 17
     updated = (ros_payload or {}).get("updated") or datetime.now().strftime("%B %d, %Y")
-    year = datetime.now().year
+    # The title year is the payload's SEASON, never the wall clock:
+    # the 2026 season runs into January 2027, and a payload built for
+    # it titled itself "2027" at midnight on Jan 1. Fall back to the
+    # year in the payload's own updated stamp, then the clock.
+    year = (ros_payload or {}).get("season")
+    if not year:
+        _yrs = re.findall(r"(?:19|20)\d{2}", str(updated))
+        year = int(_yrs[-1]) if _yrs else datetime.now().year
 
     by_id = {str(p.get("id")): p for p in (value_table or [])
              if isinstance(p, dict) and p.get("id") is not None}

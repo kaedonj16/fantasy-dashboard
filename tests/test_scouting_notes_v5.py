@@ -621,8 +621,12 @@ class TestCapitalDisplayRetirement:
 
 class TestGradesUnchanged:
     def test_pinned_panel(self):
+        # Pin the run calendar (see the v2 twin): the pins were
+        # recorded in-season (December 2026); the unpinned durability
+        # denominator moves with the calendar by design.
+        from datetime import date as _date
         for fixture, expected in ((SMITH, 94.54), (GREEN, 77.24),
                                   (MESTEMAKER, 84.08)):
             r = pm.score_prospect(copy.deepcopy(fixture), None,
-                                  skip_sagarin=True)
+                                  skip_sagarin=True, _today=_date(2026, 12, 15))
             assert r["prospect_score"] == expected
