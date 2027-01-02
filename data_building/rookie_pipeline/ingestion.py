@@ -52,6 +52,7 @@ import warnings
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 import unicodedata
+from collections import OrderedDict
 
 import requests
 def normalize_name(name: str) -> str:
@@ -100,9 +101,18 @@ _NFLVERSE_COMBINE_URL = (
     "https://github.com/nflverse/nflverse-data/releases/download/combine/combine.csv"
 )
 
-# CFBD API caching
-_CFBD_CACHE: Dict[str, Dict[str, Any]] = {}  # {cache_key: {"data": data, "timestamp": timestamp}}
+# CFBD API caching.  Bounded LRU: the cache used to grow for the
+# life of the process, and in a long-lived process (the jobs app, a
+# multi-hour backfill) every distinct response ever fetched stayed
+# resident - one of the largest discretionary memory holders on a
+# memory-tight host.  Entries are response payloads keyed by request
+# with a 1-hour TTL; callers already tolerate a TTL miss (they just
+# refetch), so evicting the least-recently-used entry past the cap
+# is behavior-neutral apart from that refetch - and under
+# CFBD_PERSIST_STORE=1 the refetch is a store hit, not a quota call.
+_CFBD_CACHE: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()  # {cache_key: {"data": data, "timestamp": timestamp}}
 _CFBD_CACHE_TTL = 3600  # 1 hour cache TTL for CFBD data
+_CFBD_CACHE_MAX_ENTRIES = 512
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Helpers
@@ -773,6 +783,7 @@ def _cfbd_get(path: str, params: Dict[str, Any] = None, retries: int = 5) -> Opt
     cached_entry = _CFBD_CACHE.get(cache_key)
 
     if cached_entry and _is_cache_valid(cached_entry["timestamp"]):
+        _CFBD_CACHE.move_to_end(cache_key)
         _note_fetch_recovery(request_key)
         print(f"[cfbd] {path} CACHE HIT")
         return cached_entry["data"]
@@ -806,11 +817,15 @@ def _cfbd_get(path: str, params: Dict[str, Any] = None, retries: int = 5) -> Opt
             if persist and _response_storable(data):
                 _persist_save(store_key, data)
 
-            # Cache the successful response
+            # Cache the successful response (bounded LRU: evict the
+            # least-recently-used entries past the cap).
             _CFBD_CACHE[cache_key] = {
                 "data": data,
                 "timestamp": time.time()
             }
+            _CFBD_CACHE.move_to_end(cache_key)
+            while len(_CFBD_CACHE) > _CFBD_CACHE_MAX_ENTRIES:
+                _CFBD_CACHE.popitem(last=False)
             _note_fetch_recovery(request_key)
             print(f"[cfbd] {path} CACHED (TTL: {_CFBD_CACHE_TTL}s)")
             return data
@@ -5831,6 +5846,7 @@ def fetch_cfbd_targets_from_plays(
     teams_by_year: Dict[int, List[str]],
     adopt_stored: bool = True,
     on_team_season=None,
+    on_team_season_begin=None,
     time_budget_s: Optional[float] = None,
     team_seasons: Optional[Set[Tuple[str, int]]] = None,
     zone_sink=None,
@@ -5883,6 +5899,17 @@ def fetch_cfbd_targets_from_plays(
     instead of only at the very end of a multi-hour sweep: a kill mid-run
     then loses at most the in-flight team-season.  Callback exceptions are
     logged, never fatal to the fetch.
+
+    on_team_season_begin (optional): callable(season, team) invoked the
+    moment a team-season's composition STARTS, before any of its fetches
+    (the roster call included), in both the finished-season and
+    current-season branches.  Team-seasons compose strictly sequentially,
+    so a caller can attribute the fetch-failure registry per team-season:
+    everything recorded between one team-season's begin and the next
+    team-season's begin belongs to the first.  The maps backfills use it
+    to flush (or block) each team-season as the next one begins instead
+    of holding a whole class hostage to one failure.  Callback exceptions
+    are logged, never fatal to the fetch.
 
     zone_sink (optional): callable(season, team, zones_by_name,
     coverage_by_name) invoked alongside on_team_season for every
@@ -6033,6 +6060,18 @@ def fetch_cfbd_targets_from_plays(
             entry = yrs.get(season_year)
             if entry:
                 _put(name, season_year, entry["targets"], entry.get("team") or "")
+
+    def _note_team_season_begin(season_year: int, team: str) -> None:
+        """Fire the caller's per-team-season begin hook (see the
+        docstring): the composition of this team-season starts here,
+        before any of its fetches."""
+        if on_team_season_begin is None:
+            return
+        try:
+            on_team_season_begin(season_year, team)
+        except Exception as exc:
+            print(f"[targets-plays] WARNING: on_team_season_begin "
+                  f"callback failed for {team} {season_year}: {exc}")
 
     # ── Roster maps per (season, team), fetched once per run ──
     roster_cache: Dict[Tuple[int, str], Optional[Tuple[Dict, Dict, Set[str]]]] = {}
@@ -6825,6 +6864,7 @@ def fetch_cfbd_targets_from_plays(
             for team in teams:
                 if _over_budget():
                     break
+                _note_team_season_begin(season_year, team)
                 done = set(season_tracked.get(team, set())) if adopt_stored else set()
                 if adopt_stored and candidates and set(candidates) <= done:
                     continue  # every week already folded into stored totals
@@ -6902,6 +6942,7 @@ def fetch_cfbd_targets_from_plays(
             for team in teams:
                 if _over_budget():
                     break
+                _note_team_season_begin(season_year, team)
                 done = set(season_tracked.get(team, set())) if adopt_stored else set()
                 weeks_to_fetch = [w for w in candidates if w not in done]
                 if not weeks_to_fetch:
@@ -7103,7 +7144,58 @@ def _persist_game_log_targets(
     return patched
 
 
-def backfill_cfbd_targets_from_plays(draft_year: int) -> Dict[str, Any]:
+class _TeamSeasonWindows:
+    """Fetch-failure attribution per team-season for the maps backfills.
+
+    Team-seasons compose strictly sequentially inside
+    fetch_cfbd_targets_from_plays, so the failure registry's sequence
+    numbers partition cleanly into per-team-season windows: a
+    team-season's window opens at the frontier where the previous
+    team-season was decided (or at the run's start snapshot) and
+    closes when the team-season is decided - which the backfills do
+    at the next team-season's begin hook or at fetch end, always
+    BEFORE any later team-season's fetches.  Every recorded failure
+    therefore lands in exactly one window, and a team-season is
+    flushed only when its own window holds zero UNRECOVERED failures
+    at decision time (recovered = the same request later served; see
+    CFBD_FETCH_FAILURE_RECORDS).  This is the class-level guard of
+    2026-12-14 re-scoped to the unit that actually fails: one
+    team-season's dead payload discards that team-season's buffered
+    writes, never the whole class's.
+    """
+
+    def __init__(self, start_seq: int):
+        self._frontier = start_seq
+        self.open_key: Optional[Tuple[int, str]] = None
+        self._window_start = start_seq
+
+    def begin(self, season: int, team: str) -> Optional[Tuple[int, str]]:
+        """Open (season, team)'s window.  Returns the previously open
+        team-season key - the one now due its flush/block decision -
+        or None when nothing was open."""
+        prev = self.open_key
+        self.open_key = (int(season), team)
+        self._window_start = self._frontier
+        return prev
+
+    def failures(self) -> List[str]:
+        """Unrecovered failure entries recorded inside the open
+        window so far."""
+        return cfbd_unrecovered_failures_since(self._window_start)
+
+    def close(self) -> None:
+        """Mark the open team-season decided: the frontier advances
+        past every failure recorded so far, so the next window starts
+        clean."""
+        self._frontier = cfbd_fetch_failure_count()
+        self.open_key = None
+
+
+def backfill_cfbd_targets_from_plays(
+    draft_year: int,
+    skip_team_seasons: Optional[Set[Tuple[int, str]]] = None,
+    on_team_season_done=None,
+) -> Dict[str, Any]:
     """
     One-time backfill: fill `targets` in rookie_prospect_source_data for
     EVERY stored season of the class, parsed from CFBD play-by-play text.
@@ -7130,32 +7222,57 @@ def backfill_cfbd_targets_from_plays(draft_year: int) -> Dict[str, Any]:
     constructed id matches nothing).  A name that resolves to no stored
     row updates nothing.  Only the `targets` column is ever written.
 
-    FAILURE GUARD: the sink writes are BUFFERED for the whole class
-    and flushed only when the class's fetch recorded zero
-    UNRECOVERED failed CFBD calls (see the CFBD_FETCH_FAILURES
-    registry: _cfbd_get fails soft to None, so a quota wall
-    otherwise looks exactly like a thin class).  A failure is
+    FAILURE GUARD, PER TEAM-SEASON: each team-season's sink writes
+    are buffered only until that team-season is decided - at the
+    next team-season's begin hook or at fetch end - and flushed to
+    the DB at that point when the team-season's own window of the
+    fetch-failure registry holds zero UNRECOVERED failures (see
+    _TeamSeasonWindows: _cfbd_get fails soft to None, so a quota
+    wall otherwise looks exactly like a thin class; a failure is
     recovered when the same request was subsequently served -
     store hit, cache hit, or live success - so its payload
     demonstrably arrived; only failures whose payload never
-    arrived block.  If any unrecovered fetch failure stands for
-    the class, the buffered writes are discarded, nothing else is
-    persisted, and the summary carries fetch_failures (the
-    unrecovered count) + blocked so the driver refuses to mark
-    the class done; a re-run after the quota reset recomposes the
-    class from the persistent response store.
+    arrived block).  A team-season with an unrecovered failure in
+    its window has its buffered writes discarded, is recorded in
+    the summary's blocked_team_seasons (never as done), and is
+    retried on the next run; every other team-season flushes
+    normally.  This replaced the 2026-12-14 class-wide guard after
+    the 2027-01-02 OOM diagnosis: buffering a whole class in memory
+    made each host memory kill cost the entire class pass.  Per
+    team-season, a kill now loses at most the in-flight team-season,
+    and one dead payload voids only its own team-season.
     (The writers themselves are also non-destructive per
     player-season as a second line of defence.)
 
-    Returns {"updated": total_rows, "teams": team_seasons,
-             "by_season": {season: rows}, "fetch_failures": n,
-             "blocked": "fetch_failures" when the guard fired}.
+    skip_team_seasons (optional): a set of (season, team) pairs to
+    exclude from this run entirely - the driver passes the
+    team-seasons its progress file already records complete, so a
+    restart resumes instead of recomposing the class from zero.
+
+    on_team_season_done (optional): callable(season, team, outcome)
+    invoked the moment a team-season is decided, outcome "flushed"
+    or "blocked", so the driver can persist progress per team-season
+    the moment it is durable.  Callback exceptions are logged, never
+    fatal.
+
+    Returns {"updated": total_rows, "teams": team_seasons in scope
+             this run, "by_season": {season: rows},
+             "fetch_failures": unrecovered failures attributed to
+             blocked team-seasons, "flushed_team_seasons":
+             [[season, team], ...], "blocked_team_seasons":
+             [[season, team], ...], "skipped_team_seasons": n,
+             "blocked": "fetch_failures" when any team-season
+             blocked}.
     """
     from dashboard_services.db import get_conn
 
     prefix = _player_id_prefix(draft_year)
     summary: Dict[str, Any] = {"updated": 0, "teams": 0, "by_season": {},
-                               "fetch_failures": 0}
+                               "fetch_failures": 0,
+                               "flushed_team_seasons": [],
+                               "blocked_team_seasons": [],
+                               "skipped_team_seasons": 0,
+                               "unattempted_team_seasons": []}
     failures_at_start = cfbd_fetch_failure_count()
 
     try:
@@ -7186,180 +7303,258 @@ def backfill_cfbd_targets_from_plays(draft_year: int) -> Dict[str, Any]:
         print(f"[targets-plays] backfill: no stored teams for class {draft_year}")
         return summary
     teams_by_year = {yr: sorted(ts) for yr, ts in sorted(teams_by_year.items())}
+    # Resume support: team-seasons the caller already recorded
+    # complete (the driver's progress file) leave the scope entirely,
+    # so a restart picks up exactly where the last run stopped.
+    if skip_team_seasons:
+        skipped = 0
+        kept: Dict[int, List[str]] = {}
+        for yr, ts in teams_by_year.items():
+            remaining = [t for t in ts
+                         if (yr, t) not in skip_team_seasons]
+            skipped += len(ts) - len(remaining)
+            if remaining:
+                kept[yr] = remaining
+        teams_by_year = kept
+        summary["skipped_team_seasons"] = skipped
+        if skipped:
+            print(f"[targets-plays] backfill: skipping {skipped} "
+                  f"team-season(s) already recorded complete")
     summary["teams"] = sum(len(ts) for ts in teams_by_year.values())
+    in_scope = {(yr, t) for yr, ts in teams_by_year.items() for t in ts}
 
-    # Sink writes are buffered per class and flushed only when the
-    # fetch recorded zero failed CFBD calls (see the docstring's
-    # FAILURE GUARD).  Buffer entries: (season, team, payload...).
-    _buffered: Dict[str, list] = {"zones": [], "pbp": [], "rush": []}
+    # Per-team-season flush discipline (see the docstring's FAILURE
+    # GUARD): sink writes buffer only until their team-season is
+    # decided - at the next team-season's begin hook or at fetch
+    # end - then flush (clean window) or discard (unrecovered
+    # failure in the window).  Buffers are dropped at the decision,
+    # so peak memory is one team-season's composition plus the
+    # current one, never a whole class.
+    windows = _TeamSeasonWindows(failures_at_start)
+    buckets: Dict[Tuple[int, str], Dict[str, Any]] = {}
+    flushed_keys: List[Tuple[int, str]] = []
+    blocked_keys: List[Tuple[int, str]] = []
 
-    def _persist_zones(season_year, team, zones_by_name, coverage_by_name):
-        _buffered["zones"].append(
+    def _empty_bucket() -> Dict[str, Any]:
+        return {"zones": [], "pbp": [], "rush": [],
+                "game_targets": {}, "totals": {}}
+
+    def _bucket_for(season_year, team) -> Dict[str, Any]:
+        key = (int(season_year), team)
+        if windows.open_key is not None and windows.open_key != key:
+            # The previous team-season's composition is complete
+            # (this call precedes any of the new team-season's
+            # fetches), so it is due its decision first; deciding it
+            # advances the frontier the new window opens from.
+            _decide(windows.open_key)
+        if windows.open_key != key:
+            windows.begin(int(season_year), team)
+        return buckets.setdefault(key, _empty_bucket())
+
+    def _report_done(season_year: int, team: str, outcome: str) -> None:
+        if on_team_season_done is None:
+            return
+        try:
+            on_team_season_done(season_year, team, outcome)
+        except Exception as exc:
+            print(f"[targets-plays] WARNING: on_team_season_done "
+                  f"callback failed for {team} {season_year}: {exc}")
+
+    def _block(key, bad_entries, discarded=True) -> None:
+        season_year, team = key
+        summary["fetch_failures"] += len(bad_entries)
+        blocked_keys.append(key)
+        fate = ("its buffered writes were discarded"
+                if discarded else
+                "its maps are durable but its game logs and "
+                "targets update are not trusted")
+        print(f"[targets-plays] backfill: BLOCKED team-season "
+              f"{team} {season_year} - {len(bad_entries)} CFBD "
+              f"fetch(es) failed and were never recovered, so "
+              f"{fate}; it stays retryable for the next run. "
+              f"First failures: {bad_entries[:3]}")
+        _report_done(season_year, team, "blocked")
+        windows.close()
+
+    # The targets column: composed totals merge per season as
+    # team-seasons flush, and every decision writes the season's
+    # accumulated totals for the names whose value changed, so a
+    # flushed team-season's targets are durable the moment it is
+    # recorded - not at class end.  (A player with source rows
+    # under two teams in one season is summed correctly within a
+    # run, exactly as the old class-end write summed him.)
+    pending_totals: Dict[int, Dict[str, int]] = {}
+    written_totals: Dict[int, Dict[str, int]] = {}
+
+    def _write_pending_targets(season_year: int) -> None:
+        pending = pending_totals.get(season_year) or {}
+        written = written_totals.setdefault(season_year, {})
+        delta = {n: t for n, t in pending.items()
+                 if written.get(n) != t}
+        if not delta:
+            return
+        try:
+            rows, _skipped = _write_player_targets(
+                draft_year, season_year, delta)
+        except Exception as exc:
+            print(f"[targets-plays] WARNING: targets update failed "
+                  f"for season {season_year}: {exc}")
+            return
+        written.update(delta)
+        summary["by_season"][season_year] = (
+            summary["by_season"].get(season_year, 0) + rows)
+        summary["updated"] += rows
+
+    def _decide(key) -> None:
+        season_year, team = key
+        bucket = buckets.pop(key, None) or _empty_bucket()
+        bad = windows.failures()
+        if bad:
+            # FAILURE GUARD (per team-season): a fetch for this
+            # team-season failed and its payload never arrived, so
+            # its composition may be partial and its
+            # replace-semantics writes could shrink fuller stored
+            # rows - discard the buffered writes, persist nothing
+            # for it, and record it blocked (retryable), exactly as
+            # the old guard voided a class.  Other team-seasons are
+            # unaffected.
+            _block(key, bad)
+            return
+        # Clean window: flush this team-season's buffered sink
+        # writes NOW, in completion order.  A single write failure
+        # is logged, never fatal - the same discipline the fetch
+        # applies to sink callbacks.
+        for _season, _team, zones_by_name, coverage_by_name \
+                in bucket["zones"]:
+            try:
+                n = _write_player_target_zones(
+                    draft_year, season_year, zones_by_name,
+                    coverage_by_name)
+            except Exception as exc:
+                print(f"[targets-plays] WARNING: target-zone flush "
+                      f"failed for {team} {season_year}: {exc}")
+                continue
+            print(f"[targets-plays] backfill: persisted target zones "
+                  f"for {team} {season_year}: {n} players")
+        for _season, _team, rows_by_name in bucket["pbp"]:
+            try:
+                n = _write_player_pbp_derived(
+                    draft_year, season_year, rows_by_name)
+            except Exception as exc:
+                print(f"[targets-plays] WARNING: pbp flush failed "
+                      f"for {team} {season_year}: {exc}")
+                continue
+            print(f"[targets-plays] backfill: persisted pbp derived "
+                  f"for {team} {season_year}: {n} players")
+        for _season, _team, zones_by_name, coverage_by_name \
+                in bucket["rush"]:
+            try:
+                n = _write_player_rush_zones(
+                    draft_year, season_year, zones_by_name,
+                    coverage_by_name)
+            except Exception as exc:
+                print(f"[targets-plays] WARNING: rush-zone flush "
+                      f"failed for {team} {season_year}: {exc}")
+                continue
+            print(f"[targets-plays] backfill: persisted rush zones "
+                  f"for {team} {season_year}: {n} players")
+        # The game-log stage makes its own CFBD calls; it runs
+        # inside this team-season's decision so its failures land
+        # in this team-season's window, not a neighbour's.
+        game_log_snapshot = cfbd_fetch_failure_count()
+        _persist_derived_game_logs(draft_year, {season_year: [team]})
+        _persist_game_log_targets(
+            draft_year, {season_year: bucket["game_targets"]})
+        late = cfbd_unrecovered_failures_since(game_log_snapshot)
+        if late:
+            # The maps above are durable, but the game logs may be
+            # partial: record the team-season blocked (retryable)
+            # rather than complete, and withhold its targets update,
+            # mirroring the old class-level late-failure rule.
+            _block(key, late, discarded=False)
+            return
+        totals = bucket["totals"]
+        if totals:
+            pending = pending_totals.setdefault(season_year, {})
+            for name_lower, total in totals.items():
+                if total is not None:
+                    pending[name_lower] = (
+                        pending.get(name_lower, 0) + int(total))
+            _write_pending_targets(season_year)
+        flushed_keys.append(key)
+        _report_done(season_year, team, "flushed")
+        windows.close()
+
+    def _persist_zones(season_year, team, zones_by_name,
+                       coverage_by_name):
+        _bucket_for(season_year, team)["zones"].append(
             (int(season_year), team, zones_by_name, coverage_by_name))
-        print(f"[targets-plays] backfill: buffered target zones for "
+        print(f"[targets-plays] backfill: composed target zones for "
               f"{team} {season_year}: "
               f"{len(set(zones_by_name or {}) | set(coverage_by_name or {}))} "
-              f"players (flush at class end if no fetch failed)")
+              f"players (flush at its guard check)")
 
     def _persist_pbp(season_year, team, rows_by_name):
-        _buffered["pbp"].append((int(season_year), team, rows_by_name))
-        print(f"[targets-plays] backfill: buffered pbp derived for "
-              f"{team} {season_year}: {len(rows_by_name or {})} players "
-              f"(flush at class end if no fetch failed)")
+        _bucket_for(season_year, team)["pbp"].append(
+            (int(season_year), team, rows_by_name))
+        print(f"[targets-plays] backfill: composed pbp derived for "
+              f"{team} {season_year}: {len(rows_by_name or {})} "
+              f"players (flush at its guard check)")
 
     def _persist_rush_zones(season_year, team, zones_by_name,
                             coverage_by_name):
-        _buffered["rush"].append(
+        _bucket_for(season_year, team)["rush"].append(
             (int(season_year), team, zones_by_name, coverage_by_name))
-        print(f"[targets-plays] backfill: buffered rush zones for "
+        print(f"[targets-plays] backfill: composed rush zones for "
               f"{team} {season_year}: "
               f"{len(set(zones_by_name or {}) | set(coverage_by_name or {}))} "
-              f"players (flush at class end if no fetch failed)")
-
-    game_targets_collected: Dict[int, Dict[str, Dict[Any, int]]] = {}
+              f"players (flush at its guard check)")
 
     def _collect_game_targets(season_year, team, per_game_by_name):
-        season_map = game_targets_collected.setdefault(
-            int(season_year), {})
+        bucket = _bucket_for(season_year, team)
         for name, per_game in (per_game_by_name or {}).items():
-            season_map.setdefault(name, {}).update(per_game)
+            bucket["game_targets"].setdefault(name, {}).update(per_game)
 
-    targets_map = fetch_cfbd_targets_from_plays(
+    def _record_totals(season_year, team, totals):
+        _bucket_for(season_year, team)["totals"] = dict(totals or {})
+
+    def _begin_team_season(season_year, team):
+        # Opening this team-season's window decides the previous
+        # one: all of its fetches are done, none of this one's have
+        # started, so the registry frontier is exactly its window's
+        # end.
+        _bucket_for(season_year, team)
+
+    fetch_cfbd_targets_from_plays(
         draft_year, teams_by_year, adopt_stored=False,
         zone_sink=_persist_zones, pbp_sink=_persist_pbp,
         game_targets_sink=_collect_game_targets,
-        rush_sink=_persist_rush_zones)
+        rush_sink=_persist_rush_zones,
+        on_team_season=_record_totals,
+        on_team_season_begin=_begin_team_season)
 
-    fetch_failures = cfbd_unrecovered_failure_count_since(
-        failures_at_start)
-    if fetch_failures > 0:
-        # FAILURE GUARD: at least one CFBD fetch for this class
-        # failed AND its payload was never subsequently served
-        # (429 wall, outage, ...).  The compositions above may be
-        # partial, and their replace-semantics writes could shrink
-        # fuller stored rows - discard every buffered write,
-        # persist nothing else, and report the class as blocked so
-        # the driver does not mark it done.  (Failures the run
-        # later recovered by serving the same request do not block:
-        # their data arrived.)
-        summary["fetch_failures"] = fetch_failures
+    # Decide the last team-season, then reconcile honestly: any
+    # in-scope team-season that was never opened (a time budget cut
+    # the crawl short - the driver passes none, so this is a
+    # backstop) is neither flushed nor blocked, and the summary
+    # says so instead of letting the class pass for complete.
+    if windows.open_key is not None:
+        _decide(windows.open_key)
+    decided = set(flushed_keys) | set(blocked_keys)
+    unattempted = sorted(in_scope - decided)
+    summary["flushed_team_seasons"] = [list(k) for k in flushed_keys]
+    summary["blocked_team_seasons"] = [list(k) for k in blocked_keys]
+    summary["unattempted_team_seasons"] = [list(k) for k in unattempted]
+    if blocked_keys:
         summary["blocked"] = "fetch_failures"
-        print(f"[targets-plays] backfill: BLOCKED for class "
-              f"{draft_year} - {fetch_failures} CFBD fetch(es) failed "
-              f"during the class and were never recovered, so NO "
-              f"writes were made for it. "
-              f"First failures: "
-              f"{cfbd_unrecovered_failures_since(failures_at_start)[:5]}")
-        return summary
 
-    # Zero failed fetches: flush the buffered sink writes in the
-    # order the team-seasons completed.  A single team-season's
-    # write failure is logged, never fatal - the same discipline
-    # the fetch applies to sink callbacks.
-    for season_year, team, zones_by_name, coverage_by_name \
-            in _buffered["zones"]:
-        try:
-            n = _write_player_target_zones(
-                draft_year, season_year, zones_by_name,
-                coverage_by_name)
-        except Exception as exc:
-            print(f"[targets-plays] WARNING: target-zone flush "
-                  f"failed for {team} {season_year}: {exc}")
-            continue
-        print(f"[targets-plays] backfill: persisted target zones for "
-              f"{team} {season_year}: {n} players")
-    for season_year, team, rows_by_name in _buffered["pbp"]:
-        try:
-            n = _write_player_pbp_derived(
-                draft_year, season_year, rows_by_name)
-        except Exception as exc:
-            print(f"[targets-plays] WARNING: pbp flush failed for "
-                  f"{team} {season_year}: {exc}")
-            continue
-        print(f"[targets-plays] backfill: persisted pbp derived for "
-              f"{team} {season_year}: {n} players")
-    for season_year, team, zones_by_name, coverage_by_name \
-            in _buffered["rush"]:
-        try:
-            n = _write_player_rush_zones(
-                draft_year, season_year, zones_by_name,
-                coverage_by_name)
-        except Exception as exc:
-            print(f"[targets-plays] WARNING: rush-zone flush "
-                  f"failed for {team} {season_year}: {exc}")
-            continue
-        print(f"[targets-plays] backfill: persisted rush zones for "
-              f"{team} {season_year}: {n} players")
-
-    _persist_derived_game_logs(draft_year, teams_by_year)
-    _persist_game_log_targets(draft_year, game_targets_collected)
-    late_failures = cfbd_unrecovered_failure_count_since(
-        failures_at_start)
-    if late_failures > 0:
-        # The game-log derivation makes its own CFBD calls; if any
-        # failed and was never recovered, the class is not clean -
-        # flag it so the driver refuses to mark it done, and skip
-        # the targets update.
-        summary["fetch_failures"] = late_failures
-        summary["blocked"] = "fetch_failures"
-        print(f"[targets-plays] backfill: BLOCKED for class "
-              f"{draft_year} - {late_failures} CFBD fetch(es) failed "
-              f"by the end of the class (game-log stage) and were "
-              f"never recovered; targets column update skipped, "
-              f"class must be re-run.")
-        return summary
-    if not targets_map:
-        print(f"[targets-plays] backfill: no validated targets derived "
-              f"for class {draft_year}")
-        return summary
-
-    # Flatten to per-season (targets, name, season) update rows; the
-    # name is resolved to the stored player_id per season at write
-    # time (stored ids are not the lowercase slug - see
-    # _stored_player_id_resolver).
-    updates: Dict[int, List[Tuple[int, str, int]]] = {}
-    for name_lower, by_year in targets_map.items():
-        if not name_lower or not by_year:
-            continue
-        for season, entry in by_year.items():
-            if not entry:
-                continue
-            targets = entry.get("targets")
-            if targets is None:
-                continue
-            updates.setdefault(int(season), []).append(
-                (int(targets), name_lower, int(season)))
-
-    try:
-        with get_conn() as conn:
-            with conn.cursor() as cur:
-                for season in sorted(updates):
-                    resolver = _stored_player_id_resolver(
-                        cur, draft_year, season)
-                    season_updated = 0
-                    for targets, name_lower, seas in updates[season]:
-                        player_id = _resolve_player_id(resolver, name_lower)
-                        if player_id is None:
-                            continue
-                        cur.execute(
-                            """
-                            UPDATE rookie_prospect_source_data
-                            SET targets = %s
-                            WHERE player_id = %s AND season = %s
-                            """,
-                            (targets, player_id, seas),
-                        )
-                        season_updated += cur.rowcount or 0
-                    conn.commit()
-                    summary["by_season"][season] = season_updated
-                    summary["updated"] += season_updated
-    except Exception as exc:
-        print(f"[targets-plays] backfill: update failed - "
-              f"{type(exc).__name__}: {exc}")
-
-    print(f"[targets-plays] backfill: updated {summary['updated']} "
-          f"player-season rows across {summary['teams']} team-seasons "
-          f"for class {draft_year}: {summary['by_season']}")
+    print(f"[targets-plays] backfill: class {draft_year}: "
+          f"{len(flushed_keys)} team-season(s) flushed, "
+          f"{len(blocked_keys)} blocked, "
+          f"{len(unattempted)} unattempted, "
+          f"{summary['skipped_team_seasons']} skipped as already "
+          f"complete; updated {summary['updated']} player-season "
+          f"target rows: {summary['by_season']}")
     return summary
 
 
@@ -7395,7 +7590,11 @@ def _class_teams_by_year(draft_year: int) -> Dict[int, List[str]]:
     return {yr: sorted(ts) for yr, ts in sorted(teams_by_year.items())}
 
 
-def backfill_cfbd_rush_zones_from_plays(draft_year: int) -> Dict[str, Any]:
+def backfill_cfbd_rush_zones_from_plays(
+    draft_year: int,
+    skip_team_seasons: Optional[Set[Tuple[int, str]]] = None,
+    on_team_season_done=None,
+) -> Dict[str, Any]:
     """
     One-time backfill: compose rookie_prospect_rush_zones for EVERY
     stored season of the class, parsed from CFBD play-by-play text.
@@ -7411,68 +7610,137 @@ def backfill_cfbd_rush_zones_from_plays(draft_year: int) -> Dict[str, Any]:
     entry point exists so a class whose target maps are already
     composed can gain its run maps without rewriting them.
 
+    Same per-team-season flush + failure guard as the targets
+    backfill (see its docstring): each team-season's buffered rush
+    writes flush when the team-season is decided with a clean
+    failure window, and are discarded - that team-season only -
+    when an unrecovered failure stands in its window.
+    skip_team_seasons / on_team_season_done carry the same meaning
+    as there.
+
     Returns {"players": total player-seasons written,
-             "teams": team_seasons, "by_season": {season: players},
-             "fetch_failures": n, "blocked": "fetch_failures" when
-             the class-level failure guard fired and nothing was
-             written}.
+             "teams": team_seasons in scope this run,
+             "by_season": {season: players},
+             "fetch_failures": unrecovered failures attributed to
+             blocked team-seasons, "flushed_team_seasons":
+             [[season, team], ...], "blocked_team_seasons":
+             [[season, team], ...], "skipped_team_seasons": n,
+             "blocked": "fetch_failures" when any team-season
+             blocked}.
     """
     teams_by_year = _class_teams_by_year(draft_year)
     summary: Dict[str, Any] = {"players": 0, "teams": 0, "by_season": {},
-                               "fetch_failures": 0}
+                               "fetch_failures": 0,
+                               "flushed_team_seasons": [],
+                               "blocked_team_seasons": [],
+                               "skipped_team_seasons": 0,
+                               "unattempted_team_seasons": []}
     if not teams_by_year:
         print(f"[rush-zones] backfill: no stored teams for class "
               f"{draft_year}")
         return summary
+    if skip_team_seasons:
+        skipped = 0
+        kept: Dict[int, List[str]] = {}
+        for yr, ts in teams_by_year.items():
+            remaining = [t for t in ts
+                         if (yr, t) not in skip_team_seasons]
+            skipped += len(ts) - len(remaining)
+            if remaining:
+                kept[yr] = remaining
+        teams_by_year = kept
+        summary["skipped_team_seasons"] = skipped
     summary["teams"] = sum(len(ts) for ts in teams_by_year.values())
+    in_scope = {(yr, t) for yr, ts in teams_by_year.items() for t in ts}
     failures_at_start = cfbd_fetch_failure_count()
-    _buffered_rush: list = []
+    windows = _TeamSeasonWindows(failures_at_start)
+    buckets: Dict[Tuple[int, str], list] = {}
+    flushed_keys: List[Tuple[int, str]] = []
+    blocked_keys: List[Tuple[int, str]] = []
+
+    def _report_done(season_year: int, team: str, outcome: str) -> None:
+        if on_team_season_done is None:
+            return
+        try:
+            on_team_season_done(season_year, team, outcome)
+        except Exception as exc:
+            print(f"[rush-zones] WARNING: on_team_season_done "
+                  f"callback failed for {team} {season_year}: {exc}")
+
+    def _decide(key) -> None:
+        season_year, team = key
+        entries = buckets.pop(key, [])
+        bad = windows.failures()
+        if bad:
+            summary["fetch_failures"] += len(bad)
+            blocked_keys.append(key)
+            print(f"[rush-zones] backfill: BLOCKED team-season "
+                  f"{team} {season_year} - {len(bad)} CFBD fetch(es) "
+                  f"failed during its composition and were never "
+                  f"recovered, so its buffered rush writes were "
+                  f"discarded; it stays retryable for the next run. "
+                  f"First failures: {bad[:3]}")
+            _report_done(season_year, team, "blocked")
+            windows.close()
+            return
+        for _season, _team, zones_by_name, coverage_by_name in entries:
+            try:
+                n = _write_player_rush_zones(
+                    draft_year, season_year, zones_by_name,
+                    coverage_by_name)
+            except Exception as exc:
+                print(f"[rush-zones] WARNING: rush-zone flush failed "
+                      f"for {team} {season_year}: {exc}")
+                continue
+            summary["by_season"][season_year] = (
+                summary["by_season"].get(season_year, 0) + n)
+            summary["players"] += n
+            print(f"[rush-zones] backfill: persisted rush zones for "
+                  f"{team} {season_year}: {n} players")
+        flushed_keys.append(key)
+        _report_done(season_year, team, "flushed")
+        windows.close()
+
+    def _bucket_for(season_year, team) -> list:
+        key = (int(season_year), team)
+        if windows.open_key is not None and windows.open_key != key:
+            _decide(windows.open_key)
+        if windows.open_key != key:
+            windows.begin(int(season_year), team)
+        return buckets.setdefault(key, [])
 
     def _persist_rush_zones(season_year, team, zones_by_name,
                             coverage_by_name):
-        # Buffered, flushed only on a zero-failure class - the same
-        # FAILURE GUARD as backfill_cfbd_targets_from_plays.
-        _buffered_rush.append(
+        # Buffered per team-season, flushed at its own guard check -
+        # the same per-team-season FAILURE GUARD as
+        # backfill_cfbd_targets_from_plays.
+        _bucket_for(season_year, team).append(
             (int(season_year), team, zones_by_name, coverage_by_name))
-        print(f"[rush-zones] backfill: buffered rush zones for "
-              f"{team} {season_year} (flush at class end if no "
-              f"fetch failed)")
+        print(f"[rush-zones] backfill: composed rush zones for "
+              f"{team} {season_year} (flush at its guard check)")
+
+    def _begin_team_season(season_year, team):
+        _bucket_for(season_year, team)
 
     fetch_cfbd_targets_from_plays(
         draft_year, teams_by_year, adopt_stored=False,
-        rush_sink=_persist_rush_zones)
+        rush_sink=_persist_rush_zones,
+        on_team_season_begin=_begin_team_season)
 
-    fetch_failures = cfbd_unrecovered_failure_count_since(
-        failures_at_start)
-    if fetch_failures > 0:
-        summary["fetch_failures"] = fetch_failures
+    if windows.open_key is not None:
+        _decide(windows.open_key)
+    decided = set(flushed_keys) | set(blocked_keys)
+    unattempted = sorted(in_scope - decided)
+    summary["flushed_team_seasons"] = [list(k) for k in flushed_keys]
+    summary["blocked_team_seasons"] = [list(k) for k in blocked_keys]
+    summary["unattempted_team_seasons"] = [list(k) for k in unattempted]
+    if blocked_keys:
         summary["blocked"] = "fetch_failures"
-        print(f"[rush-zones] backfill: BLOCKED for class "
-              f"{draft_year} - {fetch_failures} CFBD fetch(es) failed "
-              f"during the class and were never recovered, so NO "
-              f"writes were made for it. "
-              f"First failures: "
-              f"{cfbd_unrecovered_failures_since(failures_at_start)[:5]}")
-        return summary
-
-    for season_year, team, zones_by_name, coverage_by_name \
-            in _buffered_rush:
-        try:
-            n = _write_player_rush_zones(
-                draft_year, season_year, zones_by_name,
-                coverage_by_name)
-        except Exception as exc:
-            print(f"[rush-zones] WARNING: rush-zone flush failed "
-                  f"for {team} {season_year}: {exc}")
-            continue
-        summary["by_season"][season_year] = (
-            summary["by_season"].get(season_year, 0) + n)
-        summary["players"] += n
-        print(f"[rush-zones] backfill: persisted rush zones for "
-              f"{team} {season_year}: {n} players")
-    print(f"[rush-zones] backfill: wrote {summary['players']} "
-          f"player-seasons across {summary['teams']} team-seasons "
-          f"for class {draft_year}: {summary['by_season']}")
+    print(f"[rush-zones] backfill: class {draft_year}: "
+          f"{len(flushed_keys)} team-season(s) flushed, "
+          f"{len(blocked_keys)} blocked, {len(unattempted)} "
+          f"unattempted; wrote {summary['players']} player-seasons: "
+          f"{summary['by_season']}")
     return summary
 
 

@@ -537,10 +537,10 @@ class TestDriverGuard:
         monkeypatch.setattr(driver.ingestion, "CFBD_KEY", "test-key")
         monkeypatch.setattr(
             driver.ingestion, "backfill_cfbd_targets_from_plays",
-            lambda year: {"teams": 40, "updated": 12,
-                          "fetch_failures": 3,
-                          "blocked": "fetch_failures",
-                          "by_season": {2025: 12}})
+            lambda year, **kw: {"teams": 40, "updated": 12,
+                                "fetch_failures": 3,
+                                "blocked": "fetch_failures",
+                                "by_season": {2025: 12}})
         progress = tmp_path / "progress.json"
         monkeypatch.setattr(sys, "argv", [
             "backfill_prospect_maps.py", "--draft-year", "2027",
@@ -556,9 +556,9 @@ class TestDriverGuard:
         monkeypatch.setattr(driver.ingestion, "CFBD_KEY", "test-key")
         monkeypatch.setattr(
             driver.ingestion, "backfill_cfbd_targets_from_plays",
-            lambda year: {"teams": 40, "updated": 12,
-                          "fetch_failures": 0,
-                          "by_season": {2025: 12}})
+            lambda year, **kw: {"teams": 40, "updated": 12,
+                                "fetch_failures": 0,
+                                "by_season": {2025: 12}})
         progress = tmp_path / "progress.json"
         monkeypatch.setattr(sys, "argv", [
             "backfill_prospect_maps.py", "--draft-year", "2027",
