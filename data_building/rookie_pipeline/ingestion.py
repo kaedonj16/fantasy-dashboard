@@ -540,19 +540,58 @@ CFBD_STORE_HITS = 0     # responses served from the persistent store
 # maps backfill snapshots the count around a class and refuses to
 # write or mark the class done when it moved: a partial fold must
 # never pass for a complete one.
+#
+# RECOVERY: a failure is keyed on the request identity (the store
+# key: endpoint + canonical params).  When a later _cfbd_get call
+# for the SAME request is served - persistent-store hit, TTL-cache
+# hit, or a live success - the payload demonstrably arrived, so the
+# failure is marked recovered and stops counting against the class
+# (the 2027-01-01 Louisiana case: one /plays call timed out, the
+# payload later served from the store, the composition completed -
+# yet the raw count would have voided the whole class).  A failure
+# whose payload never arrived stays unrecovered and blocks exactly
+# as before.  Records for unrecovered failures are never pruned;
+# recovered ones are capped.
 CFBD_FETCH_FAILURES = 0
 CFBD_FETCH_FAILURE_LOG: List = []  # (seq, "path: reason"), newest last
 _FETCH_FAILURE_LOG_CAP = 200
+# seq -> {"key": request identity or None, "entry": str,
+#         "recovered": bool}
+CFBD_FETCH_FAILURE_RECORDS: Dict[int, Dict[str, Any]] = {}
+_RECOVERED_RECORD_CAP = 1000
 
 
-def _note_fetch_failure(path: str, reason: str) -> None:
+def _note_fetch_failure(path: str, reason: str,
+                        request_key: Optional[str] = None) -> None:
     global CFBD_FETCH_FAILURES
     CFBD_FETCH_FAILURES += 1
-    CFBD_FETCH_FAILURE_LOG.append(
-        (CFBD_FETCH_FAILURES, f"{path}: {reason}"))
+    entry = f"{path}: {reason}"
+    CFBD_FETCH_FAILURE_LOG.append((CFBD_FETCH_FAILURES, entry))
     if len(CFBD_FETCH_FAILURE_LOG) > _FETCH_FAILURE_LOG_CAP:
         del CFBD_FETCH_FAILURE_LOG[:len(CFBD_FETCH_FAILURE_LOG)
                                    - _FETCH_FAILURE_LOG_CAP]
+    CFBD_FETCH_FAILURE_RECORDS[CFBD_FETCH_FAILURES] = {
+        "key": request_key, "entry": entry, "recovered": False}
+    if len(CFBD_FETCH_FAILURE_RECORDS) > 2 * _RECOVERED_RECORD_CAP:
+        # Prune only recovered records (oldest first); an
+        # unrecovered record is the guard's memory and stays.
+        recovered = [seq for seq, rec
+                     in CFBD_FETCH_FAILURE_RECORDS.items()
+                     if rec["recovered"]]
+        for seq in recovered[:len(recovered) - _RECOVERED_RECORD_CAP]:
+            del CFBD_FETCH_FAILURE_RECORDS[seq]
+
+
+def _note_fetch_recovery(request_key: Optional[str]) -> None:
+    """Mark every outstanding failure for this exact request as
+    recovered: the payload was subsequently served (store hit,
+    cache hit, or live success through _cfbd_get), so the data the
+    failed call was after demonstrably arrived in this process."""
+    if not request_key:
+        return
+    for rec in CFBD_FETCH_FAILURE_RECORDS.values():
+        if not rec["recovered"] and rec["key"] == request_key:
+            rec["recovered"] = True
 
 
 def cfbd_fetch_failure_count() -> int:
@@ -567,6 +606,21 @@ def cfbd_fetch_failures_since(count: int) -> List[str]:
     itself is exact)."""
     return [entry for seq, entry in CFBD_FETCH_FAILURE_LOG
             if seq > count]
+
+
+def cfbd_unrecovered_failures_since(count: int) -> List[str]:
+    """Entries for failures recorded after a cfbd_fetch_failure_count
+    snapshot whose payload was never subsequently served.  This is
+    the backfill guard's basis: recovered failures (the same request
+    later served) do not block a class; unrecovered ones do."""
+    return [rec["entry"]
+            for seq, rec in CFBD_FETCH_FAILURE_RECORDS.items()
+            if seq > count and not rec["recovered"]]
+
+
+def cfbd_unrecovered_failure_count_since(count: int) -> int:
+    """Count of cfbd_unrecovered_failures_since(count)."""
+    return len(cfbd_unrecovered_failures_since(count))
 
 _PERSIST_MAX_ATTEMPTS = 2     # retry cap while the store flag is on
 _PERSIST_MAX_SLEEP_S = 5      # back-off cap while the store flag is on
@@ -699,13 +753,18 @@ def _response_storable(data: Any) -> bool:
 
 
 def _cfbd_get(path: str, params: Dict[str, Any] = None, retries: int = 5) -> Optional[Any]:
+    # The request identity keys the failure registry's recovery
+    # tracking: a later serve of this exact request (any path
+    # below) recovers an earlier failure for it.
+    request_key = _cfbd_store_key(path, params)
     persist = _persist_store_enabled()
     store_key = None
     if persist:
-        store_key = _cfbd_store_key(path, params)
+        store_key = request_key
         stored = _persist_lookup(store_key)
         if stored is not _STORE_MISS:
             _note_store_hit()
+            _note_fetch_recovery(request_key)
             print(f"[cfbd] {path} STORE HIT")
             return stored
 
@@ -714,6 +773,7 @@ def _cfbd_get(path: str, params: Dict[str, Any] = None, retries: int = 5) -> Opt
     cached_entry = _CFBD_CACHE.get(cache_key)
 
     if cached_entry and _is_cache_valid(cached_entry["timestamp"]):
+        _note_fetch_recovery(request_key)
         print(f"[cfbd] {path} CACHE HIT")
         return cached_entry["data"]
 
@@ -751,6 +811,7 @@ def _cfbd_get(path: str, params: Dict[str, Any] = None, retries: int = 5) -> Opt
                 "data": data,
                 "timestamp": time.time()
             }
+            _note_fetch_recovery(request_key)
             print(f"[cfbd] {path} CACHED (TTL: {_CFBD_CACHE_TTL}s)")
             return data
         except requests.Timeout:
@@ -761,19 +822,19 @@ def _cfbd_get(path: str, params: Dict[str, Any] = None, retries: int = 5) -> Opt
             last_error = f"HTTP {exc.response.status_code}: {exc.response.reason}"
             if exc.response.status_code == 401:
                 print(f"[cfbd] {path} FAILED: Authentication error (401) - check CFBD_API_KEY is valid")
-                _note_fetch_failure(path, "HTTP 401")
+                _note_fetch_failure(path, "HTTP 401", request_key)
                 return None
             elif exc.response.status_code == 403:
                 print(f"[cfbd] {path} FAILED: Forbidden (403) - API key may not have required permissions")
-                _note_fetch_failure(path, "HTTP 403")
+                _note_fetch_failure(path, "HTTP 403", request_key)
                 return None
             elif exc.response.status_code == 404:
                 print(f"[cfbd] {path} FAILED: Not found (404) - invalid endpoint or parameters: {params}")
-                _note_fetch_failure(path, "HTTP 404")
+                _note_fetch_failure(path, "HTTP 404", request_key)
                 return None
             elif exc.response.status_code == 400:
                 print(f"[cfbd] {path} FAILED: Bad Request (400) - invalid parameters: {params}")
-                _note_fetch_failure(path, "HTTP 400")
+                _note_fetch_failure(path, "HTTP 400", request_key)
                 return None
             elif exc.response.status_code == 429:
                 # Respect Retry-After header if present, else exponential back-off
@@ -801,11 +862,12 @@ def _cfbd_get(path: str, params: Dict[str, Any] = None, retries: int = 5) -> Opt
         except Exception as exc:
             last_error = f"Unexpected error: {type(exc).__name__}: {exc}"
             print(f"[cfbd] {path} FAILED: UNEXPECTED ERROR - {last_error}")
-            _note_fetch_failure(path, last_error)
+            _note_fetch_failure(path, last_error, request_key)
             return None
 
     print(f"[cfbd] {path} FAILED after {max_attempts} attempts - Last error: {last_error}")
-    _note_fetch_failure(path, f"after {max_attempts} attempts: {last_error}")
+    _note_fetch_failure(
+        path, f"after {max_attempts} attempts: {last_error}", request_key)
     return None
 
 
@@ -5011,8 +5073,8 @@ _SCORING_SUMMARY_RUSH_RE = re.compile(
     r"^\s*(.+?)\s+\d+\s+Yd\s+Run\b", re.IGNORECASE)
 
 # NCAA box-score accounting the play parse deliberately does NOT
-# mirror in its carry counters, reconciled exactly in
-# _validate_rush_game instead: the box counts a sack as a rushing
+# mirror in its carry counters, reconciled exactly per player in
+# _validate_rush_players instead: the box counts a sack as a rushing
 # attempt for the sacked QB (real form, Ohio State vs Miami 2025:
 # playType "Sack", "#10 J.Sayin sacked for loss of 10 yards ..." -
 # Sayin's box line for that game is exactly his 5 sacks, 5 CAR for
@@ -5180,8 +5242,10 @@ def _derive_game_targets(plays, team, by_jersey, by_name, roster_names=None):
     above _SACK_JERSEY_RE): they are NOT carries in the pbp counters,
     they exist so _validate_rush_game can reconcile the box's terms
     exactly; a sack or kneel whose player resolves to no roster
-    player increments "sack_kneel_unresolved" instead, which fails
-    that reconciliation outright.
+    player increments "sack_kneel_unresolved" instead; the
+    per-player reconciliation then fails that player's own line
+    (his box line carries a play the parse cannot attribute), and
+    his alone.
     """
     plays = plays or []
     if not any(_play_offense(p) for p in plays):
@@ -6084,41 +6148,54 @@ def fetch_cfbd_targets_from_plays(
             return (ok, wk)
         return (False, week_hint)
 
-    def _validate_rush_game(season_year, week_hint, game_id, team,
-                            roster_names, derived):
+    def _validate_rush_players(season_year, week_hint, game_id, team,
+                               roster_names, derived):
         """
-        True when the game's derived rushing survives the box-score
-        truth check, compared on canonical name keys like the REC
-        gate.  The comparison reconciles the two NCAA accounting
-        differences the play data itself proves, and stays exact
-        everywhere else:
+        Per-player box-score truth check for the game's derived
+        rushing, compared on canonical name keys like the REC gate.
+
+        Returns None when the game cannot be judged at all (no
+        derivation, or the game is not locatable in any candidate
+        week's box payload): it contributes no rush splits and is
+        not counted as rush-seen.  Otherwise returns the SET of
+        canonical name keys whose own line reconciles EXACTLY with
+        the box - only those players' rush splits bank from this
+        game; a mismatch taints only the mismatching player, never
+        the whole game.  (The pre-2027-01-01 whole-game gate failed
+        every one of ~1,000 games in a class run on single-carry
+        parse gaps, so the rush sink never received a row; the
+        truth standard for every BANKED player is unchanged -
+        exact, no tolerances, no partial lines.)
+
+        The comparison reconciles the two NCAA accounting
+        differences the play data itself proves, per player:
 
           * The box counts SACKS as rushing attempts for the sacked
             player; the parse counts sacks in their own bucket
-            (derived["sacks"]), so the derived sack carries/yards
-            fold back onto each player's line before comparing.
+            (derived["sacks"]), so a player's derived sack
+            carries/yards fold back onto his line before comparing:
+            (derived carries + derived sacks) and (derived yards +
+            derived sack yards) must equal his box CAR/YDS exactly.
+            An unresolved sack lands in the sacked player's box
+            line with no derived counterpart, so his own key fails
+            and he alone is excluded.
           * The box credits KNEEL-DOWNS to a "team" pseudo-rusher;
             the parse resolves kneels to the kneeling player
-            (derived["kneels"]), so the box's team line must equal
-            the game's total derived kneels exactly.
+            (derived["kneels"]).  The team line is an aggregate, so
+            it is checked in aggregate: it must equal the game's
+            total derived kneels exactly.  When it does not, the
+            kneel attribution cannot be trusted and every player
+            with derived kneels in the game is excluded; players
+            with no kneels bank on their own exact check (kneels
+            never enter a player's carry counters, so their lines
+            are untouched by the discrepancy).
 
-        Per player, (derived carries + derived sacks) and (derived
-        yards + derived sack yards) must equal box CAR/YDS exactly.
-        A sack or kneel the parse could not resolve to the roster
-        fails the game outright (it cannot be reconciled exactly).
-        The game is located in the hint week's box payload when a
-        hint is given, else by scanning candidate weeks (payloads
-        are cached, shared with _validate_game).  A provably
-        rush-less game (no derived carries, sacks or kneels AND an
-        empty box rushing line) validates with zero carries.  Any
-        doubt - game not locatable, a rusher the parse could not
-        resolve, a yardage mismatch - fails: the game contributes
-        no rush splits.
+        A provably rush-less game (no derived carries, sacks or
+        kneels AND an empty box rushing line) returns an empty set:
+        located and judged, with nothing to bank.
         """
         if derived is None:
-            return False
-        if int(derived.get("sack_kneel_unresolved") or 0):
-            return False
+            return None
         derived_car: Dict[str, int] = {}
         derived_yds: Dict[str, int] = {}
         for n, entry in (derived.get("pbp") or {}).items():
@@ -6132,10 +6209,15 @@ def fetch_cfbd_targets_from_plays(
         sack_y = _canon_sums(
             {n: int(v.get("yards") or 0)
              for n, v in (derived.get("sacks") or {}).items()})
-        kneel_car = sum(int(v.get("carries") or 0)
-                        for v in (derived.get("kneels") or {}).values())
-        kneel_yds = sum(int(v.get("yards") or 0)
-                        for v in (derived.get("kneels") or {}).values())
+        kneel_c = _canon_sums(
+            {n: int(v.get("carries") or 0)
+             for n, v in (derived.get("kneels") or {}).items()})
+        kneel_y = _canon_sums(
+            {n: int(v.get("yards") or 0)
+             for n, v in (derived.get("kneels") or {}).items()})
+        kneel_car = sum(kneel_c.values())
+        kneel_yds = sum(kneel_y.values())
+        kneel_keys = {k for k, v in kneel_c.items() if v}
         if week_hint:
             weeks_to_try = [week_hint]
         else:
@@ -6148,7 +6230,8 @@ def fetch_cfbd_targets_from_plays(
             if rush is None:
                 continue  # game not in this week's payload; keep looking
             if not derived_car and not sack_c and not kneel_car:
-                return len(rush) == 0
+                # Provably rush-less game: located, nothing to bank.
+                return set()
             der_c = _canon_sums(derived_car)
             der_y = _canon_sums(derived_yds)
             box_c = _canon_sums(
@@ -6159,15 +6242,21 @@ def fetch_cfbd_targets_from_plays(
             # not a player: it must equal the derived kneel totals
             # exactly, and it leaves the per-player comparison.
             team_key = _canonical_name_key("team")
-            if (box_c.pop(team_key, 0) != kneel_car
-                    or box_y.pop(team_key, 0) != kneel_yds):
-                return False
-            keys = set(der_c) | set(box_c) | set(sack_c)
-            return all(
-                der_c.get(k, 0) + sack_c.get(k, 0) == box_c.get(k, 0)
-                and der_y.get(k, 0) + sack_y.get(k, 0) == box_y.get(k, 0)
-                for k in keys)
-        return False
+            team_ok = (box_c.pop(team_key, 0) == kneel_car
+                       and box_y.pop(team_key, 0) == kneel_yds)
+            keys = (set(der_c) | set(der_y) | set(box_c) | set(box_y)
+                    | set(sack_c) | set(sack_y))
+            banked = {
+                k for k in keys
+                if der_c.get(k, 0) + sack_c.get(k, 0) == box_c.get(k, 0)
+                and der_y.get(k, 0) + sack_y.get(k, 0) == box_y.get(k, 0)}
+            if not team_ok:
+                # The kneel aggregate cannot be reconciled: the
+                # kneeling players' involvement is unverifiable, so
+                # they sit this game out; nobody else is tainted.
+                banked -= kneel_keys
+            return banked
+        return None
 
     def _fetch_plays(season_year: int, team: str, week: Optional[int] = None):
         """One /plays call; None signals an API failure (retry later)."""
@@ -6549,29 +6638,54 @@ def fetch_cfbd_targets_from_plays(
                       f"for {team} {season_year}: {exc}")
 
         # Rush-direction accumulators, folded ONLY from games that
-        # passed BOTH the target validation and the rush validation
-        # (derived carries/yards == box CAR/YDS): team → name →
+        # passed the target validation, and within those games ONLY
+        # from players whose own line passed the per-player rush
+        # validation (derived carries/yards + sacks == his box
+        # CAR/YDS, see _validate_rush_players): team → name →
         # direction → [carries, yards], team → name → derived
         # carries folded (classified + unclassified), team →
-        # rush-validated games folded.
+        # games in which at least one player banked, team → name →
+        # games THAT PLAYER banked (his coverage basis).
         rush_additions: Dict[str, Dict[str, Dict[str, List[int]]]] = {}
         rush_derived: Dict[str, Dict[str, int]] = {}
         rush_games: Dict[str, int] = {}
-        # Rush-validated games SEEN this run (folded or skipped as
-        # already tracked) - the rush overlap guard's basis, counted
-        # separately from validated_seen because a game can pass the
-        # target gate and fail the rush gate.
+        rush_player_games: Dict[str, Dict[str, int]] = {}
+        # Rush games SEEN this run in which at least one player
+        # banked (folded or skipped as already tracked) - the rush
+        # overlap guard's basis, counted separately from
+        # validated_seen because a game can pass the target gate
+        # and bank nobody on the rush side.
         rush_seen: Dict[str, int] = {}
 
-        def _add_rush(derived: Dict[str, Any], team: str) -> None:
+        def _rush_fold_names(derived: Dict[str, Any],
+                             banked_keys) -> List[str]:
+            """Derived names whose carries bank from this game: the
+            player has derived carries AND his canonical key is in
+            the per-player validation's banked set."""
+            if not banked_keys:
+                return []
+            return [n for n, entry in (derived.get("pbp") or {}).items()
+                    if int(entry.get("plays_carries") or 0)
+                    and _canonical_name_key(n) in banked_keys]
+
+        def _add_rush(derived: Dict[str, Any], team: str,
+                      banked_keys) -> None:
+            fold = _rush_fold_names(derived, banked_keys)
+            if not fold:
+                return  # nobody banked; the game folds no rush splits
+            fold_set = set(fold)
             rush_games[team] = rush_games.get(team, 0) + 1
             per_team = rush_additions.setdefault(team, {})
             derived_per = rush_derived.setdefault(team, {})
-            for n, entry in (derived.get("pbp") or {}).items():
-                car = int(entry.get("plays_carries") or 0)
-                if car:
-                    derived_per[n] = derived_per.get(n, 0) + car
+            player_games = rush_player_games.setdefault(team, {})
+            for n in fold:
+                player_games[n] = player_games.get(n, 0) + 1
+                derived_per[n] = (
+                    derived_per.get(n, 0)
+                    + int(derived["pbp"][n].get("plays_carries") or 0))
             for n, cells in (derived.get("rush_zones") or {}).items():
+                if n not in fold_set:
+                    continue
                 for direction, cell in cells.items():
                     acc = per_team.setdefault(n, {}).setdefault(
                         direction, [0, 0])
@@ -6645,8 +6759,14 @@ def fetch_cfbd_targets_from_plays(
                 base_cov = ((stored_rush_cov.get(n, {}).get(season_year)
                              if adopt_rush else None) or {})
                 composed_cov[n] = {
-                    "games_covered": (int(base_cov.get("games_covered", 0))
-                                      + new_games),
+                    # Per-player coverage: the stored base plus the
+                    # games THIS player banked this run - never the
+                    # team-level game count, which would credit him
+                    # with games his own line failed or sat out.
+                    "games_covered": (
+                        int(base_cov.get("games_covered", 0))
+                        + int((rush_player_games.get(team) or {}).get(
+                            n, 0))),
                     "classified": sum(
                         v[0] for v in composed_rush[n].values()),
                     "total": (int(base_cov.get("total", 0))
@@ -6751,20 +6871,20 @@ def fetch_cfbd_targets_from_plays(
                     if not ok or wk is None:
                         continue  # discarded whole; week stays unmarked
                     validated_seen[team] = validated_seen.get(team, 0) + 1
-                    rush_ok = False
+                    banked_rush: Set[Tuple[str, str]] = set()
                     if rush_sink is not None:
-                        rush_ok = _validate_rush_game(
+                        banked_rush = _validate_rush_players(
                             season_year, wk, gid, team, roster_names,
-                            derived)
-                        if rush_ok:
+                            derived) or set()
+                        if _rush_fold_names(derived, banked_rush):
                             rush_seen[team] = rush_seen.get(team, 0) + 1
                     if adopt_stored and wk in done:
                         continue  # already folded in; never double count
                     _add_targets(derived["targets"], team)
                     _add_zones(derived, team)
                     _add_pbp(derived, team)
-                    if rush_ok:
-                        _add_rush(derived, team)
+                    if banked_rush:
+                        _add_rush(derived, team, banked_rush)
                     _add_game_targets(derived, team, gid)
                     team_total_new += sum(derived["targets"].values())
                     ok_weeks.add(wk)
@@ -6818,23 +6938,23 @@ def fetch_cfbd_targets_from_plays(
                         if not ok:
                             week_ok = False
                             break
-                        rush_ok = False
+                        banked_rush = set()
                         if rush_sink is not None:
-                            rush_ok = _validate_rush_game(
+                            banked_rush = _validate_rush_players(
                                 season_year, week, gid, team,
-                                roster_names, derived)
-                        week_derived.append((gid, derived, rush_ok))
+                                roster_names, derived) or set()
+                        week_derived.append((gid, derived, banked_rush))
                     if not week_ok:
                         continue  # whole week unmarked; retried next run
                     validated_seen[team] = (validated_seen.get(team, 0)
                                             + len(week_derived))
-                    for gid, der, rush_ok in week_derived:
+                    for gid, der, banked_rush in week_derived:
                         _add_targets(der["targets"], team)
                         _add_zones(der, team)
                         _add_pbp(der, team)
-                        if rush_ok:
+                        if _rush_fold_names(der, banked_rush):
                             rush_seen[team] = rush_seen.get(team, 0) + 1
-                            _add_rush(der, team)
+                            _add_rush(der, team, banked_rush)
                         _add_game_targets(der, team, gid)
                         team_total_new += sum(der["targets"].values())
                     fetched_ok.append(week)
@@ -7011,14 +7131,19 @@ def backfill_cfbd_targets_from_plays(draft_year: int) -> Dict[str, Any]:
     row updates nothing.  Only the `targets` column is ever written.
 
     FAILURE GUARD: the sink writes are BUFFERED for the whole class
-    and flushed only when the class's fetch recorded zero failed
-    CFBD calls (see the CFBD_FETCH_FAILURES registry: _cfbd_get
-    fails soft to None, so a quota wall otherwise looks exactly
-    like a thin class).  If ANY fetch for the class failed, the
-    buffered writes are discarded, nothing else is persisted, and
-    the summary carries fetch_failures + blocked so the driver
-    refuses to mark the class done; a re-run after the quota reset
-    recomposes the class from the persistent response store.
+    and flushed only when the class's fetch recorded zero
+    UNRECOVERED failed CFBD calls (see the CFBD_FETCH_FAILURES
+    registry: _cfbd_get fails soft to None, so a quota wall
+    otherwise looks exactly like a thin class).  A failure is
+    recovered when the same request was subsequently served -
+    store hit, cache hit, or live success - so its payload
+    demonstrably arrived; only failures whose payload never
+    arrived block.  If any unrecovered fetch failure stands for
+    the class, the buffered writes are discarded, nothing else is
+    persisted, and the summary carries fetch_failures (the
+    unrecovered count) + blocked so the driver refuses to mark
+    the class done; a re-run after the quota reset recomposes the
+    class from the persistent response store.
     (The writers themselves are also non-destructive per
     player-season as a second line of defence.)
 
@@ -7105,21 +7230,26 @@ def backfill_cfbd_targets_from_plays(draft_year: int) -> Dict[str, Any]:
         game_targets_sink=_collect_game_targets,
         rush_sink=_persist_rush_zones)
 
-    fetch_failures = cfbd_fetch_failure_count() - failures_at_start
+    fetch_failures = cfbd_unrecovered_failure_count_since(
+        failures_at_start)
     if fetch_failures > 0:
         # FAILURE GUARD: at least one CFBD fetch for this class
-        # failed (429 wall, outage, ...).  The compositions above
-        # may be partial, and their replace-semantics writes could
-        # shrink fuller stored rows - discard every buffered write,
+        # failed AND its payload was never subsequently served
+        # (429 wall, outage, ...).  The compositions above may be
+        # partial, and their replace-semantics writes could shrink
+        # fuller stored rows - discard every buffered write,
         # persist nothing else, and report the class as blocked so
-        # the driver does not mark it done.
+        # the driver does not mark it done.  (Failures the run
+        # later recovered by serving the same request do not block:
+        # their data arrived.)
         summary["fetch_failures"] = fetch_failures
         summary["blocked"] = "fetch_failures"
         print(f"[targets-plays] backfill: BLOCKED for class "
               f"{draft_year} - {fetch_failures} CFBD fetch(es) failed "
-              f"during the class, so NO writes were made for it. "
+              f"during the class and were never recovered, so NO "
+              f"writes were made for it. "
               f"First failures: "
-              f"{cfbd_fetch_failures_since(failures_at_start)[:5]}")
+              f"{cfbd_unrecovered_failures_since(failures_at_start)[:5]}")
         return summary
 
     # Zero failed fetches: flush the buffered sink writes in the
@@ -7163,17 +7293,20 @@ def backfill_cfbd_targets_from_plays(draft_year: int) -> Dict[str, Any]:
 
     _persist_derived_game_logs(draft_year, teams_by_year)
     _persist_game_log_targets(draft_year, game_targets_collected)
-    late_failures = cfbd_fetch_failure_count() - failures_at_start
+    late_failures = cfbd_unrecovered_failure_count_since(
+        failures_at_start)
     if late_failures > 0:
         # The game-log derivation makes its own CFBD calls; if any
-        # failed, the class is not clean - flag it so the driver
-        # refuses to mark it done, and skip the targets update.
+        # failed and was never recovered, the class is not clean -
+        # flag it so the driver refuses to mark it done, and skip
+        # the targets update.
         summary["fetch_failures"] = late_failures
         summary["blocked"] = "fetch_failures"
         print(f"[targets-plays] backfill: BLOCKED for class "
               f"{draft_year} - {late_failures} CFBD fetch(es) failed "
-              f"by the end of the class (game-log stage); targets "
-              f"column update skipped, class must be re-run.")
+              f"by the end of the class (game-log stage) and were "
+              f"never recovered; targets column update skipped, "
+              f"class must be re-run.")
         return summary
     if not targets_map:
         print(f"[targets-plays] backfill: no validated targets derived "
@@ -7309,15 +7442,17 @@ def backfill_cfbd_rush_zones_from_plays(draft_year: int) -> Dict[str, Any]:
         draft_year, teams_by_year, adopt_stored=False,
         rush_sink=_persist_rush_zones)
 
-    fetch_failures = cfbd_fetch_failure_count() - failures_at_start
+    fetch_failures = cfbd_unrecovered_failure_count_since(
+        failures_at_start)
     if fetch_failures > 0:
         summary["fetch_failures"] = fetch_failures
         summary["blocked"] = "fetch_failures"
         print(f"[rush-zones] backfill: BLOCKED for class "
               f"{draft_year} - {fetch_failures} CFBD fetch(es) failed "
-              f"during the class, so NO writes were made for it. "
+              f"during the class and were never recovered, so NO "
+              f"writes were made for it. "
               f"First failures: "
-              f"{cfbd_fetch_failures_since(failures_at_start)[:5]}")
+              f"{cfbd_unrecovered_failures_since(failures_at_start)[:5]}")
         return summary
 
     for season_year, team, zones_by_name, coverage_by_name \

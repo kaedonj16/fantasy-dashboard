@@ -11,8 +11,10 @@ calls, no quota spent):
 
 - _cfbd_get records exactly one registry entry per failed call.
 - backfill_cfbd_targets_from_plays buffers its sink writes and
-  discards them when ANY fetch for the class failed (and flushes
-  them when none did).
+  discards them when any fetch for the class failed AND was never
+  recovered (the same request later served - store, cache, or
+  live - recovers it; 2027-01-01), and flushes them when no
+  unrecovered failure stands.
 - The zone writers are non-destructive per player-season: a new
   composition with fewer rows than stored is skipped, not written.
 - The driver marks such a class blocked_fetch_failures, not done.
@@ -286,6 +288,125 @@ class TestWeeklyFailureTripsGuard:
         assert plays_params
         assert all("week" in p for p in plays_params)
         assert summary["fetch_failures"] == len(plays_params) == 17
+        assert summary["blocked"] == "fetch_failures"
+        assert summary["updated"] == 0
+        assert calls["zones"] == [] and calls["pbp"] == []
+        assert calls["rush"] == []
+        assert calls["gamelogs"] == 0 and calls["gamelog_targets"] == 0
+
+
+# ── Recovered failures: served later, they do not block ─────────
+
+def _timeout_get(*a, **k):
+    raise requests.Timeout()
+
+
+def _sink_payloads(zone_sink, pbp_sink, rush_sink):
+    zone_sink(2025, "Ohio State",
+              {"bo jackson": {("deep", "left"): (5, 60, 4, 1, 1, 9)}},
+              {"bo jackson": {"games_covered": 1, "classified": 5,
+                               "total": 5}})
+    pbp_sink(2025, "Ohio State",
+             {"bo jackson": {"games_covered": 1}})
+    rush_sink(2025, "Ohio State",
+              {"bo jackson": {"middle": (4, 15)}},
+              {"bo jackson": {"games_covered": 1, "classified": 4,
+                               "total": 5}})
+
+
+class TestFailureRecoveryKeying:
+    """Recovery is keyed on the exact request identity (endpoint +
+    canonical params): serving a different request never forgives
+    a failure, and a keyless failure (noted outside _cfbd_get) can
+    never be recovered."""
+
+    def test_recovery_only_forgives_the_same_request(
+            self, cfbd_env, monkeypatch):
+        monkeypatch.setattr(ing.requests, "get", _timeout_get)
+        before = ing.cfbd_fetch_failure_count()
+        assert ing._cfbd_get(
+            "/plays", {"year": 2025, "team": "Ohio State", "week": 3},
+            retries=1) is None
+        assert ing._cfbd_get(
+            "/plays", {"year": 2025, "team": "Ohio State", "week": 4},
+            retries=1) is None
+        assert ing.cfbd_unrecovered_failure_count_since(before) == 2
+        # Serve week 3 only: its failure recovers, week 4's stands.
+        monkeypatch.setattr(ing.requests, "get",
+                            lambda *a, **k: _RespOK())
+        assert ing._cfbd_get(
+            "/plays", {"year": 2025, "team": "Ohio State", "week": 3},
+            retries=1) == [{"id": 1}]
+        assert ing.cfbd_unrecovered_failure_count_since(before) == 1
+        entries = ing.cfbd_unrecovered_failures_since(before)
+        assert len(entries) == 1 and entries[0].startswith("/plays")
+
+    def test_keyless_failure_is_never_recovered(
+            self, cfbd_env, monkeypatch):
+        before = ing.cfbd_fetch_failure_count()
+        ing._note_fetch_failure("/plays", "HTTP 429")
+        monkeypatch.setattr(ing.requests, "get",
+                            lambda *a, **k: _RespOK())
+        ing._cfbd_get("/plays", {"year": 2025, "week": 3}, retries=1)
+        assert ing.cfbd_unrecovered_failure_count_since(before) == 1
+
+
+class TestRecoveredFailureGuard:
+    """The Louisiana 2023 shape (2027-01-01): a /plays call times
+    out, the SAME request is later served, the composition
+    completes - the class flushes.  The same failure with no later
+    serve still blocks everything."""
+
+    def _run_backfill(self, monkeypatch, fetch_body):
+        calls = _wire_backfill(monkeypatch, simulate_failure=False)
+
+        def fake_fetch(draft_year, teams_by_year, adopt_stored=True,
+                       zone_sink=None, pbp_sink=None,
+                       game_targets_sink=None, rush_sink=None, **kw):
+            fetch_body()
+            _sink_payloads(zone_sink, pbp_sink, rush_sink)
+            return {"bo jackson": {2025: {"targets": 12}}}
+
+        monkeypatch.setattr(
+            ing, "fetch_cfbd_targets_from_plays", fake_fetch)
+        return calls, ing.backfill_cfbd_targets_from_plays(2027)
+
+    def test_failure_then_serve_does_not_block(
+            self, cfbd_env, monkeypatch):
+        params = {"year": 2025, "team": "Ohio State", "week": 3}
+        monkeypatch.setattr(ing.requests, "get", _timeout_get)
+
+        def body():
+            # First attempt times out (the failure is recorded)...
+            assert ing._cfbd_get("/plays", params, retries=1) is None
+            # ...then the same request is served live.
+            monkeypatch.setattr(ing.requests, "get",
+                                lambda *a, **k: _RespOK())
+            assert ing._cfbd_get("/plays", params, retries=1) == [
+                {"id": 1}]
+
+        before = ing.cfbd_fetch_failure_count()
+        calls, summary = self._run_backfill(monkeypatch, body)
+        # The raw registry still shows the failed call; the guard
+        # counts only unrecovered failures, and this one recovered.
+        assert ing.cfbd_fetch_failure_count() == before + 1
+        assert summary["fetch_failures"] == 0
+        assert "blocked" not in summary
+        assert len(calls["zones"]) == 1
+        assert len(calls["pbp"]) == 1
+        assert len(calls["rush"]) == 1
+        assert calls["gamelogs"] == 1
+
+    def test_failure_never_served_still_blocks(
+            self, cfbd_env, monkeypatch):
+        params = {"year": 2025, "team": "Ohio State", "week": 3}
+        monkeypatch.setattr(ing.requests, "get", _timeout_get)
+
+        def body():
+            assert ing._cfbd_get("/plays", params, retries=1) is None
+
+        calls, summary = self._run_backfill(monkeypatch, body)
+        assert summary["fetch_failures"] == 1
         assert summary["blocked"] == "fetch_failures"
         assert summary["updated"] == 0
         assert calls["zones"] == [] and calls["pbp"] == []

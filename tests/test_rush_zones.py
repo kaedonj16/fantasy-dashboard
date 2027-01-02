@@ -2,8 +2,12 @@
 
 The rush-direction analogue of the target zones: direction from the
 play text's word after "rush" (left / middle / right - middle is the
-interior bucket), folded only from games whose derived rushing
-reconciles with the box score's rushing CAR/YDS exactly.  The
+interior bucket), folded per player from games in which THAT
+player's derived rushing reconciles with his box score rushing
+CAR/YDS exactly.  The gate is per player (2027-01-01): one rusher's
+mismatch excludes only his own splits from the game, never the
+whole game's - the whole-game gate it replaced failed ~1,000 of
+~1,000 games in a class run and banked nothing at all.  The
 reconciliation speaks the box's NCAA accounting, both halves proven
 against the cached Ohio State vs Miami 2025 payloads: sacks count
 as rushing attempts for the sacked QB in the box (Sayin's line was
@@ -12,7 +16,8 @@ credited to a " Team" pseudo-rusher (exactly the QB's kneels).
 A carry with no direction word (the scoring-summary form) stays
 unclassified - per game, classified + unclassified == derived
 carries, always.  Storage replaces a player-season's rows per
-composition (never double-adds), counted with honest coverage.
+composition (never double-adds), counted with honest coverage:
+games_covered counts only the games that player himself banked.
 
 Fixtures use the real Ohio State play texts from the PBP pack tests
 (Bo Jackson's hand-computed game) and the real CFBD text forms in
@@ -479,9 +484,11 @@ class TestFetchRushSink:
 
     def test_rush_mismatch_game_contributes_no_splits(
             self, rush_fetch_env):
-        # Box says 6 carries; the parse proves 5.  The game still
-        # counts for targets (its REC gate passed) but the run map
-        # gets nothing from a game its totals cannot prove.
+        # Box says 6 carries; the parse proves 5.  Jackson is the
+        # game's only rusher, so his exclusion empties the fold.
+        # The game still counts for targets (its REC gate passed)
+        # but the run map gets nothing from a player whose totals
+        # it cannot prove.
         result, collected = self._run(
             rush_fetch_env, {"Bo Jackson": {"carries": 6, "yards": 27}})
         assert result["jeremiah smith"][2025]["targets"] == 3
@@ -557,25 +564,111 @@ class TestFetchRushSink:
         assert collected["coverage"]["bo jackson"] == {
             "games_covered": 1, "classified": 4, "total": 5}
 
-    def test_sack_line_off_by_a_yard_still_fails(self, rush_fetch_env):
+    def test_sack_line_off_by_a_yard_excludes_only_sayin(
+            self, rush_fetch_env):
+        # Sayin's folded line (keeper + sacks) is 3 for -14; the
+        # box says -13.  Per-player gate: Sayin alone is excluded,
+        # Jackson's exact line still banks.
         box = dict(self._SACK_GAME_BOX)
         box["Julian Sayin"] = {"carries": 3, "yards": -13}
         result, collected = self._run_sack_game(rush_fetch_env, box)
         assert result["jeremiah smith"][2025]["targets"] == 3
-        assert collected == {}
+        assert collected["zones"] == {"bo jackson": {
+            "middle": (2, 7), "right": (1, 2), "left": (1, 6)}}
+        assert collected["coverage"] == {"bo jackson": {
+            "games_covered": 1, "classified": 4, "total": 5}}
 
-    def test_kneel_without_a_team_line_still_fails(
+    def test_kneel_without_a_team_line_excludes_only_the_kneeler(
             self, rush_fetch_env):
+        # The box has no Team line for Sayin's kneel: the kneel
+        # aggregate cannot be reconciled, so the kneeler sits the
+        # game out.  Jackson has no kneels and banks on his own
+        # exact line.
         box = dict(self._SACK_GAME_BOX)
         del box["Team"]
         result, collected = self._run_sack_game(rush_fetch_env, box)
         assert result["jeremiah smith"][2025]["targets"] == 3
-        assert collected == {}
+        assert collected["zones"] == {"bo jackson": {
+            "middle": (2, 7), "right": (1, 2), "left": (1, 6)}}
+        assert collected["coverage"] == {"bo jackson": {
+            "games_covered": 1, "classified": 4, "total": 5}}
 
-    def test_team_line_beyond_the_kneels_still_fails(
+    def test_team_line_beyond_the_kneels_excludes_only_the_kneeler(
             self, rush_fetch_env):
         box = dict(self._SACK_GAME_BOX)
         box["Team"] = {"carries": 2, "yards": -2}
         result, collected = self._run_sack_game(rush_fetch_env, box)
         assert result["jeremiah smith"][2025]["targets"] == 3
-        assert collected == {}
+        assert collected["zones"] == {"bo jackson": {
+            "middle": (2, 7), "right": (1, 2), "left": (1, 6)}}
+        assert collected["coverage"] == {"bo jackson": {
+            "games_covered": 1, "classified": 4, "total": 5}}
+
+    # ── Per-player gate: one rusher's single-carry gap (the
+    # Dec-14 shape: derived 18 vs box 19) no longer voids the
+    # whole game, and coverage counts only the games each player
+    # himself banked.
+    def _run_two_rusher_games(self, state, box_by_week):
+        """Game 555 (week 3): Fahey game + a Sayin keeper, with the
+        caller's box.  Game 556 (week 4): Jackson alone, 2 carries
+        for 9, box-exact, no passes (provably pass-less)."""
+        state["roster"] = _ROSTER_2025 + [
+            {"firstName": "Julian", "lastName": "Sayin", "jersey": 10}]
+        osu = "Ohio State"
+
+        def p(pid, text, game, week, **kw):
+            play = {"playText": text, "offense": osu,
+                    "defense": "Ball State", "gameId": game,
+                    "id": pid, "week": week}
+            play.update(kw)
+            return play
+
+        state["plays"] = _fahey_game_plays() + [
+            p(20, "#10 J.Sayin rush left for 3 yards gain to the "
+                  "BallSt30", 555, 3, playType="Rush", yardsToGoal=33,
+              yardsGained=3),
+            p(30, "#25 B.Jackson rush middle for 4 yards gain to "
+                  "the BallSt46", 556, 4, playType="Rush",
+              yardsToGoal=50, yardsGained=4),
+            p(31, "#25 B.Jackson rush middle for 5 yards gain to "
+                  "the BallSt41", 556, 4, playType="Rush",
+              yardsToGoal=46, yardsGained=5),
+        ]
+        state["box"] = box_by_week
+        collected = {}
+
+        def _sink(season, team, zones_by_name, coverage_by_name):
+            collected["zones"] = zones_by_name
+            collected["coverage"] = coverage_by_name
+
+        result = ing.fetch_cfbd_targets_from_plays(
+            2026, {2025: ["Ohio State"]}, adopt_stored=False,
+            rush_sink=_sink)
+        return result, collected
+
+    def test_one_rusher_mismatch_banks_the_other_and_coverage_is_per_player(
+            self, rush_fetch_env):
+        # Game 555: box credits Jackson 6 carries (derived 5 - the
+        # single-carry gap), Sayin exact at 1 for 3.  Game 556:
+        # Jackson exact at 2 for 9.
+        box_by_week = {
+            (2025, 3): _box_payload(
+                {"Bo Jackson": {"carries": 6, "yards": 27},
+                 "Julian Sayin": {"carries": 1, "yards": 3}},
+                {"Jeremiah Smith": 2}, game_id=555),
+            (2025, 4): _box_payload(
+                {"Bo Jackson": {"carries": 2, "yards": 9}},
+                {}, game_id=556),
+        }
+        result, collected = self._run_two_rusher_games(
+            rush_fetch_env, box_by_week)
+        assert result["jeremiah smith"][2025]["targets"] == 3
+        # Game 555 banks only Sayin; game 556 banks Jackson.
+        assert collected["zones"]["julian sayin"] == {"left": (1, 3)}
+        assert collected["zones"]["bo jackson"] == {"middle": (2, 9)}
+        # Coverage is per player-game: Jackson is NOT credited with
+        # game 555 (his line failed there), Sayin not with 556.
+        assert collected["coverage"]["julian sayin"] == {
+            "games_covered": 1, "classified": 1, "total": 1}
+        assert collected["coverage"]["bo jackson"] == {
+            "games_covered": 1, "classified": 2, "total": 2}
