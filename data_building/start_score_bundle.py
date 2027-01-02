@@ -1271,6 +1271,8 @@ def _build_start_score_bundles_for_week(season: int, week: int,
                     "team": str((meta or {}).get("team") or "").upper(),
                     "injury_status": str((meta or {}).get("injury_status")
                                          or (meta or {}).get("status") or ""),
+                    "practice_participation": str(
+                        (meta or {}).get("practice_participation") or ""),
                 }
         for pid, entry in (week_proj_map or {}).items():
             pid = str(pid)
@@ -1283,6 +1285,8 @@ def _build_start_score_bundles_for_week(season: int, week: int,
                         "team": str(meta.get("team") or "").upper(),
                         "injury_status": str(meta.get("injury_status")
                                              or meta.get("status") or ""),
+                        "practice_participation": str(
+                            meta.get("practice_participation") or ""),
                     }
 
         # ── Per-variant scoring-dependent inputs ────────────────────────────
@@ -1465,6 +1469,12 @@ def _build_start_score_bundles_for_week(season: int, week: int,
                     # Batch-time status for reference; requests always overlay
                     # the live status before scoring.
                     "injury_status": u.get("injury_status") or None,
+                    # Same refresh's practice participation: the
+                    # cross-check Autopilot's planner applies before
+                    # an Out tag is allowed to bench a player whose
+                    # own bundle shows he practiced in full.
+                    "practice_participation":
+                        u.get("practice_participation") or None,
                 }
                 rows.append((season, week, pid, variant, json.dumps(bundle)))
 
