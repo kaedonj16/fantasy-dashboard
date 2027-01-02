@@ -2553,9 +2553,15 @@ def _espn_otp_ui_enabled() -> bool:
 # Single-entry result cache for the guest landing demo payload: it is
 # viewer-independent (built only from the values/ratings files and the
 # NFL state), yet the guest home calls _landing_demo_json up to 3x per
-# render and every guest hit re-paid the full build.
+# render and every guest hit re-paid the full build. The cold build
+# reads the current values from the DB (~0.4s in production), so it is
+# single-flighted behind _LANDING_DEMO_LOCK (the load_ros_map pattern:
+# cache re-checked inside the lock) and warmed at startup
+# (dashboard_services.startup_warmup), so a fresh or recycled worker's
+# first guest hit does not pay it inline.
 _LANDING_DEMO_CACHE: dict = {"key": None, "ts": 0.0, "json": None}
 _LANDING_DEMO_CACHE_TTL = 300  # 5 minutes; single entry (bound = 1 payload)
+_LANDING_DEMO_LOCK = threading.Lock()
 
 
 def _landing_demo_cache_key():
@@ -2596,13 +2602,20 @@ def _landing_demo_json() -> str:
         if (key is not None and hit.get("key") == key and hit.get("json")
                 and now - float(hit.get("ts") or 0) < _LANDING_DEMO_CACHE_TTL):
             return hit["json"]
-        data = build_landing_demo_data()
-        payload = _json.dumps(data)
-        if key is not None and (data.get("value_pairs") or data.get("start_sit_pairs")):
-            hit["key"] = key
-            hit["ts"] = now
-            hit["json"] = payload
-        return payload
+        with _LANDING_DEMO_LOCK:
+            # Re-check inside the lock: a concurrent cold hit may have
+            # built the payload while this thread waited.
+            now = time.time()
+            if (key is not None and hit.get("key") == key and hit.get("json")
+                    and now - float(hit.get("ts") or 0) < _LANDING_DEMO_CACHE_TTL):
+                return hit["json"]
+            data = build_landing_demo_data()
+            payload = _json.dumps(data)
+            if key is not None and (data.get("value_pairs") or data.get("start_sit_pairs")):
+                hit["key"] = key
+                hit["ts"] = now
+                hit["json"] = payload
+            return payload
     except Exception:
         return '{"value_pairs": [], "start_sit_pairs": [], "week_label": "This week"}'
 
